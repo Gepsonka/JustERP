@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 import typer
 from erp_cli.cli import app
@@ -23,102 +25,112 @@ def _manifests() -> dict[str, ModuleManifest]:
     }
 
 
-def test_help_lists_commands(runner: CliRunner) -> None:
+def test_help_lists_commands(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["--help"])
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 0, clean(result.output)
     for command in ("modules", "tenant", "metadata", "dev", "version"):
-        assert command in result.output
+        assert command in clean(result.output)
 
 
-def test_modules_list_without_database(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_modules_list_without_database(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
+) -> None:
     monkeypatch.delenv("DATABASE_URL", raising=False)
     result = runner.invoke(app, ["modules", "list"])
-    assert result.exit_code == 0, result.output
-    assert "core" in result.output and "crm" in result.output
+    assert result.exit_code == 0, clean(result.output)
+    assert "core" in clean(result.output) and "crm" in clean(result.output)
 
 
 def test_modules_list_warns_on_unreachable_database(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:59999/postgres")
     result = runner.invoke(app, ["modules", "list"])
-    assert result.exit_code == 0, result.output
-    assert "warning" in result.output
-    assert "core" in result.output
+    assert result.exit_code == 0, clean(result.output)
+    assert "warning" in clean(result.output)
+    assert "core" in clean(result.output)
 
 
-def test_modules_install_needs_target(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_modules_install_needs_target(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
+) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     result = runner.invoke(app, ["modules", "install"])
     assert result.exit_code != 0
-    assert "MODULE" in result.output
+    assert "MODULE" in clean(result.output)
 
 
 def test_modules_install_rejects_bad_name(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     result = runner.invoke(app, ["modules", "install", "Bad-Name!"])
     assert result.exit_code != 0
-    assert "invalid module name" in result.output
+    assert "invalid module name" in clean(result.output)
 
 
 def test_modules_install_rejects_unknown(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     result = runner.invoke(app, ["modules", "install", "ghostmod"])
     assert result.exit_code != 0
-    assert "unknown module" in result.output
+    assert "unknown module" in clean(result.output)
 
 
 def test_modules_install_rejects_name_and_all(
-    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     result = runner.invoke(app, ["modules", "install", "core", "--all"])
     assert result.exit_code != 0
-    assert "not both" in result.output
+    assert "not both" in clean(result.output)
 
 
-def test_modules_upgrade_needs_target(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_modules_upgrade_needs_target(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
+) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     result = runner.invoke(app, ["modules", "upgrade"])
     assert result.exit_code != 0
-    assert "MODULE" in result.output
+    assert "MODULE" in clean(result.output)
 
 
-def test_tenant_create_rejects_bad_slug(runner: CliRunner) -> None:
+def test_tenant_create_rejects_bad_slug(
+    runner: CliRunner, clean: Callable[[str | None], str]
+) -> None:
     result = runner.invoke(app, ["tenant", "create", "X", "--admin-email", "a@example.com"])
     assert result.exit_code != 0
-    assert "invalid tenant slug" in result.output
+    assert "invalid tenant slug" in clean(result.output)
 
 
-def test_tenant_create_refuses_remote(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_tenant_create_refuses_remote(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
+) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
     monkeypatch.setenv("SUPABASE_URL", "https://example.invalid")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "dummy")
     result = runner.invoke(app, ["tenant", "create", "demo", "--admin-email", "a@example.com"])
     assert result.exit_code != 0
-    assert "non-local" in result.output and "--allow-remote" in result.output
+    assert "non-local" in clean(result.output) and "--allow-remote" in clean(result.output)
 
 
-def test_dev_help_lists_services(runner: CliRunner) -> None:
+def test_dev_help_lists_services(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["dev", "--help"])
-    assert result.exit_code == 0, result.output
-    assert "--no-api" in result.output and "--api-port" in result.output
+    assert result.exit_code == 0, clean(result.output)
+    assert "--no-api" in clean(result.output) and "--api-port" in clean(result.output)
 
 
-def test_dev_rejects_all_disabled(runner: CliRunner) -> None:
+def test_dev_rejects_all_disabled(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["dev", "--no-api", "--no-worker", "--no-web"])
     assert result.exit_code != 0
-    assert "nothing to run" in result.output
+    assert "nothing to run" in clean(result.output)
 
 
-def test_metadata_compile_help(runner: CliRunner) -> None:
+def test_metadata_compile_help(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["metadata", "compile", "--help"])
-    assert result.exit_code == 0, result.output
-    assert "--check" in result.output
+    assert result.exit_code == 0, clean(result.output)
+    assert "--check" in clean(result.output)
 
 
 def test_enable_plan_orders_deps_and_bridges() -> None:

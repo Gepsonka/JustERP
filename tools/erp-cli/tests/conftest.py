@@ -9,7 +9,9 @@ from __future__ import annotations
 import asyncio
 import functools
 import os
+import re
 import urllib.request
+from collections.abc import Callable
 
 import pytest
 from erp_cli.common import repo_root
@@ -52,8 +54,27 @@ def needs_auth() -> None:
 
 
 @pytest.fixture
-def runner() -> CliRunner:
+def runner(monkeypatch: pytest.MonkeyPatch) -> CliRunner:
+    """CliRunner with terminal-independent output (CI sets FORCE_COLOR=1)."""
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("FORCE_COLOR", "0")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv("COLUMNS", "200")
     return CliRunner()
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def clean_text(output: str | None) -> str:
+    """Strip ANSI codes and collapse whitespace so assertions ignore layout."""
+    return re.sub(r"\s+", " ", _ANSI_RE.sub("", output or "")).strip()
+
+
+@pytest.fixture
+def clean() -> Callable[[str | None], str]:
+    """Assertion helper: terminal-independent text of CLI output."""
+    return clean_text
 
 
 @pytest.fixture
@@ -79,6 +100,10 @@ def cli_env() -> dict[str, str]:
         "ENGINE_DATABASE_URL": ENGINE_DSN,
         "SUPABASE_URL": SUPABASE_URL,
         "SUPABASE_SERVICE_ROLE_KEY": SERVICE_KEY,
+        "NO_COLOR": "1",
+        "FORCE_COLOR": "0",
+        "TERM": "dumb",
+        "COLUMNS": "200",
     }
 
 
