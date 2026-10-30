@@ -59,6 +59,10 @@ def create_app() -> FastAPI:
     async def not_found_handler(_req: Request, exc: errors.NotFound) -> JSONResponse:
         return JSONResponse(status_code=404, content={"type": "not_found", "title": str(exc)})
 
+    @app.exception_handler(errors.PermissionDenied)
+    async def forbidden_handler(_req: Request, exc: errors.PermissionDenied) -> JSONResponse:
+        return JSONResponse(status_code=403, content={"type": "forbidden", "title": str(exc)})
+
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:
         content: dict[str, object] = {"type": "validation_error", "title": str(exc)}

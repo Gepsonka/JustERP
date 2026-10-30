@@ -6,6 +6,7 @@ import time
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 import pytest
 from erp_core.errors import ValidationError
@@ -242,7 +243,9 @@ def test_uuid_validated() -> None:
             "value": "12345678-1234-5678-1234-567812345678",
         }
     )
-    assert list(params.values()) == ["12345678-1234-5678-1234-567812345678"]
+    # UUID objects (not strings) so asyncpg binds them as uuid, matching
+    # uuid columns; strings would compare as character varying (issue #26).
+    assert list(params.values()) == [UUID("12345678-1234-5678-1234-567812345678")]
     with pytest.raises(FilterError, match="invalid UUID"):
         render({"field": "customer", "op": "=", "value": "not-a-uuid"})
 

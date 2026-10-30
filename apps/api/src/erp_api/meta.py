@@ -4,16 +4,21 @@
 renders an entity from; ``GET /api/v1/meta/{entity}/views/{view_type}``
 serves one compiled view layout. Both carry an ``ETag`` built from the
 metadata version plus the tenant's customization state, so an unchanged
-client cache costs a single 304.
+client cache costs a single 304. The entity document needs the ``read``
+grant (403 otherwise) and only lists fields at or below the caller's
+permlevel; the ETag carries a roles suffix so two roles never share a
+cached field list.
 """
 
 from __future__ import annotations
 
+import hashlib
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compiled_entity
+from erp_core.permissions import PermissionBundle, forbidden, readable_fields
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -24,10 +29,35 @@ router = APIRouter(prefix="/api/v1/meta", tags=["meta"])
 async def _compiled_for_request(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> tuple[CompiledEntity, str]:
-    # TODO(#26): permission checks do not exist yet. Any authenticated
-    # tenant member may read compiled metadata; per-entity rules arrive
-    # with the permission engine.
-    return await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
+    # ``read`` on the entity gates the compiled document (issue #26); the
+    # field list is filtered to the caller's permlevels.
+    document, etag = await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
+    bundle = await _bundle_for_request(ctx, tx, entity)
+    if not any(row.role in set(ctx.roles) and "read" in row.rights for row in bundle.permissions):
+        raise forbidden(entity, "read")
+    allowed = set(
+        readable_fields(
+            bundle,
+            roles=ctx.roles,
+            entity_key=entity,
+            fields=[(item.name, item.permlevel) for item in document.fields],
+        )
+    )
+    filtered = document.model_copy(
+        update={"fields": [item for item in document.fields if item.name in allowed]}
+    )
+    roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
+    return filtered, f"{etag}.{roles_suffix}"
+
+
+async def _bundle_for_request(
+    ctx: CurrentContext, tx: TransactionContext, entity_key: str
+) -> PermissionBundle:
+    from erp_core.permissions import PermissionStore
+
+    return await PermissionStore().for_entity(
+        tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity_key
+    )
 
 
 def _not_modified_response(request: Request, etag: str) -> Response | None:
