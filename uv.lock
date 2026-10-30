@@ -680,6 +680,7 @@ dependencies = [
 dev = [
     { name = "boto3-stubs" },
     { name = "hypothesis" },
+    { name = "jsonschema" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
@@ -703,6 +704,7 @@ requires-dist = [
 dev = [
     { name = "boto3-stubs", specifier = ">=1.34" },
     { name = "hypothesis", specifier = ">=6.0" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
