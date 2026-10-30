@@ -1,30 +1,141 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { Menu, X } from "lucide-react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import {
+  Bell,
+  ChevronRight,
+  CircleHelp,
+  House,
+  LayoutGrid,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+} from "lucide-react";
 import { useUiStore } from "@justerp/engine";
+import {
+  Button,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  Toaster,
+  toast,
+} from "@justerp/ui";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
-import { TenantSwitcher } from "./TenantSwitcher.js";
+import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useNavigation } from "../engine/navigation.js";
 
+type ThemeMode = "light" | "dark" | "system";
+
+function currentTheme(): ThemeMode {
+  const mode = document.documentElement.dataset.theme;
+  return mode === "light" || mode === "dark" ? mode : "system";
+}
+
+function useThemeMode(): { mode: ThemeMode; cycle: () => void } {
+  const [mode, setMode] = useState<ThemeMode>(() => {
+    try {
+      const stored = window.localStorage.getItem("justerp-theme");
+      if (stored === "light" || stored === "dark") {
+        document.documentElement.dataset.theme = stored;
+        return stored;
+      }
+    } catch {
+      // Private browsing: fall through to the OS scheme.
+    }
+    return currentTheme();
+  });
+  function cycle(): void {
+    const next: ThemeMode = mode === "light" ? "dark" : mode === "dark" ? "system" : "light";
+    setMode(next);
+    try {
+      if (next === "system") {
+        delete document.documentElement.dataset.theme;
+        window.localStorage.removeItem("justerp-theme");
+      } else {
+        document.documentElement.dataset.theme = next;
+        window.localStorage.setItem("justerp-theme", next);
+      }
+    } catch {
+      // Private browsing: the attribute still applies for this session.
+      if (next === "system") delete document.documentElement.dataset.theme;
+      else document.documentElement.dataset.theme = next;
+    }
+  }
+  return { mode, cycle };
+}
+
+function initials(email: string | null): string {
+  if (email === null || email === "") return "–";
+  const local = email.split("@")[0] ?? email;
+  return local.slice(0, 2).toUpperCase();
+}
+
+/** Best-effort shell breadcrumb from the navigation entries. */
+function useCrumbs(): { label: string; path: string | null }[] {
+  const location = useLocation();
+  const navigation = useNavigation();
+  const entries = navigation.data?.entries ?? [];
+  const match = entries
+    .filter((entry) => location.pathname === entry.path || location.pathname.startsWith(`${entry.path}/`))
+    .sort((a, b) => b.path.length - a.path.length)[0];
+  if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
+  const crumbs = [
+    { label: "Home", path: "/" },
+    { label: match.section, path: null as string | null },
+    { label: match.label, path: location.pathname === match.path ? null : match.path },
+  ];
+  const rest = location.pathname.slice(match.path.length);
+  if (rest === "/new") crumbs.push({ label: "New", path: null });
+  else if (rest !== "" && rest.startsWith("/")) crumbs.push({ label: "Record", path: null });
+  return crumbs;
+}
+
 /**
- * Production app shell (`ARCHITECTURE.md` §17.1): header with command
- * palette, tenant switcher and sign-out; sidebar from
- * `GET /api/v1/meta/navigation`; main outlet; toasts. `Cmd/Ctrl+K` opens
- * the palette from anywhere inside the shell.
+ * Production app shell (`ARCHITECTURE.md` §17.1): sidebar rail (sheet on
+ * small screens), top bar with breadcrumb, command palette trigger and the
+ * user menu; main outlet; Sonner toasts. `Cmd/Ctrl+K` opens the palette
+ * from anywhere inside the shell.
  */
 export function AppShell(): JSX.Element {
   const { email, signOut } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const navigation = useNavigation();
-  const toasts = useUiStore((state) => state.toasts);
+  const storeToasts = useUiStore((state) => state.toasts);
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
-  // Small screens collapse the header controls into a menu so nothing is
-  // clipped at 375px (the raw header overflows: sign-out unreachable).
+  const { mode, cycle } = useThemeMode();
+  // Small screens collapse the rail into a sheet so nothing is clipped at
+  // 375px (the old header overflowed: sign-out unreachable).
   const [menuOpen, setMenuOpen] = useState(false);
+  const [tenantOpen, setTenantOpen] = useState(false);
+  const shownToastIds = useRef(new Set<string>());
+
+  // Bridge the engine toast store into Sonner: Sonner owns display and
+  // auto-dismiss; the store stays the single push API (widgets, switcher).
+  useEffect(() => {
+    for (const item of storeToasts) {
+      if (shownToastIds.current.has(item.id)) continue;
+      shownToastIds.current.add(item.id);
+      const options = item.description !== undefined ? { description: item.description } : {};
+      if (item.variant === "success") toast.success(item.title, options);
+      else if (item.variant === "error") toast.error(item.title, options);
+      else toast(item.title, options);
+      dismissToast(item.id);
+    }
+  }, [storeToasts, dismissToast]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
@@ -37,15 +148,6 @@ export function AppShell(): JSX.Element {
     return () => window.removeEventListener("keydown", onKey);
   }, [setPaletteOpen]);
 
-  useEffect(() => {
-    if (!menuOpen) return;
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape") setMenuOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [menuOpen]);
-
   async function onSignOut(): Promise<void> {
     await signOut();
     setMenuOpen(false);
@@ -53,139 +155,271 @@ export function AppShell(): JSX.Element {
     navigate("/login", { replace: true, state: { from: location.pathname } });
   }
 
-  function openPalette(): void {
-    setMenuOpen(false);
-    setPaletteOpen(true);
-  }
+  const crumbs = useCrumbs();
+  // Entity list pages offer a New shortcut in the mobile bar.
+  const listEntity = /^\/app\/([^/]+)$/.exec(location.pathname)?.[1] ?? null;
+
+  const rail = (
+    <RailBody
+      status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
+      error={navigation.error instanceof Error ? navigation.error.message : null}
+      sections={navigation.data?.sections ?? []}
+      currentPath={location.pathname}
+      onRetry={() => void navigation.refetch()}
+      header={<TenantSwitcher />}
+      footer={
+        <RailFooter
+          email={email}
+          onSignOut={() => void onSignOut()}
+          onSwitchTenant={() => {
+            setMenuOpen(false);
+            setTenantOpen(true);
+          }}
+        />
+      }
+    />
+  );
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="relative flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
-        <span className="text-base font-semibold">JustERP</span>
-        {/* Desktop controls stay inline; small screens get the menu below. */}
-        <div className="hidden items-center gap-3 md:flex">
-          <button
-            type="button"
-            aria-label="Open command palette"
-            onClick={openPalette}
-            className="rounded-md border border-input px-3 py-1 text-sm text-muted-foreground"
-          >
-            Search or jump to… ⌘K
-          </button>
-          <TenantSwitcher />
-          {email !== null && (
-            <span className="text-sm text-muted-foreground" aria-label="Signed in as">
-              {email}
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={() => void onSignOut()}
-            className="rounded-md border border-input px-3 py-1 text-sm"
-          >
-            Sign out
-          </button>
-        </div>
+      {/* Desktop top bar: breadcrumb, palette trigger, controls. */}
+      <header className="hidden h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 md:flex">
+        <nav aria-label="Breadcrumb" className="min-w-0">
+          <ol className="flex min-w-0 items-center gap-1 text-sm">
+            {crumbs.map((crumb, index) => (
+              <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
+                {index > 0 && (
+                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                )}
+                {crumb.path !== null && index < crumbs.length - 1 ? (
+                  <Link
+                    to={crumb.path}
+                    className="truncate text-muted-foreground hover:text-foreground"
+                  >
+                    {crumb.label}
+                  </Link>
+                ) : (
+                  <span
+                    aria-current={index === crumbs.length - 1 ? "page" : undefined}
+                    className={index === crumbs.length - 1 ? "truncate font-medium" : "truncate text-muted-foreground"}
+                  >
+                    {crumb.label}
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+        </nav>
         <button
           type="button"
-          aria-haspopup="dialog"
-          aria-expanded={menuOpen}
-          aria-label="Open header menu"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1 text-sm md:hidden"
+          aria-label="Open command palette"
+          onClick={() => setPaletteOpen(true)}
+          className="flex h-9 w-full max-w-[520px] items-center gap-2 rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          <Menu className="size-4" aria-hidden="true" />
-          Menu
+          <Search className="size-4 shrink-0" aria-hidden="true" />
+          <span className="flex-1 truncate text-left">Search or jump to…</span>
+          <kbd className="rounded-sm border border-border bg-background px-1.5 text-xs">⌘K</kbd>
         </button>
-        {menuOpen && (
-          <div
-            role="dialog"
-            aria-label="Header menu"
-            className="absolute inset-x-0 top-full z-40 flex flex-col items-stretch gap-2 border-b border-border bg-card p-4 md:hidden"
+        <div className="flex shrink-0 items-center gap-1">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label="Notifications"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              >
+                <Bell className="size-4" aria-hidden="true" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled>No new notifications</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <button
+            type="button"
+            aria-label="Help"
+            title="Help"
+            onClick={() => toast("Help is not available in this build.")}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            <button
-              type="button"
-              aria-label="Open command palette"
-              onClick={openPalette}
-              className="rounded-md border border-input px-3 py-1 text-sm text-muted-foreground"
-            >
-              Search or jump to… ⌘K
-            </button>
-            <TenantSwitcher />
-            {email !== null && (
-              <span className="text-sm text-muted-foreground" aria-label="Signed in as">
-                {email}
-              </span>
+            <CircleHelp className="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label={`Toggle theme (current: ${mode})`}
+            title="Toggle light / dark theme"
+            onClick={cycle}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            {mode === "dark" ? (
+              <Sun className="size-4" aria-hidden="true" />
+            ) : (
+              <Moon className="size-4" aria-hidden="true" />
             )}
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              className="rounded-md border border-input px-3 py-1 text-sm"
-            >
-              Sign out
-            </button>
-          </div>
+          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                aria-label={email !== null ? `User menu (${email})` : "User menu"}
+                className="ml-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+              >
+                <span
+                  aria-hidden="true"
+                  className="flex size-8 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+                >
+                  {initials(email)}
+                </span>
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {email !== null && (
+                <>
+                  <DropdownMenuLabel className="max-w-64 truncate">{email}</DropdownMenuLabel>
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              <DropdownMenuItem onSelect={() => setTenantOpen(true)}>
+                Switch tenant
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void onSignOut()}>
+                <LogOut className="size-4" aria-hidden="true" />
+                Sign out
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </header>
+
+      {/* Mobile top bar: menu, title, search, New shortcut. */}
+      <header className="flex h-14 items-center gap-1 border-b border-border bg-card px-2 md:hidden">
+        <button
+          type="button"
+          aria-label="Open header menu"
+          onClick={() => setMenuOpen(true)}
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <Menu className="size-5" aria-hidden="true" />
+        </button>
+        <span className="min-w-0 flex-1 truncate text-base font-semibold">
+          {crumbs.at(-1)?.label ?? "JustERP"}
+        </span>
+        <button
+          type="button"
+          aria-label="Search"
+          onClick={() => setPaletteOpen(true)}
+          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <Search className="size-5" aria-hidden="true" />
+        </button>
+        {listEntity !== null && (
+          <Link
+            to={`/app/${listEntity}/new`}
+            aria-label={`New ${listEntity.split(".").at(-1) ?? listEntity}`}
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md bg-primary text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            <Plus className="size-5" aria-hidden="true" />
+          </Link>
         )}
       </header>
-      <div className="flex flex-1 flex-col sm:flex-row">
-        <nav
-          aria-label="Primary"
-          className="border-b border-sidebar-border bg-sidebar text-sidebar-foreground sm:w-56 sm:border-b-0 sm:border-r"
-        >
-          <NavigationBody
-            status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
-            error={navigation.error instanceof Error ? navigation.error.message : null}
-            sections={navigation.data?.sections ?? []}
-            onRetry={() => void navigation.refetch()}
-          />
+
+      <div className="flex flex-1 flex-col md:flex-row">
+        {/* Desktop rail: near-black in both themes via the sidebar tokens. */}
+        <nav aria-label="Primary" className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground md:flex">
+          {rail}
         </nav>
-        <main className="min-w-0 flex-1 p-4">
+        <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-8">
           <Outlet />
         </main>
       </div>
-      <CommandPalette />
-      <div
-        aria-live="polite"
-        className="pointer-events-none fixed bottom-4 right-4 flex flex-col gap-2"
-      >
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            role="status"
-            className="pointer-events-auto flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm shadow-md"
+
+      {/* Mobile rail sheet + bottom tab bar. */}
+      <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+        <SheetContent side="left" aria-label="Header menu" className="w-[322px] bg-sidebar text-sidebar-foreground">
+          <SheetHeader>
+            <SheetTitle className="sr-only">Header menu</SheetTitle>
+          </SheetHeader>
+          {rail}
+        </SheetContent>
+      </Sheet>
+      <nav aria-label="Mobile" className="sticky bottom-0 flex border-t border-border bg-card md:hidden">
+        <Link
+          to="/"
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+        >
+          <House className="size-5" aria-hidden="true" />
+          Home
+        </Link>
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+        >
+          <LayoutGrid className="size-5" aria-hidden="true" />
+          Apps
+        </button>
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+        >
+          <Search className="size-5" aria-hidden="true" />
+          Search
+        </button>
+        <button
+          type="button"
+          aria-label="Alerts"
+          onClick={() => toast("No new notifications.")}
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+        >
+          <Bell className="size-5" aria-hidden="true" />
+          Alerts
+        </button>
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+        >
+          <span
+            aria-hidden="true"
+            className="flex size-5 items-center justify-center rounded-full bg-primary text-[10px] font-semibold text-primary-foreground"
           >
-            <span>
-              <strong>{toast.title}</strong>
-              {toast.description !== undefined && ` — ${toast.description}`}
-            </span>
-            <button
-              type="button"
-              aria-label={`Dismiss ${toast.title}`}
-              onClick={() => dismissToast(toast.id)}
-              className="rounded-sm px-1 text-muted-foreground"
-            >
-              <X className="size-4" aria-hidden="true" />
-            </button>
-          </div>
-        ))}
-      </div>
+            {initials(email)}
+          </span>
+          Me
+        </button>
+      </nav>
+
+      <TenantSwitcherDialog open={tenantOpen} onOpenChange={setTenantOpen} />
+      <CommandPalette />
+      <Toaster position="bottom-right" />
     </div>
   );
 }
 
-interface NavigationBodyProps {
+interface RailBodyProps {
   status: "loading" | "error" | "ready";
   error: string | null;
   sections: { name: string; items: { path: string; label: string }[] }[];
+  currentPath: string;
   onRetry: () => void;
+  header: JSX.Element;
+  footer: JSX.Element;
 }
 
-function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProps): JSX.Element {
+/** Rail content shared by the desktop rail and the mobile sheet. */
+function RailBody({ status, error, sections, currentPath, onRetry, header, footer }: RailBodyProps): JSX.Element {
   if (status === "loading") {
     return (
-      <p role="status" className="p-3 text-sm text-sidebar-foreground">
-        Loading navigation…
-      </p>
+      <div className="flex flex-1 flex-col p-3">
+        {header}
+        <p role="status" className="p-3 text-sm text-sidebar-foreground">
+          Loading navigation…
+        </p>
+        <div className="mt-auto">{footer}</div>
+      </div>
     );
   }
   // The 403 branch surfaces the server's `forbidden` title (notably which
@@ -193,53 +427,165 @@ function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProp
   // for an error it could explain.
   if (status === "error") {
     return (
-      <div role="alert" className="p-3 text-sm text-sidebar-foreground">
-        <p>Could not load navigation.</p>
-        {error !== null && <p>{error}</p>}
-        <button
-          type="button"
-          onClick={onRetry}
-          className="mt-2 rounded-md border border-sidebar-border px-3 py-1 text-sidebar-foreground"
-        >
-          Retry
-        </button>
+      <div className="flex flex-1 flex-col p-3">
+        {header}
+        <div role="alert" className="p-3 text-sm text-sidebar-foreground">
+          <p>Could not load navigation.</p>
+          {error !== null && <p>{error}</p>}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onRetry}
+            className="mt-2 border-sidebar-border text-sidebar-foreground"
+          >
+            Retry
+          </Button>
+        </div>
+        <div className="mt-auto">{footer}</div>
       </div>
     );
   }
   if (sections.length === 0) {
     return (
-      <p role="status" className="p-3 text-sm text-sidebar-foreground">
-        No navigation entries — enable a module for this tenant.
-      </p>
+      <div className="flex flex-1 flex-col p-3">
+        {header}
+        <p role="status" className="p-3 text-sm text-sidebar-foreground">
+          No navigation entries — enable a module for this tenant.
+        </p>
+        <div className="mt-auto">{footer}</div>
+      </div>
     );
   }
+  const activeSection = sections.find((section) =>
+    section.items.some((item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`)),
+  )?.name;
   return (
-    <ul className="flex flex-row gap-4 p-2 sm:flex-col sm:gap-1">
-      {sections.map((section) => (
-        <li key={section.name}>
-          <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground">
-            {section.name}
-          </p>
-          <ul className="flex flex-row gap-1 sm:flex-col">
-            {section.items.map((item) => (
-              <li key={item.path}>
-                <NavLink
-                  to={item.path}
-                  className={({ isActive }) =>
-                    `block rounded-md px-3 py-2 text-sm ${
-                      isActive
-                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                    }`
-                  }
-                >
-                  {item.label}
-                </NavLink>
-              </li>
-            ))}
-          </ul>
-        </li>
-      ))}
-    </ul>
+    <div className="flex min-h-0 flex-1 flex-col gap-1 p-3">
+      {header}
+      <NavLink
+        to="/"
+        end
+        className={({ isActive }) =>
+          `mt-2 flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
+            isActive
+              ? "bg-sidebar-accent text-sidebar-accent-foreground"
+              : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          }`
+        }
+      >
+        <House className="size-4 shrink-0" aria-hidden="true" />
+        Home
+      </NavLink>
+      <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground/70">
+        Apps
+      </p>
+      <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
+        {sections.map((section) => {
+          const expanded = section.name === (activeSection ?? sections[0]?.name);
+          return (
+            <li key={section.name}>
+              <NavLink
+                to={section.items[0]?.path ?? "/"}
+                aria-expanded={expanded}
+                className={({ isActive }) =>
+                  `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
+                    isActive || expanded
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  }`
+                }
+              >
+                <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
+                <span className="flex-1 truncate">{section.name}</span>
+                <ChevronRight
+                  className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
+                  aria-hidden="true"
+                />
+              </NavLink>
+              {expanded && (
+                <ul className="mb-1 ml-5 mt-1 flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
+                  {section.items.map((item) => (
+                    <li key={item.path}>
+                      <NavLink
+                        to={item.path}
+                        className={({ isActive }) =>
+                          `block min-h-[44px] content-center rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
+                            isActive
+                              ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                              : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                          }`
+                        }
+                      >
+                        {item.label}
+                      </NavLink>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="mt-auto flex flex-col gap-1 pt-2">{footer}</div>
+    </div>
+  );
+}
+
+interface RailFooterProps {
+  email: string | null;
+  onSignOut: () => void;
+  onSwitchTenant: () => void;
+}
+
+/** Rail bottom: Apps, Settings, divider, user row. */
+function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.Element {
+  void onSwitchTenant;
+  return (
+    <>
+      <NavLink
+        to="/"
+        className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
+      >
+        <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
+        Apps
+      </NavLink>
+      <button
+        type="button"
+        disabled
+        title="Settings are not available in this build"
+        className="flex min-h-[44px] cursor-not-allowed items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground opacity-50 md:min-h-0 md:py-2"
+      >
+        <Settings className="size-4 shrink-0" aria-hidden="true" />
+        Settings
+      </button>
+      <div aria-hidden="true" className="my-1 border-t border-sidebar-border" />
+      <div className="flex items-center gap-2 px-1 py-1">
+        <span
+          aria-hidden="true"
+          className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+        >
+          {initials(email)}
+        </span>
+        {email !== null ? (
+          <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground" title={email}>
+            {email}
+          </span>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">Signed out</span>
+        )}
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          onClick={onSignOut}
+          aria-label="Sign out"
+          title="Sign out"
+          className="shrink-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+        >
+          <LogOut className="size-4" aria-hidden="true" />
+        </Button>
+      </div>
+    </>
   );
 }

@@ -1,25 +1,41 @@
 import { useEffect, useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ChevronsUpDown } from "lucide-react";
 import { ApiError, useSessionStore, useUiStore } from "@justerp/engine";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  Label,
+  RadioGroup,
+  RadioGroupItem,
+} from "@justerp/ui";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./auth.js";
 
+export interface TenantSwitcherDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
 /**
- * Tenant switcher (`ARCHITECTURE.md` §15.1, §17.1). Shows the active tenant
- * and opens a dialog listing the user's memberships (`GET
- * /session/tenants`, tenant name + slug): picking one calls `POST
- * /session/switch-tenant`, then a Supabase `refreshSession()` so the next
- * JWT carries the new `tenant_id` claim, then the query cache is cleared so
- * no row from the previous tenant survives the switch. A 403 means "not a
- * member of that tenant" and never signs the still-valid session out (see
- * `ApiClient.switchTenant`).
+ * Tenant switch dialog body (`ARCHITECTURE.md` §15.1, §17.1): the user's
+ * memberships (`GET /session/tenants`, name + slug) as a radio group;
+ * picking one calls `POST /session/switch-tenant`, then a Supabase
+ * `refreshSession()` so the next JWT carries the new `tenant_id` claim,
+ * then the query cache is cleared so no row from the previous tenant
+ * survives the switch. A 403 means "not a member of that tenant" and never
+ * signs the still-valid session out (see `ApiClient.switchTenant`).
+ * Controlled so the shell's user menu and the switcher button share it.
  */
-export function TenantSwitcher(): JSX.Element {
-  const tenantId = useSessionStore((state) => state.tenantId);
+export function TenantSwitcherDialog({ open, onOpenChange }: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -44,20 +60,9 @@ export function TenantSwitcher(): JSX.Element {
     setSelected(first?.id ?? null);
   }, [open, tenantsQuery.data, selected]);
 
-  // Escape closes the dialog from anywhere (focus may still sit on the
-  // outside "Switch tenant" button), matching the header menu behavior.
-  useEffect(() => {
-    if (!open) return;
-    function onKey(event: KeyboardEvent): void {
-      if (event.key === "Escape") setOpen(false);
-    }
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
-
-  function shortTenant(id: string | null): string {
-    if (id === null || id === "") return "No tenant";
-    return id.length > 13 ? `${id.slice(0, 8)}…` : id;
+  function close(): void {
+    setError(null);
+    onOpenChange(false);
   }
 
   async function onSwitch(event: FormEvent): Promise<void> {
@@ -73,7 +78,7 @@ export function TenantSwitcher(): JSX.Element {
       // under the new tenant.
       queryClient.clear();
       setSelected(null);
-      setOpen(false);
+      onOpenChange(false);
       pushToast({ title: "Tenant switched", variant: "success" });
     } catch (caught) {
       setError(
@@ -92,74 +97,58 @@ export function TenantSwitcher(): JSX.Element {
   const switchDisabled = pending || selected === null || selectedMembership?.current === true;
 
   return (
-    <div className="flex items-center gap-2">
-      <span
-        aria-label="Active tenant"
-        title={tenantId ?? undefined}
-        className="max-w-32 truncate text-sm text-muted-foreground"
-      >
-        {shortTenant(tenantId)}
-      </span>
-      <button
-        type="button"
-        aria-haspopup="dialog"
-        onClick={() => {
-          setError(null);
-          setOpen(true);
-        }}
-        className="rounded-md border border-input px-3 py-1 text-sm"
-      >
-        Switch tenant
-      </button>
-      {open && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Switch tenant"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setOpen(false)}
-        >
-          <form
-            aria-label="Switch tenant"
-            onSubmit={(event) => void onSwitch(event)}
-            onClick={(event) => event.stopPropagation()}
-            className="w-full max-w-sm rounded-lg border border-border bg-card p-4"
-          >
-            <h2 className="text-base font-semibold">Switch tenant</h2>
-            {tenantsQuery.isPending && <p role="status">Loading memberships…</p>}
-            {tenantsQuery.isError && (
-              <div className="mt-3">
-                <p role="alert" className="text-sm text-destructive">
-                  Could not load your tenants.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void tenantsQuery.refetch()}
-                  className="mt-2 rounded-md border border-input px-3 py-1.5 text-sm"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-            {tenantsQuery.data !== undefined && (
-              <fieldset className="mt-3">
-                <legend className="text-sm">Your tenants</legend>
-                {memberships.length === 1 && (
-                  <p className="mt-1 text-sm text-muted-foreground">This is your only tenant.</p>
-                )}
-                <div className="mt-2 flex flex-col gap-1">
-                  {memberships.map((member) => (
-                    <label
-                      key={member.id}
-                      className="flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm"
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setError(null);
+        onOpenChange(next);
+      }}
+    >
+      <DialogContent aria-label="Switch tenant">
+        <DialogHeader>
+          <DialogTitle>Switch tenant</DialogTitle>
+          <DialogDescription>Pick one of your memberships to switch to it.</DialogDescription>
+        </DialogHeader>
+        {tenantsQuery.isPending && <p role="status">Loading memberships…</p>}
+        {tenantsQuery.isError && (
+          <div>
+            <p role="alert" className="text-sm text-destructive">
+              Could not load your tenants.
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="mt-2"
+              onClick={() => void tenantsQuery.refetch()}
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+        {tenantsQuery.data !== undefined && (
+          <form aria-label="Switch tenant" onSubmit={(event) => void onSwitch(event)}>
+            <fieldset>
+              <legend className="text-sm font-medium">Your tenants</legend>
+              {memberships.length === 1 && (
+                <p className="mt-1 text-sm text-muted-foreground">This is your only tenant.</p>
+              )}
+              <RadioGroup
+                value={selected ?? ""}
+                onValueChange={setSelected}
+                className="mt-2 flex flex-col gap-1"
+                aria-label="Your tenants"
+              >
+                {memberships.map((member) => (
+                  <div key={member.id}>
+                    <Label
+                      htmlFor={`tenant-${member.id}`}
+                      className="flex cursor-pointer items-center gap-2 rounded-md border border-input px-3 py-2 text-sm font-normal"
                     >
-                      <input
-                        type="radio"
-                        name="tenant"
+                      <RadioGroupItem
+                        id={`tenant-${member.id}`}
                         value={member.id}
-                        checked={selected === member.id}
                         disabled={pending || member.current}
-                        onChange={() => setSelected(member.id)}
                       />
                       <span>
                         {member.name}{" "}
@@ -168,36 +157,93 @@ export function TenantSwitcher(): JSX.Element {
                           <span className="ml-1 text-xs text-muted-foreground">(current)</span>
                         )}
                       </span>
-                    </label>
-                  ))}
-                </div>
-              </fieldset>
-            )}
+                    </Label>
+                  </div>
+                ))}
+              </RadioGroup>
+            </fieldset>
             {error !== null && (
               <p role="alert" className="mt-2 text-sm text-destructive">
                 {error}
               </p>
             )}
-            <div className="mt-3 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={pending}
-                onClick={() => setOpen(false)}
-                className="rounded-md border border-input px-3 py-1.5 text-sm"
-              >
+            <DialogFooter className="mt-3">
+              <Button type="button" variant="outline" disabled={pending} onClick={close}>
                 Cancel
-              </button>
-              <button
-                type="submit"
-                disabled={switchDisabled}
-                className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground disabled:opacity-50"
-              >
+              </Button>
+              <Button type="submit" disabled={switchDisabled}>
                 {pending ? "Switching…" : "Switch"}
-              </button>
-            </div>
+              </Button>
+            </DialogFooter>
           </form>
-        </div>
-      )}
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function shortTenant(id: string | null): string {
+  if (id === null || id === "") return "No tenant";
+  return id.length > 13 ? `${id.slice(0, 8)}…` : id;
+}
+
+function initials(name: string | null): string {
+  if (name === null || name === "") return "–";
+  const words = name.split(/[^A-Za-z0-9]+/).filter((word) => word !== "");
+  if (words.length === 0) return name.slice(0, 2).toUpperCase();
+  const first = words[0]?.[0] ?? "";
+  const second = words.length > 1 ? (words[1]?.[0] ?? "") : (words[0]?.[1] ?? "");
+  return `${first}${second}`.toUpperCase();
+}
+
+/**
+ * Tenant switcher button + dialog. The button shows the active tenant as a
+ * 32px square avatar with the tenant's initials on `primary`, the
+ * tenant name and slug, and an up-down icon; it opens the switch dialog.
+ * The raw tenant id stays in the accessible label so automation and tests
+ * can assert the switch result.
+ */
+export function TenantSwitcher(): JSX.Element {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const [open, setOpen] = useState(false);
+  const tenantsQuery = useQuery({
+    queryKey: ["session", "tenants"],
+    queryFn: () => getApi().listTenants(),
+    staleTime: 30_000,
+  });
+  const current =
+    tenantsQuery.data?.find((member) => member.id === tenantId) ??
+    tenantsQuery.data?.find((member) => member.current);
+
+  return (
+    <div className="flex items-center gap-2">
+      <span aria-label="Active tenant" title={tenantId ?? undefined} className="sr-only">
+        {tenantId ?? "No tenant"}
+      </span>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-label="Switch tenant"
+        onClick={() => setOpen(true)}
+        className="flex min-h-[44px] items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        <span
+          aria-hidden="true"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
+        >
+          {initials(current?.name ?? tenantId)}
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-sm font-medium text-sidebar-foreground">
+            {current?.name ?? shortTenant(tenantId)}
+          </span>
+          <span className="block truncate text-xs text-sidebar-foreground/70">
+            {current?.slug ?? shortTenant(tenantId)}
+          </span>
+        </span>
+        <ChevronsUpDown className="size-4 shrink-0 text-sidebar-foreground/70" aria-hidden="true" />
+      </button>
+      <TenantSwitcherDialog open={open} onOpenChange={setOpen} />
     </div>
   );
 }
