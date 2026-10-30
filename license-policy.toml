@@ -32,10 +32,36 @@ forbidden = ["AGPL-1.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL
 # Workspace packages (our own code) are not checked.
 ignore_packages = [
   "justerp", "erp-api", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
-  "@justerp/web", "@justerp/engine", "@justerp/ui",
+  "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]
 
 [[exceptions]]
 package = "caniuse-lite"
 license = "CC-BY-4.0"
 reason = "Browser support data used at build time by browserslist; attribution-only data license, not shipped as code."
+
+# Docs site (apps/docs, Docusaurus) transitive dependencies, added with the site in #87.
+[[exceptions]]
+package = "argparse"
+license = "Python-2.0"
+reason = "Build-time only: CLI arg parsing for js-yaml in the Docusaurus toolchain; the old Python license it inherits from CPython. Not shipped to docs readers."
+
+[[exceptions]]
+package = "elkjs"
+license = "EPL-2.0"
+reason = "Weak-copyleft (file-level, like the allowed MPL-2.0) layout engine for Mermaid ELK diagrams; pulled in via @mermaid-js/layout-elk, which the Docusaurus mermaid theme requires to be resolvable at build time."
+
+[[exceptions]]
+package = "khroma"
+license = "Unknown"
+reason = "Color utility used by Mermaid; actually MIT (license text ships in its license file) but declares no license field, so the checker reports Unknown."
+
+[[exceptions]]
+package = "require-like"
+license = "Unknown"
+reason = "Build-time require helper in the docs toolchain; actually MIT (license text ships in its License file) but declares no license field, so the checker reports Unknown."
+
+[[exceptions]]
+package = "sax"
+license = "BlueOak-1.0.0"
+reason = "Permissive (OSI-approved, MIT-like) XML parser used by Mermaid for diagram parsing."

@@ -8,7 +8,7 @@
 
 ## Context
 
-[§7](../../ARCHITECTURE.md#7-metadata-system) stores custom fields as JSONB
+[§7](/root/ARCHITECTURE#7-metadata-system) stores custom fields as JSONB
 on the parent row, which raised the question for one-to-many sub-records
 (sales order lines, BOM items): nest them as JSONB arrays, or give them
 their own tables? JSONB arrays are simpler to sync and version, but cannot
@@ -19,9 +19,9 @@ make partial updates rewrite the whole parent.
 
 One-to-many child records live in separate tables with a composite primary
 key `(tenant_id, parent_id, name)` and cascade delete. JSONB stays for
-scalar custom fields only ([§6.5](../../ARCHITECTURE.md#65-custom-field-storage-and-indexing)),
+scalar custom fields only ([§6.5](/root/ARCHITECTURE#65-custom-field-storage-and-indexing)),
 never for record collections; the generic API wraps line changes in the
-parent transaction ([§12](../../ARCHITECTURE.md#12-generic-api)).
+parent transaction ([§12](/root/ARCHITECTURE#12-generic-api)).
 
 ## Alternatives considered
 

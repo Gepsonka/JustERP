@@ -1,0 +1,40 @@
+import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
+
+const sidebars: SidebarsConfig = {
+  internal: [
+    {
+      type: "category",
+      label: "Contributing",
+      link: { type: "doc", id: "contributing/index" },
+      items: [
+        "contributing/index",
+        "contributing/testing",
+        "contributing/ci-scopes",
+        "contributing/conventions",
+      ],
+    },
+    {
+      type: "category",
+      label: "Runbooks",
+      link: { type: "doc", id: "runbooks/migrations" },
+      items: ["runbooks/migrations", "runbooks/modules", "runbooks/tenants", "runbooks/incidents"],
+    },
+    {
+      type: "category",
+      label: "Architecture",
+      link: { type: "doc", id: "architecture" },
+      items: [
+        "architecture",
+        "adr/README",
+        "adr/template",
+        "adr/distribution-manifest",
+        "adr/build-time-frontend-loading",
+        "adr/pgmq-queue-backend",
+        "adr/separate-child-tables",
+        "adr/uuidv7-primary-keys",
+      ],
+    },
+  ],
+};
+
+export default sidebars;

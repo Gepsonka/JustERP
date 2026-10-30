@@ -1,3 +1,8 @@
+---
+title: "Runbook: tenants"
+sidebar_position: 1
+---
+
 # Runbook: tenant operations
 
 Tenant commands run through `erp tenant` (verified via `erp tenant --help`).
@@ -9,9 +14,7 @@ Every command accepts `--database-url` (or `DATABASE_URL`, platform owner).
 uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
 ```
 
-- `tenant` is the slug (lowercase, no spaces); `--admin-email` is **required**
-  (the root `README.md` one-liner omits it — see the contributor guide's
-  [open questions](../README.md#open-questions)).
+- `tenant` is the slug (lowercase, no spaces); `--admin-email` is **required**.
 - `--with-sample-data` seeds the demo dataset. Seeding is recorded in
   `meta.tenant_sample_seed` and runs once per tenant; rerunning the command
   does not duplicate data. It needs `ENGINE_DATABASE_URL` (the ERP engine
@@ -42,7 +45,7 @@ Enable/disable is per tenant and never affects other tenants. See the
 ## Delete (planned)
 
 There is no `erp tenant delete` command yet. Per
-[§9.7](../../../ARCHITECTURE.md#97-apps-odoo-style-module-management),
+[§9.7](/root/ARCHITECTURE#97-apps-odoo-style-module-management),
 tenant-admin-initiated removal exports the tenant's data first and is subject
 to a retention window before anything is destroyed. Until the command exists,
 tenant removal is a manual, platform-owner-only operation: export, verify the

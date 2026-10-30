@@ -1,3 +1,8 @@
+---
+title: "Runbook: incidents"
+sidebar_position: 1
+---
+
 # Runbook: incident basics
 
 JustERP has three moving parts — the API, the worker, and the database.
@@ -9,7 +14,7 @@ reports are permission or tenant-context problems, not outages.
 API and worker log to stdout of their own processes. Locally (`erp dev`)
 that is your terminal with prefixed lines (`api | …`, `worker | …`); in
 production it is whatever collects stdout from the API and worker
-deployments. Structured [§13](../../../ARCHITECTURE.md#13-events-jobs-and-integrations)
+deployments. Structured [§13](/root/ARCHITECTURE#13-events-jobs-and-integrations)
 event history lives in the database itself (below), so start there when the
 question is "what happened to this document" rather than "is the system up".
 
@@ -22,7 +27,7 @@ API deployment in production) and check its logs for startup errors
 
 - 401/403 on every call: the caller's JWT or the `app.tenant_id` context is
   wrong, not the data. Check the token hook and
-  [§15](../../../ARCHITECTURE.md#15-authentication-and-permissions) before
+  [§15](/root/ARCHITECTURE#15-authentication-and-permissions) before
   suspecting RLS.
 - 500s mentioning `MigrationChecksumError`: a module migration file changed
   after applying — follow the [migrations runbook](migrations.md), do not

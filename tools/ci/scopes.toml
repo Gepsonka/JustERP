@@ -98,11 +98,9 @@ extra = ["pnpm --filter @justerp/web build"]
 
 [scopes.docs]
 kind = "docs"
-# Contributor docs, ADRs, conventions, and the design docs that link to them.
-# Docs-only PRs run just the link check (see the `docs` job in tests.yml).
-paths = ["README.md", "ARCHITECTURE.md", "docs/**", "skills/**"]
-src = "tools/ci"
-tests = "tools/ci/tests"
+# The Docusaurus site plus the root files it renders. Docs-only PRs run just
+# the docs build (see the `docs` job in tests.yml).
+paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock.yaml"]
 
 [scopes.db]
 kind = "db"

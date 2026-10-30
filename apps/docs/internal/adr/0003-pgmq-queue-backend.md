@@ -8,7 +8,7 @@
 
 ## Context
 
-[§13.1](../../ARCHITECTURE.md#131-transactional-outbox) needs transactional
+[§13.1](/root/ARCHITECTURE#131-transactional-outbox) needs transactional
 enqueue (the event row and the business write commit atomically) plus named
 queues with priorities, retries, and DLQs (§13.3). Options were a
 Postgres-native queue extension, an external broker (Redis/RabbitMQ), or

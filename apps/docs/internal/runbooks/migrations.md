@@ -1,3 +1,8 @@
+---
+title: "Runbook: migrations"
+sidebar_position: 1
+---
+
 # Runbook: migrations
 
 Two migration streams, one rule: **forward-only**. Never edit a file that has
@@ -33,13 +38,13 @@ already applied anywhere shared; add a new numbered file instead.
 
 Migrations must stay backward compatible with the previous release, because
 old code keeps serving while the new schema rolls out
-([§9.6](../../../ARCHITECTURE.md#96-versioning-rules)):
+([§9.6](/root/ARCHITECTURE#96-versioning-rules)):
 
 - Release N may add tables, nullable columns, and indexes.
 - Renames, drops, type changes, and new `NOT NULL` constraints are split:
   release N adds the new shape and writes both, release N+1 removes the old one.
 - Destructive-statement detection in `erp modules upgrade --check`
-  ([§9.6](../../../ARCHITECTURE.md#96-versioning-rules)) is **planned, not
+  ([§9.6](/root/ARCHITECTURE#96-versioning-rules)) is **planned, not
   implemented** — the current `erp modules upgrade` has no `--check` flag.
   Until it exists, review destructive statements by hand.
 

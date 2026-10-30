@@ -78,10 +78,12 @@ def test_ci_changes_run_everything() -> None:
 
 def test_docs_only_change_runs_only_the_docs_check() -> None:
     assert run("README.md", "ARCHITECTURE.md") == {"docs"}
-    assert run("docs/internal/README.md") == {"docs"}
+    assert run("apps/docs/internal/contributing/index.md") == {"docs"}
     assert run("skills/REACT.md") == {"docs"}
+    # The lockfile feeds every frontend build, the docs build and the license check.
+    assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "ui", "web"}
     # Docs plus code: both run.
-    assert run("docs/internal/README.md", "apps/api/src/erp_api/main.py") == {
+    assert run("apps/docs/internal/runbooks/migrations.md", "apps/api/src/erp_api/main.py") == {
         "api",
         "e2e",
         "db",

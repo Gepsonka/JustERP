@@ -8,7 +8,7 @@
 
 ## Context
 
-[§17.5](../../ARCHITECTURE.md#175-loading-frontend-modules) offers two ways
+[§17.5](/root/ARCHITECTURE#175-loading-frontend-modules) offers two ways
 to load a module's frontend code: build-time registration (the module's UI
 package is bundled when the web app builds) or runtime federation. Runtime
 federation lets a tenant add UI without redeploying, but costs a versioned

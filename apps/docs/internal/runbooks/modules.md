@@ -1,3 +1,8 @@
+---
+title: "Runbook: modules"
+sidebar_position: 1
+---
+
 # Runbook: module install and upgrade
 
 Module operations run through the `erp modules` CLI (verified via
@@ -36,7 +41,7 @@ uv run erp modules upgrade --all
 `--all` follows `depends_on` and `auto_install` bridges from each
 `module.yaml`, so an upgrade pulls in newly required modules. There is no
 `--check` flag: destructive-statement detection is planned
-([§9.6](../../../ARCHITECTURE.md#96-versioning-rules)) but not implemented —
+([§9.6](/root/ARCHITECTURE#96-versioning-rules)) but not implemented —
 review drops, renames, and type changes by hand and follow expand/contract.
 
 ## Enable and disable for a tenant
@@ -53,7 +58,7 @@ access.
 ## Uninstall (planned)
 
 There is no `erp modules uninstall` command yet. Per
-[§9.7](../../../ARCHITECTURE.md#97-apps-odoo-style-module-management), the rule
+[§9.7](/root/ARCHITECTURE#97-apps-odoo-style-module-management), the rule
 will be: only the platform owner uninstalls, only when no tenant has the
 module enabled, and tenant data is exported before anything is removed. Until
 the command exists, do not hand-delete module tables — export first, and treat
