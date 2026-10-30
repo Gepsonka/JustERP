@@ -564,12 +564,12 @@ async def test_filters_cannot_reach_other_tenant(seed: dict[str, Any]) -> None:
         )
         assert scoped.status_code == 400
 
-        # NOTE: filtering by a uuid field (e.g. owner_id) currently 500s on
-        # real Postgres — filters.py coerces UUIDs to str while the SQL casts
-        # the column to UUID, and Postgres has no uuid = varchar operator.
-        # That is a pre-existing availability bug, not an isolation leak (it
-        # errors instead of exposing rows), so it is reported separately and
-        # not asserted here. The isolation-relevant filters are above/below.
+        # NOTE: filtering by a uuid field (e.g. owner_id) used to 500 on
+        # real Postgres because filters.py coerced UUIDs to str while the SQL
+        # casts the column to UUID, and Postgres has no uuid = varchar
+        # operator. Fixed in #26 (uuid values now bind as UUID), so uuid
+        # filters work like any other field filter; tenant scoping still
+        # applies. The isolation-relevant filters are above/below.
 
         # A's custom field is unknown to B's compiled metadata: rejected.
         for field in ("nickname", "custom.nickname"):
