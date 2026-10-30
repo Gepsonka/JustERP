@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
@@ -49,6 +50,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         )
 
     app.include_router(meta_router)
+    app.include_router(customization_router)
     app.include_router(resource_router)
     app.include_router(session_router)
 
