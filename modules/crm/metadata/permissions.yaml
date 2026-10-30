@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the CRM module (ARCHITECTURE.md §15.2, issue #26).
+# Tenant Admin holds every right on every CRM entity. Sales roles get a
+# least-privilege default; tenants may only tighten these grants via
+# `permission_rule` customizations (§8). (There is no roles.yaml: roles
+# are tenant data in `core.role`, so only permissions ship here.)
+permissions:
+  - entity: crm.Customer
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: crm.Customer
+    role: Sales User
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+  - entity: crm.Customer
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true

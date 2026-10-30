@@ -1,9 +1,13 @@
 """Sync module YAML metadata into the meta.* catalog (ARCHITECTURE.md §9.5).
 
 Module YAML under ``modules/<name>/metadata/{entities,views}/*.yaml`` is the
-authoring format; the ``meta`` tables are the database copy the engine reads.
+authoring format, alongside ``metadata/permissions.yaml`` and the optional
+``metadata/record_rules.yaml``; the ``meta`` tables are the database copy
+the engine reads.
 :func:`sync_module_metadata` loads the YAML, validates entities against
-``schemas/entity.schema.json`` (views get structural checks — no view schema
+``schemas/entity.schema.json`` (permissions and record rules against
+``schemas/permissions.schema.json`` / ``schemas/record_rules.schema.json``;
+views get structural checks — no view schema
 exists yet), and upserts everything in one transaction. Rows the YAML no
 longer declares are flagged inactive, never deleted, so tenant
 customizations that target them can be reported as orphaned instead of
@@ -24,6 +28,8 @@ from typing import Any
 import asyncpg
 import yaml
 from jsonschema.validators import validator_for
+
+from erp_core.permissions import RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
@@ -88,6 +94,36 @@ class ViewRow:
 
 
 @dataclass(frozen=True, slots=True)
+class PermissionRow:
+    """Normalized role grant ready for meta.permission."""
+
+    entity_key: str
+    role: str
+    permlevel: int
+    module: str
+    can_read: bool
+    can_write: bool
+    can_create: bool
+    can_delete: bool
+    can_submit: bool
+    can_cancel: bool
+    can_export: bool
+    can_print: bool
+    if_owner: bool
+
+
+@dataclass(frozen=True, slots=True)
+class RecordRuleRow:
+    """Normalized record rule ready for meta.record_rule (filter as JSON text)."""
+
+    entity_key: str
+    module: str
+    roles: tuple[str, ...]
+    apply_to: tuple[str, ...]
+    filter_json: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModuleMetadata:
     """Pure load result: everything a module declares, before any SQL."""
 
@@ -96,6 +132,8 @@ class ModuleMetadata:
     entities: tuple[EntityRow, ...]
     fields: tuple[FieldRow, ...]
     views: tuple[ViewRow, ...]
+    permissions: tuple[PermissionRow, ...] = ()
+    record_rules: tuple[RecordRuleRow, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,6 +149,10 @@ class SyncResult:
     deactivated_entities: int
     deactivated_fields: int
     deactivated_views: int
+    permissions: int = 0
+    record_rules: int = 0
+    deactivated_permissions: int = 0
+    deactivated_record_rules: int = 0
 
 
 def _default_repo_root() -> Path:
@@ -141,24 +183,32 @@ def _normalize_json(value: Any) -> str | None:
     return json.dumps(value, sort_keys=True, separators=(",", ":"))
 
 
-def _entity_schema(repo_root: Path) -> dict[str, Any]:
-    schema_path = repo_root / "schemas" / "entity.schema.json"
+def _load_schema(repo_root: Path, name: str) -> dict[str, Any]:
+    schema_path = repo_root / "schemas" / name
     try:
         schema = json.loads(schema_path.read_text())
     except (OSError, json.JSONDecodeError) as exc:
-        raise MetadataError(f"cannot load entity schema {schema_path}: {exc}") from exc
+        raise MetadataError(f"cannot load schema {schema_path}: {exc}") from exc
     if not isinstance(schema, dict):
-        raise MetadataError(f"entity schema {schema_path} must contain an object")
+        raise MetadataError(f"schema {schema_path} must contain an object")
     return schema
 
 
-def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) -> None:
+def _entity_schema(repo_root: Path) -> dict[str, Any]:
+    return _load_schema(repo_root, "entity.schema.json")
+
+
+def _validate_with_schema(data: dict[str, Any], schema: dict[str, Any], source: str) -> None:
     validator = validator_for(schema)(schema)
     errors = sorted(validator.iter_errors(data), key=lambda error: list(error.path))
     if errors:
         first = errors[0]
         location = "/".join(str(p) for p in first.path) or "<root>"
         raise MetadataValidationError(f"{source}: {location}: {first.message}")
+
+
+def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) -> None:
+    _validate_with_schema(data, schema, source)
     for required in ("entity", "module", "table", "label"):
         _require_text(data, required, source)
     fields = data.get("fields", [])
@@ -255,6 +305,112 @@ def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
     )
 
 
+def _normalize_permission(
+    module: str, item: dict[str, Any], source: str, entity_keys: set[str]
+) -> PermissionRow:
+    entity_ref = item.get("entity")
+    if not isinstance(entity_ref, str) or not entity_ref.strip():
+        raise MetadataValidationError(f"{source}: permission 'entity' must be a non-empty string")
+    entity_key = entity_ref if "." in entity_ref else f"{module}.{entity_ref}"
+    if entity_key not in entity_keys:
+        raise MetadataValidationError(f"{source}: permission for unknown entity {entity_key!r}")
+    role = item.get("role")
+    if not isinstance(role, str) or not role.strip():
+        raise MetadataValidationError(f"{source}: permission 'role' must be a non-empty string")
+    permlevel = item.get("permlevel", 0)
+    if isinstance(permlevel, bool) or not isinstance(permlevel, int) or permlevel < 0:
+        raise MetadataValidationError(f"{source}: permission permlevel must be an integer >= 0")
+    flags: dict[str, bool] = {}
+    for right in RIGHTS:
+        value = item.get(right, False)
+        if type(value) is not bool:
+            raise MetadataValidationError(f"{source}: permission {right!r} must be true or false")
+        flags[right] = value
+    if_owner = item.get("if_owner", False)
+    if type(if_owner) is not bool:
+        raise MetadataValidationError(f"{source}: permission if_owner must be true or false")
+    return PermissionRow(
+        entity_key=entity_key,
+        role=role,
+        permlevel=permlevel,
+        module=module,
+        can_read=flags["read"],
+        can_write=flags["write"],
+        can_create=flags["create"],
+        can_delete=flags["delete"],
+        can_submit=flags["submit"],
+        can_cancel=flags["cancel"],
+        can_export=flags["export"],
+        can_print=flags["print"],
+        if_owner=if_owner,
+    )
+
+
+def _normalize_record_rule(
+    module: str, item: dict[str, Any], source: str, entity_keys: set[str]
+) -> RecordRuleRow:
+    entity_ref = item.get("entity")
+    if not isinstance(entity_ref, str) or not entity_ref.strip():
+        raise MetadataValidationError(f"{source}: record rule 'entity' must be a non-empty string")
+    entity_key = entity_ref if "." in entity_ref else f"{module}.{entity_ref}"
+    if entity_key not in entity_keys:
+        raise MetadataValidationError(f"{source}: record rule for unknown entity {entity_key!r}")
+    roles = item.get("roles", [])
+    if not isinstance(roles, list) or not all(isinstance(entry, str) for entry in roles):
+        raise MetadataValidationError(f"{source}: record rule roles must be a list of strings")
+    apply_to = item.get("apply_to", ["read", "write"])
+    if (
+        not isinstance(apply_to, list)
+        or not apply_to
+        or not all(isinstance(entry, str) and entry in RIGHTS for entry in apply_to)
+    ):
+        raise MetadataValidationError(
+            f"{source}: record rule apply_to must list rights from {sorted(RIGHTS)}"
+        )
+    rule_filter = item.get("filter")
+    if not isinstance(rule_filter, dict) or not rule_filter:
+        raise MetadataValidationError(f"{source}: record rule needs a non-empty 'filter' mapping")
+    return RecordRuleRow(
+        entity_key=entity_key,
+        module=module,
+        roles=tuple(sorted(roles)),
+        apply_to=tuple(sorted(apply_to)),
+        filter_json=json.dumps(rule_filter, sort_keys=True, separators=(",", ":")),
+    )
+
+
+def _load_permission_rows(
+    module: str,
+    module_dir: Path,
+    entity_keys: set[str],
+    kinds: tuple[tuple[str, str, str], ...],
+) -> tuple[list[PermissionRow], list[RecordRuleRow]]:
+    """Load ``permissions.yaml`` + ``record_rules.yaml`` (issue #26).
+
+    ``kinds`` holds ``(filename, schema name, top-level key)`` triples.
+    Missing files mean no grants (default deny); present files must
+    validate and reference entities this module declares.
+    """
+    permissions: list[PermissionRow] = []
+    record_rules: list[RecordRuleRow] = []
+    for filename, schema_name, top_key in kinds:
+        path = module_dir / "metadata" / filename
+        if not path.is_file():
+            continue
+        data = _read_yaml(path)
+        _validate_with_schema(data, _load_schema(module_dir.parents[1], schema_name), str(path))
+        items = data.get(top_key, [])
+        assert isinstance(items, list)
+        for index, item in enumerate(items):
+            assert isinstance(item, dict)
+            source = f"{path}#{top_key}[{index}]"
+            if filename == "permissions.yaml":
+                permissions.append(_normalize_permission(module, item, source, entity_keys))
+            else:
+                record_rules.append(_normalize_record_rule(module, item, source, entity_keys))
+    return permissions, record_rules
+
+
 def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMetadata:
     """Load and validate a module's entities and views without touching the DB."""
     if not _VALID_MODULE.match(module):
@@ -294,12 +450,23 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     for view in views:
         if view.entity_key not in entity_keys:
             raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    permission_rows, record_rule_rows = _load_permission_rows(
+        module,
+        module_dir,
+        entity_keys,
+        (
+            ("permissions.yaml", "permissions.schema.json", "permissions"),
+            ("record_rules.yaml", "record_rules.schema.json", "record_rules"),
+        ),
+    )
     return ModuleMetadata(
         module=module,
         version=version,
         entities=tuple(entities),
         fields=tuple(fields),
         views=tuple(views),
+        permissions=tuple(permission_rows),
+        record_rules=tuple(record_rule_rows),
     )
 
 
@@ -315,6 +482,165 @@ def _db_json(value: str | None) -> str | None:
 
 async def _current_version(conn: asyncpg.Connection) -> int:
     return int(await conn.fetchval("select version from meta.metadata_version where id = 1") or 0)
+
+
+async def _sync_permissions(
+    conn: asyncpg.Connection, metadata: ModuleMetadata
+) -> tuple[int, int, bool]:
+    """Upsert this module's permission grants (issue #26).
+
+    Returns ``(active count, deactivated count, changed)``. Grants the YAML
+    no longer declares are flagged inactive, never deleted.
+    """
+    existing = {
+        (
+            record["entity_key"],
+            record["role"],
+            int(record["permlevel"]),
+            bool(record["if_owner"]),
+        ): record
+        for record in await conn.fetch(
+            "select id, entity_key, role, permlevel, if_owner, can_read, can_write,"
+            " can_create, can_delete, can_submit, can_cancel, can_export, can_print,"
+            " is_active from meta.permission where module = $1",
+            metadata.module,
+        )
+    }
+    changed = False
+    desired = {
+        (row.entity_key, row.role, row.permlevel, row.if_owner): row for row in metadata.permissions
+    }
+    for key, row in desired.items():
+        record = existing.get(key)
+        flags = (
+            row.can_read,
+            row.can_write,
+            row.can_create,
+            row.can_delete,
+            row.can_submit,
+            row.can_cancel,
+            row.can_export,
+            row.can_print,
+        )
+        if record is None:
+            await conn.execute(
+                "insert into meta.permission (entity_key, role, permlevel, module,"
+                " can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
+                " can_export, can_print, if_owner, is_active)"
+                " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true)",
+                row.entity_key,
+                row.role,
+                row.permlevel,
+                row.module,
+                *flags,
+                row.if_owner,
+            )
+            changed = True
+        else:
+            same = (
+                bool(record["can_read"]) == row.can_read
+                and bool(record["can_write"]) == row.can_write
+                and bool(record["can_create"]) == row.can_create
+                and bool(record["can_delete"]) == row.can_delete
+                and bool(record["can_submit"]) == row.can_submit
+                and bool(record["can_cancel"]) == row.can_cancel
+                and bool(record["can_export"]) == row.can_export
+                and bool(record["can_print"]) == row.can_print
+                and bool(record["is_active"])
+            )
+            if not same:
+                await conn.execute(
+                    "update meta.permission set can_read = $5, can_write = $6,"
+                    " can_create = $7, can_delete = $8, can_submit = $9, can_cancel = $10,"
+                    " can_export = $11, can_print = $12,"
+                    " is_active = true, updated_at = now()"
+                    " where module = $1 and entity_key = $2 and role = $3"
+                    " and permlevel = $4 and if_owner = $13",
+                    row.module,
+                    row.entity_key,
+                    row.role,
+                    row.permlevel,
+                    *flags,
+                    row.if_owner,
+                )
+                changed = True
+    deactivate_ids = [
+        record["id"]
+        for key, record in existing.items()
+        if key not in desired and bool(record["is_active"])
+    ]
+    if deactivate_ids:
+        await conn.execute(
+            "update meta.permission set is_active = false, updated_at = now()"
+            " where id = any($1::bigint[])",
+            deactivate_ids,
+        )
+        changed = True
+    return len(desired), len(deactivate_ids), changed
+
+
+async def _sync_record_rules(
+    conn: asyncpg.Connection, metadata: ModuleMetadata
+) -> tuple[int, int, bool]:
+    """Upsert this module's record rules (issue #26).
+
+    Rules have no stable YAML key, so desired rows match existing ones on
+    the full row ``(entity, roles, apply_to, filter)``; anything the YAML
+    no longer declares is flagged inactive, never deleted. Returns
+    ``(active count, deactivated count, changed)``.
+    """
+    existing = await conn.fetch(
+        "select id, entity_key, roles, apply_to, filter, is_active"
+        " from meta.record_rule where module = $1",
+        metadata.module,
+    )
+    changed = False
+    matched_ids: set[int] = set()
+    for row in metadata.record_rules:
+        match = None
+        for record in existing:
+            if (
+                record["entity_key"] == row.entity_key
+                and sorted(record["roles"] or []) == list(row.roles)
+                and sorted(record["apply_to"] or []) == list(row.apply_to)
+                and _db_json(record["filter"]) == row.filter_json
+            ):
+                match = record
+                break
+        if match is None:
+            await conn.execute(
+                "insert into meta.record_rule"
+                " (entity_key, module, roles, apply_to, filter, is_active)"
+                " values ($1, $2, $3, $4, $5::jsonb, true)",
+                row.entity_key,
+                row.module,
+                list(row.roles),
+                list(row.apply_to),
+                row.filter_json,
+            )
+            changed = True
+        else:
+            matched_ids.add(int(match["id"]))
+            if not bool(match["is_active"]):
+                await conn.execute(
+                    "update meta.record_rule set is_active = true, updated_at = now()"
+                    " where id = $1",
+                    int(match["id"]),
+                )
+                changed = True
+    deactivate_ids = [
+        int(record["id"])
+        for record in existing
+        if int(record["id"]) not in matched_ids and bool(record["is_active"])
+    ]
+    if deactivate_ids:
+        await conn.execute(
+            "update meta.record_rule set is_active = false, updated_at = now()"
+            " where id = any($1::bigint[])",
+            deactivate_ids,
+        )
+        changed = True
+    return len(metadata.record_rules), len(deactivate_ids), changed
 
 
 async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadata) -> SyncResult:
@@ -542,6 +868,15 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         )
         changed = True
 
+    permission_count, deactivated_permissions, permissions_changed = await _sync_permissions(
+        conn, metadata
+    )
+    changed = changed or permissions_changed
+    record_rule_count, deactivated_record_rules, record_rules_changed = await _sync_record_rules(
+        conn, metadata
+    )
+    changed = changed or record_rules_changed
+
     installed = await conn.fetchrow(
         "select version, state from meta.installed_module where name = $1", metadata.module
     )
@@ -578,6 +913,10 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         deactivated_entities=len(deactivated_entities),
         deactivated_fields=len(deactivated_fields),
         deactivated_views=len(deactivated_views),
+        permissions=permission_count,
+        record_rules=record_rule_count,
+        deactivated_permissions=deactivated_permissions,
+        deactivated_record_rules=deactivated_record_rules,
     )
 
 

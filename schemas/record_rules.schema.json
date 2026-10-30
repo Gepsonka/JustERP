@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP module record rules",
+  "description": "modules/<m>/metadata/record_rules.yaml: row filters in the filter DSL with $user.* variables (ARCHITECTURE.md §15.3, issue #26).",
+  "type": "object",
+  "required": ["record_rules"],
+  "properties": {
+    "record_rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entity", "roles", "filter"],
+        "properties": {
+          "entity": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "roles": {
+            "type": "array",
+            "minItems": 1,
+            "items": {"type": "string", "minLength": 1}
+          },
+          "apply_to": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": ["read", "write", "create", "delete", "submit", "cancel", "export", "print"]
+            }
+          },
+          "filter": {"type": "object", "minProperties": 1}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

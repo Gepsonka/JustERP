@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the core module (ARCHITECTURE.md §15.2, issue #26).
+# Tenant Admin holds every right on every core entity; tenants may only
+# tighten these grants via `permission_rule` customizations (§8).
+permissions:
+  - entity: core.Company
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true

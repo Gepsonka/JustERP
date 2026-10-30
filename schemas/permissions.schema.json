@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP module role permissions",
+  "description": "modules/<m>/metadata/permissions.yaml: role rights per entity and permlevel (ARCHITECTURE.md §15.2, issue #26).",
+  "type": "object",
+  "required": ["permissions"],
+  "properties": {
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["entity", "role"],
+        "properties": {
+          "entity": {
+            "type": "string",
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "role": {"type": "string", "minLength": 1},
+          "permlevel": {"type": "integer", "minimum": 0},
+          "read": {"type": "boolean"},
+          "write": {"type": "boolean"},
+          "create": {"type": "boolean"},
+          "delete": {"type": "boolean"},
+          "submit": {"type": "boolean"},
+          "cancel": {"type": "boolean"},
+          "export": {"type": "boolean"},
+          "print": {"type": "boolean"},
+          "if_owner": {"type": "boolean"}
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}
