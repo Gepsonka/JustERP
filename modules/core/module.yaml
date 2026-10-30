@@ -3,5 +3,5 @@ name: core
 title: Core Base Entities
 version: 0.1.0
 python_package: erp_core
-frontend_package: "@justerp/engine"
+frontend_package: "@justerp/module-core"
 depends: []
