@@ -43,10 +43,12 @@ describe("DateWidget", () => {
     return { name: "day", type: "date", label: "Day", ...overrides };
   }
 
-  it("writes back the picked date", () => {
+  it("writes back the picked date", async () => {
     const onChange = vi.fn();
-    render(<DateWidget def={dateDef()} value="2025-01-01" onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2025-02-14" } });
+    const user = userEvent.setup();
+    render(<DateWidget def={dateDef()} value="2025-02-01" onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Day" }));
+    await user.click(await screen.findByRole("button", { name: "Friday, February 14th, 2025" }));
     expect(onChange).toHaveBeenLastCalledWith("2025-02-14");
   });
 

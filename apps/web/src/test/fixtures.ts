@@ -79,6 +79,20 @@ export const customerListView: CompiledView = {
 };
 
 export const customerRecords: Record<string, unknown>[] = [
-  { id: "rec-1", customer_name: "Acme", email: "acme@example.com", status: "Active", version: 2 },
-  { id: "rec-2", customer_name: "Globex", email: "globex@example.com", status: "Lead", version: 1 },
+  {
+    id: "rec-1",
+    name: "CUST-00001",
+    customer_name: "Acme",
+    email: "acme@example.com",
+    status: "Active",
+    version: 2,
+  },
+  {
+    id: "rec-2",
+    name: "CUST-00002",
+    customer_name: "Globex",
+    email: "globex@example.com",
+    status: "Lead",
+    version: 1,
+  },
 ];

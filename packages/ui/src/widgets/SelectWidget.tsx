@@ -1,6 +1,13 @@
 import type { JSX } from "react";
 import type { FieldChoice, WidgetProps } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select.js";
 
 /** Normalize `options.choices` to `{ value, label }` pairs. */
 export function choiceList(def: WidgetProps["def"]): { value: string; label: string }[] {
@@ -12,7 +19,7 @@ export function choiceList(def: WidgetProps["def"]): { value: string; label: str
 }
 
 /**
- * Single select (`select`): native select with full keyboard support.
+ * Single select (`select`): Radix select with full keyboard support.
  * Choices come from `options.choices`.
  */
 export function SelectWidget(props: WidgetProps): JSX.Element {
@@ -22,24 +29,29 @@ export function SelectWidget(props: WidgetProps): JSX.Element {
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <select
-          id={controlId}
-          className={controlClasses(error)}
+        <Select
           value={text}
           required={def.required}
-          aria-required={def.required}
-          aria-invalid={error !== undefined}
-          aria-describedby={describedBy}
           disabled={locked}
-          onChange={(event) => onChange(event.target.value.length > 0 ? event.target.value : null)}
+          onValueChange={(next) => onChange(next.length > 0 ? next : null)}
         >
-          <option value="">—</option>
-          {choiceList(def).map((choice) => (
-            <option key={choice.value} value={choice.value}>
-              {choice.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            id={controlId}
+            aria-required={def.required}
+            aria-invalid={error !== undefined}
+            aria-describedby={describedBy}
+            className={errorClass(error)}
+          >
+            <SelectValue placeholder="—" />
+          </SelectTrigger>
+          <SelectContent>
+            {choiceList(def).map((choice) => (
+              <SelectItem key={choice.value} value={choice.value}>
+                {choice.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
       )}
     </FieldShell>
   );

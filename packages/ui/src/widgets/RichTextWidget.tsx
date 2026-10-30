@@ -1,7 +1,7 @@
 import type { JSX, ReactNode } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { cn } from "../cn.js";
-import { FieldShell, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import { Textarea } from "../components/ui/textarea.js";
 
 const ALLOWED_TAGS = new Set(["p", "br", "b", "i", "u", "strong", "em", "ul", "ol", "li"]);
 
@@ -109,13 +109,10 @@ export function RichTextWidget(props: WidgetProps): JSX.Element {
             {renderRichText(text)}
           </div>
         ) : (
-          <textarea
+          <Textarea
             id={controlId}
             rows={4}
-            className={cn(
-              "min-h-16 w-full rounded-md border border-input bg-card px-2 py-1 font-mono text-sm text-foreground",
-              error ? "border-destructive" : null,
-            )}
+            className={errorClass(error)}
             value={text}
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}

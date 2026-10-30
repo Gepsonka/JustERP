@@ -104,6 +104,11 @@
       "dark": "#3a3a3a",
       "usage": "Section dividers and table header underline."
     },
+    "overlay": {
+      "light": "#000000",
+      "dark": "#000000",
+      "usage": "Modal backdrop for Dialog, AlertDialog and Sheet. Always paired with an opacity utility (opacity modifiers do not apply to var-based token colors)."
+    },
     "input": {
       "light": "#828282",
       "dark": "#6e6e6e",

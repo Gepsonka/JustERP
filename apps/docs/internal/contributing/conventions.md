@@ -30,6 +30,56 @@ Plus the rules that apply to every change:
 - Every new behavior gets tests. Never weaken, skip, or delete a test to make
   it pass.
 
+## Adding a shadcn/ui primitive
+
+`packages/ui` owns the shadcn/ui primitives (Tailwind 3.4, `components.json`
+style `new-york`). To add one, run a 2.x CLI that still supports v3 and
+export the result from the package index:
+
+```bash
+cd packages/ui && pnpm dlx shadcn@2.3.0 add button
+```
+
+Import Radix from the unified `radix-ui` package (never add
+`@radix-ui/react-*` packages). Keep edits to generated primitives minimal
+and documented with a comment at the top of the file, so upgrades stay
+possible. Build ERP components (`StatusBadge`, `LinkCombobox`,
+`ConfirmDialog`) on top of primitives, never beside them. Full rules:
+[`REACT.md`](/root/skills/REACT).
+
+## Icons
+
+`lucide-react` is the only icon set. Module metadata and navigation name
+icons by their Lucide name (`icon: "Gift"` in `module.yaml`, or in
+`GET /api/v1/meta/navigation` entries — PascalCase like `ShoppingCart`;
+kebab-case like `shopping-cart` also resolves). The shared `Icon`
+component in `@justerp/ui` turns such a name into a component:
+
+```tsx
+import { Icon } from "@justerp/ui";
+<Icon name="Gift" className="size-4" />;
+```
+
+- Icons that come from data (navigation entries, command palette results,
+  anything carried by metadata) render through `Icon`. Static icons chosen
+  in code keep direct `lucide-react` named imports — that tree-shakes
+  better; do not rewrite working code just to route it through `Icon`.
+- `Icon` is decorative by default (`aria-hidden`); pass `aria-label` or
+  `title` to make it meaningful (`role="img"` with that label).
+- Unknown, empty or non-string names render a neutral fallback icon and
+  warn once in development — they never throw and never render nothing.
+- Bundle size is the constraint: `Icon` resolves through a static registry
+  of named imports, never the whole Lucide set. A module that needs more
+  icons calls `registerIcons` from `@justerp/ui` in its frontend entrypoint
+  (next to `defineFrontendModule`), keyed the same way:
+
+```ts
+import { registerIcons } from "@justerp/ui";
+import { Tractor } from "lucide-react";
+
+registerIcons({ Tractor });
+```
+
 ## Adding a module
 
 A module is a folder in `modules/` with a `module.yaml` manifest, entity/view

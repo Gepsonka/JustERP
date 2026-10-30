@@ -63,6 +63,12 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );
+  // The app shell shows the active tenant in the rail, so it lists
+  // memberships on mount; without this the hermetic backend 401s and the
+  // global unauthorized handler signs the test session straight back out.
+  await page.route("**/api/v1/session/tenants", async (route) =>
+    json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
+  );
 
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
@@ -208,7 +214,7 @@ test.describe("customer CRUD from metadata", () => {
     await expect(page.getByLabel(/^email$/i)).toHaveValue("hello@initech.example");
     await page.getByRole("button", { name: "Save" }).click();
 
-    await expect(page.getByText("Saved")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(page.getByLabel(/customer name/i)).toHaveValue("Initech");
   });
 
@@ -231,6 +237,6 @@ test.describe("customer CRUD from metadata", () => {
 
     await page.getByLabel(/^phone$/i).fill("555-0100");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Saved")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   });
 });

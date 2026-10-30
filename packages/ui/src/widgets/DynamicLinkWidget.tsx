@@ -1,7 +1,14 @@
 import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select.js";
 import type { LinkOption } from "./LinkWidget.js";
 import { LinkCombobox } from "./LinkWidget.js";
 
@@ -67,26 +74,32 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
         <div className="flex w-full flex-col gap-1">
-          <select
-            aria-label={`Entity for ${fieldLabel(def)}`}
-            className={controlClasses(error)}
+          <Select
             value={selectedTarget}
-            aria-invalid={error !== undefined}
-            aria-describedby={describedBy}
             disabled={locked || targets.length === 0}
-            onChange={(event) =>
-              onChange(
-                event.target.value.length > 0 ? { target: event.target.value, id: "" } : null,
-              )
-            }
+            onValueChange={(next) => onChange(next.length > 0 ? { target: next, id: "" } : null)}
           >
-            {targets.length === 0 ? <option value="">No entities</option> : null}
-            {targets.map((target) => (
-              <option key={target.key} value={target.key}>
-                {target.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger
+              aria-label={`Entity for ${fieldLabel(def)}`}
+              aria-invalid={error !== undefined}
+              aria-describedby={describedBy}
+              className={errorClass(error)}
+            >
+              <SelectValue placeholder="No entities" />
+            </SelectTrigger>
+            <SelectContent>
+              {targets.length === 0 ? (
+                <SelectItem value="__none" disabled>
+                  No entities
+                </SelectItem>
+              ) : null}
+              {targets.map((target) => (
+                <SelectItem key={target.key} value={target.key}>
+                  {target.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <LinkCombobox
             controlId={controlId}
             describedBy={describedBy}

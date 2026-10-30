@@ -8,7 +8,7 @@ export interface FakeBackendOptions {
   records?: Record<string, unknown>[];
   etag?: string;
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
-  navigation?: { section: string; label: string; path: string }[];
+  navigation?: { section: string; label: string; path: string; icon?: string }[];
   /** Memberships for `GET /session/tenants` (defaults to two tenants). */
   tenants?: TenantMembership[];
 }

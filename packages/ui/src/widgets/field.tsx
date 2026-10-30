@@ -1,14 +1,30 @@
 import type { JSX, ReactNode } from "react";
-import { useId } from "react";
+import { createContext, useContext, useId } from "react";
+import { CircleAlert } from "lucide-react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
 import { cn } from "../cn.js";
+import { Label } from "../components/ui/label.js";
+
+/**
+ * Lets a section hide a redundant field label: when a section holds a
+ * single field whose label repeats the section title ("Notes" / "Notes"),
+ * the section wraps that field in {@link HideFieldLabels} and the label
+ * renders visually hidden but still associated with the control. Context
+ * (not a `WidgetProps` field) so the widget registry contract is untouched
+ * and custom widgets keep working unchanged.
+ */
+const HiddenFieldLabelContext = createContext(false);
+
+export function HideFieldLabels({ children }: { children: ReactNode }): JSX.Element {
+  return <HiddenFieldLabelContext.Provider value>{children}</HiddenFieldLabelContext.Provider>;
+}
 
 export type { WidgetProps };
 
-/** 32px tall control shared by every widget (matches the Input contract). */
+/** 36px control shared by every widget (matches the Input contract). */
 export const CONTROL_CLASSES =
-  "h-8 w-full rounded-md border border-input bg-card px-2 text-sm text-foreground tabular-nums";
+  "h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground tabular-nums";
 
 /** Error state: the destructive border replaces the input border. */
 export const ERROR_CONTROL_CLASSES = "border-destructive";
@@ -26,6 +42,7 @@ export interface FieldShellProps {
  */
 export function FieldShell({ def, error, children }: FieldShellProps): JSX.Element {
   const controlId = useId();
+  const hideLabel = useContext(HiddenFieldLabelContext);
   const helpId = useId();
   const errorId = useId();
   const describedBy = [def.options?.help !== undefined ? helpId : null, error ? errorId : null]
@@ -35,14 +52,21 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
 
   return (
     <div className="flex w-full flex-col gap-1">
-      <label htmlFor={controlId} className="text-sm font-medium text-foreground">
+      <Label
+        htmlFor={controlId}
+        className={cn(
+          "text-[13px] font-medium text-muted-foreground",
+          // Visually hidden but still associated: screen readers announce it.
+          hideLabel && "sr-only",
+        )}
+      >
         {label}
         {def.required === true ? (
           <span className="text-destructive" aria-hidden="true">
             {" *"}
           </span>
         ) : null}
-      </label>
+      </Label>
       {children(controlId, describedBy.length > 0 ? describedBy : undefined)}
       {def.options?.help !== undefined && typeof def.options.help === "string" ? (
         <p id={helpId} className="text-sm text-muted-foreground">
@@ -50,12 +74,18 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
         </p>
       ) : null}
       {error !== undefined && error.length > 0 ? (
-        <p id={errorId} role="alert" className="text-sm text-destructive">
+        <p id={errorId} role="alert" className="flex items-center gap-1 text-sm text-destructive">
+          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
           {error}
         </p>
       ) : null}
     </div>
   );
+}
+
+/** Error-state tail classes for primitives (border + ring turn destructive). */
+export function errorClass(error?: string): string | undefined {
+  return error ? "border-destructive focus-visible:ring-destructive" : undefined;
 }
 
 /** Merge the shared control classes with an error border when needed. */
