@@ -164,7 +164,10 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
             </CommandList>
           </Command>
           {pending ? (
-            <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
+            <p
+              className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
+              role="status"
+            >
               Searching…
             </p>
           ) : null}

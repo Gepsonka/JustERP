@@ -33,12 +33,7 @@ export {
   SelectScrollUpButton,
   SelectScrollDownButton,
 } from "./components/ui/select.js";
-export {
-  Popover,
-  PopoverTrigger,
-  PopoverContent,
-  PopoverAnchor,
-} from "./components/ui/popover.js";
+export { Popover, PopoverTrigger, PopoverContent, PopoverAnchor } from "./components/ui/popover.js";
 export {
   Tooltip,
   TooltipTrigger,

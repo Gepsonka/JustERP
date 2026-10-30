@@ -16,7 +16,11 @@ export interface StatusBadgeProps extends Omit<BadgeProps, "variant"> {
   tone?: StatusTone;
 }
 
-function StatusBadge({ tone = "neutral", className, ...props }: StatusBadgeProps): React.JSX.Element {
+function StatusBadge({
+  tone = "neutral",
+  className,
+  ...props
+}: StatusBadgeProps): React.JSX.Element {
   return <Badge variant={toneToVariant[tone]} className={cn(className)} {...props} />;
 }
 

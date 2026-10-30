@@ -88,7 +88,9 @@ function useCrumbs(): { label: string; path: string | null }[] {
   const navigation = useNavigation();
   const entries = navigation.data?.entries ?? [];
   const match = entries
-    .filter((entry) => location.pathname === entry.path || location.pathname.startsWith(`${entry.path}/`))
+    .filter(
+      (entry) => location.pathname === entry.path || location.pathname.startsWith(`${entry.path}/`),
+    )
     .sort((a, b) => b.path.length - a.path.length)[0];
   if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
   const crumbs = [
@@ -189,7 +191,10 @@ export function AppShell(): JSX.Element {
             {crumbs.map((crumb, index) => (
               <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
                 {index > 0 && (
-                  <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <ChevronRight
+                    className="size-4 shrink-0 text-muted-foreground"
+                    aria-hidden="true"
+                  />
                 )}
                 {crumb.path !== null && index < crumbs.length - 1 ? (
                   <Link
@@ -201,7 +206,11 @@ export function AppShell(): JSX.Element {
                 ) : (
                   <span
                     aria-current={index === crumbs.length - 1 ? "page" : undefined}
-                    className={index === crumbs.length - 1 ? "truncate font-medium" : "truncate text-muted-foreground"}
+                    className={
+                      index === crumbs.length - 1
+                        ? "truncate font-medium"
+                        : "truncate text-muted-foreground"
+                    }
                   >
                     {crumb.label}
                   </span>
@@ -327,7 +336,10 @@ export function AppShell(): JSX.Element {
 
       <div className="flex flex-1 flex-col md:flex-row">
         {/* Desktop rail: near-black in both themes via the sidebar tokens. */}
-        <nav aria-label="Primary" className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground md:flex">
+        <nav
+          aria-label="Primary"
+          className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground md:flex"
+        >
           {rail}
         </nav>
         <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-8">
@@ -337,14 +349,21 @@ export function AppShell(): JSX.Element {
 
       {/* Mobile rail sheet + bottom tab bar. */}
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
-        <SheetContent side="left" aria-label="Header menu" className="w-[322px] bg-sidebar text-sidebar-foreground">
+        <SheetContent
+          side="left"
+          aria-label="Header menu"
+          className="w-[322px] bg-sidebar text-sidebar-foreground"
+        >
           <SheetHeader>
             <SheetTitle className="sr-only">Header menu</SheetTitle>
           </SheetHeader>
           {rail}
         </SheetContent>
       </Sheet>
-      <nav aria-label="Mobile" className="sticky bottom-0 flex border-t border-border bg-card md:hidden">
+      <nav
+        aria-label="Mobile"
+        className="sticky bottom-0 flex border-t border-border bg-card md:hidden"
+      >
         <Link
           to="/"
           className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
@@ -410,7 +429,15 @@ interface RailBodyProps {
 }
 
 /** Rail content shared by the desktop rail and the mobile sheet. */
-function RailBody({ status, error, sections, currentPath, onRetry, header, footer }: RailBodyProps): JSX.Element {
+function RailBody({
+  status,
+  error,
+  sections,
+  currentPath,
+  onRetry,
+  header,
+  footer,
+}: RailBodyProps): JSX.Element {
   if (status === "loading") {
     return (
       <div className="flex flex-1 flex-col p-3">
@@ -458,7 +485,9 @@ function RailBody({ status, error, sections, currentPath, onRetry, header, foote
     );
   }
   const activeSection = sections.find((section) =>
-    section.items.some((item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`)),
+    section.items.some(
+      (item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`),
+    ),
   )?.name;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1 p-3">
@@ -572,7 +601,9 @@ function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.
             {email}
           </span>
         ) : (
-          <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">Signed out</span>
+          <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
+            Signed out
+          </span>
         )}
         <Button
           type="button"

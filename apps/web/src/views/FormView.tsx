@@ -365,12 +365,7 @@ function FormBody({
           </span>
         )}
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={!isDirty}
-            onClick={() => reset(initial)}
-          >
+          <Button type="button" variant="ghost" disabled={!isDirty} onClick={() => reset(initial)}>
             Discard
           </Button>
           <Button
@@ -412,7 +407,13 @@ function FormBody({
           <p className="text-sm text-muted-foreground">
             Reload to see their changes, then re-apply yours.
           </p>
-          <Button type="button" variant="outline" size="sm" onClick={() => void onReload()} className="mt-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void onReload()}
+            className="mt-2"
+          >
             Reload
           </Button>
         </div>
@@ -430,15 +431,18 @@ function FormBody({
               className="flex flex-col gap-4"
               noValidate
             >
-              <FormNodes entity={entity} meta={meta} nodes={layout} saving={isSubmitting} form={form} />
+              <FormNodes
+                entity={entity}
+                meta={meta}
+                nodes={layout}
+                saving={isSubmitting}
+                form={form}
+              />
             </form>
           </FormProvider>
         </div>
         {activityOpen && (
-          <aside
-            aria-label="Activity"
-            className="hidden w-80 shrink-0 lg:block xl:w-[320px]"
-          >
+          <aside aria-label="Activity" className="hidden w-80 shrink-0 lg:block xl:w-[320px]">
             <Card>
               <CardHeader>
                 <CardTitle className="text-[15px]">Activity</CardTitle>

@@ -266,11 +266,21 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
           <h1 className="text-2xl font-semibold tracking-tight">{meta.label}</h1>
         </div>
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="button" variant="outline" disabled title="Import is not available in this build">
+          <Button
+            type="button"
+            variant="outline"
+            disabled
+            title="Import is not available in this build"
+          >
             <Upload className="size-4" aria-hidden="true" />
             Import
           </Button>
-          <Button type="button" variant="outline" disabled title="Export is not available in this build">
+          <Button
+            type="button"
+            variant="outline"
+            disabled
+            title="Export is not available in this build"
+          >
             <Download className="size-4" aria-hidden="true" />
             Export
           </Button>
@@ -471,7 +481,9 @@ function ListTable({
 
   const statusSpec = specs.find((spec) => spec.type === "select");
   const [titleSpec, ...restSpecs] = specs;
-  const detailSpec = restSpecs.find((spec) => spec !== statusSpec && typeof items[0]?.[spec.field] === "string");
+  const detailSpec = restSpecs.find(
+    (spec) => spec !== statusSpec && typeof items[0]?.[spec.field] === "string",
+  );
 
   return (
     <div>
@@ -485,235 +497,237 @@ function ListTable({
           </TabsTrigger>
         </TabsList>
         <TabsContent value="all">
-      {isMobile ? (
-        <ul className="mt-3 flex flex-col gap-3" aria-label={`${entityLabel} records`}>
-          {rows.map((row) => {
-            const id = String(row.original["id"] ?? row.id);
-            const title =
-              titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
-            const status =
-              statusSpec === undefined ? null : row.original[statusSpec.field];
-            const detail =
-              detailSpec === undefined ? null : row.original[detailSpec.field];
-            return (
-              <li key={row.id}>
-                <Link
-                  to={`/app/${entity}/${encodeURIComponent(id)}`}
-                  className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                >
-                  <span
-                    aria-hidden="true"
-                    className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
-                  >
-                    {initialsOf(title)}
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{title}</span>
-                    {typeof detail === "string" && detail !== "" && (
-                      <span className="block truncate text-sm text-muted-foreground">{detail}</span>
-                    )}
-                  </span>
-                  {typeof status === "string" && (
-                    <StatusBadge tone={toneForStatus(status)}>{status}</StatusBadge>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      ) : (
-        <Card className="mt-3">
-          <CardContent className="p-0">
-            <Table>
-              <TableHeader>
-                {table.getHeaderGroups().map((group) => (
-                  <TableRow key={group.id} className="hover:bg-transparent">
-                    <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
-                      <Checkbox
-                        checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
-                        onCheckedChange={(checked) => {
-                          setSelected(() => (checked === true ? new Set(rowIds) : new Set()));
-                        }}
-                        aria-label="Select all rows"
-                      />
-                    </TableHead>
-                    {group.headers.map((header) => {
-                      const sorted = header.column.getIsSorted();
-                      return (
-                        <TableHead
-                          key={header.id}
-                          scope="col"
-                          aria-sort={
-                            sorted === false
-                              ? undefined
-                              : sorted === "asc"
-                                ? "ascending"
-                                : "descending"
-                          }
-                          className="h-10 border-b-2 border-border-strong bg-muted"
-                        >
-                          {header.column.getCanSort() ? (
-                            <button
-                              type="button"
-                              onClick={() => header.column.toggleSorting()}
-                              className="inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              {flexRender(header.column.columnDef.header, header.getContext())}
-                              <span aria-hidden="true" className="inline-flex">
-                                {sorted === "asc" ? (
-                                  <ArrowUp className="size-4" aria-hidden />
-                                ) : sorted === "desc" ? (
-                                  <ArrowDown className="size-4" aria-hidden />
-                                ) : null}
-                              </span>
-                            </button>
-                          ) : (
-                            flexRender(header.column.columnDef.header, header.getContext())
-                          )}
+          {isMobile ? (
+            <ul className="mt-3 flex flex-col gap-3" aria-label={`${entityLabel} records`}>
+              {rows.map((row) => {
+                const id = String(row.original["id"] ?? row.id);
+                const title =
+                  titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
+                const status = statusSpec === undefined ? null : row.original[statusSpec.field];
+                const detail = detailSpec === undefined ? null : row.original[detailSpec.field];
+                return (
+                  <li key={row.id}>
+                    <Link
+                      to={`/app/${entity}/${encodeURIComponent(id)}`}
+                      className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
+                      >
+                        {initialsOf(title)}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{title}</span>
+                        {typeof detail === "string" && detail !== "" && (
+                          <span className="block truncate text-sm text-muted-foreground">
+                            {detail}
+                          </span>
+                        )}
+                      </span>
+                      {typeof status === "string" && (
+                        <StatusBadge tone={toneForStatus(status)}>{status}</StatusBadge>
+                      )}
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <Card className="mt-3">
+              <CardContent className="p-0">
+                <Table>
+                  <TableHeader>
+                    {table.getHeaderGroups().map((group) => (
+                      <TableRow key={group.id} className="hover:bg-transparent">
+                        <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
+                          <Checkbox
+                            checked={
+                              allSelected ? true : selectedCount > 0 ? "indeterminate" : false
+                            }
+                            onCheckedChange={(checked) => {
+                              setSelected(() => (checked === true ? new Set(rowIds) : new Set()));
+                            }}
+                            aria-label="Select all rows"
+                          />
                         </TableHead>
+                        {group.headers.map((header) => {
+                          const sorted = header.column.getIsSorted();
+                          return (
+                            <TableHead
+                              key={header.id}
+                              scope="col"
+                              aria-sort={
+                                sorted === false
+                                  ? undefined
+                                  : sorted === "asc"
+                                    ? "ascending"
+                                    : "descending"
+                              }
+                              className="h-10 border-b-2 border-border-strong bg-muted"
+                            >
+                              {header.column.getCanSort() ? (
+                                <button
+                                  type="button"
+                                  onClick={() => header.column.toggleSorting()}
+                                  className="inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  {flexRender(header.column.columnDef.header, header.getContext())}
+                                  <span aria-hidden="true" className="inline-flex">
+                                    {sorted === "asc" ? (
+                                      <ArrowUp className="size-4" aria-hidden />
+                                    ) : sorted === "desc" ? (
+                                      <ArrowDown className="size-4" aria-hidden />
+                                    ) : null}
+                                  </span>
+                                </button>
+                              ) : (
+                                flexRender(header.column.columnDef.header, header.getContext())
+                              )}
+                            </TableHead>
+                          );
+                        })}
+                        <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
+                          <span className="sr-only">Row actions</span>
+                        </TableHead>
+                      </TableRow>
+                    ))}
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((row, rowIndex) => {
+                      const id = rowIds[rowIndex] ?? row.id;
+                      const title =
+                        titleSpec === undefined
+                          ? id
+                          : formatCellValue(row.original[titleSpec.field]);
+                      return (
+                        <TableRow
+                          key={row.id}
+                          data-state={selected.has(id) ? "selected" : undefined}
+                          tabIndex={0}
+                          onClick={() => openDocument(row.original["id"])}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" || event.key === " ") {
+                              event.preventDefault();
+                              openDocument(row.original["id"]);
+                            }
+                          }}
+                          className="h-[52px] cursor-pointer data-[state=selected]:bg-primary-soft"
+                        >
+                          <TableCell onClick={(event) => event.stopPropagation()}>
+                            <Checkbox
+                              checked={selected.has(id)}
+                              onCheckedChange={(checked) => toggleRow(id, checked === true)}
+                              aria-label={`Select row ${title}`}
+                            />
+                          </TableCell>
+                          {row.getVisibleCells().map((cell, cellIndex) => {
+                            const raw = cell.getValue();
+                            const numeric = typeof raw === "number";
+                            const cellContent =
+                              cellIndex === 0 ? (
+                                <span className="flex items-center gap-3">
+                                  <span
+                                    aria-hidden="true"
+                                    className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+                                  >
+                                    {initialsOf(title)}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block truncate font-medium">{title}</span>
+                                    <span className="block truncate text-xs text-muted-foreground">
+                                      {id}
+                                    </span>
+                                  </span>
+                                </span>
+                              ) : (
+                                flexRender(cell.column.columnDef.cell, cell.getContext())
+                              );
+                            return (
+                              <TableCell
+                                key={cell.id}
+                                className={numeric ? "text-right tabular-nums" : undefined}
+                              >
+                                {cellContent}
+                              </TableCell>
+                            );
+                          })}
+                          <TableCell onClick={(event) => event.stopPropagation()}>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <button
+                                  type="button"
+                                  aria-label={`Row actions for ${title}`}
+                                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                                </button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => openDocument(row.original["id"])}>
+                                  Open
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </TableCell>
+                        </TableRow>
                       );
                     })}
-                    <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
-                      <span className="sr-only">Row actions</span>
-                    </TableHead>
-                  </TableRow>
-                ))}
-              </TableHeader>
-              <TableBody>
-                {rows.map((row, rowIndex) => {
-                  const id = rowIds[rowIndex] ?? row.id;
-                  const title =
-                    titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
-                  return (
-                    <TableRow
-                      key={row.id}
-                      data-state={selected.has(id) ? "selected" : undefined}
-                      tabIndex={0}
-                      onClick={() => openDocument(row.original["id"])}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          openDocument(row.original["id"]);
-                        }
-                      }}
-                      className="h-[52px] cursor-pointer data-[state=selected]:bg-primary-soft"
-                    >
-                      <TableCell onClick={(event) => event.stopPropagation()}>
-                        <Checkbox
-                          checked={selected.has(id)}
-                          onCheckedChange={(checked) => toggleRow(id, checked === true)}
-                          aria-label={`Select row ${title}`}
-                        />
-                      </TableCell>
-                      {row.getVisibleCells().map((cell, cellIndex) => {
-                        const raw = cell.getValue();
-                        const numeric = typeof raw === "number";
-                        const cellContent =
-                          cellIndex === 0 ? (
-                            <span className="flex items-center gap-3">
-                              <span
-                                aria-hidden="true"
-                                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
-                              >
-                                {initialsOf(title)}
-                              </span>
-                              <span className="min-w-0">
-                                <span className="block truncate font-medium">{title}</span>
-                                <span className="block truncate text-xs text-muted-foreground">
-                                  {id}
-                                </span>
-                              </span>
-                            </span>
-                          ) : (
-                            flexRender(cell.column.columnDef.cell, cell.getContext())
-                          );
-                        return (
-                          <TableCell
-                            key={cell.id}
-                            className={numeric ? "text-right tabular-nums" : undefined}
-                          >
-                            {cellContent}
-                          </TableCell>
-                        );
-                      })}
-                      <TableCell onClick={(event) => event.stopPropagation()}>
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <button
-                              type="button"
-                              aria-label={`Row actions for ${title}`}
-                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                            >
-                              <MoreHorizontal className="size-4" aria-hidden="true" />
-                            </button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem onSelect={() => openDocument(row.original["id"])}>
-                              Open
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-      {selectedCount > 0 && (
-        <div
-          role="status"
-          className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg"
-        >
-          <span>
-            {selectedCount} selected
-          </span>
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setSelected(new Set())}
-            className="text-card hover:bg-accent hover:text-accent-foreground"
-          >
-            Clear
-          </Button>
-        </div>
-      )}
-      <div className="mt-3 flex items-center justify-between gap-2">
-        <p role="status" className="text-sm text-muted-foreground">
-          Showing {items.length} records
-        </p>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={previous.length === 0 || listQuery.isFetching}
-            onClick={() => {
-              const next = [...previous];
-              const last = next.pop() ?? null;
-              setPrevious(next);
-              setCursor(last);
-            }}
-          >
-            Previous
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={nextCursor === null || listQuery.isFetching}
-            onClick={() => {
-              if (nextCursor !== null) {
-                setPrevious((prev) => [...prev, cursor]);
-                setCursor(nextCursor);
-              }
-            }}
-          >
-            {listQuery.isFetching ? "Loading…" : "Next"}
-          </Button>
-        </div>
-      </div>
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          )}
+          {selectedCount > 0 && (
+            <div
+              role="status"
+              className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg"
+            >
+              <span>{selectedCount} selected</span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setSelected(new Set())}
+                className="text-card hover:bg-accent hover:text-accent-foreground"
+              >
+                Clear
+              </Button>
+            </div>
+          )}
+          <div className="mt-3 flex items-center justify-between gap-2">
+            <p role="status" className="text-sm text-muted-foreground">
+              Showing {items.length} records
+            </p>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={previous.length === 0 || listQuery.isFetching}
+                onClick={() => {
+                  const next = [...previous];
+                  const last = next.pop() ?? null;
+                  setPrevious(next);
+                  setCursor(last);
+                }}
+              >
+                Previous
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={nextCursor === null || listQuery.isFetching}
+                onClick={() => {
+                  if (nextCursor !== null) {
+                    setPrevious((prev) => [...prev, cursor]);
+                    setCursor(nextCursor);
+                  }
+                }}
+              >
+                {listQuery.isFetching ? "Loading…" : "Next"}
+              </Button>
+            </div>
+          </div>
         </TabsContent>
       </Tabs>
     </div>

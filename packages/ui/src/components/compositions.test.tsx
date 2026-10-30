@@ -6,12 +6,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { StatusBadge } from "./status-badge.js";
 import { ConfirmDialog } from "./confirm-dialog.js";
-import {
-  Dialog,
-  DialogContent,
-  DialogTitle,
-  DialogTrigger,
-} from "./ui/dialog.js";
+import { Dialog, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog.js";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,7 +16,14 @@ import {
   AlertDialogTrigger,
 } from "./ui/alert-dialog.js";
 import { Toaster, toast } from "./ui/sonner.js";
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "./ui/command.js";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "./ui/command.js";
 
 // cmdk observes listbox resizes; jsdom does not ship ResizeObserver.
 if (typeof globalThis.ResizeObserver === "undefined") {

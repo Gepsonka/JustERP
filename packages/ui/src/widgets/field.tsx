@@ -37,10 +37,7 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
 
   return (
     <div className="flex w-full flex-col gap-1">
-      <Label
-        htmlFor={controlId}
-        className="text-[13px] font-medium text-muted-foreground"
-      >
+      <Label htmlFor={controlId} className="text-[13px] font-medium text-muted-foreground">
         {label}
         {def.required === true ? (
           <span className="text-destructive" aria-hidden="true">

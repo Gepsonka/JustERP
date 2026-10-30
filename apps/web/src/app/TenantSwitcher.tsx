@@ -33,7 +33,10 @@ export interface TenantSwitcherDialogProps {
  * signs the still-valid session out (see `ApiClient.switchTenant`).
  * Controlled so the shell's user menu and the switcher button share it.
  */
-export function TenantSwitcherDialog({ open, onOpenChange }: TenantSwitcherDialogProps): JSX.Element {
+export function TenantSwitcherDialog({
+  open,
+  onOpenChange,
+}: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string | null>(null);

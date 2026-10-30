@@ -77,9 +77,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
           <Select
             value={selectedTarget}
             disabled={locked || targets.length === 0}
-            onValueChange={(next) =>
-              onChange(next.length > 0 ? { target: next, id: "" } : null)
-            }
+            onValueChange={(next) => onChange(next.length > 0 ? { target: next, id: "" } : null)}
           >
             <SelectTrigger
               aria-label={`Entity for ${fieldLabel(def)}`}
