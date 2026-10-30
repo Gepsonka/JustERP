@@ -1674,10 +1674,10 @@ JustERP/
 
 ```bash
 supabase start                         # local Postgres, Auth, Storage, Realtime
-erp modules install --all              # migrate + sync metadata
-erp tenant create demo --with-sample-data
-uv run erp dev                         # api + worker with reload
-pnpm --filter web dev                  # frontend
+supabase migration up --local            # apply platform migrations
+uv run erp modules install --all         # migrate + sync metadata
+uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
+uv run erp dev                         # api + worker + web app with reload
 ```
 
 This is the platform contributors' flow. **Module developers** use `erp dev` and `erp test` from their own module repository instead (9.10), without cloning this repository.

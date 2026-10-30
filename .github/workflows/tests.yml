@@ -28,6 +28,11 @@ on:
       licenses:
         type: boolean
         default: false
+      docs:
+        description: >
+          Run the docs site build (broken links and anchors fail it)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -225,6 +230,24 @@ jobs:
             apps/web/playwright-report
             apps/web/test-results
           retention-days: 7
+
+  docs:
+    if: inputs.docs
+    name: docs (docusaurus build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: docs build (broken links and anchors fail it)
+        run: pnpm --filter @justerp/docs build
 
   licenses:
     if: inputs.licenses

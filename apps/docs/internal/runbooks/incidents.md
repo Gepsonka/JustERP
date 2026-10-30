@@ -1,0 +1,84 @@
+---
+title: "Runbook: incidents"
+sidebar_position: 1
+---
+
+# Runbook: incident basics
+
+JustERP has three moving parts — the API, the worker, and the database.
+Figure out which one is sick before touching anything: most "data is wrong"
+reports are permission or tenant-context problems, not outages.
+
+## Where the logs are
+
+API and worker log to stdout of their own processes. Locally (`erp dev`)
+that is your terminal with prefixed lines (`api | …`, `worker | …`); in
+production it is whatever collects stdout from the API and worker
+deployments. Structured [§13](/root/ARCHITECTURE#13-events-jobs-and-integrations)
+event history lives in the database itself (below), so start there when the
+question is "what happened to this document" rather than "is the system up".
+
+## Is it the API?
+
+`GET /health` answers without authentication. If it fails, the API process
+is down or unreachable — restart it (`erp dev` locally; redeploy/restart the
+API deployment in production) and check its logs for startup errors
+(missing env, database unreachable). If `/health` answers but requests fail:
+
+- 401/403 on every call: the caller's JWT or the `app.tenant_id` context is
+  wrong, not the data. Check the token hook and
+  [§15](/root/ARCHITECTURE#15-authentication-and-permissions) before
+  suspecting RLS.
+- 500s mentioning `MigrationChecksumError`: a module migration file changed
+  after applying — follow the [migrations runbook](migrations.md), do not
+  restart-loop the API.
+
+## Is it the worker?
+
+The worker dispatches `events.outbox` rows, runs `@on_event` handlers and
+`@job` payloads through pgmq queues (`default`, `long`, `events`,
+`webhooks`), and writes failures to `events.dead_letters`. Triage with SQL
+(engine role, tenant context set):
+
+```sql
+-- Pending dispatch: dispatched_at null means "not yet picked up".
+select count(*) from events.outbox where dispatched_at is null;
+-- Dead letters: queue, handler, attempts, last_error, failed_at.
+select queue, handler, attempts, left(last_error, 200), failed_at
+  from events.dead_letters order by failed_at desc limit 20;
+-- Handler progress: finished_at null means "started, not finished".
+select handler, attempts, first_seen_at, finished_at
+  from events.handler_deliveries order by first_seen_at desc limit 20;
+```
+
+- Outbox growing, no dead letters: the dispatcher is not running or cannot
+  reach the database. Restart the worker (`erp dev` locally; restart the
+  worker deployment in production) and check that `pg_notify('outbox_events',
+'')` wake-ups are firing.
+- Dead letters growing with the same `last_error`: the handler is broken or
+  its downstream is down — fix the cause, not the row. Retrying a poison
+  message without a fix just writes another dead letter.
+- `finished_at` null for a long time on one handler: a stuck job holding its
+  attempt. Old leaders stop re-enqueuing ticks already recorded in
+  `events.schedule_state`; a new leader takes over via `pg_advisory_lock`,
+  so a stuck scheduler resolves by restart.
+
+## Is it the database?
+
+- Every query failing, API and worker both down: Postgres or the pooler is
+  unreachable. Check the Supabase stack status locally (`supabase status`
+  **(not run here)**); never `supabase db reset` or `supabase stop` on the
+  shared local database to "fix" it.
+- One tenant affected, others fine: tenant data or context problem, not an
+  outage. Confirm with `erp tenant show demo`, then check RLS policies and
+  the tenant's enabled modules.
+- Writes blocked after a migration: check for a migration that took a strong
+  lock (new `NOT NULL`, rewrites) in violation of expand/contract — fix
+  forward with a new migration per the [migrations runbook](migrations.md).
+
+## After the incident
+
+Record what broke and what fixed it in the relevant runbook (this folder) or
+as a correction to an ADR (`docs/adr/`). If the fix needs a schema, metadata,
+or code change, it goes through the normal contributor flow — tests first,
+never a hot edit on a shared database.

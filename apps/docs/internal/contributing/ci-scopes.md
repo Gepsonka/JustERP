@@ -1,0 +1,54 @@
+---
+title: CI scopes
+sidebar_position: 3
+---
+
+Pull-request CI (`.github/workflows/ci.yml`) tests only the scopes a PR
+affects. [`tools/ci/scopes.py`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.py) maps changed
+files to scopes in [`tools/ci/scopes.toml`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.toml);
+everything that depends on a changed scope is retested too (for example a
+change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the
+database tests). Business modules under `modules/` are picked up
+automatically with the dependencies from their `module.yaml`. Releases run
+every scope. The **CI result** job is the one to require in branch
+protection.
+
+Preview what a change would run **(verified)**:
+
+```bash
+python3 tools/ci/scopes.py --base origin/master
+python3 tools/ci/scopes.py --files apps/docs/internal/contributing/index.md
+```
+
+## Docs scope
+
+Changes to the site (`apps/docs/**`), the rendered root files
+(`ARCHITECTURE.md`, `README.md`, `skills/**`), or the lockfile run the
+`docs` job: a full `pnpm install --frozen-lockfile` followed by
+`pnpm --filter @justerp/docs build`, with broken links, anchors and Markdown
+links set to fail the build. Run it locally before pushing docs:
+
+```bash
+pnpm --filter @justerp/docs build
+pnpm --filter @justerp/docs start    # preview at http://localhost:3149
+```
+
+## How the root files are rendered
+
+`README.md`, `ARCHITECTURE.md` and `skills/*.md` stay at the repository
+root because code, tickets and tooling refer to them by name — there is no
+second committed copy. Before every `build` and `start`, the prebuild
+script `apps/docs/scripts/copy-root-docs.mjs` stages them into the
+git-ignored `apps/docs/root-docs/` directory, and a third docs-plugin
+instance renders that directory under `/root/`. Docs pages link to them by
+rendered route (for example `../../root-docs/ARCHITECTURE.md#27-open-decisions`
+from a page in `internal/contributing/`), so the broken-link gate covers
+those links.
+
+The script copies `README.md` and `ARCHITECTURE.md` byte for byte. For
+`skills/*.md` it additionally strips the leading agent-harness front matter
+(`name:`, `description:`, ...), which is not valid YAML and which the docs
+plugin's front-matter parser would choke on — the root files themselves are
+never modified. A straight plugin `path` at the repo root was rejected for
+this reason; a hand-maintained copy was rejected because this one always
+regenerates from the files on disk.

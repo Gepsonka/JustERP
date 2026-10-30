@@ -1,0 +1,26 @@
+# Architecture Decision Records
+
+Decisions that are settled live here as ADRs. Start with
+[`0000-template.md`](0000-template.md) when recording a new one: context,
+decision, alternatives, consequences, open questions.
+
+## Accepted
+
+| ADR                                         | Decision                                                     |
+| ------------------------------------------- | ------------------------------------------------------------ |
+| [0001](0001-distribution-manifest.md)       | `dist-manifest.json` + `erp build` for reproducible installs |
+| [0002](0002-build-time-frontend-loading.md) | Module UI ships in the web-app build, not via federation     |
+| [0003](0003-pgmq-queue-backend.md)          | pgmq behind the transactional outbox                         |
+| [0004](0004-separate-child-tables.md)       | One-to-many lines in their own tables, not JSONB arrays      |
+| [0005](0005-uuidv7-primary-keys.md)         | Time-ordered UUIDv7 primary keys                             |
+
+## Still open (see `ARCHITECTURE.md` §27)
+
+These §27 items have no ADR because no decision is settled yet. Do not
+document them as decided anywhere in `docs/internal/`:
+
+- Server-script sandbox (Deno vs V8 isolates vs Postgres PL/pgSQL)
+- Reporting engine: Postgres views vs OLAP offload
+- When dedicated database tiers become necessary, and the trigger
+- License for the framework vs the modules (GPL vs Apache-2.0/MIT split)
+- Marketplace and module review process (needed only at public launch)
