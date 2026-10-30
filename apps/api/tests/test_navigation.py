@@ -198,12 +198,15 @@ async def test_seller_sees_only_granted_module(members: dict[str, Any]) -> None:
     assert f"/app/{CUSTOMER}" in paths
     # Sales User holds no grant on core.Company: hidden, never leaked.
     assert f"/app/{COMPANY}" not in paths
+    # The module list follows the visible items: only crm has any.
+    assert body["enabled_modules"] == ["crm"]
 
 
 async def test_visitor_with_no_grants_gets_empty_menu(members: dict[str, Any]) -> None:
     response = await _get(_app_for(members["users"]["visitor"], ("Visitor",)))
     assert response.status_code == 200
     assert response.json()["navigation"] == []
+    assert response.json()["enabled_modules"] == []
 
 
 async def test_navigation_never_lists_child_entities(members: dict[str, Any]) -> None:

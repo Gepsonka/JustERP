@@ -25,7 +25,9 @@ yet, so ``is_child`` is the only exclusion), everything runs inside the
 request transaction so RLS scopes it to the caller tenant. The ``ETag``
 hashes the metadata version plus the rendered content, so a permission
 or module change invalidates caches; ``enabled_modules`` lists the
-tenant's enabled module names for the shell's frontend registry filter.
+tenant's enabled modules that have at least one visible item for the
+caller, so the shell can scope its frontend registry filter to what the
+menu actually shows.
 """
 
 from __future__ import annotations
@@ -40,12 +42,14 @@ from uuid import UUID
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.permissions import PermissionBundle, PermissionStore
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
-router = APIRouter(prefix="/api/v1/meta", tags=["meta"])
+from erp_api.ratelimit import require_rate_limit
+
+router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
 
 class NavigationEntryOut(BaseModel):
@@ -195,11 +199,12 @@ async def build_navigation(
                 )
             )
 
-    # Only modules with at least one visible item appear above, so hidden
-    # modules simply contribute nothing; enabled_modules still reports the
-    # full enabled set for the shell's registry filter.
+    # Only modules with at least one visible item appear above, and
+    # enabled_modules reports exactly those modules: callers with no grant
+    # anywhere (or a tenant with nothing visible) see an empty list.
     items = [entry for _, entry in staged]
-    return NavigationResponse(navigation=items, enabled_modules=enabled)
+    visible_modules = sorted({module for module, _ in staged})
+    return NavigationResponse(navigation=items, enabled_modules=visible_modules)
 
 
 async def _metadata_version(tx: TransactionContext) -> int:

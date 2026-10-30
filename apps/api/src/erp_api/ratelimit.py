@@ -1,28 +1,44 @@
-"""In-process rate limiting (``ARCHITECTURE.md`` §12, §23).
+"""Post-authentication rate limiting (``ARCHITECTURE.md`` §12, §23).
 
-A sliding-window limiter keyed on the authenticated identity
-(``(tenant_id, subject)`` per principal) plus a wider per-tenant bucket,
-both derived from the bearer token — never from client-supplied headers.
-The token is decoded *without* verification for keying only; the normal
-auth dependency still verifies it and rejects forgeries before any
-handler runs, so a fake token can at worst burn its own bucket.
+The limiter runs only AFTER the bearer token is verified, never before:
+:func:`require_rate_limit` takes the already-authenticated
+:class:`~erp_core.deps.RequestContext` and keys every bucket on those
+verified claims. Forged, expired, or missing tokens fail authentication
+(``401``) before any tenant or user bucket is touched, so an attacker
+crafting tokens that name a victim tenant cannot burn the victim's
+budget — the flood never reaches a tenant-keyed counter.
 
-Limits come from environment settings with generous defaults that never
-interfere with the test suite. Health, docs and OpenAPI routes are
-exempt. This is deliberately per process: a deployment with several API
-replicas needs a shared store (Redis), which arrives in a later ticket —
-see the limitation note in ``apps/docs/internal/api/generic-api.md``.
+Buckets, in order:
+
+* per principal: ``(tenant_id, principal_type, user_id)`` from the
+  verified claims, so a service principal never shares a budget with a
+  user even when both belong to the same tenant;
+* per tenant: one shared bucket that caps the whole tenant;
+* per client address (best effort): a generous bucket keyed on the
+  directly connected peer (``request.client.host`` — never
+  ``X-Forwarded-For``, there is no trusted-proxy configuration), enforced
+  in middleware so floods of invalid tokens still meet *some* resistance
+  before authentication rejects them.
+
+Health, docs and OpenAPI routes are exempt from every bucket. Limits
+come from environment settings with generous defaults that never
+interfere with the test suite. This is deliberately per process: a
+deployment with several API replicas needs a shared store (Redis), which
+arrives in a later ticket — see the limitation note in
+``apps/docs/internal/api/generic-api.md``.
 """
 
 from __future__ import annotations
 
-import base64
-import json
 import threading
 import time
 from collections import OrderedDict, deque
 
-#: Paths that never count against any bucket (no auth, no tenant data).
+from erp_core.deps import CurrentContext
+from fastapi import HTTPException, Request
+
+#: Paths that never count against any bucket (no auth, no tenant data, or
+#: the tenant OpenAPI document, which stays freely fetchable).
 EXEMPT_PATHS = frozenset(
     {
         "/health",
@@ -35,31 +51,6 @@ EXEMPT_PATHS = frozenset(
 
 #: Upper bound on tracked buckets; the oldest idle bucket is evicted past it.
 _MAX_BUCKETS = 10_000
-
-
-def extract_principal(token: str) -> tuple[str, str] | None:
-    """Return ``(tenant_id, subject)`` from a JWT without verifying it.
-
-    ``None`` when the token is not a decodable JWT carrying both claims;
-    callers skip limiting then and let auth reject the request.
-    """
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    try:
-        padded = parts[1] + "=" * (-len(parts[1]) % 4)
-        payload = json.loads(base64.urlsafe_b64decode(padded.encode()))
-    except (ValueError, json.JSONDecodeError):
-        return None
-    if not isinstance(payload, dict):
-        return None
-    tenant_id = payload.get("tenant_id")
-    subject = payload.get("sub")
-    if not isinstance(tenant_id, str) or not tenant_id:
-        return None
-    if not isinstance(subject, str) or not subject:
-        return None
-    return tenant_id, subject
 
 
 class RateLimiter:
@@ -94,3 +85,49 @@ class RateLimiter:
             while len(self._buckets) > self._max_buckets:
                 self._buckets.popitem(last=False)
             return None
+
+
+def retry_wait(retry_after: float) -> int:
+    """Whole-second ``Retry-After`` for a fractional sliding-window delay."""
+    return max(1, int(retry_after) + 1)
+
+
+def rate_limited_response(retry_after: float) -> dict[str, object]:
+    """JSON body for a ``429`` with the single-endpoint error shape."""
+    wait = retry_wait(retry_after)
+    return {
+        "type": "rate_limited",
+        "title": "Rate limit exceeded, retry shortly",
+        "retry_after": wait,
+    }
+
+
+async def require_rate_limit(request: Request, ctx: CurrentContext) -> None:
+    """Enforce the principal and tenant buckets for one verified caller.
+
+    Wired as a router dependency on every authenticated router, so it runs
+    after :func:`~erp_core.deps.get_request_context` verified the token:
+    ``ctx`` carries the verified ``(tenant_id, principal_type, user_id)``
+    and nothing unverified ever reaches a bucket key. Raises ``429`` with a
+    ``Retry-After`` header when the principal or the tenant bucket overflows.
+    """
+    settings = request.app.state.rate_limit_settings
+    if not settings.rate_limit_enabled:
+        return
+    limiter: RateLimiter = request.app.state.rate_limiter
+    retry_after = limiter.check(
+        f"principal:{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}",
+        limit=settings.rate_limit_max_requests,
+        window=settings.rate_limit_window_seconds,
+    ) or limiter.check(
+        f"tenant:{ctx.tenant_id}",
+        limit=settings.rate_limit_tenant_max_requests,
+        window=settings.rate_limit_tenant_window_seconds,
+    )
+    if retry_after is not None:
+        wait = retry_wait(retry_after)
+        raise HTTPException(
+            status_code=429,
+            detail="Rate limit exceeded, retry shortly",
+            headers={"Retry-After": str(wait)},
+        )

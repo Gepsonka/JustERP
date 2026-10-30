@@ -11,6 +11,7 @@ from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
+from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
@@ -26,7 +27,9 @@ from erp_api.resource.read import list_documents, read_document, search_document
 from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import create_document, patch_document
 
-router = APIRouter(prefix="/api/v1/resource", tags=["resource"])
+router = APIRouter(
+    prefix="/api/v1/resource", tags=["resource"], dependencies=[Depends(require_rate_limit)]
+)
 
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]

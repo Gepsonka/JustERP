@@ -6,10 +6,14 @@ from uuid import UUID
 
 from erp_core import db
 from erp_core.deps import CurrentContext
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
-router = APIRouter(prefix="/api/v1/session", tags=["session"])
+from erp_api.ratelimit import require_rate_limit
+
+router = APIRouter(
+    prefix="/api/v1/session", tags=["session"], dependencies=[Depends(require_rate_limit)]
+)
 
 
 class SwitchTenantRequest(BaseModel):

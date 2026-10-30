@@ -29,6 +29,12 @@ class ApiSettings(BaseSettings):
     rate_limit_tenant_window_seconds: float = Field(
         default=60.0, validation_alias="RATE_LIMIT_TENANT_WINDOW_SECONDS"
     )
+    rate_limit_ip_max_requests: int = Field(
+        default=2000, validation_alias="RATE_LIMIT_IP_MAX_REQUESTS"
+    )
+    rate_limit_ip_window_seconds: float = Field(
+        default=60.0, validation_alias="RATE_LIMIT_IP_WINDOW_SECONDS"
+    )
 
     def cors_origins(self) -> list[str]:
         """Parsed allowlist: split on commas, drop blanks."""

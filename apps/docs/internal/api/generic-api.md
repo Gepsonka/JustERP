@@ -100,7 +100,9 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 Entries the caller may not `read` are omitted, as are modules with nothing
-visible and all child entities. `ETag` covers the metadata version plus the
+visible and all child entities; `enabled_modules` lists exactly the
+modules that have at least one visible item (empty when the caller may
+see nothing). `ETag` covers the metadata version plus the
 rendered menu; send `If-None-Match` to get `304`. The shape matches
 `navigationEntrySchema` in `packages/engine-web`, grouped into sections by
 `groupNavigation()`.
@@ -118,8 +120,17 @@ are omitted. `ETag` round-trips with `304` like the meta endpoints.
 
 ## Rate limiting
 
-Sliding windows per `(tenant, principal)` plus a wider per-tenant bucket,
-keyed from the verified bearer token — never from client headers:
+Sliding windows per verified `(tenant_id, principal_type, user_id)` plus
+a wider per-tenant bucket. The limit runs as a router dependency AFTER
+`get_request_context` verifies the bearer token, so only verified claims
+ever reach a bucket key: forged, expired, or missing tokens fail with
+`401` before any tenant or user counter is touched, and an attacker
+naming a victim tenant cannot burn the victim's budget. A service
+principal never shares a user's bucket even inside the same tenant. A
+separate best-effort bucket keyed on the connected peer
+(`request.client.host` — never `X-Forwarded-For`, no trusted-proxy
+configuration exists) resists floods of invalid tokens before auth
+rejects them:
 
 | Variable                           | Default | Meaning                       |
 | ---------------------------------- | ------- | ----------------------------- |
@@ -128,6 +139,8 @@ keyed from the verified bearer token — never from client headers:
 | `RATE_LIMIT_WINDOW_SECONDS`        | `60`    | Per-principal window          |
 | `RATE_LIMIT_TENANT_MAX_REQUESTS`   | `5000`  | Per-tenant hits per window    |
 | `RATE_LIMIT_TENANT_WINDOW_SECONDS` | `60`    | Per-tenant window             |
+| `RATE_LIMIT_IP_MAX_REQUESTS`       | `2000`  | Per-client-address hits       |
+| `RATE_LIMIT_IP_WINDOW_SECONDS`     | `60`    | Per-client-address window     |
 
 Over the limit answers `429` with a `Retry-After` header. `GET /health`,
 `/docs`, `/redoc`, `/openapi.json` and `GET /api/v1/openapi.json` are
