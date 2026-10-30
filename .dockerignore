@@ -1,0 +1,21 @@
+# Shared build context ignores (issue #85): never bake caches,
+# secrets, or generated output into images.
+node_modules
+dist
+.venv
+.venv*/
+__pycache__
+*.pyc
+.git
+.gitignore
+.env
+.env.*
+.pytest_cache
+.mypy_cache
+.ruff_cache
+htmlcov
+coverage
+playwright-report
+test-results
+supabase/.branches
+supabase/.temp
