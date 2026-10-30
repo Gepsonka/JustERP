@@ -146,6 +146,35 @@ test.describe("theme tokens", () => {
     });
   });
 
+  test("placeholder reads as a page at desktop and phone widths", async ({ page }) => {
+    for (const { viewport, gutter } of [
+      { viewport: { width: 1280, height: 800 }, gutter: 32 },
+      { viewport: { width: 375, height: 667 }, gutter: 16 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme: "light" });
+      await page.goto("/");
+
+      const layout = await page.evaluate(() => {
+        const body = getComputedStyle(document.body);
+        const heading = document.querySelector("main h1");
+        if (!heading) throw new Error("placeholder heading is missing");
+        const box = heading.getBoundingClientRect();
+        return {
+          bodyFont: Number.parseFloat(body.fontSize),
+          headingFont: Number.parseFloat(getComputedStyle(heading).fontSize),
+          x: box.x,
+          y: box.y,
+        };
+      });
+      // Page title, clearly larger than body text.
+      expect(layout.headingFont).toBeGreaterThan(layout.bodyFont);
+      // Gutter keeps the content off the viewport edges.
+      expect(layout.x).toBe(gutter);
+      expect(layout.y).toBe(gutter);
+    }
+  });
+
   test("a tenant theme recolors tokens without code changes", async ({ page }) => {
     await page.emulateMedia({ colorScheme: "light" });
     await page.goto("/");

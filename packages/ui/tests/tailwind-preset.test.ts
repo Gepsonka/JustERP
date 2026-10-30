@@ -50,6 +50,10 @@ describe("tailwind preset token mapping", () => {
     );
   });
 
+  it("maps the spacing scale to the spacing tokens", () => {
+    expect(new Set(referencedVars(extend["spacing"]))).toEqual(new Set(Object.keys(base.spacing)));
+  });
+
   it("spot-checks the shadcn/ui names components use", () => {
     const colors = extend["colors"] as Record<string, unknown>;
     expect(colors["background"]).toBe("var(--background)");
@@ -71,12 +75,15 @@ describe("tailwind preset token mapping", () => {
     expect(chart["6"]).toBe("var(--chart-6)");
     const radii = extend["borderRadius"] as Record<string, string>;
     expect(radii["md"]).toBe("var(--radius-md)");
+    const spacing = extend["spacing"] as Record<string, string>;
+    expect(spacing["4"]).toBe("var(--space-4)");
+    expect(spacing["8"]).toBe("var(--space-8)");
     const shadows = extend["boxShadow"] as Record<string, string>;
     expect(shadows["md"]).toBe("var(--shadow-md)");
   });
 
   it("contains no literal values, only var(--…) references", () => {
-    for (const section of ["colors", "borderRadius", "boxShadow", "fontFamily"]) {
+    for (const section of ["colors", "borderRadius", "boxShadow", "fontFamily", "spacing"]) {
       for (const leaf of leafStrings(extend[section])) {
         expect(leaf).not.toMatch(/#[0-9a-fA-F]/);
         expect(leaf).toContain("var(--");

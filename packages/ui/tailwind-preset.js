@@ -114,6 +114,16 @@ const fontFamily = {
   mono: [token("font-mono")],
 };
 
+/** Page gutters and stack gaps come from the spacing tokens. */
+const spacing = {
+  1: token("space-1"),
+  2: token("space-2"),
+  3: token("space-3"),
+  4: token("space-4"),
+  6: token("space-6"),
+  8: token("space-8"),
+};
+
 /**
  * `dark:` follows the same rules as the theme (see `src/theme/css.ts`): the OS
  * dark scheme applies unless `<html data-theme="light">` opts out, and
@@ -138,6 +148,7 @@ export default {
       borderRadius,
       boxShadow,
       fontFamily,
+      spacing,
     },
   },
 };
