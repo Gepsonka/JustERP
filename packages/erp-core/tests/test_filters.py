@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -9,6 +10,9 @@ from typing import Any
 import pytest
 from erp_core.errors import ValidationError
 from erp_core.filters import (
+    MAX_CONDITIONS,
+    MAX_DEPTH,
+    MAX_IN_VALUES,
     FieldType,
     FilterError,
     FilterField,
@@ -409,3 +413,63 @@ def test_valid_filters_always_compile(filter_json: FilterJson) -> None:
     assert fragment is not None
     sql, _ = compile_to_sql(fragment)
     assert sql
+
+
+def _nested(levels: int) -> FilterJson:
+    node: FilterJson = {"field": "status", "op": "=", "value": "x"}
+    for _ in range(levels):
+        node = {"and": [node]}
+    return node
+
+
+def test_max_depth_passes() -> None:
+    assert compile_filter(_nested(MAX_DEPTH), fields=FIELDS) is not None
+
+
+def test_over_max_depth_rejected() -> None:
+    with pytest.raises(FilterError, match="maximum depth"):
+        compile_filter(_nested(MAX_DEPTH + 1), fields=FIELDS)
+
+
+def test_very_deep_payload_rejected_without_recursion_error() -> None:
+    started = time.monotonic()
+    with pytest.raises(FilterError, match="maximum depth"):
+        compile_filter(_nested(5000), fields=FIELDS)
+    assert time.monotonic() - started < 2
+
+
+def _many_conditions(count: int) -> FilterJson:
+    return {"and": [{"field": "status", "op": "=", "value": f"v{index}"} for index in range(count)]}
+
+
+def test_max_conditions_passes() -> None:
+    assert compile_filter(_many_conditions(MAX_CONDITIONS), fields=FIELDS) is not None
+
+
+def test_over_max_conditions_rejected() -> None:
+    with pytest.raises(FilterError, match="at most"):
+        compile_filter(_many_conditions(MAX_CONDITIONS + 1), fields=FIELDS)
+
+
+def test_max_in_values_passes() -> None:
+    fragment = compile_filter(
+        {
+            "field": "status",
+            "op": "in",
+            "value": [f"v{index}" for index in range(MAX_IN_VALUES)],
+        },
+        fields=FIELDS,
+    )
+    assert fragment is not None
+
+
+def test_over_max_in_values_rejected() -> None:
+    with pytest.raises(FilterError, match="at most"):
+        compile_filter(
+            {
+                "field": "status",
+                "op": "in",
+                "value": [f"v{index}" for index in range(MAX_IN_VALUES + 1)],
+            },
+            fields=FIELDS,
+        )

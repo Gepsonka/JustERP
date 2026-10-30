@@ -17,6 +17,9 @@ Security model (§23: "no raw SQL from users"):
   (built from metadata, not from the request) and must be valid SQL identifiers.
 - Values always travel as bound parameters. Use :func:`compile_to_sql` to see
   the ``(SQL, params)`` split.
+- Size limits (:data:`MAX_DEPTH`, :data:`MAX_CONDITIONS`, :data:`MAX_IN_VALUES`)
+  reject denial-of-service payloads with :class:`FilterError` (HTTP 400),
+  never with a server error.
 
 This module is independent of the metadata compiler (#15) and the generic API
 (#10): those tickets will build the ``fields`` mapping from entity metadata.
@@ -93,6 +96,15 @@ CoercedValue = str | int | Decimal | bool | date | datetime | time
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _INT_LITERAL: Final = re.compile(r"^[+-]?[0-9]+$")
 
+MAX_DEPTH: Final = 8
+"""Maximum ``and``/``or`` nesting depth (the top-level filter is depth 0)."""
+
+MAX_CONDITIONS: Final = 100
+"""Maximum leaf conditions in one filter."""
+
+MAX_IN_VALUES: Final = 500
+"""Maximum values in one ``in``/``not_in`` list."""
+
 _POSTGRES_DIALECT: Final[Dialect] = sa.create_engine("postgresql+asyncpg://").dialect
 """Production dialect used only to render SQL text (never connects)."""
 
@@ -150,11 +162,12 @@ def compile_filter(
     Returns ``None`` when ``filter`` is ``None`` (no WHERE clause). Compose the
     result into ``select().where(...)``; SQLAlchemy binds every value as a
     parameter at execution. Raises :class:`FilterError` on any user error:
-    unknown field, bad operator, mistyped value, or v0 out-of-scope syntax.
+    unknown field, bad operator, mistyped value, v0 out-of-scope syntax, or a
+    size limit (:data:`MAX_DEPTH`, :data:`MAX_CONDITIONS`, :data:`MAX_IN_VALUES`).
     """
     if filter is None:
         return None
-    return _compile_node(filter, fields=fields, path="$")
+    return _compile_node(filter, fields=fields, path="$", depth=0, budget=_Budget())
 
 
 def compile_to_sql(fragment: ColumnElement[bool]) -> tuple[str, dict[str, Any]]:
@@ -169,9 +182,18 @@ def compile_to_sql(fragment: ColumnElement[bool]) -> tuple[str, dict[str, Any]]:
     return str(compiled), dict(compiled.params)
 
 
+class _Budget:
+    """Per-compile budget: leaf conditions seen so far."""
+
+    def __init__(self) -> None:
+        self.conditions = 0
+
+
 def _compile_node(
-    node: object, *, fields: Mapping[str, FilterField], path: str
+    node: object, *, fields: Mapping[str, FilterField], path: str, depth: int, budget: _Budget
 ) -> ColumnElement[bool]:
+    if depth > MAX_DEPTH:
+        raise FilterError(f"{path}: filter nesting exceeds maximum depth of {MAX_DEPTH}", path=path)
     if not isinstance(node, Mapping):
         raise FilterError(f"{path}: filter must be a JSON object", path=path)
     keys = set(node.keys())
@@ -181,7 +203,13 @@ def _compile_node(
         if not isinstance(children, list) or not children:
             raise FilterError(f"{path}.{keyword}: must be a non-empty list of filters", path=path)
         parts = [
-            _compile_node(child, fields=fields, path=f"{path}.{keyword}[{index}]")
+            _compile_node(
+                child,
+                fields=fields,
+                path=f"{path}.{keyword}[{index}]",
+                depth=depth + 1,
+                budget=budget,
+            )
             for index, child in enumerate(children)
         ]
         return sa.and_(*parts) if keyword == "and" else sa.or_(*parts)
@@ -198,6 +226,7 @@ def _compile_node(
             value=node.get("value"),
             fields=fields,
             path=path,
+            budget=budget,
         )
     raise FilterError(
         f'{path}: filter must be {{"and": [...]}}/{{"or": [...]}} '
@@ -213,7 +242,11 @@ def _compile_condition(
     value: Any,
     fields: Mapping[str, FilterField],
     path: str,
+    budget: _Budget,
 ) -> ColumnElement[bool]:
+    budget.conditions += 1
+    if budget.conditions > MAX_CONDITIONS:
+        raise FilterError(f"{path}: too many conditions (at most {MAX_CONDITIONS})", path=path)
     if not isinstance(field_name, str) or not field_name:
         raise FilterError(f"{path}.field: must be a non-empty string", path=path)
     field = fields.get(field_name)
@@ -320,6 +353,11 @@ def _compile_like(
 def _coerce_list(op: str, value: Any, field: FilterField, path: str) -> list[CoercedValue]:
     if not isinstance(value, (list, tuple)) or not value:
         raise FilterError(f"{path}.value: {op} needs a non-empty list of values", path=path)
+    if len(value) > MAX_IN_VALUES:
+        raise FilterError(
+            f"{path}.value: {op} accepts at most {MAX_IN_VALUES} values (got {len(value)})",
+            path=path,
+        )
     return [
         _coerce_scalar(item, field, f"{path}.value[{index}]") for index, item in enumerate(value)
     ]
