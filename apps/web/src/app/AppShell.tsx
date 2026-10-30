@@ -357,6 +357,19 @@ export function AppShell(): JSX.Element {
           <SheetHeader>
             <SheetTitle className="sr-only">Header menu</SheetTitle>
           </SheetHeader>
+          <button
+            type="button"
+            aria-label="Open command palette"
+            onClick={() => {
+              setMenuOpen(false);
+              setPaletteOpen(true);
+            }}
+            className="mb-2 flex min-h-[44px] w-full items-center gap-2 rounded-md bg-sidebar-accent px-3 text-sm text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Search className="size-4 shrink-0" aria-hidden="true" />
+            <span className="flex-1 truncate text-left">Search or jump to…</span>
+            <kbd className="rounded-md border border-sidebar-border px-1 text-xs">⌘K</kbd>
+          </button>
           {rail}
         </SheetContent>
       </Sheet>

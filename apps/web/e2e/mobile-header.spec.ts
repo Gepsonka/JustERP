@@ -33,6 +33,12 @@ async function installBackend(page: Page): Promise<void> {
   await page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );
+  // The app shell shows the active tenant in the rail, so it lists
+  // memberships on mount; without this the hermetic backend 401s and the
+  // global unauthorized handler signs the test session straight back out.
+  await page.route("**/api/v1/session/tenants", async (route) =>
+    json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
+  );
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerListView);
@@ -63,6 +69,19 @@ test("header controls stay reachable at 375px", async ({ page }) => {
   await expect(menu.getByRole("button", { name: "Switch tenant" })).toBeVisible();
   const signOut = menu.getByRole("button", { name: /sign out/i });
   await expect(signOut).toBeVisible();
+
+  // The Radix Sheet slides in; wait until it has settled before measuring
+  // (mid-animation frames sit off-viewport by design).
+  await expect
+    .poll(
+      async () =>
+        (await menu
+          .getByRole("button")
+          .first()
+          .evaluate((button) => button.getBoundingClientRect().x)) ?? -1,
+      { timeout: 5000 },
+    )
+    .toBeGreaterThanOrEqual(0);
 
   // Every menu control fits inside the 375px viewport (nothing clipped
   // right of the viewport, the original sign-out bug).
