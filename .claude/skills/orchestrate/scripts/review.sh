@@ -35,7 +35,9 @@ check() {
   fi
 }
 
+check "committed (clean worktree)" test -z "$(git status --porcelain)"
 check "ruff" uv run --all-packages --all-groups ruff check .
+check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
 check "mypy" uv run --all-packages --all-groups mypy packages apps tools
 check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests -q
 check "typecheck" pnpm typecheck
