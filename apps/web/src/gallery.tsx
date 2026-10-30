@@ -89,7 +89,10 @@ const REASON_DEF: FieldDef = {
   depends_on: 'doc.status == "To Bill"',
 };
 
-/** Temporary demo page for issue #39: every default widget, one screen. */
+/** Temporary demo page for issue #39: every default widget, one screen.
+ *
+ * Development-only: `App` renders it behind `import.meta.env.DEV` with a
+ * dynamic `import()`, so it never ships in production bundles. */
 export function WidgetGallery(): JSX.Element {
   const [doc, setDoc] = useState<Doc>({
     name: "Acme Corp",
@@ -122,7 +125,8 @@ export function WidgetGallery(): JSX.Element {
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 sm:p-8">
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">Field widgets</h1>
       <p className="text-sm text-muted-foreground">
-        Every default widget from the registry, bound to one document. Temporary demo for issue #39.
+        Every default widget from the registry, bound to one document. Development-only preview
+        (open with ?gallery while running the dev server).
       </p>
 
       <Section title="Text">
