@@ -11,11 +11,13 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "test": "vitest run",
+    "build:modules": "vite-node scripts/generate-modules.ts --",
     "e2e": "playwright test"
   },
   "dependencies": {
     "@hookform/resolvers": "^3.9.0",
     "@justerp/engine": "workspace:*",
+    "@justerp/module-core": "workspace:*",
     "@justerp/ui": "workspace:*",
     "@tanstack/react-query": "^5.59.0",
     "@tanstack/react-router": "^1.60.0",
@@ -42,6 +44,7 @@
     "tailwindcss": "^3.4",
     "typescript": "^5.6.3",
     "vite": "^5.4.8",
+    "vite-node": "^2.1.0",
     "vitest": "^2.1.0",
     "vitest-axe": "^0.1.0"
   }
