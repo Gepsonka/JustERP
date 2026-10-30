@@ -567,9 +567,11 @@ async def test_failing_hook_rolls_everything_back(seed: dict[str, Any]) -> None:
     finally:
         await admin.close()
 
+    # Issue #27 default mode: the counter is bumped in its own short transaction,
+    # so the rolled-back create burns COMP-00001 and the retry takes COMP-00002.
     retry = await _create(app, {"company_name": "Second"})
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "COMP-00001"
+    assert retry.json()["name"] == "COMP-00002"
 
 
 async def test_controller_validate_runs_in_lifecycle(seed: dict[str, Any]) -> None:
@@ -593,7 +595,9 @@ def _customer_body(name: str, email: str | None = None) -> dict[str, Any]:
     return body
 
 
-async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, Any]) -> None:
+async def test_duplicate_email_returns_409_with_documented_series_gap(
+    seed: dict[str, Any],
+) -> None:
     app = _app_for(seed["tenant_a"])
     first = await _create(app, _customer_body("A Corp", "dup@example.com"), entity=CUSTOMER)
     assert first.status_code == 201, first.text
@@ -618,10 +622,11 @@ async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, An
     finally:
         await admin.close()
 
-    # The rolled-back allocation leaves no gap: the next name is CUST-00002.
+    # Issue #27 default mode: the 409 rollback burns CUST-00002 in the separate
+    # counter transaction, so the retry takes CUST-00003 (gaps allowed, ARCH §24).
     retry = await _create(app, _customer_body("C Corp", "other@example.com"), entity=CUSTOMER)
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "CUST-00002"
+    assert retry.json()["name"] == "CUST-00003"
 
 
 async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:

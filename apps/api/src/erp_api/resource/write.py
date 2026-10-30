@@ -162,8 +162,15 @@ async def create_document(
     naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
     if not isinstance(naming_rule, str) or not naming_rule:
         raise errors.IntegrationError(f"Entity {entity_key!r} has no naming series in v0")
+    gap_free = (
+        compiled.naming.get("gap_free", False) if isinstance(compiled.naming, dict) else False
+    )
     columns["name"] = await naming.allocate_name(
-        engine.tx.connection, tenant_id=engine.tenant_id, series=naming_rule
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        series=naming_rule,
+        fields=validated,
+        gap_free=bool(gap_free),
     )
 
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
