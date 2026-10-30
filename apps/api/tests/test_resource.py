@@ -11,6 +11,7 @@ hook fails.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -567,9 +568,11 @@ async def test_failing_hook_rolls_everything_back(seed: dict[str, Any]) -> None:
     finally:
         await admin.close()
 
+    # Issue #27 default mode: the counter is bumped in its own short transaction,
+    # so the rolled-back create burns COMP-00001 and the retry takes COMP-00002.
     retry = await _create(app, {"company_name": "Second"})
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "COMP-00001"
+    assert retry.json()["name"] == "COMP-00002"
 
 
 async def test_controller_validate_runs_in_lifecycle(seed: dict[str, Any]) -> None:
@@ -593,7 +596,9 @@ def _customer_body(name: str, email: str | None = None) -> dict[str, Any]:
     return body
 
 
-async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, Any]) -> None:
+async def test_duplicate_email_returns_409_with_documented_series_gap(
+    seed: dict[str, Any],
+) -> None:
     app = _app_for(seed["tenant_a"])
     first = await _create(app, _customer_body("A Corp", "dup@example.com"), entity=CUSTOMER)
     assert first.status_code == 201, first.text
@@ -618,10 +623,30 @@ async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, An
     finally:
         await admin.close()
 
-    # The rolled-back allocation leaves no gap: the next name is CUST-00002.
+    # Issue #27 default mode: the 409 rollback burns CUST-00002 in the separate
+    # counter transaction, so the retry takes CUST-00003 (gaps allowed, ARCH §24).
     retry = await _create(app, _customer_body("C Corp", "other@example.com"), entity=CUSTOMER)
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "CUST-00002"
+    assert retry.json()["name"] == "CUST-00003"
+
+
+async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:
+    """30 concurrent customer creates through the API stay distinct (issue #27).
+
+    Each request holds a request-pool connection while allocating its name;
+    the dedicated naming pool keeps this from deadlocking (10 request-pool
+    connections would otherwise starve 30 concurrent creates)."""
+    app = _app_for(seed["tenant_a"])
+
+    async def _create_one(index: int) -> str:
+        response = await _create(app, _customer_body(f"Load {index:02d}"), entity=CUSTOMER)
+        assert response.status_code == 201, response.text
+        name = response.json()["name"]
+        assert isinstance(name, str)
+        return name
+
+    names = await asyncio.wait_for(asyncio.gather(*(_create_one(index) for index in range(30))), 60)
+    assert len(set(names)) == 30
 
 
 async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:

@@ -24,6 +24,7 @@ const sidebars: SidebarsConfig = {
         "runbooks/tenants",
         "runbooks/incidents",
         "runbooks/audit",
+        "runbooks/naming",
       ],
     },
     {
