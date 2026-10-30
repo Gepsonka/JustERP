@@ -79,18 +79,35 @@ uv sync --all-packages --all-groups
 pnpm install
 ```
 
+Install every module (migrations + metadata sync, in dependency order):
+
 ```bash
-DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" uv run --all-packages --all-groups erp modules install core
+uv run erp modules install --all
 ```
 
-Run the API and the frontend (in separate terminals):
+Create a demo tenant with a login and sample data (the initial admin
+password is printed once; use `--password-stdin` for scripts):
 
 ```bash
-uv run --project apps/api uvicorn erp_api.main:app --reload --port 8000
+uv run erp tenant create demo --with-sample-data
 ```
 
+Run everything with reload and prefixed logs (API + worker + web app;
+Ctrl+C stops all of them):
+
 ```bash
-pnpm dev:web
+uv run erp dev
+```
+
+Other daily commands:
+
+```bash
+uv run erp modules list                  # versions, installed state, enabled tenants
+uv run erp modules upgrade --all          # apply new migrations, re-sync metadata
+uv run erp tenant enable demo crm         # enable a module (deps first)
+uv run erp tenant list                    # all tenants
+uv run erp tenant show demo               # modules, users, roles
+uv run erp metadata compile --check     # compile every entity for every tenant
 ```
 
 ## Testing
@@ -100,7 +117,7 @@ supabase test db
 ```
 
 ```bash
-uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests -q
+uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests tools/erp-cli/tests -q
 ```
 
 ```bash
