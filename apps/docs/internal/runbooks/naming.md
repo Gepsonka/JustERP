@@ -53,14 +53,19 @@ restart at 1. Rules:
 ## Gap-free mode and the trade-off
 
 - **Default (`gap_free: false`).** The counter is bumped in its own short
-  transaction on a pooled connection, so concurrent creates never hold one
-  row lock for the whole request. A request that later rolls back still
-  burns its number — gaps are allowed.
+  transaction on a dedicated pooled connection, so concurrent creates never
+  hold one row lock for the whole request. A request that later rolls back
+  still burns its number — gaps are allowed.
 - **Gap-free (`gap_free: true`).** The counter is bumped inside the request
   transaction, so a rolled-back document burns no number — at the cost of
   serializing concurrent creates of that series on the counter row.
 
-Use the default unless a regulator or an auditor numbers the documents.
+A failed save burns a number unless the series is `gap_free`: if the
+request rolls back after the counter was bumped — a validation error, a
+409 conflict, a failing hook — the next document skips the burned number.
+Set `gap_free: true` for legally sequential documents (invoices) where
+the numbers must have no gaps. The cost is throughput: creates of that
+series serialize on the counter row, so use the default everywhere else.
 The allocation always times out after a few seconds rather than hanging a
 request on a contended series row.
 
