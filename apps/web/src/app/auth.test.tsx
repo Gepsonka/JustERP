@@ -37,10 +37,20 @@ const fakeAuth = {
   signOut: vi.fn(async () => ({ error: null })),
 };
 
-vi.mock("./supabaseClient.js", () => ({
-  getSupabase: () => ({ auth: fakeAuth }),
-  resetSupabaseForTests: () => undefined,
-}));
+vi.mock("./supabaseClient.js", () => {
+  function stubChannel() {
+    const channel = {
+      on: () => channel,
+      subscribe: () => channel,
+      unsubscribe: () => undefined,
+    };
+    return channel;
+  }
+  return {
+    getSupabase: () => ({ auth: fakeAuth, channel: () => stubChannel() }),
+    resetSupabaseForTests: () => undefined,
+  };
+});
 
 beforeEach(() => {
   callbacks.length = 0;

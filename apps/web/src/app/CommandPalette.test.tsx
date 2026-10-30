@@ -1,0 +1,148 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import type { JSX, ReactNode } from "react";
+import { beforeEach, describe, expect, it } from "vitest";
+import { navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
+import { CommandPalette, paletteItems } from "./CommandPalette.js";
+
+const ENTRIES = [
+  { section: "Sales", label: "Customers", path: "/app/crm.Customer" },
+  { section: "Sales", label: "Orders", path: "/app/sales.Order" },
+  { section: "Help", label: "About", path: "/about" },
+];
+
+function LocationProbe(): JSX.Element {
+  const location = useLocation();
+  return <p data-testid="location">{location.pathname}</p>;
+}
+
+/**
+ * Palette under test with seeded navigation (no MSW): navigation is fresh
+ * for 30s, so the seeded cache is used and no fetch fires.
+ */
+function renderPalette(): void {
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+  });
+  useUiStore.getState().setCommandPaletteOpen(true);
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
+  });
+  queryClient.setQueryData(navigationKeys.all, {
+    sections: [
+      {
+        name: "Sales",
+        items: [
+          { section: "Sales", label: "Customers", path: "/app/crm.Customer" },
+          { section: "Sales", label: "Orders", path: "/app/sales.Order" },
+        ],
+      },
+      {
+        name: "Help",
+        items: [{ section: "Help", label: "About", path: "/about" }],
+      },
+    ],
+    entries: ENTRIES,
+    source: "api",
+  });
+  function Wrapper({ children }: { children: ReactNode }): JSX.Element {
+    return (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/app/crm.Customer"]}>
+          <Routes>
+            <Route path="*" element={<LocationProbe />} />
+          </Routes>
+          {children}
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+  }
+  render(<CommandPalette />, { wrapper: Wrapper });
+}
+
+describe("paletteItems", () => {
+  it("adds a New item for entity pages and keeps plain links as-is", () => {
+    expect(paletteItems(ENTRIES)).toEqual([
+      {
+        key: "/app/crm.Customer",
+        label: "Sales / Customers",
+        hint: "/app/crm.Customer",
+        path: "/app/crm.Customer",
+      },
+      {
+        key: "/app/crm.Customer/new",
+        label: "Sales / New Customer",
+        hint: "/app/crm.Customer/new",
+        path: "/app/crm.Customer/new",
+      },
+      {
+        key: "/app/sales.Order",
+        label: "Sales / Orders",
+        hint: "/app/sales.Order",
+        path: "/app/sales.Order",
+      },
+      {
+        key: "/app/sales.Order/new",
+        label: "Sales / New Order",
+        hint: "/app/sales.Order/new",
+        path: "/app/sales.Order/new",
+      },
+      { key: "/about", label: "Help / About", hint: "/about", path: "/about" },
+    ]);
+  });
+
+  it("returns no items for empty navigation", () => {
+    expect(paletteItems([])).toEqual([]);
+  });
+});
+
+describe("CommandPalette", () => {
+  beforeEach(() => {
+    useUiStore.getState().setCommandPaletteOpen(false);
+  });
+
+  it("filters entries and navigates on Enter", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await user.type(screen.getByRole("combobox"), "order");
+    expect(screen.getByRole("option", { name: /Sales \/ Orders/ })).toBeVisible();
+    expect(screen.queryByRole("option", { name: /Customers/ })).toBeNull();
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/sales.Order"),
+    );
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  });
+
+  it("offers new-record items and closes on Escape", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await user.type(screen.getByRole("combobox"), "new customer");
+    await user.click(screen.getByRole("option", { name: /New Customer/ }));
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/crm.Customer/new"),
+    );
+  });
+
+  it("reports no matches instead of navigating nowhere", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    await user.type(screen.getByRole("combobox"), "zzz-no-such-page");
+    expect(await screen.findByRole("status")).toHaveTextContent("No pages or actions match.");
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull(),
+    );
+  });
+});

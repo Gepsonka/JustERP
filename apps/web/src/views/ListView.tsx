@@ -10,6 +10,7 @@ import {
 } from "@tanstack/react-table";
 import type { Document, EntityMeta, FieldDef, LayoutNode } from "@justerp/engine";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
+import { useRealtimeInvalidation } from "../engine/realtime.js";
 
 interface ColumnSpec {
   field: string;
@@ -119,6 +120,8 @@ export interface ListViewProps {
 export function ListView({ entity }: ListViewProps): JSX.Element {
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "list");
+  // Live updates arrive as invalidation hints and refetch through the API.
+  useRealtimeInvalidation({ entities: [entity] });
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [sorting, setSorting] = useState<SortingState>([]);
   const deferredInputs = useDeferredValue(inputs);

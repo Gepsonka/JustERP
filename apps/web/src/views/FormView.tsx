@@ -18,6 +18,7 @@ import {
 import type { DynamicLinkWidgetExtra, LinkOption, LinkWidgetExtra } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
+import { useRealtimeInvalidation } from "../engine/realtime.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
@@ -96,6 +97,8 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "form");
   const docQuery = useDocument(entity, documentId);
+  // Live updates arrive as invalidation hints and refetch through the API.
+  useRealtimeInvalidation({ entities: [entity], documentId });
 
   const meta = metaQuery.data?.data;
   const doc = documentId === null ? undefined : docQuery.data;

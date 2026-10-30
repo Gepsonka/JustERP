@@ -140,6 +140,62 @@ describe("createApiClient", () => {
     expect(result.etag).toBe('"1:abc"');
   });
 
+  it("fetches shell navigation from /meta/navigation", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        navigation: [{ section: "Sales", label: "Customers", path: "/app/crm.Customer" }],
+        enabled_modules: ["crm"],
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const response = await api.getNavigation();
+
+    expect(response.navigation).toHaveLength(1);
+    expect(response.enabled_modules).toEqual(["crm"]);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("/api/v1/meta/navigation");
+  });
+
+  it("surfaces 404 navigation so the shell can fall back to the registry", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ title: "not found" }, { status: 404 })),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.getNavigation().then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).isNotFound()).toBe(true);
+  });
+
+  it("rejects an invalid navigation shape instead of rendering empty", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ navigation: [{ label: "No section" }] })),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getNavigation()).rejects.toThrow(/Invalid navigation response/);
+  });
+
+  it("posts the tenant switch with no body back", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await api.switchTenant("tenant-2");
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/session/switch-tenant");
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(JSON.stringify({ tenant_id: "tenant-2" }));
+  });
+
   it("sends list params and returns the cursor page", async () => {
     const fetchMock = vi.fn(async () =>
       jsonResponse({ items: [{ id: "1" }], next_cursor: "cursor-2" }),

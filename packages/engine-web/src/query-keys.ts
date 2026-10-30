@@ -7,6 +7,11 @@ export const resourceKeys = {
   detail: (entity: string, id: string) => [...resourceKeys.entity(entity), "detail", id] as const,
 };
 
+/** Shell navigation cache key (`GET /api/v1/meta/navigation`). */
+export const navigationKeys = {
+  all: ["navigation"] as const,
+};
+
 /** Compiled metadata cache keys (`GET /api/v1/meta/{entity}`). */
 export const metaKeys = {
   all: ["meta"] as const,

@@ -52,7 +52,16 @@ export {
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
-export { resourceKeys, metaKeys } from "./query-keys.js";
+export { resourceKeys, metaKeys, navigationKeys } from "./query-keys.js";
+export {
+  navigationEntrySchema,
+  navigationResponseSchema,
+  parseNavigationResponse,
+  groupNavigation,
+} from "./navigation.js";
+export type { NavigationResponse, NavigationSection } from "./navigation.js";
+export { realtimeChannelName, parseRealtimeHint } from "./realtime.js";
+export type { RealtimeHint } from "./realtime.js";
 export { buildZodSchema } from "./schema.js";
 export { ApiError, createApiClient } from "./api-client.js";
 export type {

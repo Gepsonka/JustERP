@@ -1,3 +1,5 @@
+import { parseNavigationResponse } from "./navigation.js";
+import type { NavigationResponse } from "./navigation.js";
 import type {
   CompiledView,
   ConflictDetails,
@@ -83,6 +85,11 @@ function errorMessage(body: unknown, fallback: string): string {
     if (typeof record["message"] === "string" && record["message"].length > 0) {
       return record["message"];
     }
+    // FastAPI `HTTPException` serializes as `{ detail }` (notably the
+    // tenant-switch 401 for non-members).
+    if (typeof record["detail"] === "string" && record["detail"].length > 0) {
+      return record["detail"];
+    }
   }
   return fallback;
 }
@@ -122,7 +129,11 @@ export function createApiClient(opts: ApiClientOptions) {
     }
   }
 
-  async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  async function request<T>(
+    path: string,
+    init?: RequestInit,
+    options?: { silentUnauthorized?: boolean },
+  ): Promise<T> {
     const token = opts.getToken();
     const hasBody = init?.body !== undefined;
     const res = await fetch(`${opts.baseUrl}${path}`, {
@@ -136,6 +147,13 @@ export function createApiClient(opts: ApiClientOptions) {
       },
     });
     if (res.status === 401) {
+      // A 401 from tenant switching means "not a member of that tenant",
+      // not an expired session: surface the server message without
+      // signing the user out of a session that is still valid.
+      if (options?.silentUnauthorized === true) {
+        const body = await parseBody(res);
+        throw new ApiError(401, errorMessage(body, "Not a member of the requested tenant"));
+      }
       opts.onUnauthorized?.();
       throw new ApiError(401, "Session expired — please sign in again");
     }
@@ -182,6 +200,35 @@ export function createApiClient(opts: ApiClientOptions) {
   return {
     getMe: (): Promise<{ user_id: string; tenant_id: string }> =>
       request<{ user_id: string; tenant_id: string }>("/api/v1/me"),
+
+    /**
+     * Shell navigation for the tenant's enabled modules
+     * (`ARCHITECTURE.md` §12, §17.5). Throws 404 when the backend does
+     * not serve the endpoint yet — the shell falls back to registry
+     * navigation then. A 200 with an invalid shape throws: an empty
+     * shell would hide that backend bug.
+     */
+    getNavigation: async (options?: RequestOptions): Promise<NavigationResponse> => {
+      const payload = await request<unknown>("/api/v1/meta/navigation", {
+        signal: options?.signal,
+      });
+      return parseNavigationResponse(payload);
+    },
+
+    /**
+     * Switch the active tenant (`ARCHITECTURE.md` §15.1). Resolves with
+     * no body (204); the caller must then refresh the Supabase session so
+     * the next JWT carries the new `tenant_id` claim.
+     */
+    switchTenant: (tenantId: string): Promise<void> =>
+      request<void>(
+        "/api/v1/session/switch-tenant",
+        {
+          method: "POST",
+          body: JSON.stringify({ tenant_id: tenantId }),
+        },
+        { silentUnauthorized: true },
+      ),
 
     getMeta: async (
       entity: string,
