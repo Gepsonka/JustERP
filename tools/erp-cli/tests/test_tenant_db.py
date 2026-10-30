@@ -19,6 +19,7 @@ import pytest
 from erp_cli.cli import app
 from erp_cli.common import repo_root
 from erp_cli.tenant import _load_sample_data
+from erp_core import naming
 from typer.testing import CliRunner, Result
 
 pytestmark = pytest.mark.db
@@ -83,6 +84,7 @@ async def _cleanup(slugs: list[str], owner_dsn: str, base_url: str, key: str) ->
             auth_ids = [str(record["user_id"]) for record in users]
             await conn.execute('delete from core."user" where id = any($1::uuid[])', auth_ids)
             await conn.execute("delete from crm.customer where tenant_id = $1", tenant_id)
+            await conn.execute("delete from core.naming_counter where tenant_id = $1", tenant_id)
             await conn.execute("delete from core.tenant where id = $1", tenant_id)
             for auth_id in auth_ids:
                 await asyncio.to_thread(_auth_delete, base_url, key, auth_id)
@@ -329,3 +331,74 @@ def test_sample_data_loaded_once(
     assert (rows, files) == (0, [])
     customers_after, _ = asyncio.run(counts())
     assert customers_after == 8
+
+
+def test_sample_data_uses_naming_series(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+    engine_dsn: str,
+) -> None:
+    """Sample names come from the naming allocator: 8 rows take CUST-00001..08
+    and the next allocated name (as the API would allocate it) is CUST-00009."""
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email, "--modules", "crm", "--with-sample-data")
+
+    async def customer_names() -> list[str]:
+        owner = await asyncpg.connect(admin_dsn)
+        try:
+            tenant_id = await _tenant_id(admin_dsn, slug)
+            rows = await owner.fetch(
+                "select name from crm.customer where tenant_id = $1 order by name",
+                tenant_id,
+            )
+            return [str(record["name"]) for record in rows]
+        finally:
+            await owner.close()
+
+    assert asyncio.run(customer_names()) == [f"CUST-{i:05d}" for i in range(1, 9)]
+
+    async def create_one_more() -> str:
+        owner = await asyncpg.connect(admin_dsn)
+        try:
+            tenant_id = await _tenant_id(admin_dsn, slug)
+            user_id = uuid.UUID(
+                str(
+                    await owner.fetchval(
+                        "select user_id from core.user_role where tenant_id = $1 limit 1",
+                        tenant_id,
+                    )
+                )
+            )
+        finally:
+            await owner.close()
+        engine = await asyncpg.connect(engine_dsn)
+        try:
+            async with engine.transaction():
+                await engine.execute(
+                    "select set_config('app.tenant_id', $1, true),"
+                    " set_config('app.user_id', $2, true)",
+                    str(tenant_id),
+                    str(user_id),
+                )
+                allocated = await naming.allocate_name(
+                    engine, tenant_id=tenant_id, series="CUST-.#####"
+                )
+                await engine.execute(
+                    "insert into crm.customer"
+                    " (tenant_id, name, customer_name, owner_id, created_by)"
+                    " values ($1, $2, 'Ninth Customer', $3, $3)",
+                    tenant_id,
+                    allocated,
+                    user_id,
+                )
+                return allocated
+        finally:
+            await engine.close()
+
+    assert asyncio.run(create_one_more()) == "CUST-00009"
+    assert len(asyncio.run(customer_names())) == 9

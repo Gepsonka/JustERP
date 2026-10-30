@@ -22,11 +22,14 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import typer
 import yaml
+from erp_core import naming
+from erp_core.db import EngineTransaction
+from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.resolver import resolve_auto_install
 
@@ -209,6 +212,32 @@ def _quote_ident(name: str, what: str) -> str:
     return f'"{name}"'
 
 
+async def _naming_series(
+    engine_conn: asyncpg.Connection,
+    tenant_id: UUID,
+    entity_key: str,
+    file_name: str,
+) -> str | None:
+    """Naming series for ``entity_key`` from its compiled document (as the API reads it).
+
+    Returns None for entities without a naming series (the loader then falls
+    back to a generated unique name). Wraps compiler lookup failures as
+    ``BadParameter`` so stale demo files fail with a usable message.
+    """
+    try:
+        compiled, _ = await get_compiled_entity(
+            EngineTransaction(engine_conn), tenant_id=tenant_id, entity_key=entity_key
+        )
+    except Exception as exc:
+        raise typer.BadParameter(
+            f"demo {file_name}: cannot compile entity {entity_key!r} ({exc})"
+        ) from exc
+    naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
+    if not isinstance(naming_rule, str) or not naming_rule:
+        return None
+    return naming_rule
+
+
 async def _load_sample_data(
     engine_conn: asyncpg.Connection,
     tenant_id: UUID,
@@ -217,6 +246,13 @@ async def _load_sample_data(
     root: Path,
 ) -> tuple[int, list[str]]:
     """Load every enabled module's ``demo/*.yaml`` rows (engine role, tenant-scoped).
+
+    Names come from the same allocator the API uses: each row's name is
+    allocated with :func:`erp_core.naming.allocate_name` from the entity's
+    naming series inside this transaction, so the tenant counter advances
+    and the next API-created document continues the sequence. Entities
+    without a naming series fall back to a generated unique name. Demo rows
+    must not carry an explicit ``name``.
 
     Returns (rows loaded, files loaded). Guarded by
     ``meta.tenant_sample_seed``: each tenant loads sample data at most once.
@@ -264,16 +300,29 @@ async def _load_sample_data(
                     )
                 schema, table_name = table.split(".", 1)
                 prefix = f"{_quote_ident(schema, 'schema')}.{_quote_ident(table_name, 'table')}"
+                series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
                 for index, row in enumerate(rows):
-                    if not isinstance(row, dict) or not isinstance(row.get("name"), str):
+                    if not isinstance(row, dict):
                         raise typer.BadParameter(
-                            f"demo {path.name}: rows[{index}] needs an explicit 'name'"
+                            f"demo {path.name}: rows[{index}] must be a mapping"
                         )
-                    columns = ["tenant_id", *row.keys(), "owner_id", "created_by"]
+                    if "name" in row:
+                        raise typer.BadParameter(
+                            f"demo {path.name}: rows[{index}] must not carry an explicit"
+                            " 'name' (allocated from the entity naming series)"
+                        )
+                    if series is not None:
+                        allocated = await naming.allocate_name(
+                            engine_conn, tenant_id=tenant_id, series=series
+                        )
+                    else:
+                        allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
+                    columns = ["tenant_id", "name", *row.keys(), "owner_id", "created_by"]
                     for column in row:
                         _quote_ident(str(column), "column")
                     values = [
                         str(tenant_id),
+                        allocated,
                         *[row[c] for c in row],
                         str(user_id),
                         str(user_id),
