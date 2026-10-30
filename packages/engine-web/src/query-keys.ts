@@ -6,3 +6,12 @@ export const resourceKeys = {
     [...resourceKeys.lists(entity), params] as const,
   detail: (entity: string, id: string) => [...resourceKeys.entity(entity), "detail", id] as const,
 };
+
+/** Compiled metadata cache keys (`GET /api/v1/meta/{entity}`). */
+export const metaKeys = {
+  all: ["meta"] as const,
+  entity: (entity: string) => [...metaKeys.all, entity] as const,
+  detail: (entity: string) => [...metaKeys.entity(entity), "detail"] as const,
+  view: (entity: string, viewType: string) =>
+    [...metaKeys.entity(entity), "view", viewType] as const,
+};

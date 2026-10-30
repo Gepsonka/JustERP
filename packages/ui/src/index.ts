@@ -9,11 +9,11 @@ export { ComputedWidget } from "./widgets/ComputedWidget.js";
 export { DataWidget } from "./widgets/DataWidget.js";
 export { DateTimeWidget, DateWidget, TimeWidget } from "./widgets/DateWidgets.js";
 export { DynamicLinkWidget } from "./widgets/DynamicLinkWidget.js";
-export type { DynamicLinkValue } from "./widgets/DynamicLinkWidget.js";
+export type { DynamicLinkValue, DynamicLinkWidgetExtra } from "./widgets/DynamicLinkWidget.js";
 export { IntWidget } from "./widgets/IntWidget.js";
 export { JsonWidget } from "./widgets/JsonWidget.js";
 export { LinkWidget } from "./widgets/LinkWidget.js";
-export type { LinkOption } from "./widgets/LinkWidget.js";
+export type { LinkOption, LinkWidgetExtra } from "./widgets/LinkWidget.js";
 export { MultiSelectWidget } from "./widgets/MultiSelectWidget.js";
 export {
   CurrencyWidget,

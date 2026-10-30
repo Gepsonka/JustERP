@@ -1,4 +1,15 @@
-export type { EntityMeta, FieldChoice, FieldDef, FieldOptions } from "./types.js";
+export type {
+  CompiledView,
+  ConflictDetails,
+  Document,
+  EntityMeta,
+  FieldChoice,
+  FieldDef,
+  FieldOptions,
+  FieldValidationError,
+  LayoutNode,
+  ListResponse,
+} from "./types.js";
 export { shouldShowField } from "./depends.js";
 export type {
   FrontendAction,
@@ -41,8 +52,15 @@ export {
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
-export { resourceKeys } from "./query-keys.js";
+export { resourceKeys, metaKeys } from "./query-keys.js";
 export { buildZodSchema } from "./schema.js";
-export { createApiClient } from "./api-client.js";
+export { ApiError, createApiClient } from "./api-client.js";
+export type {
+  ApiClient,
+  ApiClientOptions,
+  EtagResult,
+  ListParams,
+  RequestOptions,
+} from "./api-client.js";
 export { useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

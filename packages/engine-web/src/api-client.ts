@@ -1,29 +1,279 @@
-export interface ApiClientOptions {
-  baseUrl: string;
-  getToken: () => string | undefined;
+import type {
+  CompiledView,
+  ConflictDetails,
+  Document,
+  EntityMeta,
+  FieldValidationError,
+  ListResponse,
+} from "./types.js";
+
+/**
+ * Typed HTTP error for the generic resource and metadata APIs.
+ * `fieldErrors` carries 400 `errors: [{ field, message }]`; `details`
+ * carries 409 `details` (notably `current_version`).
+ */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly fieldErrors: FieldValidationError[];
+  readonly details: ConflictDetails | null;
+
+  constructor(
+    status: number,
+    message: string,
+    options?: { fieldErrors?: FieldValidationError[]; details?: ConflictDetails | null },
+  ) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.fieldErrors = options?.fieldErrors ?? [];
+    this.details = options?.details ?? null;
+  }
+
+  isNotFound(): boolean {
+    return this.status === 404;
+  }
+
+  isConflict(): boolean {
+    return this.status === 409;
+  }
+
+  isValidation(): boolean {
+    return this.status === 400;
+  }
+
+  isForbidden(): boolean {
+    return this.status === 403;
+  }
 }
 
+export interface ApiClientOptions {
+  baseUrl: string;
+  getToken: () => string | undefined | null;
+  /** Called once when the API answers 401 so the shell can sign out. */
+  onUnauthorized?: () => void;
+}
+
+export interface EtagResult<T> {
+  data: T;
+  /** Response ETag (`null` when the server sent none). */
+  etag: string | null;
+  /** True when the server answered 304 and `data` is the cached copy. */
+  notModified: boolean;
+}
+
+export interface ListParams {
+  filters?: Record<string, unknown> | string;
+  fields?: string;
+  order_by?: string;
+  limit?: number;
+  cursor?: string;
+  signal?: AbortSignal;
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+function errorMessage(body: unknown, fallback: string): string {
+  if (typeof body === "object" && body !== null) {
+    const record = body as Record<string, unknown>;
+    if (typeof record["title"] === "string" && record["title"].length > 0) {
+      return record["title"];
+    }
+    if (typeof record["message"] === "string" && record["message"].length > 0) {
+      return record["message"];
+    }
+  }
+  return fallback;
+}
+
+function fieldErrorsFrom(body: unknown): FieldValidationError[] {
+  if (typeof body !== "object" || body === null) return [];
+  const errors = (body as Record<string, unknown>)["errors"];
+  if (!Array.isArray(errors)) return [];
+  return errors.flatMap((entry): FieldValidationError[] => {
+    if (typeof entry !== "object" || entry === null) return [];
+    const record = entry as Record<string, unknown>;
+    if (typeof record["field"] !== "string" || typeof record["message"] !== "string") return [];
+    return [{ field: record["field"], message: record["message"] }];
+  });
+}
+
+function detailsFrom(body: unknown): ConflictDetails | null {
+  if (typeof body !== "object" || body === null) return null;
+  const details = (body as Record<string, unknown>)["details"];
+  if (typeof details !== "object" || details === null) return null;
+  return details as ConflictDetails;
+}
+
+/**
+ * Typed client for the generic metadata and resource APIs
+ * (`ARCHITECTURE.md` §12). The access token is attached per request;
+ * a 401 notifies `onUnauthorized` once so the auth shell can sign out.
+ */
 export function createApiClient(opts: ApiClientOptions) {
+  async function parseBody(res: Response): Promise<unknown> {
+    const text = await res.text();
+    if (text.length === 0) return null;
+    try {
+      return JSON.parse(text) as unknown;
+    } catch {
+      return null;
+    }
+  }
+
   async function request<T>(path: string, init?: RequestInit): Promise<T> {
     const token = opts.getToken();
+    const hasBody = init?.body !== undefined;
     const res = await fetch(`${opts.baseUrl}${path}`, {
       ...init,
       headers: {
-        "content-type": "application/json",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
+        ...(hasBody ? { "content-type": "application/json" } : {}),
+        ...(token !== undefined && token !== null && token.length > 0
+          ? { authorization: `Bearer ${token}` }
+          : {}),
         ...init?.headers,
       },
     });
-    if (res.status === 404) throw new Error("Not found (may be another tenant's record)");
-    if (res.status === 409) throw new Error("Conflict — reload and retry");
-    if (!res.ok) throw new Error(`Request failed: ${res.status}`);
-    return (await res.json()) as T;
+    if (res.status === 401) {
+      opts.onUnauthorized?.();
+      throw new ApiError(401, "Session expired — please sign in again");
+    }
+    if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+    if (res.status === 403) {
+      const body = await parseBody(res);
+      throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+    }
+    if (res.status === 409) {
+      const body = await parseBody(res);
+      throw new ApiError(409, errorMessage(body, "Conflict — reload and retry"), {
+        details: detailsFrom(body),
+      });
+    }
+    if (res.status === 400) {
+      const body = await parseBody(res);
+      const fieldErrors = fieldErrorsFrom(body);
+      const message =
+        fieldErrors.length > 0
+          ? fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ")
+          : errorMessage(body, `Request failed: ${res.status}`);
+      throw new ApiError(400, message, { fieldErrors });
+    }
+    if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+    return (await parseBody(res)) as T;
+  }
+
+  function searchParams(params: ListParams): string {
+    const query = new URLSearchParams();
+    if (params.filters !== undefined) {
+      query.set(
+        "filters",
+        typeof params.filters === "string" ? params.filters : JSON.stringify(params.filters),
+      );
+    }
+    if (params.fields !== undefined) query.set("fields", params.fields);
+    if (params.order_by !== undefined) query.set("order_by", params.order_by);
+    if (params.limit !== undefined) query.set("limit", String(params.limit));
+    if (params.cursor !== undefined) query.set("cursor", params.cursor);
+    const text = query.toString();
+    return text.length > 0 ? `?${text}` : "";
   }
 
   return {
-    getDocument: <T>(entity: string, id: string, _opts?: { signal?: AbortSignal }): Promise<T> =>
-      request<T>(`/api/v1/resource/${entity}/${id}`),
-    toast: (msg: string): void => console.log(`[toast] ${msg}`),
-    refresh: (): void => {},
+    getMe: (): Promise<{ user_id: string; tenant_id: string }> =>
+      request<{ user_id: string; tenant_id: string }>("/api/v1/me"),
+
+    getMeta: async (
+      entity: string,
+      options?: { etag?: string | null; signal?: AbortSignal },
+    ): Promise<EtagResult<EntityMeta>> => {
+      const token = opts.getToken();
+      const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+          ...(options?.etag !== undefined && options?.etag !== null
+            ? { "if-none-match": options.etag }
+            : {}),
+        },
+      });
+      if (res.status === 304) {
+        return { data: null as never, etag: options?.etag ?? null, notModified: true };
+      }
+      if (res.status === 401) {
+        opts.onUnauthorized?.();
+        throw new ApiError(401, "Session expired — please sign in again");
+      }
+      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
+      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      const etag = res.headers.get("etag");
+      return { data: (await res.json()) as EntityMeta, etag, notModified: false };
+    },
+
+    getView: async (
+      entity: string,
+      viewType: string,
+      options?: { etag?: string | null; signal?: AbortSignal },
+    ): Promise<EtagResult<CompiledView>> => {
+      const token = opts.getToken();
+      const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}/views/${viewType}`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+          ...(options?.etag !== undefined && options?.etag !== null
+            ? { "if-none-match": options.etag }
+            : {}),
+        },
+      });
+      if (res.status === 304) {
+        return { data: null as never, etag: options?.etag ?? null, notModified: true };
+      }
+      if (res.status === 401) {
+        opts.onUnauthorized?.();
+        throw new ApiError(401, "Session expired — please sign in again");
+      }
+      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
+      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      const etag = res.headers.get("etag");
+      return { data: (await res.json()) as CompiledView, etag, notModified: false };
+    },
+
+    listDocuments: (entity: string, params?: ListParams): Promise<ListResponse> =>
+      request<ListResponse>(`/api/v1/resource/${entity}${searchParams(params ?? {})}`, {
+        signal: params?.signal,
+      }),
+
+    getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
+      request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
+
+    createDocument: <T = Document>(entity: string, values: Record<string, unknown>): Promise<T> =>
+      request<T>(`/api/v1/resource/${entity}`, {
+        method: "POST",
+        body: JSON.stringify(values),
+      }),
+
+    updateDocument: <T = Document>(
+      entity: string,
+      id: string,
+      values: Record<string, unknown> & { version: number },
+    ): Promise<T> =>
+      request<T>(`/api/v1/resource/${entity}/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(values),
+      }),
   };
 }
+
+export type ApiClient = ReturnType<typeof createApiClient>;
