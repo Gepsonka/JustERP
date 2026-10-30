@@ -9,6 +9,17 @@ gh_() { env -u GITHUB_TOKEN gh "$@"; }
 repo="$(gh_ repo view --json nameWithOwner --jq .nameWithOwner)"
 head="$(git -C "$WT" rev-parse HEAD)"
 
+pr_state="$(gh_ pr list -R "$repo" --head "$BRANCH" --state open --json number,mergeable --jq '.[0] | "\(.number) \(.mergeable)"')"
+for _ in $(seq 1 6); do
+  [[ "$pr_state" == *UNKNOWN* ]] || break
+  sleep 5
+  pr_state="$(gh_ pr list -R "$repo" --head "$BRANCH" --state open --json number,mergeable --jq '.[0] | "\(.number) \(.mergeable)"')"
+done
+if [[ "$pr_state" == *CONFLICTING* ]]; then
+  echo "PR #${pr_state%% *} for $BRANCH conflicts with $BASE; CI will not run until the conflicts are resolved" >&2
+  exit 2
+fi
+
 run=""
 for _ in $(seq 1 40); do
   run="$(gh_ run list -R "$repo" --branch "$BRANCH" --commit "$head" --workflow CI --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
