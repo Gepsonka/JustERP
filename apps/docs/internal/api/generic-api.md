@@ -1,0 +1,136 @@
+---
+title: "Generic API"
+---
+
+# Generic API (`ARCHITECTURE.md` §12)
+
+One REST surface serves every entity from compiled metadata. Tenancy comes
+from the bearer token; callers never pass a tenant id. Unknown entities,
+cross-tenant ids, and rows hidden by record rules all return `404` (never
+`403`), so membership cannot be probed.
+
+## Endpoint table
+
+| Method & path                                        | Purpose                                | Success                      | Notes                                                                                                          |
+| ---------------------------------------------------- | -------------------------------------- | ---------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/resource/{entity}`                      | List with keyset pagination            | `200` `{items, next_cursor}` | `filters` (DSL below), `order_by`, `limit` (default 20, max 200), `cursor`                                     |
+| `GET /api/v1/resource/{entity}/search?q=`            | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50                                                                                     |
+| `GET /api/v1/resource/{entity}/{id}`                 | Read one document                      | `200`                        | Includes custom fields and `version`                                                                           |
+| `POST /api/v1/resource/{entity}`                     | Create                                 | `201`                        | Validated against the write spec (custom fields included)                                                      |
+| `PATCH /api/v1/resource/{entity}/{id}`               | Update; body carries `version`         | `200`                        | Stale `version` returns `409`                                                                                  |
+| `DELETE /api/v1/resource/{entity}/{id}`              | Delete; body carries `version`         | `204` / `200`                | Drafts hard-delete (`204`); submitted docs reject (`400`); cancelled docs soft-delete via `deleted_at` (`200`) |
+| `POST /api/v1/resource/{entity}/{id}/actions/submit` | Submit a draft                         | `200`                        | Only `is_submittable` entities                                                                                 |
+| `POST /api/v1/resource/{entity}/{id}/actions/cancel` | Cancel a submitted doc                 | `200`                        | Amend chain kept via `amended_from`                                                                            |
+| `POST /api/v1/resource/{entity}/{id}/actions/amend`  | Create an amend draft                  | `200`                        | Requires `create` grant                                                                                        |
+| `POST /api/v1/resource/{entity}/bulk`                | Bulk create/update, max 200 items      | `201` / `200` / `207`        | `?atomic=false` returns per-item results; larger sets belong to import/export jobs                             |
+| `GET /api/v1/resource/{entity}/{id}/timeline`        | Version and workflow history           | `200`                        |                                                                                                                |
+| `GET /api/v1/meta/{entity}`                          | Compiled metadata for one entity       | `200` (+ `ETag`)             | `read` grant required; `permlevel` fields filtered                                                             |
+| `GET /api/v1/meta/{entity}/views/{view}`             | List/form/calendar definition          | `200` (+ `ETag`)             | `list`, `form`, `calendar`                                                                                     |
+| `GET /api/v1/meta/navigation`                        | Menu for the tenant's enabled modules  | `200` (+ `ETag`)             | Permission aware; child entities never appear                                                                  |
+| `GET /api/v1/openapi.json`                           | OpenAPI for the caller's tenant        | `200` (+ `ETag`)             | Custom fields included; grants gate each operation                                                             |
+| `GET /openapi.json`                                  | Global static document                 | `200`                        | Unchanged; not tenant scoped                                                                                   |
+| Reports / import / export                            | `POST` reports/run, import/export jobs | Planned                      | Separate tickets; bulk above is not the large-set path                                                         |
+
+Filter DSL (`filters` query/body): operators `=`, `!=`, `<`, `<=`, `>`,
+`>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`, with
+dot paths up to two joins (`customer.territory`, ...). Pagination is keyset
+(`order_by` + `limit` + `cursor`); mismatched cursors return `400`.
+
+Every write passes through the same path: validation, permissions, record
+rules, hooks, naming, audit and outbox. Optimistic locking is mandatory on
+update and delete (`version` in the body; stale returns `409`).
+
+## List
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/v1/resource/crm.Customer?limit=20&order_by=customer_name"
+```
+
+```json
+{
+  "items": [{ "id": "...", "name": "CUST-0001", "customer_name": "Acme", "version": 1 }],
+  "next_cursor": "ey..."
+}
+```
+
+## Bulk
+
+Atomic (default) — all or nothing:
+
+```bash
+curl -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  http://localhost:8000/api/v1/resource/crm.Customer/bulk \
+  -d '{"mode": "create", "items": [{"customer_name": "Acme"}, {"customer_name": "Globex"}]}'
+```
+
+Non-atomic (`?atomic=false`) — per-item results with the single-endpoint
+error shape plus the item index:
+
+```json
+{
+  "items": [{"id": "...", "customer_name": "Acme", "version": 1}, null],
+  "errors": [
+    {"index": 1, "status": 400, "type": "validation_error", "title": "...", "errors": {...}}
+  ]
+}
+```
+
+Rules: `mode` is `create` or `update`; updates carry `id` plus `version`.
+Hard cap is 200 items per request — above that the API answers `400` and
+points at the import/export jobs, which own the large-set path. Statuses:
+atomic create `201`, atomic update `200`, non-atomic `207` when any item
+fails (or `200`/`201` when all pass).
+
+## Navigation
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  http://localhost:8000/api/v1/meta/navigation
+```
+
+```json
+{
+  "navigation": [
+    { "section": "CRM", "label": "Customers", "path": "/app/crm.Customer", "icon": "Users" },
+    { "section": "Core", "label": "Company", "path": "/app/core.Company", "icon": "Building2" }
+  ],
+  "enabled_modules": ["core", "crm"]
+}
+```
+
+Entries the caller may not `read` are omitted, as are modules with nothing
+visible and all child entities. `ETag` covers the metadata version plus the
+rendered menu; send `If-None-Match` to get `304`. The shape matches
+`navigationEntrySchema` in `packages/engine-web`, grouped into sections by
+`groupNavigation()`.
+
+## Per-tenant OpenAPI
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8000/api/v1/openapi.json
+```
+
+Generated from the compiled metadata of the tenant's enabled entities, so
+custom fields appear exactly where validation enforces them (create/update
+schemas are the write-spec models). Operations the caller lacks grants for
+are omitted. `ETag` round-trips with `304` like the meta endpoints.
+
+## Rate limiting
+
+Sliding windows per `(tenant, principal)` plus a wider per-tenant bucket,
+keyed from the verified bearer token — never from client headers:
+
+| Variable                           | Default | Meaning                       |
+| ---------------------------------- | ------- | ----------------------------- |
+| `RATE_LIMIT_ENABLED`               | `true`  | Kill switch                   |
+| `RATE_LIMIT_MAX_REQUESTS`          | `1000`  | Per-principal hits per window |
+| `RATE_LIMIT_WINDOW_SECONDS`        | `60`    | Per-principal window          |
+| `RATE_LIMIT_TENANT_MAX_REQUESTS`   | `5000`  | Per-tenant hits per window    |
+| `RATE_LIMIT_TENANT_WINDOW_SECONDS` | `60`    | Per-tenant window             |
+
+Over the limit answers `429` with a `Retry-After` header. `GET /health`,
+`/docs`, `/redoc`, `/openapi.json` and `GET /api/v1/openapi.json` are
+exempt. Limitation: counters are in process memory, so each API replica
+enforces its own budget — a shared store (Redis) arrives in a later ticket
+and does not change this contract.

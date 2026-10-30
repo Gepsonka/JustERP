@@ -28,6 +28,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "API",
+      link: { type: "doc", id: "api/generic-api" },
+      items: ["api/generic-api"],
+    },
+    {
+      type: "category",
       label: "Architecture",
       link: { type: "doc", id: "architecture" },
       items: [

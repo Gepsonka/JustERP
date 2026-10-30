@@ -88,11 +88,14 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/resource/{entity}/{document_id}/timeline": (
         "test_timeline_cross_tenant_is_404_and_unchanged",
     ),
+    "POST /api/v1/resource/{entity}/bulk": ("test_bulk_cross_tenant_is_404_and_unchanged",),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
         "test_metadata_etag_is_tenant_scoped",
     ),
     "GET /api/v1/meta/{entity}/views/{view_type}": ("test_metadata_etag_is_tenant_scoped",),
+    "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
+    "GET /api/v1/openapi.json": ("test_tenant_openapi_never_leaks_custom_fields",),
     "POST /api/v1/session/switch-tenant": (
         "test_switch_tenant_to_foreign_tenant_is_403",
         "test_revoked_membership_is_401_immediately",
@@ -821,3 +824,137 @@ async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any
         body = response.text
         assert str(seed["tenant_a"]["tenant_id"]) not in body
         assert str(seed["tenant_b"]["tenant_id"]) not in body
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_bulk_cross_tenant_is_404_and_unchanged(seed: dict[str, Any], entity: str) -> None:
+    """Bulk writes cannot touch the other tenant (atomic 404, non-atomic per-item 404)."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+
+    # Atomic bulk update of a foreign document fails outright and stores nothing.
+    atomic = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/resource/{entity}/bulk",
+        json={
+            "mode": "update",
+            "items": [
+                {"id": document["id"], "version": document["version"], **_fresh_body(entity)}
+            ],
+        },
+    )
+    assert atomic.status_code == 404
+
+    # Non-atomic reports the foreign id per item (207) and still stores nothing foreign.
+    split = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/resource/{entity}/bulk?atomic=false",
+        json={
+            "mode": "update",
+            "items": [
+                {"id": document["id"], "version": document["version"], **_fresh_body(entity)}
+            ],
+        },
+    )
+    assert split.status_code == 207, split.text
+    body = split.json()
+    assert body["items"] == [None]
+    assert len(body["errors"]) == 1
+    assert body["errors"][0]["index"] == 0
+    assert body["errors"][0]["status"] == 404
+
+    # Bulk create always lands in the caller's own tenant.
+    made = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/resource/{entity}/bulk",
+        json={"mode": "create", "items": [_fresh_body(entity)]},
+    )
+    assert made.status_code == 201, made.text
+
+    admin = await _admin()
+    try:
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 1
+        reread = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}")
+        assert reread.status_code == 200
+        assert reread.json() == document
+    finally:
+        await admin.close()
+
+
+async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Navigation is permission-aware, tenant-scoped, and leaks no tenant ids."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    for app in (app_a, app_b):
+        response = await _request(app, "GET", "/api/v1/meta/navigation")
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert isinstance(body["navigation"], list)
+        assert {entry["path"] for entry in body["navigation"]} >= {
+            f"/app/{COMPANY}",
+            f"/app/{CUSTOMER}",
+        }
+        assert all(entry["section"] and entry["label"] for entry in body["navigation"])
+        assert set(body["enabled_modules"]) >= {"core", "crm"}
+        dumped = json.dumps(body)
+        assert str(seed["tenant_a"]["tenant_id"]) not in dumped
+        assert str(seed["tenant_b"]["tenant_id"]) not in dumped
+
+    # ETag round-trip: the caller's own validator hits, and navigation
+    # entries never expose child or tenant-scoped rows.
+    first = await _request(app_a, "GET", "/api/v1/meta/navigation")
+    assert first.headers.get("etag")
+    cached = await _request(
+        app_a, "GET", "/api/v1/meta/navigation", headers={"if-none-match": first.headers["etag"]}
+    )
+    assert cached.status_code == 304
+
+
+async def test_tenant_openapi_never_leaks_custom_fields(seed: dict[str, Any]) -> None:
+    """Per-tenant OpenAPI carries only the caller's custom fields."""
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            seed["tenant_a"]["tenant_id"],
+            COMPANY,
+            json.dumps({"name": "nickname", "type": "data", "label": "Nickname"}),
+        )
+        invalidate_all_cached()
+
+        doc_a = await _request(_app_for(seed["tenant_a"]), "GET", "/api/v1/openapi.json")
+        doc_b = await _request(_app_for(seed["tenant_b"]), "GET", "/api/v1/openapi.json")
+        assert doc_a.status_code == 200, doc_a.text
+        assert doc_b.status_code == 200, doc_b.text
+        dumped_a = json.dumps(doc_a.json())
+        dumped_b = json.dumps(doc_b.json())
+        assert "nickname" in dumped_a
+        assert "nickname" not in dumped_b
+        assert str(seed["tenant_b"]["tenant_id"]) not in dumped_a
+        assert str(seed["tenant_a"]["tenant_id"]) not in dumped_b
+        assert doc_a.headers["etag"] != doc_b.headers["etag"]
+
+        cached = await _request(
+            _app_for(seed["tenant_a"]),
+            "GET",
+            "/api/v1/openapi.json",
+            headers={"if-none-match": doc_a.headers["etag"]},
+        )
+        assert cached.status_code == 304
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+            COMPANY,
+            seed["tenant_a"]["tenant_id"],
+        )
+        invalidate_all_cached()
+        await admin.close()
