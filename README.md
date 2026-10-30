@@ -41,6 +41,7 @@ apps/
   worker/         background worker (outbox, jobs, schedules)
   web/            React app
   mcp/            MCP server for AI agents
+  docs/           Docusaurus site: internal and public documentation (planned)
 packages/
   erp-core/       engine: controllers, hooks, errors, storage
   erp-remote-sdk/ SDK for out-of-process (remote) modules
@@ -193,12 +194,13 @@ Shared rules live in `skills/`:
 - `SUPABASE.md`: schema, RLS, ledgers, pgTAP
 - `REACT.md`: TypeScript and pnpm, Vitest
 - `FRONTEND_TESTING.md`: Vitest unit tests and Playwright E2E
+- `DOCS.md`: documentation is written in Docusaurus
 
 ## Documentation and roadmap
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the full design
 - [Roadmap](https://github.com/Gepsonka/JustERP/issues/82) and [milestones](https://github.com/Gepsonka/JustERP/milestones): five phases from proof of concept to ecosystem
-- Internal and public documentation sites are planned (`docs/internal`, `docs/public`)
+- All documentation is written in Docusaurus (`apps/docs`: an internal site for contributors and a public one for users, admins and module developers); see [`skills/DOCS.md`](skills/DOCS.md). The site is being built (#87, #88, #89).
 
 ## License
 
