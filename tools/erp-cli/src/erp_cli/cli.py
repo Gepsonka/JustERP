@@ -1,13 +1,25 @@
-"""Typer CLI: erp modules install/upgrade, tenant create."""
+"""Operator CLI: modules, tenants, metadata checks, dev runner."""
 
 from __future__ import annotations
 
 import typer
 
+from erp_cli.dev import dev
+from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
+from erp_cli.tenant import tenant_app
 
-app = typer.Typer(name="erp")
+app = typer.Typer(
+    name="erp",
+    help=(
+        "JustERP operator CLI: install/upgrade modules, provision tenants, "
+        "check compiled metadata, run the dev loop."
+    ),
+)
 app.add_typer(modules_app)
+app.add_typer(tenant_app)
+app.add_typer(metadata_app)
+app.command("dev")(dev)
 
 
 @app.command()

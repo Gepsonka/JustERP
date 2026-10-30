@@ -90,7 +90,7 @@ SUPPORTED_OPERATORS: Final = (
 )
 """Operators v0 compiles (§12 minus ``descendant_of``, which needs tree support)."""
 
-CoercedValue = str | int | Decimal | bool | date | datetime | time
+CoercedValue = str | int | Decimal | bool | date | datetime | time | UUID
 """Python values the compiler binds as parameters (``Decimal``, never ``float``)."""
 
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
@@ -383,7 +383,7 @@ def _coerce_scalar(value: Any, field: FilterField, label: str) -> CoercedValue:
         if not isinstance(value, str):
             raise FilterError(f"{label}: expected a UUID string", path=path)
         try:
-            return str(UUID(value))
+            return UUID(value)
         except (ValueError, AttributeError, TypeError):
             raise FilterError(f"{label}: invalid UUID {value!r}", path=path) from None
     if field.fieldtype == "int":
