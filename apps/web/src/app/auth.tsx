@@ -23,6 +23,15 @@ async function syncSession(session: SupabaseSession | null): Promise<void> {
     useSessionStore.getState().clearSession();
     return;
   }
+  // Seed the access token first: the API client reads it from the store,
+  // so `/me` below must see the token before the full session lands.
+  // (Without this, every real sign-in 401s and bounces back to `/login`.)
+  useSessionStore.getState().setSession({
+    tenantId: useSessionStore.getState().tenantId ?? "",
+    userId: session.user.id,
+    email: session.user.email ?? undefined,
+    accessToken: session.access_token,
+  });
   const me = await getApi().getMe();
   useSessionStore.getState().setSession({
     tenantId: me.tenant_id,

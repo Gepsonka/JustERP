@@ -71,6 +71,49 @@ describe("createApiClient", () => {
     expect((error as ApiError).details?.["current_version"]).toBe(4);
   });
 
+  it("surfaces the server title on 403", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { type: "forbidden", title: "crm.Customer: 'delete' not allowed for role viewer" },
+          { status: 403 },
+        ),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.listDocuments("crm.Customer").then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
+    expect((error as ApiError).isForbidden()).toBe(true);
+    expect((error as ApiError).message).toBe("crm.Customer: 'delete' not allowed for role viewer");
+  });
+
+  it("surfaces the server title on 403 metadata fetch", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { type: "forbidden", title: "crm.Customer: 'read' not allowed for role viewer" },
+          { status: 403 },
+        ),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.getMeta("crm.Customer").then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(403);
+    expect((error as ApiError).message).toContain("crm.Customer");
+  });
+
   it("notifies on 401 so the shell can sign out", async () => {
     vi.stubGlobal(
       "fetch",

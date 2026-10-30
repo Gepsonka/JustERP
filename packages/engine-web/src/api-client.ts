@@ -40,6 +40,10 @@ export class ApiError extends Error {
   isValidation(): boolean {
     return this.status === 400;
   }
+
+  isForbidden(): boolean {
+    return this.status === 403;
+  }
 }
 
 export interface ApiClientOptions {
@@ -136,6 +140,10 @@ export function createApiClient(opts: ApiClientOptions) {
       throw new ApiError(401, "Session expired — please sign in again");
     }
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+    if (res.status === 403) {
+      const body = await parseBody(res);
+      throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+    }
     if (res.status === 409) {
       const body = await parseBody(res);
       throw new ApiError(409, errorMessage(body, "Conflict — reload and retry"), {
@@ -199,6 +207,10 @@ export function createApiClient(opts: ApiClientOptions) {
         throw new ApiError(401, "Session expired — please sign in again");
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
       if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
       const etag = res.headers.get("etag");
       return { data: (await res.json()) as EntityMeta, etag, notModified: false };
@@ -229,6 +241,10 @@ export function createApiClient(opts: ApiClientOptions) {
         throw new ApiError(401, "Session expired — please sign in again");
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
       if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
       const etag = res.headers.get("etag");
       return { data: (await res.json()) as CompiledView, etag, notModified: false };

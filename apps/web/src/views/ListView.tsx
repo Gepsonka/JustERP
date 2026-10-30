@@ -70,6 +70,11 @@ export function formatCellValue(value: unknown): string {
   return String(value);
 }
 
+/** Surface the server message (notably 403 titles) in the error path. */
+function queryErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Unknown error";
+}
+
 interface ChoiceOption {
   value: string;
   label: string;
@@ -161,18 +166,21 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
     [meta, deferredInputs],
   );
 
-  if (metaQuery.isPending || meta === undefined) {
-    return <p role="status">Loading…</p>;
-  }
+  // NB: on query error `data` stays `undefined`, so the error branch must
+  // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
   if (metaQuery.isError) {
     return (
       <div role="alert">
         <p>Could not load {entity}.</p>
+        <p className="text-sm text-muted-foreground">{queryErrorMessage(metaQuery.error)}</p>
         <button type="button" onClick={() => void metaQuery.refetch()}>
           Retry
         </button>
       </div>
     );
+  }
+  if (metaQuery.isPending || meta === undefined) {
+    return <p role="status">Loading…</p>;
   }
 
   const filterFields = meta.fields.filter((field) => field.in_filter === true);
@@ -314,6 +322,7 @@ function ListTable({
     return (
       <div role="alert">
         <p>Could not load records.</p>
+        <p className="text-sm text-muted-foreground">{queryErrorMessage(listQuery.error)}</p>
         <button type="button" onClick={() => void listQuery.refetch()}>
           Retry
         </button>

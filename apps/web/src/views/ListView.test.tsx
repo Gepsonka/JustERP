@@ -86,6 +86,23 @@ describe("<ListView>", () => {
     });
   });
 
+  it("renders the server forbidden message instead of a blank page", async () => {
+    useBackend();
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}`, () =>
+        HttpResponse.json(
+          { type: "forbidden", title: "crm.Customer: 'list' not allowed for role viewer" },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderWithProviders(<ListView entity={ENTITY} />);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load records.");
+    expect(alert).toHaveTextContent("crm.Customer: 'list' not allowed for role viewer");
+  });
+
   it("falls back to in_list_view fields without a list layout", async () => {
     server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
     renderWithProviders(<ListView entity={ENTITY} />);

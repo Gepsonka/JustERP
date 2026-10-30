@@ -22,6 +22,11 @@ import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
 
+/** Surface the server message (notably 403 titles) in the error path. */
+function queryErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : "Unknown error";
+}
+
 export interface FormViewProps {
   entity: string;
   /** Document id, or `null` for a new document. */
@@ -65,12 +70,19 @@ function documentValues(meta: EntityMeta, doc: Document): Record<string, unknown
   return values;
 }
 
-/** Only editable fields travel over the wire; unknown keys never do. */
+/**
+ * Only editable fields travel over the wire; unknown keys never do.
+ * Unset fields are omitted, not sent as `null`: the resource API rejects
+ * explicit `null` for plain columns on create (400), while PATCH already
+ * strips `null`s server-side — so omission behaves identically there.
+ */
 function submitPayload(meta: EntityMeta, values: Record<string, unknown>): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
-    payload[field.name] = values[field.name] ?? null;
+    const value: unknown = values[field.name];
+    if (value === null || value === undefined) continue;
+    payload[field.name] = value;
   }
   return payload;
 }
@@ -88,18 +100,13 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
   const meta = metaQuery.data?.data;
   const doc = documentId === null ? undefined : docQuery.data;
 
-  if (
-    metaQuery.isPending ||
-    meta === undefined ||
-    viewQuery.isPending ||
-    (documentId !== null && doc === undefined)
-  ) {
-    return <p role="status">Loading…</p>;
-  }
+  // NB: on query error `data` stays `undefined`, so the error branches must
+  // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
   if (metaQuery.isError) {
     return (
       <div role="alert">
         <p>Could not load {entity}.</p>
+        <p className="text-sm text-muted-foreground">{queryErrorMessage(metaQuery.error)}</p>
         <button type="button" onClick={() => void metaQuery.refetch()}>
           Retry
         </button>
@@ -110,11 +117,20 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     return (
       <div role="alert">
         <p>Could not load this record.</p>
+        <p className="text-sm text-muted-foreground">{queryErrorMessage(docQuery.error)}</p>
         <button type="button" onClick={() => void docQuery.refetch()}>
           Retry
         </button>
       </div>
     );
+  }
+  if (
+    metaQuery.isPending ||
+    meta === undefined ||
+    viewQuery.isPending ||
+    (documentId !== null && doc === undefined)
+  ) {
+    return <p role="status">Loading…</p>;
   }
 
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);

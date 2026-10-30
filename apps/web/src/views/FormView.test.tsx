@@ -249,6 +249,23 @@ describe("<FormView>", () => {
     expect(bodies[0]).not.toHaveProperty("owner");
   });
 
+  it("renders the server forbidden message instead of a blank page", async () => {
+    useBackend();
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}/:id`, () =>
+        HttpResponse.json(
+          { type: "forbidden", title: "crm.Customer: 'read' not allowed for role viewer" },
+          { status: 403 },
+        ),
+      ),
+    );
+    renderForm("rec-1");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not load this record.");
+    expect(alert).toHaveTextContent("crm.Customer: 'read' not allowed for role viewer");
+  });
+
   it("treats custom-storage fields like any other field", async () => {
     const meta = {
       ...customerMeta,

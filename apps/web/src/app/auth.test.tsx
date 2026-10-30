@@ -1,3 +1,4 @@
+import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -90,6 +91,31 @@ describe("auth shell", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+  });
+
+  it("attaches the fresh session token to the /me handshake on sign-in", async () => {
+    const seen: Array<string | null> = [];
+    server.use(
+      http.get("/api/v1/me", ({ request }) => {
+        seen.push(request.headers.get("authorization"));
+        return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" });
+      }),
+    );
+    const user = userEvent.setup();
+    renderAppRoutes("/login");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    // Regression: syncSession used to call /me before the token was stored,
+    // so the real backend 401d and bounced every sign-in back to /login.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen).toContain("Bearer test-token");
   });
 
   it("signs out back to /login", async () => {
