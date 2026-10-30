@@ -316,6 +316,25 @@ describe("<FormView>", () => {
     expect(alert).toHaveTextContent("crm.Customer: 'read' not allowed for role viewer");
   });
 
+  it("shows header chrome and discards unsaved changes", async () => {
+    useBackend();
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    await screen.findByLabelText(/Customer name/);
+
+    expect(screen.getByRole("link", { name: "Back to Customer" })).toHaveAttribute(
+      "href",
+      "/app/crm.Customer",
+    );
+    expect(screen.getByText("rec-1")).toBeInTheDocument();
+    expect(screen.getByTitle("Status: Active")).toHaveTextContent("Active");
+
+    await user.type(screen.getByLabelText(/Customer name/), " Jr");
+    expect(await screen.findByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
   it("treats custom-storage fields like any other field", async () => {
     const meta = {
       ...customerMeta,

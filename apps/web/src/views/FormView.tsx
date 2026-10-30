@@ -1,8 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
   ApiError,
   buildZodSchema,
@@ -18,6 +19,25 @@ import {
   type WidgetProps,
 } from "@justerp/engine";
 import type { DynamicLinkWidgetExtra, LinkOption, LinkWidgetExtra } from "@justerp/ui";
+import {
+  Button,
+  buttonVariants,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Skeleton,
+  StatusBadge,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  type StatusTone,
+} from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
@@ -28,6 +48,18 @@ type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<Dynamic
 /** Surface the server message (notably 403 titles) in the error path. */
 function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
+}
+
+/**
+ * Presentational status tone for the header badge. Keyword-based on
+ * purpose: there is no tone metadata, so unrecognized values stay neutral.
+ */
+function toneForStatus(value: string): StatusTone {
+  const normalized = value.toLowerCase();
+  if (/active|paid|approved|success|complet|shipped/.test(normalized)) return "success";
+  if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
+  if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
+  return "neutral";
 }
 
 export interface FormViewProps {
@@ -112,9 +144,9 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       <div role="alert">
         <p>Could not load {entity}.</p>
         <p className="text-sm text-muted-foreground">{queryErrorMessage(metaQuery.error)}</p>
-        <button type="button" onClick={() => void metaQuery.refetch()}>
+        <Button type="button" variant="outline" onClick={() => void metaQuery.refetch()}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -123,9 +155,9 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       <div role="alert">
         <p>Could not load this record.</p>
         <p className="text-sm text-muted-foreground">{queryErrorMessage(docQuery.error)}</p>
-        <button type="button" onClick={() => void docQuery.refetch()}>
+        <Button type="button" variant="outline" onClick={() => void docQuery.refetch()}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -135,7 +167,16 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     viewQuery.isPending ||
     (documentId !== null && doc === undefined)
   ) {
-    return <p role="status">Loading…</p>;
+    return (
+      <Card>
+        <CardContent className="flex flex-col gap-2 p-4" role="status">
+          <span className="sr-only">Loading…</span>
+          <Skeleton className="h-8 w-1/3" />
+          <Skeleton className="h-[52px] w-full" />
+          <Skeleton className="h-[52px] w-full" />
+        </CardContent>
+      </Card>
+    );
   }
 
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);
@@ -143,6 +184,7 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     documentId === null || doc === undefined ? blankValues(meta) : documentValues(meta, doc);
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
   const title = documentId === null || doc === undefined ? null : recordTitle(meta, doc);
+  const statusValue = doc !== undefined && typeof doc["status"] === "string" ? doc["status"] : null;
 
   return (
     <FormBody
@@ -154,6 +196,7 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       title={title}
       version={version}
       documentId={documentId}
+      statusValue={statusValue}
       reloadDocument={() => docQuery.refetch()}
     />
   );
@@ -168,6 +211,8 @@ interface FormBodyProps {
   title: string | null;
   version: number | null;
   documentId: string | null;
+  /** Raw `status` value for the header badge, null when absent. */
+  statusValue: string | null;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -199,6 +244,7 @@ function FormBody({
   title,
   version,
   documentId,
+  statusValue,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
@@ -206,6 +252,9 @@ function FormBody({
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number | null>(version);
+  // The activity rail shows document history when a backend provides it;
+  // there is none in this ticket, so it opens on a clearly empty state.
+  const [activityOpen, setActivityOpen] = useState(true);
   const schema = useMemo(() => buildZodSchema(meta), [meta]);
 
   const form = useForm<Record<string, unknown>>({
@@ -284,36 +333,88 @@ function FormBody({
   }
 
   return (
-    <section aria-label={meta.label}>
-      <div className="mb-3 flex items-center gap-2">
-        <h1 className="text-lg font-semibold">
+    <section aria-label={meta.label} className="mx-auto w-full max-w-7xl">
+      <div className="mb-1 flex flex-wrap items-center gap-2">
+        <Link
+          to={`/app/${entity}`}
+          aria-label={`Back to ${meta.label}`}
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" />
+        </Link>
+        <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-tight">
           {documentId === null ? `New ${meta.label}` : (title ?? meta.label)}
         </h1>
+        {documentId !== null && (
+          <code className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+            {documentId}
+          </code>
+        )}
+        {statusValue !== null && (
+          <StatusBadge tone={toneForStatus(statusValue)} title={`Status: ${statusValue}`}>
+            {statusValue}
+          </StatusBadge>
+        )}
         {isDirty && (
           <span
             aria-label="Unsaved changes"
-            title="Unsaved changes"
-            className="inline-block h-2 w-2 rounded-full bg-highlight"
-          />
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
+          >
+            <span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
+            Unsaved changes
+          </span>
         )}
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!isDirty}
+            onClick={() => reset(initial)}
+          >
+            Discard
+          </Button>
+          <Button
+            type="button"
+            disabled={isSubmitting}
+            onClick={() => void handleSubmit((values) => onSubmit(values))()}
+          >
+            {isSubmitting ? "Saving…" : "Save"}
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" variant="ghost" size="icon" aria-label="More actions">
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={activityOpen ? "Hide activity" : "Show activity"}
+            aria-expanded={activityOpen}
+            onClick={() => setActivityOpen((open) => !open)}
+          >
+            <PanelRight className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
       {conflict && (
         <div
           role="alertdialog"
           aria-label="This record was changed by someone else"
-          className="mb-3 rounded-md border border-destructive bg-card p-3"
+          className="mb-3 rounded-lg border border-destructive bg-card p-4"
         >
           <p className="text-sm font-medium">This record was changed by someone else.</p>
           <p className="text-sm text-muted-foreground">
             Reload to see their changes, then re-apply yours.
           </p>
-          <button
-            type="button"
-            onClick={() => void onReload()}
-            className="mt-2 rounded-md border border-input px-3 py-1 text-sm"
-          >
+          <Button type="button" variant="outline" size="sm" onClick={() => void onReload()} className="mt-2">
             Reload
-          </button>
+          </Button>
         </div>
       )}
       {serverError !== null && (
@@ -321,24 +422,36 @@ function FormBody({
           {serverError}
         </p>
       )}
-      <FormProvider {...form}>
-        <form
-          onSubmit={(event) => void handleSubmit((values) => onSubmit(values))(event)}
-          className="flex flex-col gap-4"
-          noValidate
-        >
-          <FormNodes entity={entity} meta={meta} nodes={layout} saving={isSubmitting} form={form} />
-          <div>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
+      <div className="flex items-start gap-6">
+        <div className="min-w-0 flex-1">
+          <FormProvider {...form}>
+            <form
+              onSubmit={(event) => void handleSubmit((values) => onSubmit(values))(event)}
+              className="flex flex-col gap-4"
+              noValidate
             >
-              {isSubmitting ? "Saving…" : "Save"}
-            </button>
-          </div>
-        </form>
-      </FormProvider>
+              <FormNodes entity={entity} meta={meta} nodes={layout} saving={isSubmitting} form={form} />
+            </form>
+          </FormProvider>
+        </div>
+        {activityOpen && (
+          <aside
+            aria-label="Activity"
+            className="hidden w-80 shrink-0 lg:block xl:w-[320px]"
+          >
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-[15px]">Activity</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <p role="status" className="text-sm text-muted-foreground">
+                  No activity yet.
+                </p>
+              </CardContent>
+            </Card>
+          </aside>
+        )}
+      </div>
     </section>
   );
 }
@@ -420,7 +533,7 @@ function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element 
   const tabs = (node.children ?? []).filter(
     (child): child is Extract<LayoutNode, { tab: unknown }> => "tab" in child,
   );
-  const [active, setActive] = useState(0);
+  const [active, setActive] = useState(tabs[0]?.tab.id ?? "");
   if (tabs.length === 0) {
     return (
       <FormNodes
@@ -432,29 +545,18 @@ function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element 
       />
     );
   }
-  const current = tabs[Math.min(active, tabs.length - 1)];
+  const current = tabs.find((tab) => tab.tab.id === active) ?? tabs[0];
   return (
-    <div>
-      <div
-        role="tablist"
-        aria-label={node.tab.label ?? "Tabs"}
-        className="mb-3 flex gap-1 border-b border-border"
-      >
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.tab.id}
-            type="button"
-            role="tab"
-            aria-selected={index === active}
-            onClick={() => setActive(index)}
-            className={`rounded-t-md px-3 py-1.5 text-sm ${index === active ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-muted"}`}
-          >
+    <Tabs value={current?.tab.id ?? ""} onValueChange={setActive}>
+      <TabsList aria-label={node.tab.label ?? "Tabs"}>
+        {tabs.map((tab) => (
+          <TabsTrigger key={tab.tab.id} value={tab.tab.id}>
             {tab.tab.label ?? tab.tab.id}
-          </button>
+          </TabsTrigger>
         ))}
-      </div>
-      <div role="tabpanel">
-        {current === undefined ? null : (
+      </TabsList>
+      {current !== undefined && (
+        <TabsContent value={current.tab.id} className="mt-4">
           <FormNodes
             entity={entity}
             meta={meta}
@@ -462,9 +564,9 @@ function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element 
             saving={saving}
             form={form}
           />
-        )}
-      </div>
-    </div>
+        </TabsContent>
+      )}
+    </Tabs>
   );
 }
 
@@ -477,28 +579,25 @@ interface SectionViewProps {
 }
 
 function SectionView({ entity, meta, node, saving, form }: SectionViewProps): JSX.Element {
-  const columns = node.section.columns ?? 1;
   return (
-    <section
-      aria-label={node.section.label ?? node.section.id}
-      className="rounded-md border border-border bg-card p-4"
-    >
+    <Card aria-label={node.section.label ?? node.section.id}>
       {node.section.label !== undefined && (
-        <h2 className="mb-3 text-sm font-semibold">{node.section.label}</h2>
+        <CardHeader className="border-b border-border pb-3">
+          <CardTitle className="text-[15px]">{node.section.label}</CardTitle>
+        </CardHeader>
       )}
-      <div
-        className="grid gap-4"
-        style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
-      >
-        <FormNodes
-          entity={entity}
-          meta={meta}
-          nodes={node.children ?? []}
-          saving={saving}
-          form={form}
-        />
-      </div>
-    </section>
+      <CardContent className="pt-4">
+        <div className="grid gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
+          <FormNodes
+            entity={entity}
+            meta={meta}
+            nodes={node.children ?? []}
+            saving={saving}
+            form={form}
+          />
+        </div>
+      </CardContent>
+    </Card>
   );
 }
 
