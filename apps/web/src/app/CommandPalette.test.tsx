@@ -8,7 +8,7 @@ import { navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
 import { CommandPalette, paletteItems } from "./CommandPalette.js";
 
 const ENTRIES = [
-  { section: "Sales", label: "Customers", path: "/app/crm.Customer" },
+  { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
   { section: "Sales", label: "Orders", path: "/app/sales.Order" },
   { section: "Help", label: "About", path: "/about" },
 ];
@@ -38,7 +38,7 @@ function renderPalette(): void {
       {
         name: "Sales",
         items: [
-          { section: "Sales", label: "Customers", path: "/app/crm.Customer" },
+          { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
           { section: "Sales", label: "Orders", path: "/app/sales.Order" },
         ],
       },
@@ -73,12 +73,14 @@ describe("paletteItems", () => {
         label: "Sales / Customers",
         hint: "/app/crm.Customer",
         path: "/app/crm.Customer",
+        icon: "Users",
       },
       {
         key: "/app/crm.Customer/new",
         label: "Sales / New Customer",
         hint: "/app/crm.Customer/new",
         path: "/app/crm.Customer/new",
+        icon: "Users",
       },
       {
         key: "/app/sales.Order",
@@ -98,6 +100,13 @@ describe("paletteItems", () => {
 
   it("returns no items for empty navigation", () => {
     expect(paletteItems([])).toEqual([]);
+  });
+
+  it("carries the entry icon through to the page and New items", () => {
+    const items = paletteItems([
+      { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+    ]);
+    expect(items.map((item) => item.icon)).toEqual(["Users", "Users"]);
   });
 });
 
@@ -146,6 +155,14 @@ describe("CommandPalette", () => {
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/app/crm.Customer/new"),
     );
+  });
+
+  it("renders the entry icon next to palette results", async () => {
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    const option = screen.getByRole("option", { name: /Sales \/ Customers/ });
+    expect(option.querySelector("svg")).not.toBeNull();
   });
 
   it("dims the page with the token-based overlay", async () => {

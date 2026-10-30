@@ -50,7 +50,9 @@ function useShellBackend() {
       formView: customerFormView,
       listView: customerListView,
       records: customerRecords,
-      navigation: [{ section: "Sales", label: "Customers", path: "/app/crm.Customer" }],
+      navigation: [
+        { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+      ],
     }),
   );
 }
@@ -81,6 +83,8 @@ describe("AppShell", () => {
       "href",
       "/app/crm.Customer",
     );
+    // The entry's `icon` name resolves through the shared `Icon` component.
+    expect(screen.getByRole("link", { name: "Customers" }).querySelector("svg")).not.toBeNull();
     expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
     expect(screen.getByRole("button", { name: /sign out/i })).toBeVisible();
   });

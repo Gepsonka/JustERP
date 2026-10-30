@@ -10,6 +10,7 @@ import {
   CommandItem,
   CommandList,
   DialogTitle,
+  Icon,
 } from "@justerp/ui";
 import { useNavigation } from "../engine/navigation.js";
 
@@ -18,6 +19,7 @@ interface PaletteItem {
   label: string;
   hint: string;
   path: string;
+  icon?: string;
 }
 
 function entityFromAppPath(path: string): string | null {
@@ -43,6 +45,7 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
       label: `${entry.section} / ${entry.label}`,
       hint: entry.path,
       path: entry.path,
+      icon: entry.icon,
     });
     const entity = entityFromAppPath(entry.path);
     if (entity !== null) {
@@ -51,6 +54,7 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
         label: `${entry.section} / New ${entityLabel(entity)}`,
         hint: `${entry.path}/new`,
         path: `${entry.path}/new`,
+        icon: entry.icon,
       });
     }
   }
@@ -115,6 +119,7 @@ export function CommandPalette(): JSX.Element {
                 keywords={[item.label, item.hint]}
                 onSelect={() => choose(item.path)}
               >
+                {item.icon ? <Icon name={item.icon} className="size-4 shrink-0" /> : null}
                 <span>{item.label}</span>{" "}
                 <span className="text-xs text-muted-foreground">{item.hint}</span>
               </CommandItem>

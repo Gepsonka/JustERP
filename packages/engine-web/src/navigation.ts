@@ -17,7 +17,12 @@ export const navigationEntrySchema = z.object({
   section: z.string().min(1),
   label: z.string().min(1),
   path: z.string().startsWith("/"),
-  icon: z.string().optional(),
+  icon: z
+    .string()
+    .optional()
+    .describe(
+      'Lucide icon name (PascalCase like "Gift", or kebab-case like "shopping-cart") rendered by the shared Icon component; unknown names fall back to a neutral icon.',
+    ),
 });
 
 export const navigationResponseSchema = z.object({

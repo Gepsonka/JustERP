@@ -15,7 +15,10 @@
     "category": { "type": "string" },
     "summary": { "type": "string" },
     "description": { "type": "string" },
-    "icon": { "type": "string" },
+    "icon": {
+      "type": "string",
+      "description": "Lucide icon name (PascalCase like \"Gift\", or kebab-case like \"shopping-cart\") rendered by the shared Icon component; unknown names fall back to a neutral icon."
+    },
     "author": { "type": "string" },
     "website": { "type": "string" },
     "auto_install": {
