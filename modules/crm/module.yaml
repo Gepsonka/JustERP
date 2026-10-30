@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: crm
+title: CRM
+version: 0.1.0
+depends:
+  - core >=0.1
+application: true
+category: Sales
+summary: Customer master data and sales pipeline
