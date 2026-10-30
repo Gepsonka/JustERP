@@ -127,6 +127,30 @@ def test_dev_rejects_all_disabled(runner: CliRunner, clean: Callable[[str | None
     assert "nothing to run" in clean(result.output)
 
 
+def test_dev_web_binds_loopback_ipv4(
+    runner: CliRunner, clean: Callable[[str | None], str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import erp_cli.dev as dev_module
+
+    seen: list[tuple[str, list[str], object]] = []
+
+    async def fake_run_services(services: list[tuple[str, list[str], object]]) -> int:
+        seen.extend(services)
+        return 0
+
+    monkeypatch.setattr(dev_module, "_run_services", fake_run_services)
+    result = runner.invoke(app, ["dev", "--no-api", "--no-worker"])
+    assert result.exit_code == 0, clean(result.output)
+    web = [command for name, command, _ in seen if name == "web"]
+    assert len(web) == 1
+    host_index = web[0].index("--host")
+    assert web[0][host_index + 1] == "127.0.0.1"
+    # No `--` separator: vite treats everything after it as positional and
+    # would silently ignore --host/--port (binding ::1 only).
+    assert "--" not in web[0]
+    assert "http://127.0.0.1:5173" in clean(result.output)
+
+
 def test_metadata_compile_help(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["metadata", "compile", "--help"])
     assert result.exit_code == 0, clean(result.output)

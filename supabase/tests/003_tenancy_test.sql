@@ -2,7 +2,7 @@
 -- Follows 002_entity_standards_test.sql: seeds as the table owner (bypasses
 -- RLS), then runs isolation assertions as erp_engine.
 begin;
-select plan(42);
+select plan(49);
 
 select has_table('core', 'tenant', 'core.tenant exists');
 select has_table('core', 'user', 'core.user exists');
@@ -74,10 +74,15 @@ select is(
 -- Policies.
 -- worker_tenant_list (#30) lets the worker read core.tenant id/status for the
 -- @scheduled per-tenant fan-out; it grants no other column and no writes.
-select policies_are('core', 'tenant', array['tenant_isolation', 'worker_tenant_list'], 'tenant has tenant_isolation policy');
+-- tenant_member_read (#146) lets list_user_tenants() and
+-- GET /api/v1/session/tenants expose exactly the caller's own tenants to
+-- erp_engine when only app.user_id is set (no tenant scope).
+select policies_are('core', 'tenant', array['tenant_isolation', 'worker_tenant_list', 'tenant_member_read'], 'tenant has its read policies');
 select policies_are('core', 'user', array['tenant_membership'], 'user has tenant_membership policy');
 select policies_are('core', 'role', array['tenant_isolation'], 'role has tenant_isolation policy');
-select policies_are('core', 'user_role', array['tenant_isolation'], 'user_role has tenant_isolation policy');
+-- user_role_self_read (#146) lets a user read their own membership rows
+-- with only app.user_id set; cross-tenant memberships stay invisible.
+select policies_are('core', 'user_role', array['tenant_isolation', 'user_role_self_read'], 'user_role has its read policies');
 select policies_are('core', 'platform_admin', array['platform_admin_self_read'], 'platform_admin is self-read only');
 
 -- Engine grants: only what the engine needs.
@@ -178,9 +183,40 @@ select is(
   (select count(*)::int from core.platform_admin), 0,
   'non-admin u2 sees no platform admin rows');
 
--- No tenant context sees nothing.
+-- No context at all: clear the user too, because tenant_member_read
+-- (#146) deliberately exposes the caller's own tenants to erp_engine
+-- whenever app.user_id is set, even without a tenant scope.
 select set_config('app.tenant_id', '', true);
+select set_config('app.user_id', '', true);
 select is((select count(*)::int from core.tenant), 0, 'no tenant context sees no tenants');
+
+-- Membership-scoped self-read (#146): with only app.user_id set, a user
+-- sees exactly the tenants they hold a role in, and nothing else.
+select set_config('app.user_id', 'aaaaaaaa-0000-0000-0000-000000000001', true);
+select is(
+  (select count(*)::int from core.tenant), 1,
+  'user_id-only context sees exactly the caller''s own tenant');
+select is(
+  (select slug from core.tenant), 'acme',
+  'user_id-only context sees the caller''s tenant slug');
+select is(
+  (select count(*)::int from core.user_role), 1,
+  'user_id-only context sees the caller''s own membership');
+select is(
+  (select count(*)::int from core.user_role
+    where user_id = 'bbbbbbbb-0000-0000-0000-000000000002'), 0,
+  'another user''s roles stay invisible without a tenant scope');
+select set_config('app.user_id', 'cccccccc-0000-0000-0000-000000000003', true);
+select is(
+  (select slug from core.tenant), 'acme',
+  'visibility follows membership, not the active tenant');
+select set_config('app.user_id', '', true);
+select is(
+  (select count(*)::int from core.tenant), 0,
+  'no app.user_id means no tenants are visible');
+select is(
+  (select count(*)::int from core.user_role), 0,
+  'no app.user_id means no memberships are visible');
 reset role;
 
 -- Deletes cascade from auth.users through core.user into memberships.

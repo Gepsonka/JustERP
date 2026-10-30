@@ -258,8 +258,17 @@ def unique_conflict_error(
         title = f"Duplicate {entity_key}: a record with these values already exists"
     else:
         title = f"Duplicate {entity_key}: {field} already exists"
-    conflict = errors.ConflictError(title)
+    conflict = errors.ConflictError(
+        title,
+        field_errors=(
+            [{"field": field, "code": "duplicate", "message": "already exists"}]
+            if field is not None
+            else []
+        ),
+    )
     conflict.details["constraint"] = constraint
+    if field is not None:
+        conflict.details["field"] = field
     return conflict
 
 

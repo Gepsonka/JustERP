@@ -40,7 +40,24 @@ class NotFound(DomainError):
 
 
 class ConflictError(DomainError):
-    pass
+    """A request conflicts with current state; the API maps this to HTTP 409.
+
+    ``field_errors`` carries per-field problems (``{"field", "code",
+    "message"}``) for unique violations the API can attribute to one
+    field, so the API can return the ``{"type", "title", "errors",
+    "details"}`` envelope; version conflicts carry no field errors and
+    surface ``details.current_version`` instead.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: str | None = None,
+        *,
+        field_errors: list[dict[str, str]] | None = None,
+    ) -> None:
+        super().__init__(message, path)
+        self.field_errors: list[dict[str, str]] = list(field_errors or [])
 
 
 class ImmutableDocument(ConflictError):

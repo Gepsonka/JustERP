@@ -85,6 +85,8 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:
         content: dict[str, object] = {"type": "conflict", "title": str(exc)}
+        if exc.field_errors:
+            content["errors"] = exc.field_errors
         if exc.details:
             content["details"] = exc.details
         return JSONResponse(status_code=409, content=content)

@@ -20,6 +20,9 @@ interface UiState {
 
 let toastSequence = 0;
 
+/** How long a toast stays before it auto-dismisses (ms). */
+export const TOAST_TTL_MS = 4000;
+
 /** Client-only shared UI state (sidebar, palette, toasts). Never server data. */
 export const useUiStore = create<UiState>()((set) => ({
   sidebarOpen: true,
@@ -31,6 +34,11 @@ export const useUiStore = create<UiState>()((set) => ({
     toastSequence += 1;
     const id = `toast-${toastSequence}`;
     set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
+    // Toasts auto-dismiss so a "Saved" confirmation never lingers; the
+    // manual dismiss button stays for anyone who wants it gone sooner.
+    setTimeout(() => {
+      useUiStore.getState().dismissToast(id);
+    }, TOAST_TTL_MS);
     return id;
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),

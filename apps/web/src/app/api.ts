@@ -3,6 +3,20 @@ import { getSupabase } from "./supabaseClient.js";
 
 let cached: ApiClient | null = null;
 
+/** Where `/login` returns after a successful sign-in (same-origin path). */
+export const DEFAULT_AFTER_LOGIN = "/app/crm.Customer";
+
+/**
+ * Accept only a same-origin absolute path (`/app/...`); anything else
+ * (absolute URLs, `//host`, javascript:) falls back to null so a crafted
+ * `?next=` can never become an open redirect.
+ */
+export function safeNextPath(raw: string | null): string | null {
+  if (raw === null || !raw.startsWith("/") || raw.startsWith("//")) return null;
+  if (raw.includes(":") || raw.includes("\\")) return null;
+  return raw;
+}
+
 /**
  * Shared metadata/resource client. Uses a relative `/api` base URL so the
  * Vite dev proxy (and same-origin deployments) need no extra config; the
@@ -20,7 +34,10 @@ export function getApi(): ApiClient {
         .finally(() => {
           useSessionStore.getState().clearSession();
           if (window.location.pathname !== "/login") {
-            window.location.assign("/login");
+            // Full page load: router state would be lost, so carry the
+            // original path in `?next=` for the post-sign-in return.
+            const next = encodeURIComponent(window.location.pathname + window.location.search);
+            window.location.assign(`/login?next=${next}`);
           }
         });
     },

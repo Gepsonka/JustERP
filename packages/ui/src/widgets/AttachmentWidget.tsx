@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import { useRef, useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { FieldShell, isLocked } from "./field.js";
 
 /** A file attached to an `attachment` or `image` field. */
@@ -153,7 +154,7 @@ export function AttachmentWidget(
           ) : (
             <ul
               className="flex w-full flex-col gap-1"
-              aria-label={`Attached files for ${def.label ?? def.name}`}
+              aria-label={`Attached files for ${fieldLabel(def)}`}
             >
               {refs.map((ref, index) => (
                 <li

@@ -38,11 +38,13 @@ describe("<ListView>", () => {
     expect(screen.getByRole("heading", { name: "Customer" })).toBeInTheDocument();
   });
 
-  it("shows an empty state when no records exist", async () => {
+  it("shows an empty state with a New action when no records exist", async () => {
     useBackend([]);
     renderWithProviders(<ListView entity={ENTITY} />);
 
-    expect(await screen.findByText("No records found.")).toBeInTheDocument();
+    expect(await screen.findByText("No Customer records found.")).toBeInTheDocument();
+    // Header action plus the in-place empty-state action.
+    expect(screen.getAllByRole("button", { name: "New" })).toHaveLength(2);
   });
 
   it("shows an error with retry when the list fails", async () => {

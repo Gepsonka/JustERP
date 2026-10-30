@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import type { JSX } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Menu, X } from "lucide-react";
 import { useUiStore } from "@justerp/engine";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -16,10 +17,14 @@ import { useNavigation } from "../engine/navigation.js";
 export function AppShell(): JSX.Element {
   const { email, signOut } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
   const navigation = useNavigation();
   const toasts = useUiStore((state) => state.toasts);
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
+  // Small screens collapse the header controls into a menu so nothing is
+  // clipped at 375px (the raw header overflows: sign-out unreachable).
+  const [menuOpen, setMenuOpen] = useState(false);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent): void {
@@ -32,21 +37,38 @@ export function AppShell(): JSX.Element {
     return () => window.removeEventListener("keydown", onKey);
   }, [setPaletteOpen]);
 
+  useEffect(() => {
+    if (!menuOpen) return;
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === "Escape") setMenuOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [menuOpen]);
+
   async function onSignOut(): Promise<void> {
     await signOut();
-    navigate("/login", { replace: true });
+    setMenuOpen(false);
+    // Keep the original path so sign-in can return to it.
+    navigate("/login", { replace: true, state: { from: location.pathname } });
+  }
+
+  function openPalette(): void {
+    setMenuOpen(false);
+    setPaletteOpen(true);
   }
 
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
-      <header className="flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
+      <header className="relative flex items-center justify-between gap-2 border-b border-border bg-card px-4 py-2">
         <span className="text-base font-semibold">JustERP</span>
-        <div className="flex items-center gap-3">
+        {/* Desktop controls stay inline; small screens get the menu below. */}
+        <div className="hidden items-center gap-3 md:flex">
           <button
             type="button"
             aria-label="Open command palette"
-            onClick={() => setPaletteOpen(true)}
-            className="hidden rounded-md border border-input px-3 py-1 text-sm text-muted-foreground sm:block"
+            onClick={openPalette}
+            className="rounded-md border border-input px-3 py-1 text-sm text-muted-foreground"
           >
             Search or jump to… ⌘K
           </button>
@@ -64,11 +86,51 @@ export function AppShell(): JSX.Element {
             Sign out
           </button>
         </div>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-expanded={menuOpen}
+          aria-label="Open header menu"
+          onClick={() => setMenuOpen((open) => !open)}
+          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1 text-sm md:hidden"
+        >
+          <Menu className="size-4" aria-hidden="true" />
+          Menu
+        </button>
+        {menuOpen && (
+          <div
+            role="dialog"
+            aria-label="Header menu"
+            className="absolute inset-x-0 top-full z-40 flex flex-col items-stretch gap-2 border-b border-border bg-card p-4 md:hidden"
+          >
+            <button
+              type="button"
+              aria-label="Open command palette"
+              onClick={openPalette}
+              className="rounded-md border border-input px-3 py-1 text-sm text-muted-foreground"
+            >
+              Search or jump to… ⌘K
+            </button>
+            <TenantSwitcher />
+            {email !== null && (
+              <span className="text-sm text-muted-foreground" aria-label="Signed in as">
+                {email}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => void onSignOut()}
+              className="rounded-md border border-input px-3 py-1 text-sm"
+            >
+              Sign out
+            </button>
+          </div>
+        )}
       </header>
       <div className="flex flex-1 flex-col sm:flex-row">
         <nav
           aria-label="Primary"
-          className="border-b border-border sm:w-56 sm:border-b-0 sm:border-r"
+          className="border-b border-sidebar-border bg-sidebar text-sidebar-foreground sm:w-56 sm:border-b-0 sm:border-r"
         >
           <NavigationBody
             status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
@@ -102,7 +164,7 @@ export function AppShell(): JSX.Element {
               onClick={() => dismissToast(toast.id)}
               className="rounded-sm px-1 text-muted-foreground"
             >
-              ×
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         ))}
@@ -121,7 +183,7 @@ interface NavigationBodyProps {
 function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProps): JSX.Element {
   if (status === "loading") {
     return (
-      <p role="status" className="p-3 text-sm text-muted-foreground">
+      <p role="status" className="p-3 text-sm text-sidebar-foreground">
         Loading navigation…
       </p>
     );
@@ -131,13 +193,13 @@ function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProp
   // for an error it could explain.
   if (status === "error") {
     return (
-      <div role="alert" className="p-3 text-sm">
+      <div role="alert" className="p-3 text-sm text-sidebar-foreground">
         <p>Could not load navigation.</p>
-        {error !== null && <p className="text-muted-foreground">{error}</p>}
+        {error !== null && <p>{error}</p>}
         <button
           type="button"
           onClick={onRetry}
-          className="mt-2 rounded-md border border-input px-3 py-1"
+          className="mt-2 rounded-md border border-sidebar-border px-3 py-1 text-sidebar-foreground"
         >
           Retry
         </button>
@@ -146,7 +208,7 @@ function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProp
   }
   if (sections.length === 0) {
     return (
-      <p role="status" className="p-3 text-sm text-muted-foreground">
+      <p role="status" className="p-3 text-sm text-sidebar-foreground">
         No navigation entries — enable a module for this tenant.
       </p>
     );
@@ -155,7 +217,7 @@ function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProp
     <ul className="flex flex-row gap-4 p-2 sm:flex-col sm:gap-1">
       {sections.map((section) => (
         <li key={section.name}>
-          <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          <p className="px-3 pb-1 pt-2 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground">
             {section.name}
           </p>
           <ul className="flex flex-row gap-1 sm:flex-col">
@@ -164,7 +226,11 @@ function NavigationBody({ status, error, sections, onRetry }: NavigationBodyProp
                 <NavLink
                   to={item.path}
                   className={({ isActive }) =>
-                    `block rounded-md px-3 py-2 text-sm ${isActive ? "bg-accent text-accent-foreground" : "hover:bg-muted"}`
+                    `block rounded-md px-3 py-2 text-sm ${
+                      isActive
+                        ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                        : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                    }`
                   }
                 >
                   {item.label}

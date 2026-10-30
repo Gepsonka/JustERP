@@ -6,12 +6,14 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   ApiError,
   buildZodSchema,
+  recordTitle,
   shouldShowField,
   useUiStore,
   useWidget,
   type Document,
   type EntityMeta,
   type FieldDef,
+  type FieldValidationError,
   type LayoutNode,
   type WidgetProps,
 } from "@justerp/engine";
@@ -140,6 +142,7 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
   const initial =
     documentId === null || doc === undefined ? blankValues(meta) : documentValues(meta, doc);
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
+  const title = documentId === null || doc === undefined ? null : recordTitle(meta, doc);
 
   return (
     <FormBody
@@ -148,6 +151,7 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       meta={meta}
       layout={layout}
       initial={initial}
+      title={title}
       version={version}
       documentId={documentId}
       reloadDocument={() => docQuery.refetch()}
@@ -160,9 +164,31 @@ interface FormBodyProps {
   meta: EntityMeta;
   layout: LayoutNode[];
   initial: Record<string, unknown>;
+  /** Record title for an existing document, null for a new one. */
+  title: string | null;
   version: number | null;
   documentId: string | null;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
+}
+
+/**
+ * Map server field errors onto the form. Returns messages for fields that do
+ * not exist in the metadata so the caller can surface them as a form error.
+ */
+function applyFieldErrors(
+  meta: EntityMeta,
+  fieldErrors: FieldValidationError[],
+  setError: (field: string, error: { type: "server"; message: string }) => void,
+): string[] {
+  const stray: string[] = [];
+  for (const item of fieldErrors) {
+    if (meta.fields.some((field) => field.name === item.field)) {
+      setError(item.field, { type: "server", message: item.message });
+    } else {
+      stray.push(`${item.field}: ${item.message}`);
+    }
+  }
+  return stray;
 }
 
 function FormBody({
@@ -170,6 +196,7 @@ function FormBody({
   meta,
   layout,
   initial,
+  title,
   version,
   documentId,
   reloadDocument,
@@ -220,20 +247,22 @@ function FormBody({
       }
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
-        const stray: string[] = [];
-        for (const item of caught.fieldErrors) {
-          if (meta.fields.some((field) => field.name === item.field)) {
-            setError(item.field, { type: "server", message: item.message });
-          } else {
-            stray.push(`${item.field}: ${item.message}`);
-          }
-        }
+        const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
         if (stray.length > 0 || caught.fieldErrors.length === 0) {
           setServerError([caught.message, ...stray].join(" "));
         }
         return;
       }
       if (caught instanceof ApiError && caught.status === 409) {
+        // A duplicate carries field errors (details.field); only a version
+        // conflict shows the "changed by someone else" banner.
+        if (caught.fieldErrors.length > 0) {
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
+          if (stray.length > 0) {
+            setServerError([caught.message, ...stray].join(" "));
+          }
+          return;
+        }
         setConflict(true);
         return;
       }
@@ -257,7 +286,9 @@ function FormBody({
   return (
     <section aria-label={meta.label}>
       <div className="mb-3 flex items-center gap-2">
-        <h1 className="text-lg font-semibold">{meta.label}</h1>
+        <h1 className="text-lg font-semibold">
+          {documentId === null ? `New ${meta.label}` : (title ?? meta.label)}
+        </h1>
         {isDirty && (
           <span
             aria-label="Unsaved changes"

@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import type { FieldDef, WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { FieldShell, controlClasses, isLocked } from "./field.js";
 
 type Row = Record<string, unknown>;
@@ -50,7 +51,7 @@ export function TableWidget(props: WidgetProps): JSX.Element {
             <div className="w-full overflow-auto rounded-md border border-input">
               <table
                 className="w-full border-collapse text-sm"
-                aria-label={def.label ?? def.name}
+                aria-label={fieldLabel(def)}
                 id={controlId}
               >
                 <thead>

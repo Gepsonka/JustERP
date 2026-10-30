@@ -182,7 +182,7 @@ async def test_switch_tenant_rejects_non_member(
                 "/api/v1/session/switch-tenant", json={"tenant_id": str(stranger)}
             )
 
-            assert response.status_code == 401
+            assert response.status_code == 403
             assert response.json() == {"detail": "Not a member of the requested tenant"}
             assert await _active_tenant(admin, session_seed["user_id"]) == session_seed["tenant_a"]
     finally:
@@ -209,7 +209,7 @@ async def test_switch_tenant_rejects_revoked_member(
                 json={"tenant_id": str(session_seed["tenant_b"])},
             )
 
-            assert response.status_code == 401
+            assert response.status_code == 403
             assert await _active_tenant(admin, session_seed["user_id"]) == session_seed["tenant_a"]
     finally:
         await admin.close()
@@ -262,6 +262,34 @@ async def test_switch_tenant_without_token_is_401() -> None:
 
     assert response.status_code == 401
     assert response.json() == {"detail": "Missing bearer token"}
+
+
+async def test_list_tenants_returns_memberships_with_current_flag(
+    session_seed: dict[str, UUID],
+) -> None:
+    app = _authed_app(_ctx_for(session_seed))
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/v1/session/tenants")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert {row["id"] for row in body} == {
+            str(session_seed["tenant_a"]),
+            str(session_seed["tenant_b"]),
+        }
+        for row in body:
+            assert set(row) == {"id", "name", "slug", "current"}
+            assert row["name"].startswith("Session5 ")
+            assert row["current"] == (row["id"] == str(session_seed["tenant_a"]))
+
+
+async def test_list_tenants_without_token_is_401() -> None:
+    transport = httpx.ASGITransport(app=create_app())
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/api/v1/session/tenants")
+
+    assert response.status_code == 401
 
 
 async def test_transaction_dependency_scopes_and_rejects(

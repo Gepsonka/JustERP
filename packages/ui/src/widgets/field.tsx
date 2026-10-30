@@ -1,6 +1,7 @@
 import type { JSX, ReactNode } from "react";
 import { useId } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { cn } from "../cn.js";
 
 export type { WidgetProps };
@@ -30,7 +31,7 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
   const describedBy = [def.options?.help !== undefined ? helpId : null, error ? errorId : null]
     .filter((id): id is string => id !== null)
     .join(" ");
-  const label = def.label ?? def.name;
+  const label = fieldLabel(def);
 
   return (
     <div className="flex w-full flex-col gap-1">

@@ -137,4 +137,31 @@ describe("auth shell", () => {
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
   });
+
+  it("returns to the ?next= path after sign-in", async () => {
+    const user = userEvent.setup();
+    renderAppRoutes("/login?next=/app/crm.Customer/new");
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "New Customer" })).toBeVisible();
+  });
+});
+
+describe("afterLoginPath", () => {
+  it("prefers guard state, rejects unsafe ?next=", async () => {
+    const { afterLoginPath } = await import("./LoginPage.js");
+    expect(afterLoginPath({ from: "/app/sales.Order" }, "/app/crm.Customer")).toBe(
+      "/app/sales.Order",
+    );
+    expect(afterLoginPath(null, "/app/crm.Customer/new")).toBe("/app/crm.Customer/new");
+    expect(afterLoginPath(null, "https://evil.example/phish")).toBe("/app/crm.Customer");
+    expect(afterLoginPath(null, "//evil.example/phish")).toBe("/app/crm.Customer");
+    expect(afterLoginPath(null, null)).toBe("/app/crm.Customer");
+  });
 });

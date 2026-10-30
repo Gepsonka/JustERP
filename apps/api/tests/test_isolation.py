@@ -90,7 +90,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/meta/{entity}/views/{view_type}": ("test_metadata_etag_is_tenant_scoped",),
     "POST /api/v1/session/switch-tenant": (
-        "test_switch_tenant_to_foreign_tenant_is_401",
+        "test_switch_tenant_to_foreign_tenant_is_403",
         "test_revoked_membership_is_401_immediately",
     ),
 }
@@ -101,6 +101,9 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /docs": "Swagger UI page: no auth, no tenant data",
     "GET /openapi.json": "OpenAPI schema: route shapes only, no tenant data",
     "GET /api/v1/me": "returns only the caller's own identity (see test below)",
+    "GET /api/v1/session/tenants": (
+        "returns only the caller's own memberships (id/name/slug), like /me"
+    ),
 }
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -537,8 +540,12 @@ async def test_metadata_etag_is_tenant_scoped(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
-async def test_switch_tenant_to_foreign_tenant_is_401(seed: dict[str, Any]) -> None:
-    """Tenant A's token cannot switch into tenant B: 401, active tenant unchanged."""
+async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> None:
+    """Tenant A's token cannot switch into tenant B: 403, active tenant unchanged.
+
+    401 is reserved for a missing or invalid token (which may trigger
+    sign-out logic in clients); a valid token for a non-member is 403.
+    """
     admin = await _admin()
     try:
         app_a = _app_for(seed["tenant_a"])
@@ -548,7 +555,8 @@ async def test_switch_tenant_to_foreign_tenant_is_401(seed: dict[str, Any]) -> N
             "/api/v1/session/switch-tenant",
             json={"tenant_id": str(seed["tenant_b"]["tenant_id"])},
         )
-        assert response.status_code == 401
+        assert response.status_code == 403
+        assert response.json() == {"detail": "Not a member of the requested tenant"}
 
         active = await admin.fetchval(
             'SELECT active_tenant_id FROM core."user" WHERE id = $1', seed["tenant_a"]["user_id"]
@@ -720,6 +728,16 @@ async def test_me_returns_only_own_identity(seed: dict[str, Any]) -> None:
     assert me_b.json()["tenant_id"] == str(seed["tenant_b"]["tenant_id"])
     assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(me_a.json())
     assert str(seed["tenant_a"]["tenant_id"]) not in json.dumps(me_b.json())
+
+
+async def test_tenants_lists_only_own_memberships(seed: dict[str, Any]) -> None:
+    """GET /api/v1/session/tenants (allowlisted) never names the other tenant."""
+    tenants_a = await _request(_app_for(seed["tenant_a"]), "GET", "/api/v1/session/tenants")
+    assert tenants_a.status_code == 200
+    rows_a = tenants_a.json()
+    assert [row["id"] for row in rows_a] == [str(seed["tenant_a"]["tenant_id"])]
+    assert all(row["current"] is True for row in rows_a)
+    assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(rows_a)
 
 
 async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:

@@ -11,19 +11,23 @@ search_fields: [name, customer_name, email]
 fields:
   - name: customer_name
     type: data
+    label: Customer name
     required: true
     in_list_view: true
     in_filter: true
 
   - name: email
     type: data
+    label: Email
     in_list_view: true
 
   - name: phone
     type: data
+    label: Phone
 
   - name: status
     type: select
+    label: Status
     options: { choices: [Lead, Active, Inactive] }
     default: Lead
     in_list_view: true
@@ -31,3 +35,4 @@ fields:
 
   - name: notes
     type: text
+    label: Notes

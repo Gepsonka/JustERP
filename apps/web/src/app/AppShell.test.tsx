@@ -94,6 +94,24 @@ describe("AppShell", () => {
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
   });
 
+  it("opens the header menu and signs out from it", async () => {
+    const user = userEvent.setup();
+    useShellBackend();
+    renderShell("/app/crm.Customer");
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    // The small-screen menu starts closed; its actions are unreachable until opened.
+    expect(screen.queryByLabelText("Header menu")).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Open header menu" }));
+    expect(await screen.findByLabelText("Header menu")).toBeVisible();
+    const signOuts = screen.getAllByRole("button", { name: /sign out/i });
+    const menuSignOut = signOuts.at(-1);
+    expect(menuSignOut).toBeDefined();
+    if (menuSignOut === undefined) throw new Error("header menu has no Sign out button");
+    await user.click(menuSignOut);
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+  });
+
   it("falls back to the entity list while navigation 404s", async () => {
     // First match wins: the override goes before the fake backend.
     server.resetHandlers();

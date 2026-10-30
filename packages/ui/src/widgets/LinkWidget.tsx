@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import { useEffect, useId, useRef, useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { cn } from "../cn.js";
 import { FieldShell, controlClasses, isLocked } from "./field.js";
 
@@ -232,7 +233,7 @@ export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
           controlId={controlId}
           describedBy={describedBy}
           fieldName={def.name}
-          fieldLabel={def.label ?? def.name}
+          fieldLabel={fieldLabel(def)}
           required={def.required}
           locked={locked}
           readOnly={props.readOnly}
