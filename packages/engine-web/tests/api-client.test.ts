@@ -39,12 +39,10 @@ describe("createApiClient", () => {
     );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
-    const error = await api
-      .createDocument("crm.Customer", {})
-      .then(
-        () => null,
-        (caught: unknown) => caught,
-      );
+    const error = await api.createDocument("crm.Customer", {}).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(400);
     expect((error as ApiError).fieldErrors).toEqual([
@@ -56,24 +54,28 @@ describe("createApiClient", () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () =>
-        jsonResponse({ title: "modified concurrently", details: { current_version: 4 } }, { status: 409 }),
+        jsonResponse(
+          { title: "modified concurrently", details: { current_version: 4 } },
+          { status: 409 },
+        ),
       ),
     );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
-    const error = await api
-      .updateDocument("crm.Customer", "1", { version: 3 })
-      .then(
-        () => null,
-        (caught: unknown) => caught,
-      );
+    const error = await api.updateDocument("crm.Customer", "1", { version: 3 }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(409);
     expect((error as ApiError).details?.["current_version"]).toBe(4);
   });
 
   it("notifies on 401 so the shell can sign out", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 401 })),
+    );
     const onUnauthorized = vi.fn();
     const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
 
@@ -83,7 +85,10 @@ describe("createApiClient", () => {
 
   it("returns the cached copy on 304", async () => {
     const notModified = { status: 304, headers: new Headers() } as Response;
-    vi.stubGlobal("fetch", vi.fn(async () => notModified));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => notModified),
+    );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
     const result = await api.getMeta("crm.Customer", { etag: '"1:abc"' });
