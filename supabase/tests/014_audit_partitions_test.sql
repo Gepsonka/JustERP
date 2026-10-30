@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(43);
+select plan(46);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -75,10 +75,21 @@ select function_privs_are('audit', 'ensure_partitions', array['integer'], 'erp_w
   array['EXECUTE'], 'worker can run ensure_partitions');
 select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'erp_worker',
   array['EXECUTE'], 'worker can run drop_expired_partitions');
+-- The engine (request path) must stay append-only on the audit log: it
+-- has SELECT + INSERT on change_log but may never run the SECURITY
+-- DEFINER partition functions, which could detach and drop history.
+-- Only the worker role (which the maintenance job connects as) may.
 select function_privs_are('audit', 'ensure_partitions', array['integer'], 'erp_engine',
-  array['EXECUTE'], 'engine can run ensure_partitions (the job runs as engine)');
+  array[]::text[], 'engine cannot run ensure_partitions');
 select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'erp_engine',
-  array['EXECUTE'], 'engine can run drop_expired_partitions');
+  array[]::text[], 'engine cannot run drop_expired_partitions');
+select function_privs_are('audit', 'ensure_partitions', array['integer'], 'anon',
+  array[]::text[], 'anon cannot run ensure_partitions');
+select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'authenticated',
+  array[]::text[], 'authenticated cannot run drop_expired_partitions');
+select ok(
+  (select has_schema_privilege('erp_worker', 'audit', 'USAGE')),
+  'worker has usage on the audit schema (needed to resolve the function names)');
 select function_privs_are('audit', 'ensure_partitions', array['integer'], 'public',
   array[]::text[], 'ensure_partitions revoked from public');
 select function_privs_are('audit', 'drop_expired_partitions', array['integer'], 'public',

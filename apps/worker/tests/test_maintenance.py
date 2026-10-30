@@ -180,16 +180,17 @@ async def test_maintenance_drops_only_expired_partitions(
     )
 
 
-async def test_engine_role_may_execute_maintenance_functions(
+async def test_only_worker_role_may_execute_maintenance_functions(
     admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
 ) -> None:
-    """The job runs as erp_engine: EXECUTE must be granted, never to anon."""
+    """The engine stays append-only: only the worker role runs these."""
     for signature in ("audit.ensure_partitions(int)", "audit.drop_expired_partitions(int)"):
         assert await admin.fetchval(
-            "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
-        )
-        assert await admin.fetchval(
             "SELECT has_function_privilege('erp_worker', $1, 'EXECUTE')", signature
+        )
+        assert not await admin.fetchval(
+            "SELECT has_function_privilege('erp_engine', $1, 'EXECUTE')", signature
         )
         assert not await admin.fetchval(
             "SELECT has_function_privilege('anon', $1, 'EXECUTE')", signature
@@ -197,3 +198,10 @@ async def test_engine_role_may_execute_maintenance_functions(
         assert not await admin.fetchval(
             "SELECT has_function_privilege('authenticated', $1, 'EXECUTE')", signature
         )
+    # The denial is real, not just catalog metadata: the engine role gets
+    # permission denied when it tries. The passing runs above therefore
+    # prove the job used its own worker connection, never ctx.connection.
+    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+        await engine_pool.fetchval("SELECT audit.ensure_partitions(1)")
+    with pytest.raises(asyncpg.exceptions.InsufficientPrivilegeError):
+        await engine_pool.fetchval("SELECT audit.drop_expired_partitions(0)")
