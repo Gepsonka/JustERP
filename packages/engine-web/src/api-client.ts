@@ -239,11 +239,7 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: params?.signal,
       }),
 
-    getDocument: <T = Document>(
-      entity: string,
-      id: string,
-      options?: RequestOptions,
-    ): Promise<T> =>
+    getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
 
     createDocument: <T = Document>(entity: string, values: Record<string, unknown>): Promise<T> =>

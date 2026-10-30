@@ -1,0 +1,123 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import type { JSX, ReactNode } from "react";
+import { Navigate, useLocation } from "react-router-dom";
+import type { Session as SupabaseSession } from "@supabase/supabase-js";
+import { useSessionStore } from "@justerp/engine";
+import { getApi } from "./api.js";
+import { getSupabase } from "./supabaseClient.js";
+
+type AuthStatus = "loading" | "signed-in" | "signed-out";
+
+interface AuthContextValue {
+  status: AuthStatus;
+  email: string | null;
+  signIn: (email: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+/** Mirror a Supabase session into the engine session store for API calls. */
+async function syncSession(session: SupabaseSession | null): Promise<void> {
+  if (session === null) {
+    useSessionStore.getState().clearSession();
+    return;
+  }
+  const me = await getApi().getMe();
+  useSessionStore.getState().setSession({
+    tenantId: me.tenant_id,
+    userId: me.user_id,
+    email: session.user.email ?? undefined,
+    accessToken: session.access_token,
+  });
+}
+
+export interface AuthProviderProps {
+  children: ReactNode;
+}
+
+/** Loads the Supabase session once, then tracks auth changes. */
+export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
+  const [status, setStatus] = useState<AuthStatus>("loading");
+  const [email, setEmail] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    getSupabase()
+      .auth.getSession()
+      .then(({ data }) => syncSession(data.session))
+      .then(() => {
+        if (!cancelled) {
+          const stored = useSessionStore.getState();
+          setEmail(stored.email);
+          setStatus(stored.accessToken === null ? "signed-out" : "signed-in");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setStatus("signed-out");
+      });
+    const { data: listener } = getSupabase().auth.onAuthStateChange((_event, session) => {
+      void syncSession(session)
+        .catch(() => undefined)
+        .then(() => {
+          if (!cancelled) {
+            const stored = useSessionStore.getState();
+            setEmail(stored.email);
+            setStatus(session === null ? "signed-out" : "signed-in");
+          }
+        });
+    });
+    return () => {
+      cancelled = true;
+      listener.subscription.unsubscribe();
+    };
+  }, []);
+
+  const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
+    const { data, error } = await getSupabase().auth.signInWithPassword({
+      email: mail,
+      password,
+    });
+    if (error !== null) throw new Error(error.message);
+    await syncSession(data.session);
+    setEmail(data.session?.user.email ?? null);
+    setStatus(data.session === null ? "signed-out" : "signed-in");
+  }, []);
+
+  const signOut = useCallback(async (): Promise<void> => {
+    await getSupabase().auth.signOut();
+    useSessionStore.getState().clearSession();
+    setEmail(null);
+    setStatus("signed-out");
+  }, []);
+
+  const value = useMemo<AuthContextValue>(
+    () => ({ status, email, signIn, signOut }),
+    [status, email, signIn, signOut],
+  );
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+}
+
+/** Auth state for the shell and login page. Must be used under AuthProvider. */
+export function useAuth(): AuthContextValue {
+  const ctx = useContext(AuthContext);
+  if (ctx === null) throw new Error("useAuth must be used inside <AuthProvider>");
+  return ctx;
+}
+
+export interface RequireAuthProps {
+  children: JSX.Element;
+}
+
+/** Route guard: anything outside `/login` needs a session. */
+export function RequireAuth({ children }: RequireAuthProps): JSX.Element {
+  const { status } = useAuth();
+  const location = useLocation();
+  if (status === "loading") {
+    return <p role="status">Loading…</p>;
+  }
+  if (status === "signed-out") {
+    return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  }
+  return children;
+}

@@ -15,6 +15,7 @@ interface UiState {
   setCommandPaletteOpen: (open: boolean) => void;
   pushToast: (toast: Omit<Toast, "id">) => string;
   dismissToast: (id: string) => void;
+  clearToasts: () => void;
 }
 
 let toastSequence = 0;
@@ -33,4 +34,5 @@ export const useUiStore = create<UiState>()((set) => ({
     return id;
   },
   dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((t) => t.id !== id) })),
+  clearToasts: () => set({ toasts: [] }),
 }));

@@ -55,6 +55,12 @@ export { Slot, useSlotComponents, useWidget } from "./slots.js";
 export { resourceKeys, metaKeys } from "./query-keys.js";
 export { buildZodSchema } from "./schema.js";
 export { ApiError, createApiClient } from "./api-client.js";
-export type { ApiClient, ApiClientOptions, EtagResult, ListParams, RequestOptions } from "./api-client.js";
+export type {
+  ApiClient,
+  ApiClientOptions,
+  EtagResult,
+  ListParams,
+  RequestOptions,
+} from "./api-client.js";
 export { useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

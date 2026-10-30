@@ -1,0 +1,128 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  ApiError,
+  metaKeys,
+  resourceKeys,
+  useSessionStore,
+  type CompiledView,
+  type Document,
+  type EntityMeta,
+  type ListResponse,
+} from "@justerp/engine";
+import { getApi } from "../app/api.js";
+
+/** Cached metadata plus the ETag that produced it. */
+export interface CachedMeta {
+  data: EntityMeta;
+  etag: string | null;
+}
+
+/** Cached view layout plus the ETag that produced it. */
+export interface CachedView {
+  data: CompiledView;
+  etag: string | null;
+}
+
+async function fetchCachedMeta(
+  entity: string,
+  previous: CachedMeta | undefined,
+  signal: AbortSignal | undefined,
+): Promise<CachedMeta> {
+  const result = await getApi().getMeta(entity, { etag: previous?.etag ?? null, signal });
+  if (result.notModified && previous !== undefined) return previous;
+  return { data: result.data, etag: result.etag };
+}
+
+async function fetchCachedView(
+  entity: string,
+  viewType: string,
+  previous: CachedView | undefined,
+  signal: AbortSignal | undefined,
+): Promise<CachedView | null> {
+  try {
+    const result = await getApi().getView(entity, viewType, {
+      etag: previous?.etag ?? null,
+      signal,
+    });
+    if (result.notModified && previous !== undefined) return previous;
+    return { data: result.data, etag: result.etag };
+  } catch (caught) {
+    // Entities without a compiled view of this type (e.g. no views/*.yaml
+    // shipped) render from a synthesized layout instead.
+    if (caught instanceof ApiError && caught.isNotFound()) return null;
+    throw caught;
+  }
+}
+
+/**
+ * Compiled entity metadata, cached by ETag: `If-None-Match` goes out with
+ * the stored tag and a 304 resolves to the cached copy (`ARCHITECTURE.md`
+ * §17.1). Gated on sign-in so anonymous users never fetch metadata.
+ */
+export function useEntityMeta(entity: string) {
+  const queryClient = useQueryClient();
+  const tenantId = useSessionStore((state) => state.tenantId);
+  return useQuery({
+    queryKey: metaKeys.detail(entity),
+    enabled: tenantId !== null && entity !== "",
+    staleTime: 30_000,
+    queryFn: ({ signal }): Promise<CachedMeta> =>
+      fetchCachedMeta(
+        entity,
+        queryClient.getQueryData<CachedMeta>(metaKeys.detail(entity)),
+        signal,
+      ),
+  });
+}
+
+/** Compiled layout for one view type (`form`, `list`, ...), ETag-cached. */
+export function useEntityView(entity: string, viewType: string) {
+  const queryClient = useQueryClient();
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const key = metaKeys.view(entity, viewType);
+  return useQuery({
+    queryKey: key,
+    enabled: tenantId !== null && entity !== "" && viewType !== "",
+    staleTime: 30_000,
+    queryFn: ({ signal }): Promise<CachedView | null> =>
+      fetchCachedView(entity, viewType, queryClient.getQueryData<CachedView>(key), signal),
+  });
+}
+
+export interface DocumentListParams {
+  filters?: Record<string, unknown>;
+  orderBy?: string;
+  limit?: number;
+  cursor?: string | null;
+}
+
+/** Keyset page of documents, driven by the resource query keys. */
+export function useDocumentList(entity: string, params: DocumentListParams = {}) {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const { filters, orderBy, limit, cursor } = params;
+  return useQuery({
+    queryKey: resourceKeys.list(entity, { filters, orderBy, limit, cursor: cursor ?? null }),
+    enabled: tenantId !== null && entity !== "",
+    queryFn: ({ signal }): Promise<ListResponse> =>
+      getApi().listDocuments(entity, {
+        ...(filters === undefined ? {} : { filters }),
+        ...(orderBy === undefined ? {} : { order_by: orderBy }),
+        ...(limit === undefined ? {} : { limit }),
+        ...(cursor === undefined || cursor === null ? {} : { cursor }),
+        signal,
+      }),
+  });
+}
+
+/** One document by id. */
+export function useDocument(entity: string, id: string | null) {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  return useQuery({
+    queryKey: id === null ? resourceKeys.list(entity, {}) : resourceKeys.detail(entity, id),
+    enabled: tenantId !== null && entity !== "" && id !== null,
+    queryFn: ({ signal }): Promise<Document> => {
+      if (id === null) throw new Error("useDocument requires an id");
+      return getApi().getDocument(entity, id, { signal });
+    },
+  });
+}

@@ -17,22 +17,26 @@ import type { EntityMeta } from "./types.js";
 export function buildZodSchema(meta: EntityMeta): z.ZodObject<Record<string, z.ZodTypeAny>> {
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const f of meta.fields) {
+    const required = f.required === true && f.read_only !== true && f.type !== "computed";
+    // `{ error }` makes null/undefined (untouched widgets report cleared as
+    // null) fail with "… is required" instead of a type error.
+    const message = `${f.label ?? f.name} is required`;
     let field: z.ZodTypeAny;
     switch (f.type) {
       case "int":
-        field = z.number().int();
+        field = required ? z.number({ error: message }).int() : z.number().int();
         break;
       case "decimal":
       case "currency":
       case "percent":
       case "quantity":
-        field = z.number();
+        field = required ? z.number({ error: message }) : z.number();
         break;
       case "check":
-        field = z.boolean();
+        field = required ? z.boolean({ error: message }) : z.boolean();
         break;
       case "multi_select":
-        field = z.array(z.string());
+        field = required ? z.array(z.string(), { error: message }) : z.array(z.string());
         break;
       case "table":
         field = z.array(z.unknown());
@@ -46,17 +50,14 @@ export function buildZodSchema(meta: EntityMeta): z.ZodObject<Record<string, z.Z
         field = z.unknown();
         break;
       default:
-        field = z.string();
+        field = required ? z.string({ error: message }).min(1, message) : z.string();
         break;
     }
-    if (f.required === true && f.read_only !== true && f.type !== "computed") {
-      if (f.type === "data" || f.type === "text" || f.type === "select") {
-        field = (field as z.ZodString).min(1, `${f.label ?? f.name} is required`);
-      }
+    if (required) {
+      shape[f.name] = field;
     } else {
-      field = field.nullish();
+      shape[f.name] = field.nullish();
     }
-    shape[f.name] = field;
   }
   return z.object(shape);
 }

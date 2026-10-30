@@ -1,0 +1,104 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
+import { AppRoutes } from "../App.js";
+import { AuthProvider } from "./auth.js";
+import { renderWithProviders } from "../test/render.js";
+import { server } from "../test/msw/server.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { customerMeta, customerRecords } from "../test/fixtures.js";
+
+const ENTITY = "crm.Customer";
+const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
+const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
+
+const callbacks: Array<(event: string, session: SupabaseSession | null) => void> = [];
+interface GetSessionResult {
+  data: { session: SupabaseSession | null };
+  error: null;
+}
+const fakeAuth = {
+  getSession: vi.fn<() => Promise<GetSessionResult>>(async () => ({
+    data: { session: null },
+    error: null,
+  })),
+  onAuthStateChange: vi.fn((callback: (event: string, session: SupabaseSession | null) => void) => {
+    callbacks.push(callback);
+    return { data: { subscription: { unsubscribe: () => undefined } } };
+  }),
+  signInWithPassword: vi.fn(async ({ password }: { password: string }) => {
+    if (password === "secret") {
+      return { data: { session: SESSION }, error: null };
+    }
+    return { data: { session: null }, error: { message: "Invalid login credentials" } };
+  }),
+  signOut: vi.fn(async () => ({ error: null })),
+};
+
+vi.mock("./supabaseClient.js", () => ({
+  getSupabase: () => ({ auth: fakeAuth }),
+  resetSupabaseForTests: () => undefined,
+}));
+
+beforeEach(() => {
+  callbacks.length = 0;
+  fakeAuth.getSession.mockReset();
+  fakeAuth.getSession.mockResolvedValue({ data: { session: null }, error: null });
+  fakeAuth.signInWithPassword.mockClear();
+  fakeAuth.signOut.mockClear();
+  server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
+});
+
+function renderAppRoutes(route: string): void {
+  renderWithProviders(
+    <AuthProvider>
+      <AppRoutes />
+    </AuthProvider>,
+    { route },
+  );
+}
+
+describe("auth shell", () => {
+  it("redirects signed-out visitors to /login", async () => {
+    renderAppRoutes("/app/crm.Customer");
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+  });
+
+  it("shows an error for bad credentials and stays on /login", async () => {
+    const user = userEvent.setup();
+    renderAppRoutes("/login");
+
+    // Auth status resolves async; the form is disabled until then.
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "wrong");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Invalid login credentials");
+  });
+
+  it("signs in with good credentials and lands on the list", async () => {
+    const user = userEvent.setup();
+    renderAppRoutes("/login");
+
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+  });
+
+  it("signs out back to /login", async () => {
+    const user = userEvent.setup();
+    fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
+    renderAppRoutes("/app/crm.Customer");
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: /sign out/i }));
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+  });
+});
