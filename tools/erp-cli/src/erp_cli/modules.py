@@ -2,10 +2,11 @@
 
 Install and upgrade share one forward-only engine: for each module in
 dependency order, apply pending ``modules/<name>/migrations/*.sql`` files
-(tracked in ``meta.module_migrations``) and sync the module YAML into
-``meta.*`` via :func:`erp_core.metadata.sync.sync_module_metadata`. Both
-are idempotent: a repeat run with no new migrations and no YAML change is
-a silent no-op that reports the current version.
+via :func:`erp_core.modules.migrations.apply_module_migrations` (tracked
+in ``meta.module_migrations`` with SHA-256 checksums) and sync the module
+YAML into ``meta.*`` via :func:`erp_core.metadata.sync.sync_module_metadata`.
+Both are idempotent: a repeat run with no new migrations and no YAML
+change is a silent no-op that reports the current version.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.metadata.sync import MetadataError, SyncResult, sync_module_metadata
+from erp_core.modules.migrations import MigrationChecksumError, apply_module_migrations
 
 from erp_cli.common import (
     manifests_or_error,
@@ -51,69 +53,29 @@ async def _fetch_installed(
     return installed, {r["module"]: int(r["tenants"]) for r in counts}
 
 
-async def _apply_pending(conn: asyncpg.Connection, name: str, files: list[Path]) -> int:
-    await conn.execute(
-        """
-        create table if not exists meta.module_migrations (
-          module text not null,
-          filename text not null,
-          applied_at timestamptz not null default now(),
-          primary key (module, filename)
-        )
-        """
-    )
-    # Catalog posture for the ledger (supabase/migrations/0011_*): forced
-    # RLS with an engine-only policy and no client grants. Idempotent, so a
-    # repeat install stays a no-op and heals pre-0011 databases.
-    await conn.execute("alter table meta.module_migrations enable row level security")
-    await conn.execute("alter table meta.module_migrations force row level security")
-    await conn.execute("drop policy if exists engine_all on meta.module_migrations")
-    await conn.execute(
-        "create policy engine_all on meta.module_migrations"
-        " for all to erp_engine using (true) with check (true)"
-    )
-    await conn.execute(
-        "grant select, insert, update, delete on meta.module_migrations to erp_engine"
-    )
-    await conn.execute("revoke all on meta.module_migrations from public, anon, authenticated")
-    applied = {
-        r["filename"]
-        for r in await conn.fetch(
-            "select filename from meta.module_migrations where module = $1", name
-        )
-    }
-    count = 0
-    for path in files:
-        if path.name in applied:
-            continue
-        async with conn.transaction():
-            await conn.execute(path.read_text())
-            await conn.execute(
-                "insert into meta.module_migrations (module, filename) values ($1, $2)",
-                name,
-                path.name,
-            )
-        count += 1
-    return count
-
-
 async def _ensure_many(
     names: list[str], database_url: str, root: Path
-) -> dict[str, tuple[int, int, SyncResult]]:
+) -> tuple[dict[str, tuple[int, int, SyncResult]], list[str]]:
     """Apply pending migrations and sync metadata for ``names`` in order."""
     conn = await asyncpg.connect(database_url)
     try:
         outcomes: dict[str, tuple[int, int, SyncResult]] = {}
+        warnings: list[str] = []
         for name in names:
-            migrations_dir = root / "modules" / name / "migrations"
-            files = sorted(migrations_dir.glob("*.sql")) if migrations_dir.is_dir() else []
-            applied = await _apply_pending(conn, name, files)
+            # Thin caller: the checksummed runner in erp-core owns the
+            # ledger, the tamper check, and the installer lock (§9.5).
+            # Filename order inside the module comes from the runner;
+            # module order comes from ``ordered_for`` above.
+            applied = await apply_module_migrations(
+                conn, name, root / "modules" / name / "migrations"
+            )
+            warnings.extend(applied.warnings)
             try:
                 result = await sync_module_metadata(name, conn=conn, repo_root=root)
             except MetadataError as exc:
                 raise MetadataError(f"module {name}: {exc}") from exc
-            outcomes[name] = (applied, len(files), result)
-        return outcomes
+            outcomes[name] = (len(applied.applied), applied.total_files, result)
+        return outcomes, warnings
     finally:
         await conn.close()
 
@@ -155,9 +117,14 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
 
 def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) -> None:
     try:
-        outcomes = asyncio.run(_ensure_many(ordered, database_url, root))
+        outcomes, warnings = asyncio.run(_ensure_many(ordered, database_url, root))
+    except MigrationChecksumError as exc:
+        # Tampered migration: non-zero exit naming module, file, both hashes.
+        raise typer.BadParameter(str(exc)) from exc
     except MetadataError as exc:
         raise typer.BadParameter(f"metadata sync failed: {exc}") from exc
+    for warning in warnings:
+        typer.echo(f"warning: {warning}")
     for mod in ordered:
         applied, total, result = outcomes[mod]
         _echo_outcome(verb, mod, applied, total, result)

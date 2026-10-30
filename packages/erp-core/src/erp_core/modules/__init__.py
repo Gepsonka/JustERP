@@ -41,6 +41,17 @@ from erp_core.modules.manifest import (
     load_manifest,
     validate_against_schema,
 )
+from erp_core.modules.migrations import (
+    MIGRATION_LOCK_KEY,
+    MigrationChecksumError,
+    MigrationResult,
+    apply_module_migrations,
+    ensure_migrations_table,
+    migration_files,
+    read_applied,
+    sha256_bytes,
+    sha256_file,
+)
 from erp_core.modules.registration import (
     BoundControllers,
     BoundHooks,
@@ -64,6 +75,7 @@ from erp_core.modules.resolver import (
 
 __all__ = [
     "ENTRY_POINT_GROUP",
+    "MIGRATION_LOCK_KEY",
     "BoundControllers",
     "BoundHooks",
     "BoundJobs",
@@ -73,6 +85,8 @@ __all__ = [
     "DependencyCycleError",
     "JobRegistration",
     "ManifestError",
+    "MigrationChecksumError",
+    "MigrationResult",
     "MissingModuleError",
     "Module",
     "ModuleDefinitionError",
@@ -89,14 +103,20 @@ __all__ = [
     "RouterRegistration",
     "TenantContext",
     "VersionConflictError",
+    "apply_module_migrations",
     "discover",
     "discover_modules",
+    "ensure_migrations_table",
     "find_repo_schema",
     "load_manifest",
     "load_repo_manifests",
+    "migration_files",
     "pair_modules",
+    "read_applied",
     "register_modules",
     "resolve",
     "resolve_auto_install",
+    "sha256_bytes",
+    "sha256_file",
     "validate_against_schema",
 ]

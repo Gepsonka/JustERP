@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+
+import asyncpg
 import pytest
 from erp_cli.cli import app
+from erp_cli.common import repo_root
 from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
@@ -40,3 +45,37 @@ def test_upgrade_rejects_unknown_module(
     result = runner.invoke(app, ["modules", "upgrade", "ghostmod"], env=cli_env)
     assert result.exit_code != 0
     assert "unknown module" in result.output
+
+
+def test_install_refuses_tampered_migration(
+    runner: CliRunner, cli_env: dict[str, str], installed: list[str]
+) -> None:
+    """A recorded checksum that stops matching its file fails with non-zero exit."""
+    first_file = sorted((repo_root() / "modules" / "crm" / "migrations").glob("*.sql"))[0]
+    real_digest = hashlib.sha256(first_file.read_bytes()).hexdigest()
+    fake_digest = "0" * 64
+
+    async def _swap(checksum: str) -> None:
+        conn = await asyncpg.connect(cli_env["DATABASE_URL"])
+        try:
+            await conn.execute(
+                "update meta.module_migrations set checksum = $1"
+                " where module = 'crm' and filename = $2",
+                checksum,
+                first_file.name,
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(_swap(fake_digest))
+    try:
+        result = runner.invoke(app, ["modules", "install", "crm"], env=cli_env)
+        assert result.exit_code != 0, result.output
+        body = result.output or ""
+        assert "crm" in body and first_file.name in body
+        assert fake_digest in body and real_digest in body
+    finally:
+        asyncio.run(_swap(real_digest))
+
+    healed = runner.invoke(app, ["modules", "install", "crm"], env=cli_env)
+    assert healed.exit_code == 0, healed.output
