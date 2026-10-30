@@ -29,7 +29,8 @@ on:
         type: boolean
         default: false
       docs:
-        description: Run the internal documentation link check
+        description: >
+          Run the docs site build (broken links and anchors fail it)
         type: boolean
         default: false
 

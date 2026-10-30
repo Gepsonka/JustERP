@@ -18,5 +18,4 @@ not exist yet — no filler, no invented procedures:
 - **Self-hosting** — installing from the distribution manifest with
   `erp build`, Docker Compose and Helm (ticket #89).
 
-If you build JustERP itself, start with the
-[contributor guide](/internal/contributing/).
+If you build JustERP itself, start with the [internal docs](/internal/).

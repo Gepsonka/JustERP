@@ -26,10 +26,12 @@ const config: Config = {
   projectName: "justerp",
   onBrokenLinks: "throw",
   onBrokenAnchors: "throw",
-  onBrokenMarkdownLinks: "throw",
   markdown: {
     format: "detect",
     mermaid: true,
+    hooks: {
+      onBrokenMarkdownLinks: "throw",
+    },
   },
   presets: [
     [
@@ -69,6 +71,7 @@ const config: Config = {
         // root by `scripts/copy-root-docs.mjs` (see the build/start scripts).
         path: "root-docs",
         routeBasePath: "root",
+        sidebarPath: "./sidebars-root.ts",
       },
     ],
   ],
@@ -86,9 +89,9 @@ const config: Config = {
         {
           type: "doc",
           docsPluginId: "internal",
-          docId: "contributing/index",
+          docId: "index",
           position: "left",
-          label: "Contributing",
+          label: "Internal",
         },
         {
           type: "doc",
