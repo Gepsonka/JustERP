@@ -169,3 +169,54 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
         await conn.execute("delete from meta.entity where module = 'testmod'")
         await conn.execute("delete from meta.installed_module where name = 'testmod'")
         await conn.close()
+
+
+def _write_order_module(module_dir: Path, *fields: str) -> None:
+    fields_yaml = "\n".join(f"    - {item}" for item in fields)
+    (module_dir / "metadata" / "entities" / "order.yaml").write_text(
+        "entity: Order\n"
+        "module: testmod\n"
+        "table: testmod.order\n"
+        "label: Order\n"
+        "fields:\n"
+        f"{fields_yaml}\n"
+    )
+
+
+def test_load_accepts_table_field_with_target(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\n"
+        "is_child: true\nfields:\n"
+        "    - { name: item_code, type: data }\n"
+    )
+    _write_order_module(
+        module_dir,
+        "{ name: title, type: data }",
+        "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
+    )
+    metadata = load_module_metadata("testmod", tmp_path)
+    assert [entity.key for entity in metadata.entities] == ["testmod.Line", "testmod.Order"]
+    line = next(entity for entity in metadata.entities if entity.key == "testmod.Line")
+    assert line.is_child is True
+    order_fields = [item for item in metadata.fields if item.entity_key == "testmod.Order"]
+    assert {item.fieldname: item.storage for item in order_fields} == {
+        "title": "column",
+        "lines": "virtual",
+    }
+
+
+def test_load_rejects_table_field_without_target(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    _write_order_module(module_dir, "{ name: lines, type: table, storage: virtual }")
+    with pytest.raises(MetadataValidationError, match="needs a 'target'"):
+        load_module_metadata("testmod", tmp_path)
+
+
+def test_load_rejects_table_field_with_column_storage(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    _write_order_module(
+        module_dir, "{ name: lines, type: table, target: testmod.Line, storage: column }"
+    )
+    with pytest.raises(MetadataValidationError, match="'storage' must be 'virtual'"):
+        load_module_metadata("testmod", tmp_path)

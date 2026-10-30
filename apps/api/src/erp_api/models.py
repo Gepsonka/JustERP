@@ -111,7 +111,11 @@ def python_type_for(field: CompiledField) -> Any:
         return str
     if field.type == "link":
         return UUID
-    # dynamic_link, multi_select, table, json and future types: accepted as
+    if field.type == "table":
+        # Rows are validated per row against the child entity's write model
+        # in the resource layer; here the shape is a list of mappings.
+        return list[dict[str, Any]]
+    # dynamic_link, multi_select, json and future types: accepted as
     # JSON and stored as-is; per-type deep validation arrives with the
     # field-type hardening tickets.
     return Any
@@ -127,9 +131,24 @@ class WriteSpec:
         self.custom_fields: list[str] = []
         self.allow_on_submit: set[str] = set()
         self.required: set[str] = set()
+        #: ``table`` field name -> child entity key. Table fields are
+        #: writable but live in the child table, never in a parent column.
+        self.child_targets: dict[str, str] = {}
+        self.is_child: bool = entity.is_child
         for item in entity.fields:
             if item.read_only or item.type == "computed":
                 self.read_only.add(item.name)
+                continue
+            if item.type == "table":
+                if item.target:
+                    self.child_targets[item.name] = item.target
+                if item.allow_on_submit:
+                    self.allow_on_submit.add(item.name)
+                if item.required:
+                    self.required.add(item.name)
+                # Rows are validated and stored by the resource layer, so the
+                # parent model accepts an omitted table field as no rows.
+                definitions[item.name] = (python_type_for(item), Field(default=None))
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
@@ -166,9 +185,17 @@ class WriteSpec:
         }
 
     def split_storage(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-        """Split validated values into ``(column_values, custom_values)``."""
+        """Split validated values into ``(column_values, custom_values)``.
+
+        ``table`` values are excluded from both: child rows live in the
+        child table and are written by the resource layer, never as parent
+        columns.
+        """
         custom_names = set(self.custom_fields)
-        columns = {k: v for k, v in values.items() if k not in custom_names}
+        table_names = set(self.child_targets)
+        columns = {
+            k: v for k, v in values.items() if k not in custom_names and k not in table_names
+        }
         custom = {k: v for k, v in values.items() if k in custom_names}
         return columns, custom
 

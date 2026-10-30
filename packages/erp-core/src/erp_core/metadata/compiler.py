@@ -115,6 +115,7 @@ class CompiledEntity(BaseModel):
     module: str
     table: str
     label: str
+    is_child: bool = False
     is_submittable: bool = False
     naming: dict[str, JsonValue] | None = None
     title_field: str | None = None
@@ -237,6 +238,38 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     return definition
 
 
+def _child_column_defs(
+    field_rows: Sequence[Mapping[str, Any]],
+    definition_fields: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, JsonValue]]:
+    """Simplified column definitions for one child entity's rows.
+
+    Shipped inside a parent ``table`` field's ``options.fields`` so the
+    frontend can build row schemas without a second metadata fetch (§7.5,
+    §17.2). Only base field rows are included (depth 1): a child's own
+    ``table`` fields are not expanded further.
+    """
+    defs: list[dict[str, JsonValue]] = []
+    for row in field_rows:
+        name = str(row["fieldname"])
+        raw = definition_fields.get(name, {})
+        entry: dict[str, JsonValue] = {
+            "name": name,
+            "type": str(row["fieldtype"]),
+            "label": str(row["label"]),
+            "required": bool(row["required"]),
+            "read_only": bool(row["read_only"]),
+        }
+        options = _coerce_json(row.get("options")) or {}
+        if options:
+            entry["options"] = options
+        target = raw.get("target")
+        if isinstance(target, str) and target:
+            entry["target"] = target
+        defs.append(entry)
+    return defs
+
+
 def _synthesized_form_layout(fields: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Default form layout: every field in one two-column section (§7.4)."""
     return [
@@ -270,6 +303,7 @@ def compile_entity_document(
     customizations: Sequence[Mapping[str, Any]],
     views: Sequence[Mapping[str, Any]],
     version: int,
+    child_columns: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -335,6 +369,17 @@ def compile_entity_document(
             owners[item["name"]] = "tenant"
             storages[item["name"]] = "custom"
 
+    if child_columns:
+        enriched: list[Mapping[str, Any]] = []
+        for item in working["fields"]:
+            target = item.get("target")
+            if item.get("type") == "table" and isinstance(target, str) and target in child_columns:
+                options = dict(item.get("options") or {})
+                options["fields"] = [dict(col) for col in child_columns[target]]
+                item = {**item, "options": options}
+            enriched.append(item)
+        working["fields"] = enriched
+
     row_by_name: dict[str, Mapping[str, Any]] = {str(row["fieldname"]): row for row in fields}
     compiled_fields = [
         CompiledField(
@@ -385,6 +430,7 @@ def compile_entity_document(
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
+        is_child=bool(entity.get("is_child", False)),
         table=str(entity["table_name"]),
         label=str(entity["label"]),
         is_submittable=bool(entity.get("is_submittable", False)),
@@ -431,6 +477,80 @@ def _row_dict(row: asyncpg.Record) -> dict[str, Any]:
 async def _fetch_version(connection: EngineConnection) -> int:
     value = await connection.fetchval("select version from meta.metadata_version where id = 1")
     return int(value or 0)
+
+
+def _table_targets(definition: Mapping[str, Any]) -> set[str]:
+    """Child entity keys referenced by ``table`` fields in raw YAML shape."""
+    targets: set[str] = set()
+    raw_fields = definition.get("fields", []) if isinstance(definition, Mapping) else []
+    for item in raw_fields if isinstance(raw_fields, list) else []:
+        if (
+            isinstance(item, Mapping)
+            and item.get("type") == "table"
+            and isinstance(item.get("target"), str)
+            and item["target"]
+        ):
+            targets.add(str(item["target"]))
+    return targets
+
+
+async def _fetch_child_columns(
+    connection: EngineConnection,
+    *,
+    entity: Mapping[str, Any],
+    entity_patches: Sequence[Mapping[str, Any]],
+    customizations: Sequence[Mapping[str, Any]],
+) -> dict[str, list[dict[str, JsonValue]]]:
+    """Load simplified row columns for every ``table`` target of one entity.
+
+    Targets are collected from the base definition, module patches and
+    tenant custom fields, then resolved in two catalog queries. Unknown or
+    inactive child entities are skipped: the write path reports them as an
+    integration error instead of serving a schema-less table.
+    """
+    targets = _table_targets(_coerce_json(entity.get("definition")) or {})
+    for patch in entity_patches:
+        payload = _coerce_json(patch.get("payload")) or {}
+        if isinstance(payload, Mapping):
+            added = payload.get("add_fields", [])
+            targets |= _table_targets({"fields": added} if isinstance(added, list) else {})
+    for customization in customizations:
+        if customization.get("kind") != _CUSTOM_FIELD_KIND:
+            continue
+        payload = _coerce_json(customization.get("payload")) or {}
+        if isinstance(payload, Mapping) and payload.get("type") == "table":
+            target = payload.get("target")
+            if isinstance(target, str) and target:
+                targets.add(target)
+    if not targets:
+        return {}
+    child_entities = {
+        str(row["key"]): _coerce_json(row.get("definition")) or {}
+        for row in await connection.fetch(
+            "select key, definition from meta.entity where key = any($1) and is_active",
+            sorted(targets),
+        )
+    }
+    if not child_entities:
+        return {}
+    rows_by_entity: dict[str, list[dict[str, Any]]] = {key: [] for key in child_entities}
+    for row in await connection.fetch(
+        "select entity_key, fieldname, fieldtype, label, required, read_only, options"
+        " from meta.field where entity_key = any($1) and is_active"
+        " order by created_at, fieldname",
+        sorted(child_entities),
+    ):
+        rows_by_entity.setdefault(str(row["entity_key"]), []).append(_row_dict(row))
+    columns: dict[str, list[dict[str, JsonValue]]] = {}
+    for key, definition in child_entities.items():
+        raw_fields = definition.get("fields", []) if isinstance(definition, Mapping) else []
+        definition_fields: dict[str, Mapping[str, Any]] = {
+            str(item["name"]): item
+            for item in raw_fields
+            if isinstance(item, Mapping) and isinstance(item.get("name"), str)
+        }
+        columns[key] = _child_column_defs(rows_by_entity.get(key, []), definition_fields)
+    return columns
 
 
 async def get_compiled_entity(
@@ -496,6 +616,12 @@ async def get_compiled_entity(
         )
     ]
 
+    child_columns = await _fetch_child_columns(
+        connection,
+        entity=_row_dict(entity_row),
+        entity_patches=patch_rows,
+        customizations=customization_rows,
+    )
     document = compile_entity_document(
         entity=_row_dict(entity_row),
         fields=field_rows,
@@ -503,6 +629,7 @@ async def get_compiled_entity(
         customizations=customization_rows,
         views=view_rows,
         version=version,
+        child_columns=child_columns,
     )
     etag = compute_etag(version=version, fingerprint=fingerprint)
     with _cache_lock:

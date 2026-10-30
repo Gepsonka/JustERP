@@ -82,4 +82,43 @@ describe("buildZodSchema", () => {
     expect(schema.safeParse({}).success).toBe(true);
     expect(schema.safeParse({ items: [{ a: 1 }], payload: { x: true } }).success).toBe(true);
   });
+
+  it("validates child-table rows per column when options.fields is present", () => {
+    const schema = buildZodSchema(
+      metaWith([
+        {
+          name: "items",
+          type: "table",
+          options: {
+            fields: [
+              { name: "item_code", type: "data", required: true },
+              { name: "qty", type: "int" },
+            ],
+          },
+        },
+      ]),
+    );
+    expect(schema.safeParse({}).success).toBe(true);
+    expect(schema.safeParse({ items: "nope" }).success).toBe(false);
+    // Missing the required column fails …
+    expect(schema.safeParse({ items: [{ qty: 2 }] }).success).toBe(false);
+    // … while a full row passes, engine keys riding along untouched.
+    expect(
+      schema.safeParse({
+        items: [
+          {
+            id: "00000000-0000-0000-0000-000000000000",
+            parent_id: "00000000-0000-0000-0000-000000000001",
+            parent_field: "items",
+            idx: 0,
+            item_code: "WIDGET",
+            qty: 2,
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    // Wrong column types fail, and cleared optional columns read as null.
+    expect(schema.safeParse({ items: [{ item_code: "WIDGET", qty: "two" }] }).success).toBe(false);
+    expect(schema.safeParse({ items: [{ item_code: "WIDGET", qty: null }] }).success).toBe(true);
+  });
 });
