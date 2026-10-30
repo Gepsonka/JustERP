@@ -14,6 +14,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from erp_api.meta import router as meta_router
+from erp_api.navigation import router as navigation_router
+from erp_api.openapi_tenant import router as openapi_router
+from erp_api.ratelimit import EXEMPT_PATHS, RateLimiter, extract_principal
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
@@ -36,9 +39,42 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
+    resolved = settings or ApiSettings()
     app = FastAPI(title="JustERP API", lifespan=lifespan)
+    limiter = RateLimiter()
 
-    origins = (settings or ApiSettings()).cors_origins()
+    @app.middleware("http")
+    async def rate_limit(request: Request, call_next):  # type: ignore[no-untyped-def]
+        """Sliding-window limits per principal and per tenant (§12, §23)."""
+        if resolved.rate_limit_enabled and request.url.path not in EXEMPT_PATHS:
+            scheme, _, token = request.headers.get("authorization", "").partition(" ")
+            if scheme.lower() == "bearer" and token.strip():
+                principal = extract_principal(token.strip())
+                if principal is not None:
+                    tenant_id, subject = principal
+                    retry_after = limiter.check(
+                        f"principal:{tenant_id}:{subject}",
+                        limit=resolved.rate_limit_max_requests,
+                        window=resolved.rate_limit_window_seconds,
+                    ) or limiter.check(
+                        f"tenant:{tenant_id}",
+                        limit=resolved.rate_limit_tenant_max_requests,
+                        window=resolved.rate_limit_tenant_window_seconds,
+                    )
+                    if retry_after is not None:
+                        wait = max(1, int(retry_after) + 1)
+                        return JSONResponse(
+                            status_code=429,
+                            content={
+                                "type": "rate_limited",
+                                "title": "Rate limit exceeded, retry shortly",
+                                "retry_after": wait,
+                            },
+                            headers={"Retry-After": str(wait)},
+                        )
+        return await call_next(request)
+
+    origins = resolved.cors_origins()
     if origins:
         app.add_middleware(
             CORSMiddleware,
@@ -48,7 +84,10 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             allow_headers=["*"],
         )
 
+    # Navigation first: ``/meta/{entity}`` below would otherwise swallow ``/meta/navigation``.
+    app.include_router(navigation_router)
     app.include_router(meta_router)
+    app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
 

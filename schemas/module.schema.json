@@ -33,6 +33,23 @@
       "additionalProperties": false
     },
     "trust": { "type": "string", "enum": ["first_party", "remote"] },
+    "navigation": {
+      "type": "array",
+      "description": "Menu entries for GET /api/v1/meta/navigation: each item links one entity or path",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": { "type": "string" },
+          "icon": { "type": "string" },
+          "entity": { "type": "string" },
+          "path": { "type": "string" },
+          "section": { "type": "string" }
+        },
+        "required": ["label"],
+        "anyOf": [{ "required": ["entity"] }, { "required": ["path"] }],
+        "additionalProperties": false
+      }
+    },
     "platform": {
       "type": "string",
       "minLength": 1,

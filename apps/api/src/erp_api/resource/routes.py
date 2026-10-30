@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
 from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
 from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.lifecycle import (
@@ -96,6 +97,46 @@ async def create_resource(
     body = await _json_body(request)
     document = await create_document(_engine(ctx, tx, registries), entity, body)
     return JSONResponse(status_code=201, content=document)
+
+
+@router.post(
+    "/{entity}/bulk",
+    responses={
+        400: {"description": "Bad mode, too many items, or an item failed (atomic)"},
+        404: {"description": "Unknown entity"},
+        409: {"description": "An item is stale or conflicts (atomic)"},
+    },
+)
+async def bulk_resources(
+    entity: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    atomic: bool = True,
+) -> JSONResponse:
+    """Create or update up to 200 documents in one request (§12).
+
+    Body: ``{"mode": "create"|"update", "items": [...]}``; update
+    items carry their ``id`` and current ``version``. ``?atomic=false``
+    returns per-item results (207 when some items fail) instead of
+    rolling everything back.
+    """
+    body = await _json_body(request)
+    mode = body.get("mode")
+    items = body.get("items")
+    if not isinstance(mode, str) or not isinstance(items, list):
+        raise errors.ValidationError(
+            f'Invalid {entity} bulk body: expected {{"mode": "create"|"update", "items": [...]}}',
+            field_errors=[
+                {"field": "mode", "message": "expected 'create' or 'update'"},
+                {"field": "items", "message": f"expected a list of at most {BULK_MAX_ITEMS} items"},
+            ],
+        )
+    status, result = await bulk_write(
+        _engine(ctx, tx, registries), entity, mode, items, atomic=atomic
+    )
+    return JSONResponse(status_code=status, content=result)
 
 
 @router.get(
