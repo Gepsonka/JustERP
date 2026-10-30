@@ -584,6 +584,8 @@ def discover_modules() -> dict[str, "Module"]:
     return {ep.name: ep.load() for ep in entry_points(group="erp.modules")}
 ```
 
+A module can live in any git repository and is published as a package; the entry point is how the platform finds it, wherever it came from (9.9).
+
 ### 9.4 Module class
 
 ```python
@@ -694,7 +696,7 @@ This keeps `sales` and `inventory` independent: neither depends on the other, an
 
 ### 9.8 Distribution manifest and image build
 
-Users and partners build their own in-process modules. A **distribution manifest** declares which modules (first-party, custom, third-party) make up a deployment, and `erp build` turns it into reproducible container images and deployment files.
+Users and partners build their own in-process modules. A **distribution manifest** declares which modules (first-party, custom, third-party) make up a deployment, and `erp build` turns it into reproducible container images and deployment files. The modules can come from separate repositories (9.9), and `erp dist init` writes the manifest for you.
 
 ```yaml
 # justerp.deploy.yaml
@@ -752,6 +754,103 @@ read manifest -> fetch sources -> validate manifests + resolve dependencies
 - `erp build` fails on missing dependencies, version conflicts, cycles, a `platform` range that excludes the core version, or patches that do not compile.
 - Migrations run once per rollout in the `migrate` job (`erp modules upgrade --all`) before new `api` and `worker` pods take traffic. Old pods keep running against the new schema until they are replaced, which is why migrations must follow the expand/contract rule (9.6).
 - Secrets never appear in the manifest; they come from the environment or a secrets manager.
+
+### 9.9 Modules as independent repositories
+
+Any module can live in its own git repository. The monorepo's `modules/` folder is only where first-party modules happen to be developed: a module there and a module in a partner's repository have the same structure, are installed the same way, and are peers.
+
+In Frappe/ERPNext, an app cannot run without a bench that someone assembles by hand: install Frappe, get ERPNext, get the app, create a site, install the app on the site, and set up the database, Redis and process manager. JustERP removes that assembly step. The platform is a set of **published artifacts**, and tooling pulls them and combines them with the modules.
+
+**Published platform artifacts** (versioned together, semver):
+
+| Artifact                                              | Published to                 | Used for                                        |
+| ----------------------------------------------------- | ---------------------------- | ----------------------------------------------- |
+| `erp-core`, `erp-remote-sdk`, `erp-cli` Python wheels | PyPI or a private index      | Module backends and the `erp` command           |
+| `@justerp/engine`, `@justerp/ui` npm packages         | npm                          | Module frontends                                |
+| `api`, `worker`, `web` base images (multi-arch)       | Container registry (GHCR)    | Running the platform without building it        |
+| Platform migrations and `meta` JSON schemas           | Inside the wheels and images | Compatibility checks against a platform version |
+
+A module repository depends on the platform only through these artifacts, by version range (`platform: ">=0.4,<0.5"` in `module.yaml`). It never needs the JustERP monorepo.
+
+**Layout of a module repository** (created by `erp module new`; same as 9.1, plus the dev and CI files):
+
+```
+erp-loyalty/
+  module.yaml                  # manifest (9.2): name, depends, platform range
+  backend/                     # Python package `erp-loyalty` with the erp.modules entry point
+  metadata/  migrations/  fixtures/  demo/
+  frontend/                    # optional npm package
+  tests/                       # backend, frontend, e2e
+  justerp.dev.yaml             # optional: dev environment settings (9.10)
+  .github/workflows/ci.yml     # generated: runs `erp test`
+  .justerp/                    # generated, gitignored: dev stack, lock, caches
+```
+
+**Dependencies between repositories.** `depends:` names modules, not repositories. Each name is resolved, in order, from: (1) the first-party modules shipped with the platform, (2) the `source` declared for it in `justerp.dev.yaml` or the distribution manifest (git, path, or package), (3) a **module index**, a plain JSON file of `name -> repository or package` entries served from a URL (the default index lists the first-party and registered community modules, and organizations can add their own). Resolved versions, commits and hashes go in `justerp.lock`.
+
+**A complete deployment from modules, with one command per step:**
+
+```bash
+erp dist init acme-erp \
+  --module crm --module sales \
+  --module github.com/acme/erp-loyalty@v1.2.0 \
+  --module github.com/acme/erp-shipping@v2.0.1
+erp build        # fetch, resolve, check, lock; generate images, compose file, Helm values (9.8)
+erp up           # run the generated stack on one host with Docker (or deploy the Helm chart)
+```
+
+`erp dist init` writes the distribution manifest (9.8), adds the transitive dependencies, and picks a platform version that satisfies every module's range. `erp dist add <repo>@<ref>` and `erp dist upgrade` change it later. There is no bench, no per-server setup and no hand-edited configuration: the same manifest and lockfile give the same deployment on a laptop, a VM or Kubernetes.
+
+**Rules:**
+
+- A module version is a git tag. `erp build` records the commit and package hashes in `justerp.lock`.
+- Trust does not change (Section 23): in-process modules are code the operator who builds the image has chosen. `erp build` prints each module's source and what it asks for (migrations, hooks on other modules' entities, routes, scopes) for review. Untrusted code stays in remote modules.
+- A module may depend only on another module's public surface (9.6), never on its repository layout.
+
+### 9.10 Module development environment (`erp dev`, `erp test`)
+
+To develop or test a module, **the only thing in the directory is the module**. Everything else is generated, and the JustERP monorepo is never touched.
+
+```bash
+cd erp-loyalty
+erp dev              # Docker: a complete stack with this module installed and live
+erp dev --local      # no Docker for the app: uv and pnpm processes, Supabase CLI for the database
+erp test             # run the module's tests against an ephemeral stack
+erp test --watch
+erp dev down         # stop;  erp dev reset  # wipe data and start clean
+erp doctor           # check what is missing (Docker, uv, Node/pnpm, Supabase CLI)
+```
+
+What `erp dev` does:
+
+1. Reads `module.yaml` (name, `depends`, platform range) and the optional `justerp.dev.yaml`.
+2. Picks the platform version (the newest in the range, or the one pinned in `.justerp/lock`) and fetches the modules this one depends on (9.9). First-party modules come with the platform images.
+3. Generates `.justerp/` from the published artifacts: a compose file, env and Supabase configuration (local Auth, Postgres, Realtime, Storage), RustFS, and the API, worker and web containers. In `--local` mode it creates a venv with the pinned wheels and a pnpm workspace that links the module's `frontend/`.
+4. Starts the stack, applies the platform migrations, installs the dependencies and the module (migrate and metadata sync), creates a demo tenant with one demo user per role the module defines and the module's demo data, and enables the module for it.
+5. Prints the URLs and a test login.
+6. Watches the module directory: Python changes reload the API and worker, metadata YAML changes resync and recompile the metadata, new migrations are applied (`erp modules upgrade`), and frontend changes hot-reload through Vite with the module linked in.
+
+```yaml
+# justerp.dev.yaml (optional)
+platform: "0.4.2" # pin; default: newest compatible
+modules: # extra modules for the dev environment, besides `depends`
+  - crm
+  - { name: shipping, source: { git: https://github.com/acme/erp-shipping.git, ref: main } }
+  - { name: acme_pricing, source: { path: ../erp-pricing } } # sibling checkout, mounted live
+tenants:
+  - { slug: demo, demo_data: true }
+```
+
+`erp test` uses the same generated stack in ephemeral mode (a fresh database, removed afterwards) and runs:
+
+- manifest and metadata validation: `erp metadata compile --check`, patch references, tightening-only rules;
+- backend tests with the `erp_core.testing` pytest plugin that ships with `erp-core`: a test tenant, a user per role, transaction rollback per test, entity factories, and capture of events and jobs;
+- frontend tests with the engine's test utilities, and optional Playwright end-to-end tests against the running dev stack;
+- contract tests: events and API against the module's declared surface, and a compatibility run against the lowest and the highest platform version in its declared range.
+
+`erp module new` adds a CI workflow that runs `erp test` (with a matrix over platform versions), so a module repository's CI needs no JustERP checkout either.
+
+The same commands work inside the monorepo (`cd modules/crm && erp dev`). Platform contributors can add `--platform-from-source` to run the stack from the checkout instead of the published artifacts. The dev environment uses well-known development keys and passwords and is never a production setup; `erp build` is the production path.
 
 ---
 
@@ -1558,7 +1657,7 @@ JustERP/
     config.toml
     migrations/           # platform-level migrations (schemas, roles, core helpers)
   tools/
-    erp-cli/              # erp modules / tenant / metadata / build commands
+    erp-cli/              # erp modules / tenant / metadata / dist / build / dev / test commands
   deploy/
     helm/justerp/         # Helm chart (see Deployment below)
   docs/
@@ -1579,6 +1678,8 @@ erp tenant create demo --with-sample-data
 uv run erp dev                         # api + worker with reload
 pnpm --filter web dev                  # frontend
 ```
+
+This is the platform contributors' flow. **Module developers** use `erp dev` and `erp test` from their own module repository instead (9.10), without cloning this repository.
 
 ### Adding a field to a module (developer)
 
@@ -1619,6 +1720,8 @@ The `deploy/helm/justerp` chart runs a distribution built by `erp build` (9.8):
 | **End to end**      | Playwright                   | Critical flows: order to cash, procure to pay, stock movements                           |
 | **Isolation suite** | pytest                       | Every endpoint called with tenant A's token against tenant B's IDs must fail             |
 | **Upgrade tests**   | CI                           | Install previous release, add customizations, upgrade, verify customizations still apply |
+
+Standalone module repositories run the same levels with `erp test` (9.10), including a compatibility run against the lowest and highest platform versions in their declared range.
 
 ---
 
@@ -1891,6 +1994,7 @@ erp tenant enable acme quality
 - Frontend renderer, widget/slot registries, Customize Form
 - Odoo-style apps: manifest catalog fields, bridge modules (`auto_install`), Apps UI
 - Distribution manifest and `erp build` (generated Dockerfiles, compose, lockfile)
+- Modules as independent repositories: published platform wheels, packages and images, `erp module new`, `erp dist init`, `erp dev`, `erp test`, the `erp_core.testing` plugin
 - **Exit criteria:** a second module extends the first using only patches, hooks, and slots
 
 ### Phase 2: First business modules (4 to 6 months)
@@ -1921,16 +2025,17 @@ erp tenant enable acme quality
 
 ## 27. Open Decisions
 
-| Decision                | Options                                       | Recommendation                                        |
-| ----------------------- | --------------------------------------------- | ----------------------------------------------------- |
-| Frontend module loading | Build-time vs runtime                         | Build-time first                                      |
-| Queue backend           | pgmq vs Redis-based                           | pgmq first, swap behind `@job` if needed              |
-| Script sandbox runtime  | JS isolate service vs WebAssembly             | Decide in Phase 4; automation rules first             |
-| Child table storage     | Separate tables vs JSONB arrays               | Separate tables (queryable, reportable)               |
-| Report engine           | Query builder only vs add an OLAP store later | Postgres + replicas first                             |
-| Dedicated tenant tier   | Supabase project per tenant                   | Design-compatible now, build when a customer needs it |
-| Licensing of modules    | Proprietary vs open core                      | Decide before publishing the SDK                      |
-| Primary key type        | UUID v7 vs bigint                             | UUID v7 (safe across tenants and remote modules)      |
+| Decision                | Options                                                  | Recommendation                                                                                                   |
+| ----------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Frontend module loading | Build-time vs runtime                                    | Build-time first                                                                                                 |
+| Queue backend           | pgmq vs Redis-based                                      | pgmq first, swap behind `@job` if needed                                                                         |
+| Script sandbox runtime  | JS isolate service vs WebAssembly                        | Decide in Phase 4; automation rules first                                                                        |
+| Child table storage     | Separate tables vs JSONB arrays                          | Separate tables (queryable, reportable)                                                                          |
+| Report engine           | Query builder only vs add an OLAP store later            | Postgres + replicas first                                                                                        |
+| Dedicated tenant tier   | Supabase project per tenant                              | Design-compatible now, build when a customer needs it                                                            |
+| Licensing of modules    | Proprietary vs open core                                 | Decide before publishing the SDK                                                                                 |
+| Module distribution     | Git and standard package indexes vs a hosted marketplace | Git, package indexes and a plain JSON module index first; marketplace later, decided with the licensing question |
+| Primary key type        | UUID v7 vs bigint                                        | UUID v7 (safe across tenants and remote modules)                                                                 |
 
 ---
 
