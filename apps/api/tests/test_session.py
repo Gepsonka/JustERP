@@ -101,7 +101,6 @@ async def session_seed() -> AsyncIterator[dict[str, UUID]]:
         try:
             await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             for tenant_id in (tenant_a, tenant_b):
-                await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
                 await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
                 await admin.execute("DELETE FROM core.company WHERE tenant_id = $1", tenant_id)
                 await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
@@ -110,6 +109,9 @@ async def session_seed() -> AsyncIterator[dict[str, UUID]]:
                 )
                 await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
+                # Last: audit triggers on company/role/user_role fire during
+                # teardown, so their rows are cleaned up here too.
+                await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
         finally:
             await admin.close()

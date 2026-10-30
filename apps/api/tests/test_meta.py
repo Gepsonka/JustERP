@@ -91,9 +91,6 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM meta.customization WHERE target = $1", "core.Company")
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
-                    "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
-                )
-                await admin.execute(
                     "DELETE FROM events.outbox WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
@@ -104,6 +101,11 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
+                # Last: the audit triggers on role/user_role fire during
+                # teardown, so their rows are cleaned up here too.
+                await admin.execute(
+                    "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
+                )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
         finally:

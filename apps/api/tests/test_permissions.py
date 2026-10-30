@@ -140,10 +140,12 @@ async def members() -> AsyncIterator[dict[str, Any]]:
                 "crm.customer",
                 "core.company",
                 "core.naming_counter",
-                "audit.change_log",
+                # change_log last: the audit triggers on role/user_role
+                # fire during teardown, so their rows are cleaned up too.
                 "events.outbox",
                 "core.user_role",
                 "core.role",
+                "audit.change_log",
             ):
                 await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
             for uid in (tenant["user_id"], seller_user, visitor_user):

@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 
+from erp_core.jobs import get_jobs, get_schedules
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
 
+import erp_worker.maintenance  # noqa: F401  (registers the audit schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
@@ -28,7 +30,14 @@ async def run() -> None:
         )
         for name, module in discovered.items()
     }
-    result = await register_modules(entries)
+    # The audit maintenance job lives in the worker (no tenant module owns
+    # it): its @scheduled registration already sits in the default
+    # registries, so compose the modules onto those instead of fresh ones.
+    result = await register_modules(
+        entries,
+        job_registry=get_jobs(),
+        schedule_registry=get_schedules(),
+    )
     dispatcher_settings = DispatcherSettings()
     runner_settings = RunnerSettings()
     scheduler_settings = SchedulerSettings()

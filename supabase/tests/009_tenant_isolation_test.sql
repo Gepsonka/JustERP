@@ -32,7 +32,10 @@ create temporary view iso_scope_class(relid, schema_name, object_name, kind) as
 select c.oid, n.nspname, c.relname, c.relkind::text
 from pg_class c
 join pg_namespace n on n.oid = c.relnamespace
-where c.relkind in ('r', 'p', 'S')
+-- Partitions are not independent tables: RLS is enforced through the
+-- partitioned parent (audit.change_log since issue #28), so they are
+-- out of scope here and covered by the parent's policy checks.
+where c.relkind in ('r', 'p', 'S') and not c.relispartition
   and n.nspname not like 'pg\_%' and n.nspname <> 'information_schema'
   and n.nspname not in (select name from iso_excluded_schema);
 
