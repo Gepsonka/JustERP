@@ -16,6 +16,9 @@ def hook(
     def deco(
         fn: Callable[P, Awaitable[None]],
     ) -> Callable[P, Awaitable[None]]:
+        # Stamped for erp_core.modules BoundHooks.load(), which attributes the
+        # hook to the registering module; the tuple shape is (entity, event, priority).
+        fn.__hook_spec__ = (entity, event, priority)  # type: ignore[attr-defined]  # spec marker set by decorator
         _registry.setdefault((entity, event), []).append((priority, fn))
         _registry[(entity, event)].sort(key=lambda t: t[0])
         return fn
