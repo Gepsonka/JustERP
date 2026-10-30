@@ -122,6 +122,8 @@ export { Toaster, toast } from "./components/ui/sonner.js";
 export { StatusBadge } from "./components/status-badge.js";
 export type { StatusBadgeProps, StatusTone } from "./components/status-badge.js";
 export { ConfirmDialog } from "./components/confirm-dialog.js";
+export { Icon, registerIcons, resolveIcon } from "./components/icon.js";
+export type { IconName, IconProps } from "./components/icon.js";
 export type { ConfirmDialogProps } from "./components/confirm-dialog.js";
 export * from "./theme/index.js";
 export { HideFieldLabels } from "./widgets/field.js";

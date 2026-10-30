@@ -15,7 +15,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
-import { recordTitle, useUiStore } from "@justerp/engine";
+import { recordTitle, useUiStore, type NavigationSection } from "@justerp/engine";
 import {
   Button,
   DropdownMenu,
@@ -24,6 +24,7 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
+  Icon,
   Sheet,
   SheetContent,
   SheetHeader,
@@ -457,7 +458,7 @@ export function AppShell(): JSX.Element {
 interface RailBodyProps {
   status: "loading" | "error" | "ready";
   error: string | null;
-  sections: { name: string; items: { path: string; label: string }[] }[];
+  sections: NavigationSection[];
   currentPath: string;
   onNavigate: () => void;
   onRetry: () => void;
@@ -583,14 +584,15 @@ function RailBody({
                         to={item.path}
                         onClick={onNavigate}
                         className={({ isActive }) =>
-                          `block min-h-[44px] content-center rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
+                          `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
                             isActive
                               ? "bg-sidebar-accent text-sidebar-accent-foreground"
                               : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                           }`
                         }
                       >
-                        {item.label}
+                        {item.icon ? <Icon name={item.icon} className="size-4 shrink-0" /> : null}
+                        <span className="flex-1 truncate">{item.label}</span>
                       </NavLink>
                     </li>
                   ))}
