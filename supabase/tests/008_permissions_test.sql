@@ -1,7 +1,7 @@
 -- pgTAP: permission catalog (ARCHITECTURE.md §15.2–§15.4, issue #26).
 -- Tables, RLS, grants. Run with `supabase test db`.
 begin;
-select plan(22);
+select plan(27);
 
 select has_table('meta', 'permission', 'meta.permission exists');
 select has_table('meta', 'record_rule', 'meta.record_rule exists');

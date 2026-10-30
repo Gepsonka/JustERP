@@ -15,9 +15,12 @@ trigger and one outbox row in the same transaction. SQL identifiers come
 only from compiled metadata and are validated; every value is a bound
 parameter. Soft-deleted rows (``deleted_at``) are never visible.
 
-TODO(#26): permissions do not exist yet. Every route requires an
-authenticated member of the tenant (enforced by the transaction dependency);
-per-entity and per-field rules arrive with the permission engine.
+Permission enforcement (issue #26, ``ARCHITECTURE.md`` §15): every route
+needs an authenticated tenant member (transaction dependency) plus a role
+grant for the entity and right (403 otherwise, naming only entity and
+right). Record rules AND into every query — a row hidden by a rule reads
+as 404, never 403 — responses omit fields above the caller's permlevel,
+and writes to such fields are 400.
 """
 
 from __future__ import annotations
@@ -41,6 +44,15 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.filters import FieldType, FilterField, compile_filter, compile_to_sql
 from erp_core.hooks import HookContext
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.permissions import (
+    PermissionBundle,
+    PermissionStore,
+    can,
+    forbidden,
+    readable_fields,
+    record_filter,
+    writable_fields,
+)
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -342,6 +354,8 @@ class EngineHandle:
     registries: EngineRegistries
     tenant_id: UUID
     user_id: UUID
+    roles: tuple[str, ...] = ()
+    permissions: PermissionStore = field(default_factory=PermissionStore)
 
 
 @dataclass
@@ -411,7 +425,8 @@ class CompiledRequest:
 async def _compiled_request(
     tx: TransactionContext, ctx: CurrentContext, entity_key: str
 ) -> CompiledRequest:
-    # TODO(#26): permission checks do not exist yet; see module docstring.
+    # Metadata only: callers enforce per-right grants through
+    # ``_ensure_any_grant`` / ``can`` (issue #26).
     _check_entity_key(entity_key)
     tenant_id = UUID(ctx.tenant_id)
     try:
@@ -425,6 +440,108 @@ async def _compiled_request(
 
 def _qualified(compiled: CompiledRequest) -> str:
     return f'"{compiled.schema}"."{compiled.table}"'
+
+
+# ---------------------------------------------------------------------------
+# Permissions (issue #26, ``ARCHITECTURE.md`` §15)
+# ---------------------------------------------------------------------------
+
+
+async def _bundle_for(engine: EngineHandle, entity_key: str) -> PermissionBundle:
+    """Load the effective grant bundle through the request cache."""
+    return await engine.permissions.for_entity(
+        engine.tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+
+
+def _ensure_any_grant(
+    bundle: PermissionBundle, *, engine: EngineHandle, entity_key: str, right: str
+) -> None:
+    """Raise 403 unless some caller role grants ``right`` (owner-blind).
+
+    Row visibility (record rules, ``if_owner``) is enforced by the query
+    layer, which reads hidden rows as 404: this gate only checks that the
+    caller holds the right at all.
+    """
+    wanted = set(engine.roles)
+    if not any(row.role in wanted and right in row.rights for row in bundle.permissions):
+        raise forbidden(entity_key, right)
+
+
+def _record_clause(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    spec: WriteSpec,
+    entity_key: str,
+    right: str,
+    *,
+    offset: int,
+) -> tuple[str | None, list[Any]]:
+    """Compile the record filter to SQL (``(clause, params)`` or ``None``).
+
+    ``offset`` is added to the filter's 1-based ``$n`` placeholders, matching
+    the ``_offset_placeholders`` convention used for user filters.
+    """
+    node = record_filter(
+        bundle,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        tenant_id=str(engine.tenant_id),
+        entity_key=entity_key,
+        right=right,
+    )
+    if node is None:
+        return None, []
+    predicate = compile_filter(node, fields=_filter_fields(spec))
+    if predicate is None:
+        return None, []
+    sql, bound = compile_to_sql(predicate)
+    return f"({_offset_placeholders(sql, offset)})", list(bound.values())
+
+
+def _field_levels(compiled: CompiledEntity) -> list[tuple[str, int]]:
+    """Entity field names with their metadata permlevels."""
+    return [(item.name, item.permlevel) for item in compiled.fields]
+
+
+def _readable_names(
+    bundle: PermissionBundle,
+    *,
+    engine: EngineHandle,
+    entity_key: str,
+    spec: WriteSpec,
+    compiled: CompiledEntity,
+) -> set[str]:
+    del spec  # levels come from compiled metadata, not the write spec.
+    return set(
+        readable_fields(
+            bundle, roles=engine.roles, entity_key=entity_key, fields=_field_levels(compiled)
+        )
+    )
+
+
+def _strip_unreadable(document: dict[str, Any], *, readable: set[str]) -> dict[str, Any]:
+    """Omit entity fields above the caller's permlevel (standard kept)."""
+    return {
+        key: value
+        for key, value in document.items()
+        if key in READABLE_STANDARD_FIELDS or key in readable
+    }
+
+
+def _reject_unwritable_fields(
+    entity_key: str, body: Mapping[str, Any], *, writable: set[str], known: set[str]
+) -> None:
+    """Raise 400 for entity fields above the caller's permlevel."""
+    denied = sorted(key for key in body if key in known and key not in writable)
+    if denied:
+        raise errors.ValidationError(
+            f"Invalid {entity_key} document: {len(denied)} field(s) not writable for your roles",
+            field_errors=[
+                {"field": key, "message": f"field {key!r} is not writable for your roles"}
+                for key in denied
+            ],
+        )
 
 
 def _build_controller(
@@ -565,17 +682,25 @@ async def _read_spec(
 
 
 async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID) -> dict[str, Any]:
-    """Load one document; raises :class:`NotFound` when missing or deleted."""
+    """Load one document; 403 without any read grant, 404 when hidden."""
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
-    row = await engine.tx.connection.fetchrow(
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    query = (
         f"SELECT {select_list} FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        document_id,
-        engine.tenant_id,
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
     )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        query += f" AND {clause}"
+    row = await engine.tx.connection.fetchrow(query, *params)
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
-    return _row_to_document(row)
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
+    )
+    return _strip_unreadable(_row_to_document(row), readable=readable)
 
 
 # ---------------------------------------------------------------------------
@@ -595,9 +720,28 @@ async def create_document(
     compiled, etag = await get_compiled_entity(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
+    grants = await _bundle_for(engine, entity_key)
+    if not can(
+        grants,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=entity_key,
+        right="create",
+        for_create=True,
+    ):
+        raise forbidden(entity_key, "create")
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    levels = _field_levels(compiled)
+    _reject_unwritable_fields(
+        entity_key,
+        values,
+        writable=set(
+            writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
+        ),
+        known={name for name, _ in levels},
+    )
     validated = validate_write_values(entity_key, spec, values)
     columns, custom = spec.split_storage(validated)
 
@@ -689,6 +833,8 @@ async def patch_document(
     compiled, etag = await get_compiled_entity(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="write")
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
@@ -704,6 +850,15 @@ async def patch_document(
         raise conflict
 
     validated = validate_write_values(entity_key, spec, body, exclude={"version"}, partial=True)
+    levels = _field_levels(compiled)
+    _reject_unwritable_fields(
+        entity_key,
+        {key: value for key, value in body.items() if key != "version"},
+        writable=set(
+            writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
+        ),
+        known={name for name, _ in levels},
+    )
     if not validated:
         raise errors.ValidationError(
             f"PATCH {entity_key} carries no changes",
@@ -940,6 +1095,8 @@ async def list_documents(
         )
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     column, direction, fieldtype = _parse_order_by(spec, order_by)
 
     readable = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
@@ -980,6 +1137,12 @@ async def list_documents(
             sql, bound = compile_to_sql(predicate)
             params.extend(list(bound.values()))
             clauses.append(f"({_offset_placeholders(sql, 1)})")
+    record_clause, record_params = _record_clause(
+        engine, grants, spec, entity_key, "read", offset=len(params)
+    )
+    if record_clause is not None:
+        params.extend(record_params)
+        clauses.append(record_clause)
     if cursor is not None:
         cursor_value, cursor_id = _decode_cursor(
             cursor, column=column, direction=direction, fieldtype=fieldtype
@@ -1012,7 +1175,10 @@ async def list_documents(
     )
     overflow = len(rows) > limit
     page = rows[:limit]
-    items = [_row_to_document(row) for row in page]
+    readable_names = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
+    )
+    items = [_strip_unreadable(_row_to_document(row), readable=readable_names) for row in page]
     if fields is not None:
         keep = set(selected)
         items = [{k: v for k, v in item.items() if k in keep} for item in items]
@@ -1037,6 +1203,7 @@ def _engine(
         registries=registries,
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
     )
 
 
