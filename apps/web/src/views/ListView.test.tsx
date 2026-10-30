@@ -78,7 +78,9 @@ describe("<ListView>", () => {
     renderWithProviders(<ListView entity={ENTITY} />);
     await screen.findByText("Acme");
 
-    await user.selectOptions(screen.getByLabelText("Status"), "Active");
+    // shadcn Select is a button + listbox, not a native select.
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(await screen.findByRole("option", { name: "Active" }));
 
     await waitFor(() => {
       expect(screen.queryByText("Globex")).not.toBeInTheDocument();
@@ -126,5 +128,44 @@ describe("<ListView>", () => {
     // Phone is not in_list_view, so it must not render as a column.
     expect(await screen.findByText("Acme")).toBeInTheDocument();
     expect(screen.queryByText("555-0100")).not.toBeInTheDocument();
+  });
+
+  it("shows a bulk bar for selected rows and clears it", async () => {
+    useBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ENTITY} />);
+    await screen.findByText("Acme");
+
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: "Select all rows" }));
+    expect(await screen.findByText("2 selected")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByText("2 selected")).not.toBeInTheDocument();
+  });
+
+  it("renders record cards instead of the table on small screens", async () => {
+    useBackend();
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+      onchange: null,
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderWithProviders(<ListView entity={ENTITY} />);
+      expect(await screen.findByText("Acme")).toBeInTheDocument();
+      expect(screen.queryByRole("table")).not.toBeInTheDocument();
+      expect(screen.getByRole("link", { name: /Acme/ })).toHaveAttribute(
+        "href",
+        "/app/crm.Customer/rec-1",
+      );
+    } finally {
+      window.matchMedia = originalMatchMedia;
+    }
   });
 });

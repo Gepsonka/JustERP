@@ -1,7 +1,7 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
+import { ArrowDown, ArrowUp, Download, MoreHorizontal, Upload } from "lucide-react";
 import { fieldLabel } from "@justerp/engine";
 import {
   flexRender,
@@ -11,6 +11,36 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import type { Document, EntityMeta, FieldDef, LayoutNode } from "@justerp/engine";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  Checkbox,
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+  Skeleton,
+  StatusBadge,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  type StatusTone,
+} from "@justerp/ui";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 
@@ -18,6 +48,7 @@ interface ColumnSpec {
   field: string;
   label: string;
   sortable: boolean;
+  type: FieldDef["type"];
 }
 
 function findTable(nodes: LayoutNode[]): LayoutNode[] | null {
@@ -49,6 +80,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
             field: def.name,
             label: child.column.label ?? fieldLabel(def),
             sortable: def.storage !== "custom",
+            type: def.type,
           });
         }
       }
@@ -61,6 +93,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
       field: field.name,
       label: fieldLabel(field),
       sortable: field.storage !== "custom",
+      type: field.type,
     }));
 }
 
@@ -112,6 +145,40 @@ function buildFilters(
   return conditions.length === 1 && conditions[0] !== undefined
     ? (conditions[0] as Record<string, unknown>)
     : { and: conditions };
+}
+
+/**
+ * Presentational status tone for select cells. Keyword-based on purpose:
+ * there is no tone metadata, so unrecognized values stay neutral.
+ */
+function toneForStatus(value: string): StatusTone {
+  const normalized = value.toLowerCase();
+  if (/active|paid|approved|success|complet|shipped/.test(normalized)) return "success";
+  if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
+  if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
+  return "neutral";
+}
+
+function initialsOf(name: string): string {
+  const words = name.split(/\s+/).filter((word) => word !== "");
+  if (words.length === 0) return "–";
+  const first = words[0]?.[0] ?? "";
+  const second = words.length > 1 ? (words[1]?.[0] ?? "") : (words[0]?.slice(1, 2) ?? "");
+  return `${first}${second}`.toUpperCase();
+}
+
+/** Small screens render cards instead of the wide table (375px friendly). */
+function useMediaQuery(query: string): boolean {
+  const [matches, setMatches] = useState(false);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(query);
+    setMatches(list.matches);
+    const onChange = (event: MediaQueryListEvent): void => setMatches(event.matches);
+    list.addEventListener("change", onChange);
+    return () => list.removeEventListener("change", onChange);
+  }, [query]);
+  return matches;
 }
 
 export interface ListViewProps {
@@ -178,9 +245,9 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
       <div role="alert">
         <p>Could not load {entity}.</p>
         <p className="text-sm text-muted-foreground">{queryErrorMessage(metaQuery.error)}</p>
-        <button type="button" onClick={() => void metaQuery.refetch()}>
+        <Button type="button" variant="outline" onClick={() => void metaQuery.refetch()}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
@@ -193,37 +260,57 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
 
   return (
     <section aria-label={meta.label}>
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <h1 className="text-lg font-semibold">{meta.label}</h1>
-        <NewButton entity={entity} />
+      <div className="mb-1 flex items-start justify-between gap-2">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{meta.label}</h1>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button type="button" variant="outline" disabled title="Import is not available in this build">
+            <Upload className="size-4" aria-hidden="true" />
+            Import
+          </Button>
+          <Button type="button" variant="outline" disabled title="Export is not available in this build">
+            <Download className="size-4" aria-hidden="true" />
+            Export
+          </Button>
+          <NewButton entity={entity} />
+        </div>
       </div>
       {filterFields.length > 0 && (
         <form
           aria-label="Filters"
-          className="mb-3 flex flex-wrap gap-2"
+          className="mb-3 flex flex-wrap items-end gap-2"
           onSubmit={(event) => event.preventDefault()}
         >
-          {filterFields.map((field) => (
-            <label key={field.name} className="flex flex-col gap-1 text-sm">
-              {fieldLabel(field)}
-              {field.type === "select" ? (
-                <select
-                  value={inputs[field.name] ?? ""}
-                  onChange={(event) => {
-                    const value = event.target.value;
-                    setInputs((prev) => ({ ...prev, [field.name]: value }));
+          {filterFields.map((field) =>
+            field.type === "select" ? (
+              <div key={field.name} className="flex w-80 max-w-full flex-col gap-1.5">
+                <Label htmlFor={`filter-${field.name}`}>{fieldLabel(field)}</Label>
+                <Select
+                  value={inputs[field.name] ?? "__all"}
+                  onValueChange={(value) => {
+                    const next = value === "__all" ? "" : value;
+                    setInputs((prev) => ({ ...prev, [field.name]: next }));
                   }}
-                  className="rounded-md border border-input bg-background px-2 py-1"
                 >
-                  <option value="">All</option>
-                  {choiceOptions(field).map((choice) => (
-                    <option key={choice.value} value={choice.value}>
-                      {choice.label ?? choice.value}
-                    </option>
-                  ))}
-                </select>
-              ) : (
-                <input
+                  <SelectTrigger id={`filter-${field.name}`}>
+                    <SelectValue placeholder="All" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__all">All</SelectItem>
+                    {choiceOptions(field).map((choice) => (
+                      <SelectItem key={choice.value} value={choice.value}>
+                        {choice.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <div key={field.name} className="flex w-80 max-w-full flex-col gap-1.5">
+                <Label htmlFor={`filter-${field.name}`}>{fieldLabel(field)}</Label>
+                <Input
+                  id={`filter-${field.name}`}
                   type="search"
                   value={inputs[field.name] ?? ""}
                   placeholder={`Search ${fieldLabel(field)}`}
@@ -231,11 +318,10 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
                     const value = event.target.value;
                     setInputs((prev) => ({ ...prev, [field.name]: value }));
                   }}
-                  className="rounded-md border border-input bg-background px-2 py-1"
                 />
-              )}
-            </label>
-          ))}
+              </div>
+            ),
+          )}
         </form>
       )}
       <ListTable
@@ -255,13 +341,9 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
 function NewButton({ entity }: { entity: string }): JSX.Element {
   const navigate = useNavigate();
   return (
-    <button
-      type="button"
-      onClick={() => void navigate(`/app/${entity}/new`)}
-      className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
-    >
+    <Button type="button" onClick={() => void navigate(`/app/${entity}/new`)}>
       New
-    </button>
+    </Button>
   );
 }
 
@@ -288,6 +370,8 @@ function ListTable({
   const navigate = useNavigate();
   const [cursor, setCursor] = useState<string | null>(null);
   const [previous, setPrevious] = useState<(string | null)[]>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const isMobile = useMediaQuery("(max-width: 767px)");
 
   const listQuery = useDocumentList(entity, { filters, orderBy, limit: 20, cursor });
 
@@ -297,7 +381,13 @@ function ListTable({
         id: spec.field,
         header: spec.label,
         accessorFn: (row) => row[spec.field],
-        cell: (info) => formatCellValue(info.getValue()),
+        cell: (info) => {
+          const value = info.getValue();
+          if (spec.type === "select" && typeof value === "string") {
+            return <StatusBadge tone={toneForStatus(value)}>{formatCellValue(value)}</StatusBadge>;
+          }
+          return formatCellValue(value);
+        },
         enableSorting: spec.sortable,
       })),
     [specs],
@@ -324,130 +414,304 @@ function ListTable({
     }
   }
 
+  function toggleRow(id: string, checked: boolean): void {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (checked) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
   if (listQuery.isPending) {
-    return <p role="status">Loading records…</p>;
+    return (
+      <Card>
+        <CardContent className="flex flex-col gap-2 p-4" role="status">
+          <span className="sr-only">Loading records…</span>
+          <Skeleton className="h-10 w-full" />
+          <Skeleton className="h-[52px] w-full" />
+          <Skeleton className="h-[52px] w-full" />
+          <Skeleton className="h-[52px] w-full" />
+        </CardContent>
+      </Card>
+    );
   }
   if (listQuery.isError) {
     return (
       <div role="alert">
         <p>Could not load records.</p>
         <p className="text-sm text-muted-foreground">{queryErrorMessage(listQuery.error)}</p>
-        <button type="button" onClick={() => void listQuery.refetch()}>
+        <Button type="button" variant="outline" onClick={() => void listQuery.refetch()}>
           Retry
-        </button>
+        </Button>
       </div>
     );
   }
 
   const items = listQuery.data.items;
   const nextCursor = listQuery.data.next_cursor;
+  const rows = table.getRowModel().rows;
+  const rowIds = rows.map((row) => String(row.original["id"] ?? row.id));
+  const selectedCount = rowIds.filter((id) => selected.has(id)).length;
+  const allSelected = rowIds.length > 0 && selectedCount === rowIds.length;
 
-  return (
-    <div>
-      {items.length === 0 ? (
-        <div className="flex flex-col items-start gap-2 py-6">
+  if (items.length === 0) {
+    return (
+      <Card>
+        <CardContent className="flex flex-col items-start gap-2 py-6">
           <p role="status" className="text-sm text-muted-foreground">
             No {entityLabel} records found.
           </p>
           <NewButton entity={entity} />
-        </div>
-      ) : (
-        <div className="overflow-auto rounded-md border border-border">
-          <table className="w-full min-w-[640px] border-collapse text-sm">
-            <thead>
-              {table.getHeaderGroups().map((group) => (
-                <tr key={group.id}>
-                  {group.headers.map((header) => {
-                    const sorted = header.column.getIsSorted();
-                    return (
-                      <th
-                        key={header.id}
-                        scope="col"
-                        aria-sort={
-                          sorted === false
-                            ? undefined
-                            : sorted === "asc"
-                              ? "ascending"
-                              : "descending"
-                        }
-                        className="border-b border-border bg-muted px-3 py-2 text-left font-medium"
-                      >
-                        {header.column.getCanSort() ? (
-                          <button
-                            type="button"
-                            onClick={() => header.column.toggleSorting()}
-                            className="inline-flex items-center gap-1"
-                          >
-                            {flexRender(header.column.columnDef.header, header.getContext())}
-                            <span aria-hidden="true" className="inline-flex">
-                              {sorted === "asc" ? (
-                                <ArrowUp className="size-4" aria-hidden="true" />
-                              ) : sorted === "desc" ? (
-                                <ArrowDown className="size-4" aria-hidden="true" />
-                              ) : null}
-                            </span>
-                          </button>
-                        ) : (
-                          flexRender(header.column.columnDef.header, header.getContext())
-                        )}
-                      </th>
-                    );
-                  })}
-                </tr>
-              ))}
-            </thead>
-            <tbody>
-              {table.getRowModel().rows.map((row) => (
-                <tr
-                  key={row.id}
-                  tabIndex={0}
-                  onClick={() => openDocument(row.original["id"])}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" || event.key === " ") {
-                      event.preventDefault();
-                      openDocument(row.original["id"]);
-                    }
-                  }}
-                  className="cursor-pointer border-b border-border last:border-b-0 hover:bg-muted"
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const statusSpec = specs.find((spec) => spec.type === "select");
+  const [titleSpec, ...restSpecs] = specs;
+  const detailSpec = restSpecs.find((spec) => spec !== statusSpec && typeof items[0]?.[spec.field] === "string");
+
+  return (
+    <div>
+      <Tabs defaultValue="all">
+        <TabsList aria-label="Saved views">
+          <TabsTrigger value="all">
+            All
+            <Badge variant="secondary" className="ml-1.5">
+              {items.length}
+            </Badge>
+          </TabsTrigger>
+        </TabsList>
+      </Tabs>
+      {isMobile ? (
+        <ul className="mt-3 flex flex-col gap-3" aria-label={`${entityLabel} records`}>
+          {rows.map((row) => {
+            const id = String(row.original["id"] ?? row.id);
+            const title =
+              titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
+            const status =
+              statusSpec === undefined ? null : row.original[statusSpec.field];
+            const detail =
+              detailSpec === undefined ? null : row.original[detailSpec.field];
+            return (
+              <li key={row.id}>
+                <Link
+                  to={`/app/${entity}/${encodeURIComponent(id)}`}
+                  className="flex items-center gap-3 rounded-lg border border-border bg-card p-4 shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
-                  {row.getVisibleCells().map((cell) => (
-                    <td key={cell.id} className="px-3 py-2">
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
+                  <span
+                    aria-hidden="true"
+                    className="flex size-10 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-semibold text-primary-foreground"
+                  >
+                    {initialsOf(title)}
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{title}</span>
+                    {typeof detail === "string" && detail !== "" && (
+                      <span className="block truncate text-sm text-muted-foreground">{detail}</span>
+                    )}
+                  </span>
+                  {typeof status === "string" && (
+                    <StatusBadge tone={toneForStatus(status)}>{status}</StatusBadge>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <Card className="mt-3">
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                {table.getHeaderGroups().map((group) => (
+                  <TableRow key={group.id} className="hover:bg-transparent">
+                    <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
+                      <Checkbox
+                        checked={allSelected ? true : selectedCount > 0 ? "indeterminate" : false}
+                        onCheckedChange={(checked) => {
+                          setSelected(() => (checked === true ? new Set(rowIds) : new Set()));
+                        }}
+                        aria-label="Select all rows"
+                      />
+                    </TableHead>
+                    {group.headers.map((header, index) => {
+                      const sorted = header.column.getIsSorted();
+                      return (
+                        <TableHead
+                          key={header.id}
+                          scope="col"
+                          aria-sort={
+                            sorted === false
+                              ? undefined
+                              : sorted === "asc"
+                                ? "ascending"
+                                : "descending"
+                          }
+                          className="h-10 border-b-2 border-border-strong bg-muted"
+                        >
+                          {header.column.getCanSort() ? (
+                            <button
+                              type="button"
+                              onClick={() => header.column.toggleSorting()}
+                              className="inline-flex items-center gap-1 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              {flexRender(header.column.columnDef.header, header.getContext())}
+                              <span aria-hidden="true" className="inline-flex">
+                                {sorted === "asc" ? (
+                                  <ArrowUp className="size-4" aria-hidden />
+                                ) : sorted === "desc" ? (
+                                  <ArrowDown className="size-4" aria-hidden />
+                                ) : null}
+                              </span>
+                            </button>
+                          ) : (
+                            flexRender(header.column.columnDef.header, header.getContext())
+                          )}
+                        </TableHead>
+                      );
+                    })}
+                    <TableHead className="h-10 w-10 border-b-2 border-border-strong bg-muted">
+                      <span className="sr-only">Row actions</span>
+                    </TableHead>
+                  </TableRow>
+                ))}
+              </TableHeader>
+              <TableBody>
+                {rows.map((row, rowIndex) => {
+                  const id = rowIds[rowIndex] ?? row.id;
+                  const title =
+                    titleSpec === undefined ? id : formatCellValue(row.original[titleSpec.field]);
+                  return (
+                    <TableRow
+                      key={row.id}
+                      data-state={selected.has(id) ? "selected" : undefined}
+                      tabIndex={0}
+                      onClick={() => openDocument(row.original["id"])}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter" || event.key === " ") {
+                          event.preventDefault();
+                          openDocument(row.original["id"]);
+                        }
+                      }}
+                      className="h-[52px] cursor-pointer data-[state=selected]:bg-primary-soft"
+                    >
+                      <TableCell onClick={(event) => event.stopPropagation()}>
+                        <Checkbox
+                          checked={selected.has(id)}
+                          onCheckedChange={(checked) => toggleRow(id, checked === true)}
+                          aria-label={`Select row ${title}`}
+                        />
+                      </TableCell>
+                      {row.getVisibleCells().map((cell, cellIndex) => {
+                        const raw = cell.getValue();
+                        const numeric = typeof raw === "number";
+                        const cellContent =
+                          cellIndex === 0 ? (
+                            <span className="flex items-center gap-3">
+                              <span
+                                aria-hidden="true"
+                                className="flex size-8 shrink-0 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground"
+                              >
+                                {initialsOf(title)}
+                              </span>
+                              <span className="min-w-0">
+                                <span className="block truncate font-medium">{title}</span>
+                                <span className="block truncate text-xs text-muted-foreground">
+                                  {id}
+                                </span>
+                              </span>
+                            </span>
+                          ) : (
+                            flexRender(cell.column.columnDef.cell, cell.getContext())
+                          );
+                        return (
+                          <TableCell
+                            key={cell.id}
+                            className={numeric ? "text-right tabular-nums" : undefined}
+                          >
+                            {cellContent}
+                          </TableCell>
+                        );
+                      })}
+                      <TableCell onClick={(event) => event.stopPropagation()}>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`Row actions for ${title}`}
+                              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            <DropdownMenuItem onSelect={() => openDocument(row.original["id"])}>
+                              Open
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+      {selectedCount > 0 && (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg"
+        >
+          <span>
+            {selectedCount} selected
+          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => setSelected(new Set())}
+            className="text-card hover:bg-accent hover:text-accent-foreground"
+          >
+            Clear
+          </Button>
         </div>
       )}
-      <div className="mt-3 flex items-center gap-2">
-        <button
-          type="button"
-          disabled={previous.length === 0 || listQuery.isFetching}
-          onClick={() => {
-            const next = [...previous];
-            const last = next.pop() ?? null;
-            setPrevious(next);
-            setCursor(last);
-          }}
-          className="rounded-md border border-input px-3 py-1 text-sm disabled:opacity-50"
-        >
-          Previous
-        </button>
-        <button
-          type="button"
-          disabled={nextCursor === null || listQuery.isFetching}
-          onClick={() => {
-            if (nextCursor !== null) {
-              setPrevious((prev) => [...prev, cursor]);
-              setCursor(nextCursor);
-            }
-          }}
-          className="rounded-md border border-input px-3 py-1 text-sm disabled:opacity-50"
-        >
-          {listQuery.isFetching ? "Loading…" : "Next"}
-        </button>
+      <div className="mt-3 flex items-center justify-between gap-2">
+        <p role="status" className="text-sm text-muted-foreground">
+          Showing {items.length} records
+        </p>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={previous.length === 0 || listQuery.isFetching}
+            onClick={() => {
+              const next = [...previous];
+              const last = next.pop() ?? null;
+              setPrevious(next);
+              setCursor(last);
+            }}
+          >
+            Previous
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={nextCursor === null || listQuery.isFetching}
+            onClick={() => {
+              if (nextCursor !== null) {
+                setPrevious((prev) => [...prev, cursor]);
+                setCursor(nextCursor);
+              }
+            }}
+          >
+            {listQuery.isFetching ? "Loading…" : "Next"}
+          </Button>
+        </div>
       </div>
     </div>
   );

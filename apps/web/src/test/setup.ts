@@ -8,6 +8,20 @@ afterEach(() => {
   cleanup();
 });
 
+// jsdom ships neither PointerEvent nor the pointer-capture APIs; Radix
+// Select/DropdownMenu read `event.pointerType` on pointerdown and call
+// `hasPointerCapture`, so without these the trigger handler throws and
+// React unmounts the tree under test. user-event assigns the pointer
+// fields itself, so aliasing the constructor is enough.
+if (typeof window.PointerEvent === "undefined") {
+  window.PointerEvent = window.MouseEvent as unknown as typeof PointerEvent;
+}
+for (const method of ["hasPointerCapture", "setPointerCapture", "releasePointerCapture"] as const) {
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  if (typeof proto[method] === "undefined") {
+    proto[method] = method === "hasPointerCapture" ? () => false : () => undefined;
+  }
+}
 // cmdk observes listbox resizes; jsdom does not ship ResizeObserver.
 if (typeof globalThis.ResizeObserver === "undefined") {
   globalThis.ResizeObserver = class {
