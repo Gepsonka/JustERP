@@ -401,17 +401,19 @@ async def _allocate_separate(
     pool: asyncpg.Pool | None,
     timeout_seconds: float,
 ) -> int:
-    """Bump the counter in its own short transaction on a pooled connection.
+    """Bump the counter in its own short transaction on the dedicated pool.
 
+    The dedicated naming pool (``erp_core.db.get_naming_pool``) keeps a
+    request holding its own connection from ever starving the allocator.
     The separate connection is tenant-scoped like every engine connection
     (``app.tenant_id`` is set transaction-locally, so forced RLS confines
     the write to this tenant). Only this statement holds the row lock, so
     concurrent creates never serialize on a lock held for the whole request;
     a request that later rolls back still burns its number (gaps allowed).
     """
-    from erp_core.db import get_pool
+    from erp_core.db import get_naming_pool
 
-    resolved_pool = pool if pool is not None else await get_pool()
+    resolved_pool = pool if pool is not None else await get_naming_pool()
 
     async def _run() -> int:
         async with resolved_pool.acquire() as connection, connection.transaction():

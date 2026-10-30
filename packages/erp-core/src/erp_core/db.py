@@ -13,9 +13,9 @@ the setting is harmless.
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import logging
+import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from typing import Any, Literal
@@ -34,6 +34,7 @@ __all__ = [
     "MembershipRevokedError",
     "close_pool",
     "engine_transaction_for",
+    "get_naming_pool",
     "get_pool",
     "list_user_tenants",
     "update_active_tenant",
@@ -75,33 +76,76 @@ class EngineSettings(BaseSettings):
 
 
 _pool: asyncpg.Pool | None = None
-_pool_lock = asyncio.Lock()
+
+#: Pool used only for default-mode naming allocation (issue #27). It must
+#: stay separate from the request pool: every create already holds a request
+#: connection when it allocates a name, so sharing one pool of 10 would
+#: deadlock 10 concurrent creates waiting on an 11th connection. This pool
+#: is only ever held for one short statement, so it cannot deadlock itself.
+_naming_pool: asyncpg.Pool | None = None
+
+#: Guards pool installation only — never held across an await, so unlike an
+#: ``asyncio.Lock`` it cannot bind to one event loop and then explode on the
+#: next (pytest gives every test a fresh loop; concurrent pool creation must
+#: survive that). A lost creation race just closes the spare pool.
+_install_lock = threading.Lock()
+
+
+async def _create_engine_pool(
+    resolved: EngineSettings, *, min_size: int, max_size: int
+) -> asyncpg.Pool:
+    return await asyncpg.create_pool(
+        resolved.database_url.get_secret_value(),
+        min_size=min_size,
+        max_size=max_size,
+        # §6.6: prepared statements break under Supavisor in
+        # transaction mode; harmless for session/direct connections.
+        statement_cache_size=0,
+    )
 
 
 async def get_pool(settings: EngineSettings | None = None) -> asyncpg.Pool:
     """Return the process-wide ``erp_engine`` pool, creating it on first use."""
     global _pool
     if _pool is None:
-        async with _pool_lock:
+        resolved = settings or EngineSettings()
+        fresh = await _create_engine_pool(resolved, min_size=1, max_size=10)
+        with _install_lock:
             if _pool is None:
-                resolved = settings or EngineSettings()
-                _pool = await asyncpg.create_pool(
-                    resolved.database_url.get_secret_value(),
-                    min_size=1,
-                    max_size=10,
-                    # §6.6: prepared statements break under Supavisor in
-                    # transaction mode; harmless for session/direct connections.
-                    statement_cache_size=0,
-                )
+                _pool = fresh
+                return fresh
+        await fresh.close()
+    assert _pool is not None
     return _pool
 
 
+async def get_naming_pool(settings: EngineSettings | None = None) -> asyncpg.Pool:
+    """Return the dedicated naming-allocation pool, creating it on first use.
+
+    Same DSN, role, and settings as the request pool; small on purpose —
+    default-mode allocation holds a connection for a single upsert."""
+    global _naming_pool
+    if _naming_pool is None:
+        resolved = settings or EngineSettings()
+        fresh = await _create_engine_pool(resolved, min_size=1, max_size=4)
+        with _install_lock:
+            if _naming_pool is None:
+                _naming_pool = fresh
+                return fresh
+        await fresh.close()
+    assert _naming_pool is not None
+    return _naming_pool
+
+
 async def close_pool() -> None:
-    """Close the process-wide pool (FastAPI lifespan shutdown, tests)."""
-    global _pool
+    """Close the process-wide pools (FastAPI lifespan shutdown, tests)."""
+    global _pool, _naming_pool
     pool, _pool = _pool, None
+    naming_pool, _naming_pool = _naming_pool, None
     if pool is not None:
         await pool.close()
+    if naming_pool is not None:
+        await naming_pool.close()
 
 
 class EngineTransaction:
