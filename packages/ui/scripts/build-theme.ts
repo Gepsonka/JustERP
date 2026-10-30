@@ -4,6 +4,14 @@
  *   pnpm --filter @justerp/ui build:theme                      write src/styles/theme.css from themes/justerp.theme.json
  *   pnpm --filter @justerp/ui build:theme --check              fail if src/styles/theme.css is out of date
  *   pnpm --filter @justerp/ui build:theme --theme <file>       validate a user theme and print its CSS
+ *
+ * User-theme examples are committed next to their config so E2E can load
+ * them without a backend; regenerate after touching the engine or a config:
+ *
+ *   (cd packages/ui && pnpm exec vite-node scripts/build-theme.ts -- \
+ *     --theme themes/examples/harbor.theme.json > themes/examples/harbor.css)
+ *
+ * (`tests/theme-examples.test.ts` fails when a committed example is stale.)
  *   pnpm --filter @justerp/ui build:theme --tokens <out.json>  export the default theme as a design-system token list
  */
 import { readFileSync, writeFileSync } from "node:fs";

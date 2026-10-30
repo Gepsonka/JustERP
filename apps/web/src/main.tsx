@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import "@justerp/ui/theme.css";
+import "./index.css";
 import { App } from "./App.js";
 
 const root = document.getElementById("root");
