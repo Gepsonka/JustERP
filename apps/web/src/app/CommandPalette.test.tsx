@@ -121,6 +121,21 @@ describe("CommandPalette", () => {
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 
+  it("navigates on click without prior filtering", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    // Hover the second option (exercises mouseenter -> setActive) then click it.
+    const option = screen.getByRole("option", { name: /Sales \/ New Customer/ });
+    await user.hover(option);
+    await user.click(option);
+    await waitFor(() =>
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/crm.Customer/new"),
+    );
+    expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
+  });
+
   it("offers new-record items and closes on Escape", async () => {
     const user = userEvent.setup();
     renderPalette();

@@ -1,5 +1,5 @@
 import { http, HttpResponse, type HttpHandler } from "msw";
-import type { CompiledView, EntityMeta } from "@justerp/engine";
+import type { CompiledView, EntityMeta, TenantMembership } from "@justerp/engine";
 
 export interface FakeBackendOptions {
   meta: EntityMeta;
@@ -9,6 +9,8 @@ export interface FakeBackendOptions {
   etag?: string;
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
   navigation?: { section: string; label: string; path: string }[];
+  /** Memberships for `GET /session/tenants` (defaults to two tenants). */
+  tenants?: TenantMembership[];
 }
 
 interface Condition {
@@ -146,6 +148,14 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
     }),
     http.post("/api/v1/session/switch-tenant", () => {
       return new HttpResponse(null, { status: 204 });
+    }),
+    http.get("/api/v1/session/tenants", () => {
+      return HttpResponse.json(
+        options.tenants ?? [
+          { id: "tenant-1", name: "Acme", slug: "acme", current: true },
+          { id: "tenant-2", name: "Globex", slug: "globex", current: false },
+        ],
+      );
     }),
   ];
 }

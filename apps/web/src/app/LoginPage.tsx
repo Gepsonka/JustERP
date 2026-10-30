@@ -1,10 +1,16 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useAuth } from "./auth.js";
+import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
 
 interface LocationState {
   from?: string;
+}
+
+/** Destination after sign-in: guard state, then `?next=`, then the default. */
+export function afterLoginPath(state: LocationState | null, next: string | null): string {
+  return state?.from ?? safeNextPath(next) ?? DEFAULT_AFTER_LOGIN;
 }
 
 /** Email + password sign-in. */
@@ -12,13 +18,15 @@ export function LoginPage(): JSX.Element {
   const { status, signIn } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const from = afterLoginPath(location.state as LocationState | null, searchParams.get("next"));
 
   if (status === "signed-in") {
-    return <Navigate to="/app/crm.Customer" replace />;
+    return <Navigate to={from} replace />;
   }
 
   async function onSubmit(event: FormEvent): Promise<void> {
@@ -27,7 +35,6 @@ export function LoginPage(): JSX.Element {
     setPending(true);
     try {
       await signIn(email.trim(), password);
-      const from = (location.state as LocationState | null)?.from ?? "/app/crm.Customer";
       navigate(from, { replace: true });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Sign-in failed.");

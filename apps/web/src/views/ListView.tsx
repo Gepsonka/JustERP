@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
+import { fieldLabel } from "@justerp/engine";
 import {
   flexRender,
   getCoreRowModel,
@@ -45,7 +46,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
           if (def === undefined) continue;
           specs.push({
             field: def.name,
-            label: child.column.label ?? def.label ?? def.name,
+            label: child.column.label ?? fieldLabel(def),
             sortable: def.storage !== "custom",
           });
         }
@@ -57,7 +58,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
     .filter((field) => field.in_list_view === true)
     .map((field) => ({
       field: field.name,
-      label: field.label ?? field.name,
+      label: fieldLabel(field),
       sortable: field.storage !== "custom",
     }));
 }
@@ -203,7 +204,7 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
         >
           {filterFields.map((field) => (
             <label key={field.name} className="flex flex-col gap-1 text-sm">
-              {field.label ?? field.name}
+              {fieldLabel(field)}
               {field.type === "select" ? (
                 <select
                   value={inputs[field.name] ?? ""}
@@ -224,7 +225,7 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
                 <input
                   type="search"
                   value={inputs[field.name] ?? ""}
-                  placeholder={`Search ${field.label ?? field.name}`}
+                  placeholder={`Search ${fieldLabel(field)}`}
                   onChange={(event) => {
                     const value = event.target.value;
                     setInputs((prev) => ({ ...prev, [field.name]: value }));
@@ -239,6 +240,7 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
       <ListTable
         key={`${entity}:${resetKey}`}
         entity={entity}
+        entityLabel={meta.label}
         specs={specs}
         filters={filters}
         orderBy={orderBy}
@@ -264,6 +266,8 @@ function NewButton({ entity }: { entity: string }): JSX.Element {
 
 interface ListTableProps {
   entity: string;
+  /** Entity label for the empty state ("No Customer records found."). */
+  entityLabel: string;
   specs: ColumnSpec[];
   filters: Record<string, unknown> | undefined;
   orderBy: string | undefined;
@@ -273,6 +277,7 @@ interface ListTableProps {
 
 function ListTable({
   entity,
+  entityLabel,
   specs,
   filters,
   orderBy,
@@ -339,7 +344,12 @@ function ListTable({
   return (
     <div>
       {items.length === 0 ? (
-        <p role="status">No records found.</p>
+        <div className="flex flex-col items-start gap-2 py-6">
+          <p role="status" className="text-sm text-muted-foreground">
+            No {entityLabel} records found.
+          </p>
+          <NewButton entity={entity} />
+        </div>
       ) : (
         <div className="overflow-auto rounded-md border border-border">
           <table className="w-full min-w-[640px] border-collapse text-sm">

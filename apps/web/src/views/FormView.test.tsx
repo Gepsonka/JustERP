@@ -110,6 +110,42 @@ describe("<FormView>", () => {
     expect(await screen.findByText("Enter a valid email address.")).toBeInTheDocument();
   });
 
+  it("maps a duplicate 409 onto the field without the conflict banner", async () => {
+    useBackend();
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}`, () =>
+        HttpResponse.json(
+          {
+            title: "Duplicate crm.Customer: email already exists",
+            errors: [{ field: "email", code: "duplicate", message: "already exists" }],
+            details: { constraint: "uq_customer_tenant_id_email", field: "email" },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderForm();
+
+    await user.type(await screen.findByLabelText(/Customer name/), "Initech");
+    await user.type(screen.getByLabelText(/Email/), "acme@example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("already exists")).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+
+  it("titles a new form and an existing record", async () => {
+    useBackend();
+    const { unmount } = renderForm();
+    expect(await screen.findByRole("heading", { name: "New Customer" })).toBeInTheDocument();
+    unmount();
+
+    renderForm("rec-1");
+    expect(await screen.findByRole("heading", { name: "Acme" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Customer" })).not.toBeInTheDocument();
+  });
+
   it("shows the conflict banner on 409 and reloads on demand", async () => {
     useBackend();
     server.use(
