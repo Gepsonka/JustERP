@@ -6,6 +6,9 @@ name: CI
 on:
   pull_request:
   merge_group:
+  # Test the combined state after every merge: every scope, since there is no base to diff against.
+  push:
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +16,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # Only superseded PR runs are cancelled; every push to master is tested.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   scope:
