@@ -1,0 +1,71 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { FieldDef } from "@justerp/engine";
+import { TableWidget } from "./TableWidget.js";
+
+function def(overrides: Partial<FieldDef> = {}): FieldDef {
+  return {
+    name: "items",
+    type: "table",
+    label: "Items",
+    options: {
+      fields: [
+        { name: "item", type: "data", label: "Item" },
+        { name: "qty", type: "int", label: "Qty" },
+        { name: "done", type: "check", label: "Done" },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+const rows = [{ item: "Bolt", qty: 4, done: false }];
+
+describe("TableWidget", () => {
+  it("renders one editor per cell and writes back cell edits", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<TableWidget def={def()} value={rows} onChange={onChange} />);
+    expect(screen.getByRole("table", { name: "Items" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Item row 1"), { target: { value: "Nut" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Nut", qty: 4, done: false }]);
+    await user.click(screen.getByLabelText("Done row 1"));
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", qty: 4, done: true }]);
+  });
+
+  it("adds and removes rows", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<TableWidget def={def()} value={rows} onChange={onChange} />);
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    expect(onChange).toHaveBeenLastCalledWith([...rows, {}]);
+    await user.click(screen.getByRole("button", { name: "Remove row 1" }));
+    expect(onChange).toHaveBeenLastCalledWith([]);
+  });
+
+  it("renders read-only text when locked and explains missing columns", () => {
+    const onChange = vi.fn();
+    const { rerender } = render(
+      <TableWidget def={def()} value={rows} onChange={onChange} readOnly />,
+    );
+    expect(screen.getByText("Bolt")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add row" })).not.toBeInTheDocument();
+    rerender(
+      <TableWidget
+        def={{ name: "items", type: "table", label: "Items" }}
+        value={[]}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByText("No columns defined for this table.")).toBeInTheDocument();
+  });
+
+  it("announces errors", () => {
+    const onChange = vi.fn();
+    render(<TableWidget def={def()} value={[]} onChange={onChange} error="Need one row" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Need one row");
+  });
+});

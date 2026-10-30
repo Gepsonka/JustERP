@@ -13,6 +13,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from erp_api.meta import router as meta_router
+from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 
 
@@ -36,6 +37,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="JustERP API", lifespan=lifespan)
 
     app.include_router(meta_router)
+    app.include_router(resource_router)
     app.include_router(session_router)
 
     @app.get("/health")
@@ -59,13 +61,17 @@ def create_app() -> FastAPI:
 
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:
-        return JSONResponse(
-            status_code=400, content={"type": "validation_error", "title": str(exc)}
-        )
+        content: dict[str, object] = {"type": "validation_error", "title": str(exc)}
+        if exc.field_errors:
+            content["errors"] = exc.field_errors
+        return JSONResponse(status_code=400, content=content)
 
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:
-        return JSONResponse(status_code=409, content={"type": "conflict", "title": str(exc)})
+        content: dict[str, object] = {"type": "conflict", "title": str(exc)}
+        if exc.details:
+            content["details"] = exc.details
+        return JSONResponse(status_code=409, content=content)
 
     return app
 
