@@ -10,7 +10,7 @@ Submodules:
   never touches the database.
 """
 
-from erp_core.metadata import patches
+from erp_core.metadata import compiler, patches
 from erp_core.metadata.sync import (
     MetadataError,
     MetadataValidationError,
@@ -25,6 +25,7 @@ __all__ = [
     "MetadataValidationError",
     "ModuleMetadata",
     "SyncResult",
+    "compiler",
     "load_module_metadata",
     "patches",
     "sync_module_metadata",
