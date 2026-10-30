@@ -18,7 +18,13 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Runbooks",
       link: { type: "doc", id: "runbooks/migrations" },
-      items: ["runbooks/migrations", "runbooks/modules", "runbooks/tenants", "runbooks/incidents"],
+      items: [
+        "runbooks/migrations",
+        "runbooks/modules",
+        "runbooks/tenants",
+        "runbooks/incidents",
+        "runbooks/audit",
+      ],
     },
     {
       type: "category",
