@@ -2,8 +2,9 @@
 
 v0 resolves three layers: base fields from ``meta.entity`` / ``meta.field``,
 module patches from ``meta.patch`` (applied with the merged patch engine),
-and the tenant's ``custom_field`` customizations from ``meta.customization``.
-Every other customization kind is ignored for now. The result is one JSON
+and the tenant's ``custom_field`` and ``naming_override`` customizations
+from ``meta.customization``. Every other customization kind is ignored
+for now. The result is one JSON
 document per entity: properties, ordered fields, the form and list views,
 and the metadata version the frontend needs to render the entity.
 
@@ -35,6 +36,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
 from erp_core.metadata.patches import FIELD_TYPES, apply_entity_patch
+from erp_core.naming import NamingRule, validate_naming_rule
 
 __all__ = [
     "CompiledEntity",
@@ -51,9 +53,10 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: Customization kind this compiler resolves (§8). Every other kind stored
+#: Customization kinds this compiler resolves (§8). Every other kind stored
 #: in ``meta.customization`` is ignored for now (ticket: full compiler).
 _CUSTOM_FIELD_KIND: Final = "custom_field"
+_NAMING_OVERRIDE_KIND: Final = "naming_override"
 
 #: Patch kind read from ``meta.patch`` for the entity layer (§10.1).
 _ENTITY_PATCH_KIND: Final = "entity_patch"
@@ -309,9 +312,10 @@ def compile_entity_document(
 
     ``entity_patches`` are ``meta.patch`` rows (``module`` + ``payload``);
     ``customizations`` are ``meta.customization`` rows, of which only
-    ``custom_field`` kinds apply here. Raises :class:`errors.NotFound`
-    when the entity row is missing or inactive, and
-    :class:`errors.ValidationError` for bad custom field payloads.
+    ``custom_field`` and ``naming_override`` kinds apply here. Raises
+    :class:`errors.NotFound` when the entity row is missing or inactive,
+    and :class:`errors.ValidationError` for bad custom field payloads, an
+    invalid naming series, or a ``{field}`` reference to an unknown field.
     """
     if not entity or not bool(entity.get("is_active", False)):
         raise errors.NotFound(f"Unknown entity {entity.get('key', '?')!r}")
@@ -425,7 +429,13 @@ def compile_entity_document(
             layout=_synthesized_list_layout(working["fields"]),
         )
 
-    naming = _coerce_json(entity.get("naming_rule"))
+    field_names = {field.name for field in compiled_fields}
+    naming = _compile_naming(
+        entity.get("naming_rule"),
+        customizations,
+        entity_key=entity_key,
+        field_names=field_names,
+    )
     search_fields = entity.get("search_fields") or []
     return CompiledEntity(
         key=entity_key,
@@ -467,6 +477,58 @@ def invalidate_all_cached() -> int:
         evicted = len(_cache)
         _cache.clear()
         return evicted
+
+
+def _check_series_fields(rule: NamingRule, *, source: str, field_names: set[str]) -> None:
+    """Reject ``{field}`` references to fields the entity does not have."""
+    for name in rule.pattern.field_names:
+        if name not in field_names:
+            raise errors.ValidationError(
+                f"{source}: unknown field {name!r} in naming series "
+                f"{rule.series!r}; the series may only reference the entity's own fields"
+            )
+
+
+def _compile_naming(
+    raw: Any,
+    customizations: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+    field_names: set[str],
+) -> dict[str, Any] | None:
+    """Resolve the compiled ``naming`` rule: base series plus the tenant's
+    ``naming_override`` customization, if any (§8 layer 3, issue #27).
+
+    The base ``naming_rule`` and the override payload are validated like
+    any series, and every ``{field}`` reference must name a field of this
+    entity — otherwise ``metadata compile --check`` fails with a clear
+    error. The latest ``naming_override`` row for the target wins and
+    replaces the base rule outright (``gap_free`` defaults to ``False``).
+    """
+    base: NamingRule | None = None
+    if raw is not None:
+        base = validate_naming_rule(_coerce_json(raw), source=f"entity {entity_key!r} naming")
+        _check_series_fields(base, source=f"entity {entity_key!r} naming", field_names=field_names)
+    override_rule: NamingRule | None = None
+    override_id: Any = None
+    for customization in customizations:
+        if customization.get("kind") != _NAMING_OVERRIDE_KIND:
+            continue
+        override_id = customization.get("id", "?")
+        override_rule = validate_naming_rule(
+            _coerce_json(customization.get("payload")),
+            source=f"tenant customization {override_id} (naming_override)",
+        )
+    if override_rule is not None:
+        _check_series_fields(
+            override_rule,
+            source=f"tenant customization {override_id} (naming_override)",
+            field_names=field_names,
+        )
+    effective = override_rule if override_rule is not None else base
+    if effective is None:
+        return None
+    return {"series": effective.series, "gap_free": effective.gap_free}
 
 
 def _row_dict(row: asyncpg.Record) -> dict[str, Any]:

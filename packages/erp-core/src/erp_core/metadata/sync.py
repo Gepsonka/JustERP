@@ -29,6 +29,8 @@ import asyncpg
 import yaml
 from jsonschema.validators import validator_for
 
+from erp_core.errors import ValidationError
+from erp_core.naming import validate_naming_rule
 from erp_core.permissions import RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -212,6 +214,11 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
     _validate_with_schema(data, schema, source)
     for required in ("entity", "module", "table", "label"):
         _require_text(data, required, source)
+    if data.get("naming") is not None:
+        try:
+            validate_naming_rule(data["naming"], source=f"{source}: 'naming'")
+        except ValidationError as exc:
+            raise MetadataValidationError(str(exc)) from exc
     fields = data.get("fields", [])
     if not isinstance(fields, list):
         raise MetadataValidationError(f"{source}: 'fields' must be a list")

@@ -8,7 +8,15 @@
     "table": { "type": "string" },
     "label": { "type": "string" },
     "submittable": { "type": "boolean" },
-    "naming": { "type": "object" },
+    "naming": {
+      "type": "object",
+      "properties": {
+        "series": { "type": "string", "minLength": 1 },
+        "gap_free": { "type": "boolean" }
+      },
+      "required": ["series"],
+      "additionalProperties": false
+    },
     "fields": { "type": "array", "items": { "type": "object" } }
   },
   "additionalProperties": true
