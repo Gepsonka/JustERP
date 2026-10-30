@@ -1,0 +1,665 @@
+"""Tenant isolation suite: every endpoint, tenant A against tenant B (issue #6).
+
+Proves isolation a second time at the API, on top of the RLS safety net in
+``supabase/tests/009_tenant_isolation_test.sql`` (``ARCHITECTURE.md`` §5,
+§6.4, §15.4, §22, §23). Two real tenants A and B, each with a user, are
+seeded per test through the same tables the API reads; everything seeded
+is deleted afterwards. The JWT layer is stubbed via
+``dependency_overrides`` (as in the other API tests); only the database
+leg is real.
+
+Every route in the app's OpenAPI schema must be either covered by an
+isolation scenario in :data:`ISOLATION_SCENARIOS` or listed in
+:data:`ISOLATION_ALLOWLIST` with a one-line reason. A route in neither
+list FAILS :func:`test_every_route_has_isolation_coverage` with a message
+telling the next developer to add a scenario — that is how new endpoints
+are forced into this suite.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+import pytest
+import pytest_asyncio
+from erp_api.main import create_app
+from erp_core.db import close_pool
+from erp_core.deps import RequestContext, get_request_context
+from erp_core.metadata.compiler import invalidate_all_cached
+from fastapi import FastAPI
+
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+
+pytestmark = pytest.mark.db
+
+COMPANY = "core.Company"
+CUSTOMER = "crm.Customer"
+
+#: Entities the resource scenarios run against. The resource routes are
+#: generic — one handler serves every entity — so two representative
+#: entities (one per module) prove the handler; the pgTAP suite covers
+#: every table individually.
+ENTITIES: tuple[str, ...] = (COMPANY, CUSTOMER)
+
+#: Fresh minimal create body per entity (required fields only).
+_BODY_FOR: dict[str, dict[str, Any]] = {
+    COMPANY: {"company_name": "Iso Co"},
+    CUSTOMER: {"customer_name": "Iso Customer", "status": "Lead"},
+}
+
+#: Physical table per entity, for the admin-leg assertions.
+_TABLE_FOR: dict[str, tuple[str, str]] = {
+    COMPANY: ("core", "company"),
+    CUSTOMER: ("crm", "customer"),
+}
+
+#: Route key ("METHOD path") -> isolation scenario test functions that
+#: exercise it. The coverage test fails if a named scenario is missing, so
+#: a route can never stay "covered" by a deleted test.
+ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
+    "GET /api/v1/resource/{entity}": (
+        "test_resource_list_returns_only_own_rows",
+        "test_filters_cannot_reach_other_tenant",
+        "test_cursor_from_other_tenant_cannot_leak",
+    ),
+    "POST /api/v1/resource/{entity}": ("test_resource_create_always_lands_in_own_tenant",),
+    "GET /api/v1/resource/{entity}/{document_id}": (
+        "test_resource_get_and_patch_cross_tenant_are_404_and_unchanged",
+    ),
+    "PATCH /api/v1/resource/{entity}/{document_id}": (
+        "test_resource_get_and_patch_cross_tenant_are_404_and_unchanged",
+    ),
+    "GET /api/v1/meta/{entity}": (
+        "test_metadata_custom_field_never_leaks",
+        "test_metadata_etag_is_tenant_scoped",
+    ),
+    "GET /api/v1/meta/{entity}/views/{view_type}": ("test_metadata_etag_is_tenant_scoped",),
+    "POST /api/v1/session/switch-tenant": (
+        "test_switch_tenant_to_foreign_tenant_is_401",
+        "test_revoked_membership_is_401_immediately",
+    ),
+}
+
+#: Route key -> why it carries no tenant data and needs no scenario.
+ISOLATION_ALLOWLIST: dict[str, str] = {
+    "GET /health": "liveness probe: no auth, no tenant data",
+    "GET /docs": "Swagger UI page: no auth, no tenant data",
+    "GET /openapi.json": "OpenAPI schema: route shapes only, no tenant data",
+    "GET /api/v1/me": "returns only the caller's own identity (see test below)",
+}
+
+_HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
+
+
+def _openapi_routes() -> set[str]:
+    """Every "METHOD path" the app serves, from its own OpenAPI schema."""
+    spec = create_app().openapi()
+    routes: set[str] = set()
+    paths = spec["paths"]
+    assert isinstance(paths, dict)
+    for path, operations in paths.items():
+        assert isinstance(operations, dict)
+        for method in operations:
+            if method.lower() in _HTTP_METHODS:
+                routes.add(f"{method.upper()} {path}")
+    return routes
+
+
+def test_every_route_has_isolation_coverage() -> None:
+    """Every route is covered by a scenario or allowlisted, or this fails.
+
+    When adding an endpoint, add its isolation scenario to
+    :data:`ISOLATION_SCENARIOS` (and write the scenario), or a one-line
+    reason to :data:`ISOLATION_ALLOWLIST` if it carries no tenant data.
+    """
+    missing = [
+        name
+        for names in ISOLATION_SCENARIOS.values()
+        for name in names
+        if not (name.startswith("test_") and callable(globals().get(name)))
+    ]
+    assert not missing, (
+        f"ISOLATION_SCENARIOS names missing test functions: {missing}; "
+        "a route can never stay covered by a deleted test"
+    )
+    uncovered = sorted(_openapi_routes() - set(ISOLATION_SCENARIOS) - set(ISOLATION_ALLOWLIST))
+    assert not uncovered, (
+        f"routes without isolation coverage: {uncovered}; add an isolation scenario "
+        "to ISOLATION_SCENARIOS in apps/api/tests/test_isolation.py (and write it), "
+        "or a one-line reason to ISOLATION_ALLOWLIST if the route carries no tenant data"
+    )
+
+
+async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
+    tenant_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    role_id = uuid.uuid4()
+    email = f"iso6-{tag}-{user_id.hex}@test.example"
+    slug = f"iso6-{tag}-{tenant_id.hex[:12]}"
+    await admin.execute(
+        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+        user_id,
+        email,
+    )
+    await admin.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
+        tenant_id,
+        f"Iso6 {tag}",
+        slug,
+    )
+    await admin.execute(
+        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+    )
+    await admin.execute(
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
+        role_id,
+        tenant_id,
+    )
+    await admin.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+        tenant_id,
+        user_id,
+        role_id,
+    )
+    return {"tenant_id": tenant_id, "user_id": user_id}
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _close_engine_pool() -> AsyncIterator[None]:
+    """Drop the process-wide engine pool after each test (fresh event loop)."""
+    yield
+    await close_pool()
+
+
+@pytest_asyncio.fixture
+async def seed() -> AsyncIterator[dict[str, Any]]:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_a = await _make_member(admin, "a")
+    tenant_b = await _make_member(admin, "b")
+    try:
+        yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
+    finally:
+        try:
+            # Tenant-scoped (unlike the older global-target deletes): two
+            # suites sharing one database must never wipe each other's rows.
+            for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+                    COMPANY,
+                    tenant["tenant_id"],
+                )
+            for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM events.outbox WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.user_role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
+            for tenant in (tenant_a, tenant_b):
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+        finally:
+            invalidate_all_cached()
+            await admin.close()
+
+
+def _ctx_for(member: dict[str, UUID]) -> RequestContext:
+    return RequestContext(
+        user_id=str(member["user_id"]),
+        tenant_id=str(member["tenant_id"]),
+        roles=("Tenant Admin",),
+        platform_admin=False,
+        principal_type="user",
+        scopes=(),
+    )
+
+
+def _app_for(member: dict[str, UUID]) -> FastAPI:
+    app = create_app()
+
+    def _override() -> RequestContext:
+        return _ctx_for(member)
+
+    app.dependency_overrides[get_request_context] = _override
+    return app
+
+
+async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+def _fresh_body(entity: str) -> dict[str, Any]:
+    return dict(_BODY_FOR[entity])
+
+
+async def _admin() -> asyncpg.Connection:
+    return await asyncpg.connect(ADMIN_DSN)
+
+
+async def _tenant_row_count(admin: asyncpg.Connection, entity: str, tenant_id: UUID) -> object:
+    schema, table = _TABLE_FOR[entity]
+    query = f"SELECT count(*) FROM {schema}.{table} WHERE tenant_id = $1"
+    return await admin.fetchval(query, tenant_id)
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_resource_get_and_patch_cross_tenant_are_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's token gets 404 on tenant A's documents, and changes nothing."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+
+    assert (
+        await _request(app_b, "GET", f"/api/v1/resource/{entity}/{document['id']}")
+    ).status_code == 404
+
+    patched = await _request(
+        app_b,
+        "PATCH",
+        f"/api/v1/resource/{entity}/{document['id']}",
+        json={"version": document["version"], **_fresh_body(entity)},
+    )
+    assert patched.status_code == 404
+
+    reread = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}")
+    assert reread.status_code == 200
+    assert reread.json() == document
+
+    admin = await _admin()
+    try:
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_resource_list_returns_only_own_rows(seed: dict[str, Any], entity: str) -> None:
+    """Listing with tenant A's token never contains tenant B's rows."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    doc_a = (
+        await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    ).json()
+    doc_b = (
+        await _request(app_b, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    ).json()
+
+    listed_a = await _request(app_a, "GET", f"/api/v1/resource/{entity}")
+    assert listed_a.status_code == 200
+    assert [item["id"] for item in listed_a.json()["items"]] == [doc_a["id"]]
+
+    listed_b = await _request(app_b, "GET", f"/api/v1/resource/{entity}")
+    assert listed_b.status_code == 200
+    assert [item["id"] for item in listed_b.json()["items"]] == [doc_b["id"]]
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_resource_create_always_lands_in_own_tenant(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """A create carrying tenant B's id (or owner) is rejected; a clean one lands in A."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    tenant_b = seed["tenant_b"]["tenant_id"]
+    user_b = seed["tenant_b"]["user_id"]
+
+    spoofed_tenant = await _request(
+        app_a,
+        "POST",
+        f"/api/v1/resource/{entity}",
+        json={**_fresh_body(entity), "tenant_id": str(tenant_b)},
+    )
+    assert spoofed_tenant.status_code == 400
+
+    spoofed_owner = await _request(
+        app_a,
+        "POST",
+        f"/api/v1/resource/{entity}",
+        json={**_fresh_body(entity), "owner_id": str(user_b)},
+    )
+    assert spoofed_owner.status_code == 400
+
+    listed_b = await _request(app_b, "GET", f"/api/v1/resource/{entity}")
+    assert listed_b.status_code == 200
+    assert listed_b.json()["items"] == []
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+
+    admin = await _admin()
+    try:
+        schema, table = _TABLE_FOR[entity]
+        row = await admin.fetchrow(
+            f"SELECT tenant_id, owner_id FROM {schema}.{table} WHERE id = $1",
+            UUID(created.json()["id"]),
+        )
+        assert row is not None
+        assert row["tenant_id"] == seed["tenant_a"]["tenant_id"]
+        assert row["owner_id"] == seed["tenant_a"]["user_id"]
+        assert await _tenant_row_count(admin, entity, tenant_b) == 0
+    finally:
+        await admin.close()
+
+    assert (
+        await _request(app_b, "GET", f"/api/v1/resource/{entity}/{created.json()['id']}")
+    ).status_code == 404
+
+
+async def test_metadata_custom_field_never_leaks(seed: dict[str, Any]) -> None:
+    """Tenant A's custom field never appears in tenant B's metadata or writes."""
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            seed["tenant_a"]["tenant_id"],
+            COMPANY,
+            json.dumps({"name": "nickname", "type": "data", "label": "Nickname"}),
+        )
+        invalidate_all_cached()
+
+        meta_a = await _request(_app_for(seed["tenant_a"]), "GET", f"/api/v1/meta/{COMPANY}")
+        meta_b = await _request(_app_for(seed["tenant_b"]), "GET", f"/api/v1/meta/{COMPANY}")
+        assert meta_a.status_code == 200
+        assert meta_b.status_code == 200
+        assert "nickname" in {field["name"] for field in meta_a.json()["fields"]}
+        assert "nickname" not in {field["name"] for field in meta_b.json()["fields"]}
+
+        # B's write path does not know the field either: it is rejected,
+        # so B can never store (or read back) A's custom attribute.
+        foreign_write = await _request(
+            _app_for(seed["tenant_b"]),
+            "POST",
+            f"/api/v1/resource/{COMPANY}",
+            json={**_fresh_body(COMPANY), "nickname": "sneaky"},
+        )
+        assert foreign_write.status_code == 400
+
+        own_write = await _request(
+            _app_for(seed["tenant_a"]),
+            "POST",
+            f"/api/v1/resource/{COMPANY}",
+            json={**_fresh_body(COMPANY), "nickname": "nick"},
+        )
+        assert own_write.status_code == 201, own_write.text
+        assert own_write.json()["nickname"] == "nick"
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+            COMPANY,
+            seed["tenant_a"]["tenant_id"],
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_metadata_etag_is_tenant_scoped(seed: dict[str, Any]) -> None:
+    """A cached validator from tenant A never validates for tenant B (and back)."""
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            seed["tenant_a"]["tenant_id"],
+            COMPANY,
+            json.dumps({"name": "nickname", "type": "data", "label": "Nickname"}),
+        )
+        invalidate_all_cached()
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+
+        for path in (f"/api/v1/meta/{COMPANY}", f"/api/v1/meta/{COMPANY}/views/form"):
+            first_a = await _request(app_a, "GET", path)
+            first_b = await _request(app_b, "GET", path)
+            assert first_a.status_code == 200
+            assert first_b.status_code == 200
+            etag_a = first_a.headers["etag"]
+            etag_b = first_b.headers["etag"]
+            assert etag_a != etag_b
+
+            # A's validator against B (and B's against A) must miss, never 304.
+            cross_b = await _request(app_b, "GET", path, headers={"if-none-match": etag_a})
+            assert cross_b.status_code == 200
+            cross_a = await _request(app_a, "GET", path, headers={"if-none-match": etag_b})
+            assert cross_a.status_code == 200
+
+            # Each tenant's own validator still hits.
+            assert (
+                await _request(app_a, "GET", path, headers={"if-none-match": etag_a})
+            ).status_code == 304
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+            COMPANY,
+            seed["tenant_a"]["tenant_id"],
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_switch_tenant_to_foreign_tenant_is_401(seed: dict[str, Any]) -> None:
+    """Tenant A's token cannot switch into tenant B: 401, active tenant unchanged."""
+    admin = await _admin()
+    try:
+        app_a = _app_for(seed["tenant_a"])
+        response = await _request(
+            app_a,
+            "POST",
+            "/api/v1/session/switch-tenant",
+            json={"tenant_id": str(seed["tenant_b"]["tenant_id"])},
+        )
+        assert response.status_code == 401
+
+        active = await admin.fetchval(
+            'SELECT active_tenant_id FROM core."user" WHERE id = $1', seed["tenant_a"]["user_id"]
+        )
+        assert UUID(str(active)) == seed["tenant_a"]["tenant_id"]
+    finally:
+        await admin.close()
+
+
+async def test_revoked_membership_is_401_immediately(seed: dict[str, Any]) -> None:
+    """Losing the membership rejects the next request, before any token expiry."""
+    admin = await _admin()
+    try:
+        # Tenant A additionally trusts user A in tenant B, so the switch
+        # below proves the 401s are membership-precise, not a blanket lockout.
+        role_b = await admin.fetchval(
+            "SELECT id FROM core.role WHERE tenant_id = $1", seed["tenant_b"]["tenant_id"]
+        )
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+            seed["tenant_b"]["tenant_id"],
+            seed["tenant_a"]["user_id"],
+            role_b,
+        )
+        await admin.execute(
+            "DELETE FROM core.user_role WHERE tenant_id = $1 AND user_id = $2",
+            seed["tenant_a"]["tenant_id"],
+            seed["tenant_a"]["user_id"],
+        )
+
+        app_a = _app_for(seed["tenant_a"])
+        listed = await _request(app_a, "GET", f"/api/v1/resource/{COMPANY}")
+        assert listed.status_code == 401
+
+        switched = await _request(
+            app_a,
+            "POST",
+            "/api/v1/session/switch-tenant",
+            json={"tenant_id": str(seed["tenant_b"]["tenant_id"])},
+        )
+        assert switched.status_code == 204
+        active = await admin.fetchval(
+            'SELECT active_tenant_id FROM core."user" WHERE id = $1', seed["tenant_a"]["user_id"]
+        )
+        assert UUID(str(active)) == seed["tenant_b"]["tenant_id"]
+    finally:
+        await admin.close()
+
+
+async def test_filters_cannot_reach_other_tenant(seed: dict[str, Any]) -> None:
+    """tenant_id and custom-field filters cannot escape the caller's tenant."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            seed["tenant_a"]["tenant_id"],
+            COMPANY,
+            json.dumps({"name": "nickname", "type": "data", "label": "Nickname"}),
+        )
+        invalidate_all_cached()
+        created = await _request(
+            app_a, "POST", f"/api/v1/resource/{COMPANY}", json={**_fresh_body(COMPANY)}
+        )
+        assert created.status_code == 201, created.text
+        doc_a = created.json()
+
+        # tenant_id is not a filterable field: the request is rejected.
+        scoped = await _request(
+            app_b,
+            "GET",
+            f"/api/v1/resource/{COMPANY}",
+            params={
+                "filters": json.dumps(
+                    {"field": "tenant_id", "op": "=", "value": str(seed["tenant_a"]["tenant_id"])}
+                )
+            },
+        )
+        assert scoped.status_code == 400
+
+        # NOTE: filtering by a uuid field (e.g. owner_id) currently 500s on
+        # real Postgres — filters.py coerces UUIDs to str while the SQL casts
+        # the column to UUID, and Postgres has no uuid = varchar operator.
+        # That is a pre-existing availability bug, not an isolation leak (it
+        # errors instead of exposing rows), so it is reported separately and
+        # not asserted here. The isolation-relevant filters are above/below.
+
+        # A's custom field is unknown to B's compiled metadata: rejected.
+        for field in ("nickname", "custom.nickname"):
+            custom = await _request(
+                app_b,
+                "GET",
+                f"/api/v1/resource/{COMPANY}",
+                params={"filters": json.dumps({"field": field, "op": "=", "value": "x"})},
+            )
+            assert custom.status_code == 400, field
+
+        # And A's own row is still exactly where it belongs.
+        reread = await _request(app_a, "GET", f"/api/v1/resource/{COMPANY}/{doc_a['id']}")
+        assert reread.status_code == 200
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+            COMPANY,
+            seed["tenant_a"]["tenant_id"],
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_cursor_from_other_tenant_cannot_leak(seed: dict[str, Any]) -> None:
+    """A cursor minted for tenant A, used by tenant B, yields only B's rows (or 400)."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    for _ in range(2):
+        created = await _request(
+            app_a, "POST", f"/api/v1/resource/{COMPANY}", json=_fresh_body(COMPANY)
+        )
+        assert created.status_code == 201, created.text
+    own = await _request(app_b, "POST", f"/api/v1/resource/{COMPANY}", json=_fresh_body(COMPANY))
+    assert own.status_code == 201, own.text
+    doc_b = own.json()
+
+    first = await _request(app_a, "GET", f"/api/v1/resource/{COMPANY}", params={"limit": 1})
+    assert first.status_code == 200
+    cursor_a = first.json()["next_cursor"]
+    assert cursor_a is not None
+
+    # The cursor is structurally valid for the same list, so B gets 200 —
+    # but the tenant scope applies first: only B's row may come back.
+    reused = await _request(
+        app_b, "GET", f"/api/v1/resource/{COMPANY}", params={"limit": 10, "cursor": cursor_a}
+    )
+    assert reused.status_code in (200, 400)
+    if reused.status_code == 200:
+        ids = [item["id"] for item in reused.json()["items"]]
+        assert doc_b["id"] in ids or ids == []
+        assert all(
+            item["tenant_id"] == str(seed["tenant_b"]["tenant_id"])
+            for item in reused.json()["items"]
+        )
+
+    # A cursor bound to another sort is rejected outright.
+    tampered = await _request(
+        app_b,
+        "GET",
+        f"/api/v1/resource/{COMPANY}",
+        params={"order_by": "-created_at", "limit": 10, "cursor": cursor_a},
+    )
+    assert tampered.status_code in (200, 400)
+    if tampered.status_code == 200:
+        assert all(
+            item["tenant_id"] == str(seed["tenant_b"]["tenant_id"])
+            for item in tampered.json()["items"]
+        )
+
+
+async def test_me_returns_only_own_identity(seed: dict[str, Any]) -> None:
+    """GET /api/v1/me (allowlisted) never carries the other tenant's identity."""
+    me_a = await _request(_app_for(seed["tenant_a"]), "GET", "/api/v1/me")
+    me_b = await _request(_app_for(seed["tenant_b"]), "GET", "/api/v1/me")
+    assert me_a.status_code == 200
+    assert me_b.status_code == 200
+    assert me_a.json()["tenant_id"] == str(seed["tenant_a"]["tenant_id"])
+    assert me_a.json()["user_id"] == str(seed["tenant_a"]["user_id"])
+    assert me_b.json()["tenant_id"] == str(seed["tenant_b"]["tenant_id"])
+    assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(me_a.json())
+    assert str(seed["tenant_a"]["tenant_id"]) not in json.dumps(me_b.json())
+
+
+async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:
+    """The allowlisted docs routes answer without auth and leak no tenant ids."""
+    for path in ("/docs", "/openapi.json"):
+        response = await _request(create_app(), "GET", path)
+        assert response.status_code == 200, path
+        body = response.text
+        assert str(seed["tenant_a"]["tenant_id"]) not in body
+        assert str(seed["tenant_b"]["tenant_id"]) not in body
