@@ -1,7 +1,26 @@
 import type { JSX } from "react";
 import type { FieldDef, WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { Plus, X } from "lucide-react";
+import { Button } from "../components/ui/button.js";
+import { Checkbox } from "../components/ui/checkbox.js";
+import { Input } from "../components/ui/input.js";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "../components/ui/select.js";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "../components/ui/table.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 type Row = Record<string, unknown>;
 
@@ -49,35 +68,27 @@ export function TableWidget(props: WidgetProps): JSX.Element {
             <p className="text-sm text-muted-foreground">No columns defined for this table.</p>
           ) : (
             <div className="w-full overflow-auto rounded-md border border-input">
-              <table
-                className="w-full border-collapse text-sm"
-                aria-label={fieldLabel(def)}
-                id={controlId}
-              >
-                <thead>
-                  <tr className="bg-muted">
+              <Table aria-label={fieldLabel(def)} id={controlId}>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
                     {columns.map((column) => (
-                      <th
-                        key={column.name}
-                        scope="col"
-                        className="px-2 py-1 text-left font-medium text-muted-foreground"
-                      >
+                      <TableHead key={column.name}>
                         {column.label ?? column.name}
                         {column.required ? <span aria-hidden="true"> *</span> : null}
-                      </th>
+                      </TableHead>
                     ))}
                     {locked ? null : (
-                      <th scope="col" className="w-10 px-2 py-1">
+                      <TableHead className="w-10">
                         <span className="sr-only">Actions</span>
-                      </th>
+                      </TableHead>
                     )}
-                  </tr>
-                </thead>
-                <tbody>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {rows.map((row, rowIndex) => (
-                    <tr key={rowIndex} className="border-t border-input">
+                    <TableRow key={rowIndex} className="hover:bg-transparent">
                       {columns.map((column) => (
-                        <td key={column.name} className="px-1 py-1">
+                        <TableCell key={column.name}>
                           <CellEditor
                             column={column}
                             value={row[column.name]}
@@ -85,34 +96,34 @@ export function TableWidget(props: WidgetProps): JSX.Element {
                             label={`${column.label ?? column.name} row ${rowIndex + 1}`}
                             onChange={(cell) => setCell(rowIndex, column.name, cell)}
                           />
-                        </td>
+                        </TableCell>
                       ))}
                       {locked ? null : (
-                        <td className="px-1 py-1">
-                          <button
+                        <TableCell>
+                          <Button
                             type="button"
+                            variant="ghost"
+                            size="icon"
                             aria-label={`Remove row ${rowIndex + 1}`}
-                            className="h-8 rounded-md border border-input bg-card px-2 text-sm text-muted-foreground"
                             onClick={() => removeRow(rowIndex)}
                           >
-                            ✕
-                          </button>
-                        </td>
+                            <X className="size-4" aria-hidden="true" />
+                          </Button>
+                        </TableCell>
                       )}
-                    </tr>
+                    </TableRow>
                   ))}
-                </tbody>
-              </table>
+                </TableBody>
+              </Table>
             </div>
           )}
           {locked ? null : (
-            <button
-              type="button"
-              onClick={addRow}
-              className="h-8 w-fit rounded-md border border-input bg-card px-2 text-sm text-foreground"
-            >
-              Add row
-            </button>
+            <div>
+              <Button type="button" variant="outline" size="sm" onClick={addRow}>
+                <Plus className="size-4" aria-hidden="true" />
+                Add row
+              </Button>
+            </div>
           )}
         </div>
       )}
@@ -138,23 +149,22 @@ function CellEditor(props: {
   }
   if (column.type === "check") {
     return (
-      <input
-        type="checkbox"
+      <Checkbox
         aria-label={label}
-        className="h-4 w-4 rounded-sm border-input accent-primary"
         checked={value === true}
-        onChange={(event) => onChange(event.target.checked)}
+        disabled={locked}
+        onCheckedChange={(checked) => onChange(checked === true)}
       />
     );
   }
   if (NUMERIC_COLUMN_TYPES.has(column.type)) {
     return (
-      <input
+      <Input
         type="number"
         aria-label={label}
-        className={controlClasses(undefined)}
         value={typeof value === "number" ? value : ""}
         required={column.required}
+        disabled={locked}
         onChange={(event) =>
           onChange(event.target.value === "" ? null : Number(event.target.value))
         }
@@ -163,12 +173,12 @@ function CellEditor(props: {
   }
   if (column.type === "date") {
     return (
-      <input
+      <Input
         type="date"
         aria-label={label}
-        className={controlClasses(undefined)}
         value={typeof value === "string" ? value : ""}
         required={column.required}
+        disabled={locked}
         onChange={(event) => onChange(event.target.value.length > 0 ? event.target.value : null)}
       />
     );
@@ -176,33 +186,35 @@ function CellEditor(props: {
   if (column.type === "select") {
     const choices = Array.isArray(column.options?.choices) ? column.options.choices : [];
     return (
-      <select
-        aria-label={label}
-        className={controlClasses(undefined)}
+      <Select
         value={typeof value === "string" ? value : ""}
-        required={column.required}
-        onChange={(event) => onChange(event.target.value.length > 0 ? event.target.value : null)}
+        disabled={locked}
+        onValueChange={(next) => onChange(next.length > 0 ? next : null)}
       >
-        <option value="">—</option>
-        {choices.map((choice) => {
-          const option = typeof choice === "string" ? choice : choice.value;
-          const text = typeof choice === "string" ? choice : (choice.label ?? choice.value);
-          return (
-            <option key={option} value={option}>
-              {text}
-            </option>
-          );
-        })}
-      </select>
+        <SelectTrigger aria-label={label}>
+          <SelectValue placeholder="—" />
+        </SelectTrigger>
+        <SelectContent>
+          {choices.map((choice) => {
+            const option = typeof choice === "string" ? choice : choice.value;
+            const text = typeof choice === "string" ? choice : (choice.label ?? choice.value);
+            return (
+              <SelectItem key={option} value={option}>
+                {text}
+              </SelectItem>
+            );
+          })}
+        </SelectContent>
+      </Select>
     );
   }
   return (
-    <input
+    <Input
       type="text"
       aria-label={label}
-      className={controlClasses(undefined)}
       value={cellText(value)}
       required={column.required}
+      disabled={locked}
       onChange={(event) => onChange(event.target.value.length > 0 ? event.target.value : null)}
     />
   );

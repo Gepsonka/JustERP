@@ -148,6 +148,19 @@ describe("CommandPalette", () => {
     );
   });
 
+  it("dims the page with the token-based overlay", async () => {
+    renderPalette();
+
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    // The backdrop uses the `overlay` token (no literal color) with an
+    // `opacity-80` utility for translucency; click-to-close is proven in a
+    // real browser (see `responsive-layout.spec.ts`), where Radix handles
+    // pointer-down-outside.
+    const overlay = document.querySelector(".bg-overlay");
+    expect(overlay).not.toBeNull();
+    expect(overlay).toHaveClass("opacity-80");
+  });
+
   it("reports no matches instead of navigating nowhere", async () => {
     const user = userEvent.setup();
     renderPalette();

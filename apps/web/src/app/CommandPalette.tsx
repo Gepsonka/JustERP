@@ -1,7 +1,16 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { useUiStore, type FrontendNavigationEntry } from "@justerp/engine";
+import {
+  CommandDialog,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+  CommandList,
+  DialogTitle,
+} from "@justerp/ui";
 import { useNavigation } from "../engine/navigation.js";
 
 interface PaletteItem {
@@ -56,116 +65,63 @@ function matches(item: PaletteItem, query: string): boolean {
 
 /**
  * Command palette (`ARCHITECTURE.md` §17.1): `Cmd/Ctrl+K` jumps to any
- * navigation entry or new-record page. Opens from the shell's shared UI
- * store; `Esc` closes, arrows move, `Enter` navigates.
+ * navigation entry or new-record page. A `Command` inside a `Dialog`, opened
+ * from the shell's shared UI store; cmdk filters, highlights and selects
+ * while Radix traps and restores focus. `Esc` closes, arrows move, `Enter`
+ * or click navigates.
  */
-export function CommandPalette(): JSX.Element | null {
+export function CommandPalette(): JSX.Element {
   const open = useUiStore((state) => state.commandPaletteOpen);
   const setOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const navigation = useNavigation();
   const navigate = useNavigate();
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
 
-  const items = useMemo<PaletteItem[]>(
-    () => paletteItems(navigation.data?.entries ?? []),
-    [navigation.data],
-  );
-  const visible = useMemo<PaletteItem[]>(
-    () => items.filter((item) => matches(item, query)),
-    [items, query],
-  );
+  const items = paletteItems(navigation.data?.entries ?? []);
+  const visible = items.filter((item) => matches(item, query));
 
-  useEffect(() => {
-    if (!open) return;
-    setQuery("");
-    setActive(0);
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (active >= visible.length) setActive(0);
-  }, [open, active, visible.length]);
-
-  if (!open) return null;
+  function onOpenChange(next: boolean): void {
+    if (!next) setQuery("");
+    setOpen(next);
+  }
 
   function choose(path: string): void {
-    setOpen(false);
+    onOpenChange(false);
     navigate(path);
   }
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 pt-24"
-      onClick={() => setOpen(false)}
-    >
-      <div
-        className="w-full max-w-md overflow-hidden rounded-lg border border-border bg-card shadow-lg"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <input
-          // eslint-disable-next-line jsx-a11y/no-autofocus
-          autoFocus
-          type="search"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-options"
-          aria-activedescendant={visible.length > 0 ? `palette-${active}` : undefined}
-          aria-label="Search pages and actions"
-          placeholder="Type a page or action…"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setActive(0);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setActive((index) => (visible.length === 0 ? 0 : (index + 1) % visible.length));
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setActive((index) =>
-                visible.length === 0 ? 0 : (index - 1 + visible.length) % visible.length,
-              );
-            } else if (event.key === "Enter") {
-              event.preventDefault();
-              const item = visible[active];
-              if (item !== undefined) choose(item.path);
-            } else if (event.key === "Escape") {
-              event.preventDefault();
-              setOpen(false);
-            }
-          }}
-          className="w-full border-b border-border bg-transparent px-4 py-3 text-sm outline-none"
-        />
-        {visible.length === 0 ? (
-          <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
-            No pages or actions match.
-          </p>
+    <CommandDialog open={open} onOpenChange={onOpenChange}>
+      <DialogTitle className="sr-only">Command palette</DialogTitle>
+      <CommandInput
+        value={query}
+        onValueChange={setQuery}
+        placeholder="Type a page or action…"
+        aria-label="Search pages and actions"
+      />
+      <CommandList aria-label="Pages and actions">
+        {visible.length === 0 && query.trim() !== "" ? (
+          <CommandEmpty>
+            <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
+              No pages or actions match.
+            </p>
+          </CommandEmpty>
         ) : (
-          <ul id="palette-options" role="listbox" className="max-h-64 overflow-auto p-1">
-            {visible.map((item, index) => (
-              <li
+          <CommandGroup>
+            {visible.map((item) => (
+              <CommandItem
                 key={item.key}
-                id={`palette-${index}`}
-                role="option"
-                aria-selected={index === active}
-                onMouseEnter={() => setActive(index)}
-                onClick={() => choose(item.path)}
-                className={`cursor-pointer rounded-md px-3 py-2 text-sm ${
-                  index === active ? "bg-accent text-accent-foreground" : ""
-                }`}
+                value={`${item.label} ${item.hint}`}
+                keywords={[item.label, item.hint]}
+                onSelect={() => choose(item.path)}
               >
                 <span>{item.label}</span>{" "}
                 <span className="text-xs text-muted-foreground">{item.hint}</span>
-              </li>
+              </CommandItem>
             ))}
-          </ul>
+          </CommandGroup>
         )}
-      </div>
-    </div>
+      </CommandList>
+    </CommandDialog>
   );
 }

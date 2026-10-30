@@ -30,6 +30,23 @@ Plus the rules that apply to every change:
 - Every new behavior gets tests. Never weaken, skip, or delete a test to make
   it pass.
 
+## Adding a shadcn/ui primitive
+
+`packages/ui` owns the shadcn/ui primitives (Tailwind 3.4, `components.json`
+style `new-york`). To add one, run a 2.x CLI that still supports v3 and
+export the result from the package index:
+
+```bash
+cd packages/ui && pnpm dlx shadcn@2.3.0 add button
+```
+
+Import Radix from the unified `radix-ui` package (never add
+`@radix-ui/react-*` packages). Keep edits to generated primitives minimal
+and documented with a comment at the top of the file, so upgrades stay
+possible. Build ERP components (`StatusBadge`, `LinkCombobox`,
+`ConfirmDialog`) on top of primitives, never beside them. Full rules:
+[`REACT.md`](/root/skills/REACT).
+
 ## Adding a module
 
 A module is a folder in `modules/` with a `module.yaml` manifest, entity/view

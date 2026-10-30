@@ -2,9 +2,11 @@ import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
 import { cn } from "../cn.js";
 import { FieldShell, isLocked } from "./field.js";
+import { Checkbox } from "../components/ui/checkbox.js";
+import { Switch } from "../components/ui/switch.js";
 
 /**
- * Boolean (`check`): native checkbox by default, `role="switch"` when
+ * Boolean (`check`): Radix checkbox by default, Radix switch when
  * `options.variant` is `"switch"`. Both are keyboard-operable natively.
  */
 export function CheckWidget(props: WidgetProps): JSX.Element {
@@ -15,22 +17,32 @@ export function CheckWidget(props: WidgetProps): JSX.Element {
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <input
-          id={controlId}
-          type="checkbox"
-          role={asSwitch ? "switch" : undefined}
-          className={cn(
-            "h-4 w-4 rounded-sm border border-input bg-card accent-primary",
-            error ? "border-destructive" : null,
+        <span className="flex h-9 items-center">
+          {asSwitch ? (
+            <Switch
+              id={controlId}
+              className={cn(error ? "[&>span]:bg-destructive" : null)}
+              checked={checked}
+              required={def.required}
+              aria-required={def.required}
+              aria-invalid={error !== undefined}
+              aria-describedby={describedBy}
+              disabled={locked}
+              onCheckedChange={(next) => onChange(next)}
+            />
+          ) : (
+            <Checkbox
+              id={controlId}
+              checked={checked}
+              required={def.required}
+              aria-required={def.required}
+              aria-invalid={error !== undefined}
+              aria-describedby={describedBy}
+              disabled={locked}
+              onCheckedChange={(next) => onChange(next === true)}
+            />
           )}
-          checked={checked}
-          required={def.required}
-          aria-required={def.required}
-          aria-invalid={error !== undefined}
-          aria-describedby={describedBy}
-          disabled={locked}
-          onChange={(event) => onChange(event.target.checked)}
-        />
+        </span>
       )}
     </FieldShell>
   );

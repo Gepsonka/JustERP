@@ -22,6 +22,7 @@
   --highlight-foreground: #2b1a00;
   --border: #dedede;
   --border-strong: #bdbdbd;
+  --overlay: #000000;
   --input: #828282;
   --ring: #0b6168;
   --destructive: #b8321f;
@@ -99,6 +100,7 @@
     --highlight-foreground: #2b1a00;
     --border: #262626;
     --border-strong: #3a3a3a;
+    --overlay: #000000;
     --input: #6e6e6e;
     --ring: #5fd0c8;
     --destructive: #f08068;
@@ -157,6 +159,7 @@
   --highlight-foreground: #2b1a00;
   --border: #262626;
   --border-strong: #3a3a3a;
+  --overlay: #000000;
   --input: #6e6e6e;
   --ring: #5fd0c8;
   --destructive: #f08068;

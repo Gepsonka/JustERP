@@ -27,9 +27,11 @@ describe("WidgetGallery", () => {
     const user = userEvent.setup();
     render(<WidgetGallery />);
     expect(screen.queryByLabelText("Billing reason")).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Status"), "To Bill");
+    await user.click(screen.getByLabelText("Status"));
+    await user.click(await screen.findByRole("option", { name: "To Bill" }));
     expect(screen.getByLabelText("Billing reason")).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Status"), "Draft");
+    await user.click(screen.getByLabelText("Status"));
+    await user.click(await screen.findByRole("option", { name: "Draft" }));
     expect(screen.queryByLabelText("Billing reason")).not.toBeInTheDocument();
   });
 });

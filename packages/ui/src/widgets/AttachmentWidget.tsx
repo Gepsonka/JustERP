@@ -2,6 +2,8 @@ import type { JSX } from "react";
 import { useRef, useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
+import { X } from "lucide-react";
+import { Button } from "../components/ui/button.js";
 import { FieldShell, isLocked } from "./field.js";
 
 /** A file attached to an `attachment` or `image` field. */
@@ -175,14 +177,16 @@ export function AttachmentWidget(
                     ) : null}
                   </span>
                   {locked ? null : (
-                    <button
+                    <Button
                       type="button"
+                      variant="ghost"
+                      size="icon"
                       aria-label={`Remove ${ref.name}`}
-                      className="h-8 shrink-0 rounded-md border border-input bg-card px-2 text-sm text-muted-foreground"
+                      className="shrink-0"
                       onClick={() => remove(index)}
                     >
-                      ✕
-                    </button>
+                      <X className="size-4" aria-hidden="true" />
+                    </Button>
                   )}
                 </li>
               ))}

@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -92,6 +92,30 @@ describe("AppShell", () => {
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
     expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+  });
+
+  it("navigates from the sheet on a 375px viewport and closes it", async () => {
+    // The rail collapses into a left Sheet below md (CSS); the sheet itself
+    // is state-driven, so this proves the 375px navigation path end to end.
+    window.innerWidth = 375;
+    window.dispatchEvent(new Event("resize"));
+    try {
+      useShellBackend();
+      renderShell("/app/crm.Customer/new");
+
+      expect(await screen.findByRole("heading", { name: "New Customer" })).toBeVisible();
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Open header menu" }));
+      const menu = await screen.findByRole("dialog", { name: "Header menu" });
+      expect(menu).toBeVisible();
+      // The sheet carries the same rail content as the desktop sidebar.
+      await user.click(within(menu).getByRole("link", { name: "Customers" }));
+      expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+      expect(screen.queryByRole("dialog", { name: "Header menu" })).toBeNull();
+    } finally {
+      window.innerWidth = 1024;
+      window.dispatchEvent(new Event("resize"));
+    }
   });
 
   it("opens the header menu and signs out from it", async () => {

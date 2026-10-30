@@ -1,7 +1,8 @@
 import type { JSX } from "react";
 import { useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import { Input } from "../components/ui/input.js";
 
 /** Format an integer with locale grouping for display. */
 export function formatInt(value: number, locale?: string): string {
@@ -31,11 +32,10 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <input
+        <Input
           id={controlId}
           type="text"
           inputMode="numeric"
-          className={controlClasses(error)}
           value={
             editing || draft !== null
               ? (draft ?? "")
@@ -52,6 +52,7 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
           aria-describedby={describedBy}
           disabled={locked}
           readOnly={props.readOnly}
+          className={errorClass(error)}
           onFocus={() => {
             setEditing(true);
             setDraft(current === null ? "" : String(current));

@@ -248,7 +248,8 @@ describe("<FormView>", () => {
 
     await screen.findByLabelText(/Status/);
     expect(screen.queryByLabelText(/VIP code/)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText(/Status/), "Active");
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(await screen.findByRole("option", { name: "Active" }));
     expect(await screen.findByLabelText(/VIP code/)).toBeInTheDocument();
   });
 
@@ -314,6 +315,46 @@ describe("<FormView>", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load this record.");
     expect(alert).toHaveTextContent("crm.Customer: 'read' not allowed for role viewer");
+  });
+
+  it("shows header chrome and discards unsaved changes", async () => {
+    useBackend();
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    await screen.findByLabelText(/Customer name/);
+
+    expect(screen.getByRole("link", { name: "Back to Customer" })).toHaveAttribute(
+      "href",
+      "/app/crm.Customer",
+    );
+    // The header chip shows the naming-series `name`, never the UUID.
+    expect(screen.getByText("CUST-00001")).toBeInTheDocument();
+    expect(screen.queryByText("rec-1")).toBeNull();
+    expect(screen.getByTitle("Status: Active")).toHaveTextContent("Active");
+
+    await user.type(screen.getByLabelText(/Customer name/), " Jr");
+    expect(await screen.findByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("hides the redundant label when it repeats the section title", async () => {
+    useBackend();
+    renderForm("rec-1");
+    await screen.findByLabelText(/Customer name/);
+
+    // The "Notes" card holds a single "Notes" field: the visible card
+    // title carries the name, the control label stays associated but hidden.
+    // The card itself carries `aria-label="Notes"`, so scope to textboxes.
+    const area = screen.getByRole("textbox", { name: "Notes" });
+    const notesLabel = document.querySelector(`label[for="${area.id}"]`);
+    expect(notesLabel).not.toBeNull();
+    expect(notesLabel).toHaveClass("sr-only");
+    // Other fields keep their visible labels.
+    const nameLabel = document.querySelector(
+      `label[for="${screen.getByRole("textbox", { name: /Customer name/ }).id}"]`,
+    );
+    expect(nameLabel).not.toHaveClass("sr-only");
   });
 
   it("treats custom-storage fields like any other field", async () => {
