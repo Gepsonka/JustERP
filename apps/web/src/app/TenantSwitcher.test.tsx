@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useUiStore } from "@justerp/engine";
+import { clearLinkLabelCache } from "@justerp/ui";
 import { TenantSwitcher } from "./TenantSwitcher.js";
 import { renderWithProviders } from "../test/render.js";
 import { server } from "../test/msw/server.js";
@@ -29,8 +30,14 @@ vi.mock("./supabaseClient.js", () => ({
   resetSupabaseForTests: () => undefined,
 }));
 
+vi.mock("@justerp/ui", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@justerp/ui")>();
+  return { ...mod, clearLinkLabelCache: vi.fn() };
+});
+
 beforeEach(() => {
   fakeAuth.refreshSession.mockClear();
+  vi.mocked(clearLinkLabelCache).mockClear();
   server.use(...fakeBackend(ENTITY, { meta: customerMeta }));
 });
 
@@ -66,6 +73,8 @@ describe("TenantSwitcher", () => {
 
     await waitFor(() => expect(switches).toEqual(["tenant-2"]));
     await waitFor(() => expect(fakeAuth.refreshSession).toHaveBeenCalledTimes(1));
+    // Tenant-scoped link labels must not survive the switch.
+    await waitFor(() => expect(clearLinkLabelCache).toHaveBeenCalledTimes(1));
     // The refreshed session carries the new tenant claim into the store.
     await waitFor(() =>
       expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-2"),

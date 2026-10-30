@@ -23,8 +23,11 @@ records never reach the dropdown. A rejected link comes back as a `400` whose
   `query-keys.ts` (`linkKeys.search`).
 - `packages/ui/src/widgets/LinkWidget.tsx` — `LinkCombobox` debounces typing
   (~250 ms), shows `name` plus the title field, and resolves a stored UUID to
-  its title through the `loadLabel` extra (cached per id; an unreadable record
-  keeps its raw id and the server still validates on save).
+  its title through the `loadLabel` extra. Resolved titles are cached for
+  `LINK_LABEL_TTL_MS` (60 s) so renames surface without a reload, and
+  `clearLinkLabelCache()` drops the cache on sign-out, tenant switch and
+  after a form save (an unreadable record keeps its raw id and the server
+  still validates on save).
 - `packages/ui/src/widgets/DynamicLinkWidget.tsx` — the value stays a
   `{ target, id }` object; switching the entity clears the value and the
   sibling entity-key column is written alongside the UUID.

@@ -6,7 +6,7 @@ import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldDef } from "@justerp/engine";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import { clearLinkLabelCache, LinkWidget } from "./LinkWidget.js";
+import { clearLinkLabelCache, LINK_LABEL_TTL_MS, LinkWidget } from "./LinkWidget.js";
 import type { LinkOption } from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
@@ -197,6 +197,46 @@ describe("LinkWidget", () => {
     render(<LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />);
     expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Resolved Co");
     expect(loadLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("refetches a cached label after the TTL expires", async () => {
+    const loadLabel = vi.fn(async () => {
+      await Promise.resolve();
+      return "Resolved Co";
+    });
+    const { unmount } = render(
+      <LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Resolved Co"),
+    );
+    expect(loadLabel).toHaveBeenCalledTimes(1);
+    unmount();
+    // A rename must surface: entries older than the TTL refetch.
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + LINK_LABEL_TTL_MS + 1);
+    try {
+      render(<LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />);
+      await waitFor(() => expect(loadLabel).toHaveBeenCalledTimes(2));
+    } finally {
+      now.mockRestore();
+    }
+  });
+
+  it("drops cached labels when the cache is cleared", async () => {
+    const loadLabel = vi.fn(async () => {
+      await Promise.resolve();
+      return "Resolved Co";
+    });
+    const { unmount } = render(
+      <LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />,
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Resolved Co"),
+    );
+    unmount();
+    clearLinkLabelCache();
+    render(<LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />);
+    await waitFor(() => expect(loadLabel).toHaveBeenCalledTimes(2));
   });
 
   it("falls back to the raw id when the record is hidden", async () => {

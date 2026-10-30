@@ -32,6 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   HideFieldLabels,
+  LINK_LABEL_TTL_MS,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -40,6 +41,7 @@ import {
   TabsTrigger,
   type StatusTone,
 } from "@justerp/ui";
+import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
@@ -304,6 +306,9 @@ function FormBody({
         const nextVersion: unknown = saved["version"];
         setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
         reset(values);
+        // This record's title may have changed: drop cached link labels so
+        // triggers pointing at it refetch instead of showing the old name.
+        clearLinkLabelCache();
         pushToast({ title: "Saved", variant: "success" });
       }
     } catch (caught) {
@@ -659,7 +664,7 @@ function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element |
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
-  const linkLabelCache = useRef(new Map<string, string | null>());
+  const linkLabelCache = useRef(new Map<string, { label: string | null; at: number }>());
   const values = watch();
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   if (!shouldShowField(def.depends_on ?? null, values, { user: null, today })) return null;
@@ -761,25 +766,30 @@ async function searchTarget(
  * Title of a stored link id for the combobox trigger, resolved with a plain
  * get and shared across fields so one form fires one request per id.
  * Records the caller cannot read resolve to `null` (raw id stays visible)
- * instead of failing the form.
+ * instead of failing the form. Entries carry the same 60-second TTL as the
+ * widget cache so a mounted form picks up renames and tenant switches.
  */
 async function loadLinkLabel(
   target: string,
   metaCache: Map<string, EntityMeta>,
-  labelCache: Map<string, string | null>,
+  labelCache: Map<string, { label: string | null; at: number }>,
   id: string,
   signal: AbortSignal,
 ): Promise<string | null> {
   const hit = labelCache.get(id);
-  if (hit !== undefined) return hit;
+  if (hit !== undefined) {
+    if (Date.now() - hit.at < LINK_LABEL_TTL_MS) return hit.label;
+    labelCache.delete(id);
+  }
+  const now = Date.now();
   try {
     const targetMeta = await cachedTargetMeta(metaCache, target, signal);
     const doc = await getApi().getDocument(target, id, { signal });
     const title = recordTitle(targetMeta, doc) ?? id;
-    labelCache.set(id, title);
+    labelCache.set(id, { label: title, at: now });
     return title;
   } catch {
-    labelCache.set(id, null);
+    labelCache.set(id, { label: null, at: now });
     return null;
   }
 }
@@ -830,7 +840,7 @@ function writeDynamicValue(
 function linkExtras(
   def: FieldDef,
   metaCache: Map<string, EntityMeta>,
-  labelCache: Map<string, string | null>,
+  labelCache: Map<string, { label: string | null; at: number }>,
 ): Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra> {
   if (def.type === "link") {
     const target = linkTarget(def);

@@ -64,14 +64,37 @@ export interface LinkComboboxProps {
 }
 
 /**
+ * How long a resolved link title stays valid. Renames (here, in another
+ * tab, or by someone else) must show up without a reload, and a short TTL
+ * bounds any cross-user or cross-tenant leakage even if a clear is missed.
+ * `null` (an unreadable record) gets the same TTL so a granted record
+ * becomes visible promptly.
+ */
+export const LINK_LABEL_TTL_MS = 60_000;
+
+/**
  * Display titles resolved through `loadLabel`, shared by every combobox on
  * the page: opening ten rows linked to the same document resolves its title
  * once. Test-only reset lives next to the cache so suites stay isolated.
  */
-const linkLabelCache = new Map<string, string | null>();
+const linkLabelCache = new Map<string, { label: string | null; at: number }>();
 
 export function clearLinkLabelCache(): void {
   linkLabelCache.clear();
+}
+
+function readLinkLabelCache(id: string, now: number = Date.now()): string | null | undefined {
+  const entry = linkLabelCache.get(id);
+  if (entry === undefined) return undefined;
+  if (now - entry.at >= LINK_LABEL_TTL_MS) {
+    linkLabelCache.delete(id);
+    return undefined;
+  }
+  return entry.label;
+}
+
+function writeLinkLabelCache(id: string, label: string | null, now: number = Date.now()): void {
+  linkLabelCache.set(id, { label, at: now });
 }
 
 function optionText(option: LinkOption): string {
@@ -108,7 +131,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       ? null
       : (options.find((option) => option.id === selectedId)?.label ??
         resolvedLabels[selectedId] ??
-        linkLabelCache.get(selectedId) ??
+        readLinkLabelCache(selectedId) ??
         selectedId);
 
   useEffect(() => {
@@ -162,7 +185,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     if (
       options.some((option) => option.id === selectedId) ||
       resolvedLabels[selectedId] !== undefined ||
-      linkLabelCache.has(selectedId)
+      readLinkLabelCache(selectedId) !== undefined
     ) {
       return;
     }
@@ -181,7 +204,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       .then((label) => {
         if (controller.signal.aborted || labelLoadRef.current?.controller !== controller) return;
         labelLoadRef.current = null;
-        linkLabelCache.set(selectedId, label);
+        writeLinkLabelCache(selectedId, label);
         if (label !== null) {
           setResolvedLabels((prev) => ({ ...prev, [selectedId]: label }));
         }
