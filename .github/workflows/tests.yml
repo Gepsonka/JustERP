@@ -1,4 +1,5 @@
-# Reusable test jobs. Called by ci.yml (only the scopes a PR affects) and release.yml (everything).
+# Reusable test jobs. Called by ci.yml (only the scopes a PR affects)
+# and release.yml (everything).
 # Inputs come from tools/ci/scopes.py.
 name: Tests
 
@@ -14,7 +15,8 @@ on:
         type: string
         default: "[]"
       modules:
-        description: JSON list of business modules ({name, path, tests, package})
+        description: >
+          JSON list of business modules ({name, path, tests, package})
         type: string
         default: "[]"
       db:
@@ -32,7 +34,8 @@ permissions:
 
 env:
   UV_FROZEN: "1"
-  # uv run must use the environment uv sync built (all workspace packages), not re-sync it.
+  # uv run must use the environment uv sync built (all workspace
+  # packages), not re-sync it.
   UV_NO_SYNC: "1"
   FORCE_COLOR: "1"
 
@@ -48,18 +51,22 @@ jobs:
         scope: ${{ fromJSON(inputs.python) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: ruff
-        run: uv run ruff check "${{ matrix.scope.src }}" && uv run ruff format --check "${{ matrix.scope.src }}"
+        run: |
+          uv run ruff check "${{ matrix.scope.src }}"
+          uv run ruff format --check "${{ matrix.scope.src }}"
       - name: mypy
         run: uv run mypy "${{ matrix.scope.src }}"
       - name: pytest
         if: matrix.scope.tests != ''
         run: |
-          if find "${{ matrix.scope.tests }}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+          if find "${{ matrix.scope.tests }}" \
+            -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
             uv run pytest "${{ matrix.scope.tests }}" -q
           else
             echo "No tests in ${{ matrix.scope.tests }} yet."
@@ -76,8 +83,10 @@ jobs:
         scope: ${{ fromJSON(inputs.node) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: pnpm
@@ -85,7 +94,8 @@ jobs:
       - name: typecheck
         run: pnpm --filter "${{ matrix.scope.package }}" typecheck
       - name: unit tests
-        run: pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit
+        run: |
+          pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit
       - name: extra checks
         if: toJSON(matrix.scope.extra) != '[]'
         env:
@@ -108,18 +118,25 @@ jobs:
         module: ${{ fromJSON(inputs.modules) }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: manifest and metadata
-        run: uv run python -c "import sys, yaml, pathlib; [yaml.safe_load(p.read_text()) for p in pathlib.Path(sys.argv[1]).rglob('*.yaml')]" "${{ matrix.module.path }}"
+        run: |
+          uv run python -c \
+            "import sys, yaml, pathlib; [yaml.safe_load(p.read_text()) \
+            for p in pathlib.Path(sys.argv[1]).rglob('*.yaml')]" \
+            "${{ matrix.module.path }}"
       - name: backend tests
         if: matrix.module.tests != ''
         run: uv run pytest "${{ matrix.module.tests }}" -q
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
         if: matrix.module.package != ''
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         if: matrix.module.package != ''
         with:
           node-version: 22
@@ -129,7 +146,8 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm --filter "${{ matrix.module.package }}" typecheck
-          pnpm --filter "${{ matrix.module.package }}" run --if-present test:unit
+          pnpm --filter "${{ matrix.module.package }}" run \
+            --if-present test:unit
 
   db:
     if: inputs.db
@@ -138,10 +156,12 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
+      # v1.7.3
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
         with:
           version: 2.98.2
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
@@ -168,17 +188,22 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @justerp/web exec playwright install --with-deps chromium
+      - run: |
+          pnpm --filter @justerp/web exec playwright install \
+            --with-deps chromium
       - run: pnpm e2e
         env:
           CI: "true"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: failure()
         with:
           name: playwright-report
@@ -194,14 +219,46 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
         with:
           enable-cache: true
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
           cache: pnpm
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
       - run: uv run python tools/license-check/check_licenses.py
+
+  security:
+    if: inputs.licenses
+    name: dependency vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: uv sync --all-packages --all-groups
+      - run: pnpm install --frozen-lockfile
+      - name: Python vulnerabilities (pip-audit)
+        run: |
+          uv export --frozen --format requirements.txt --all-packages \
+            --all-groups \
+            --no-hashes --no-emit-workspace -o /tmp/locked-requirements.txt
+          uv run --frozen pip-audit -r /tmp/locked-requirements.txt
+      - name: npm vulnerabilities (pnpm audit)
+        run: pnpm audit --prod --audit-level high
