@@ -88,15 +88,15 @@ Judge the work against all of these:
 
 Once `review.sh` passes, test the feature by hand as a user would, in the built-in browser (the `mcp__Claude_Browser__*` tools). Do this after every agent round, before you decide.
 
-1. Start the ticket's servers. `serve.sh` serves the worktree's web app on port `5200 + n % 700` and its API on `8100 + n % 700`, so tickets do not collide. Run it in the background (`run_in_background: true`):
+1. Start the ticket's servers from the browser pane. `serve.sh` serves the worktree's web app on port `5200 + n % 700` and its API on `8100 + n % 700`, so tickets do not collide. Register it, then call `preview_start` with `name: "issue-<n>"`:
 
    ```bash
-   .claude/skills/orchestrate/scripts/serve.sh <issue-number>
+   .claude/skills/orchestrate/scripts/launch-config.sh <issue-number>
    ```
 
-   Then call `preview_start` with `url: "http://127.0.0.1:<web port>"`. The API docs are at `http://127.0.0.1:<api port>/docs`.
+   The API docs are at `http://127.0.0.1:<api port>/docs`.
 
-   The repo is under `~/Documents`, and macOS does not let the browser pane's own launcher read that folder, so starting by launch-config name fails with "Operation not permitted". Starting from the shell avoids that. If the user grants the Claude app access to the Documents folder (System Settings → Privacy & Security → Files and Folders), `launch-config.sh <n>` followed by `preview_start` with `name: "issue-<n>"` also works.
+   If `preview_start` fails with "Operation not permitted", macOS has not given the Claude app access to this folder (the user can grant Full Disk Access, then restart the app). Meanwhile, run `serve.sh <issue-number>` yourself in the background (`run_in_background: true`) and call `preview_start` with `url: "http://127.0.0.1:<web port>"`.
 2. If the feature needs a signed-in user, create the local test user once:
 
    ```bash
@@ -113,7 +113,7 @@ Once `review.sh` passes, test the feature by hand as a user would, in the built-
    - failed requests (`read_network_requests`).
 5. Prefer `read_page` and `get_page_text` for checking text and structure; take screenshots for visual checks.
 6. Write what you tested and what you saw in `.orchestrator/issue-<n>/manual-test.md` (steps, result, screenshot notes). Anything broken goes into the change request. Summarize the passing manual tests in the PR's testing section.
-7. When done, close the browser with `preview_stop`, passing the `serverId` that `preview_list` shows for it (not the `previewId`), and stop the `serve.sh` background task.
+7. When done, stop the servers with `preview_stop`, passing the `serverId` that `preview_start` or `preview_list` returned (not the `previewId`). If you used the fallback, also stop the `serve.sh` background task.
 
 ### Not satisfactory: send it back
 
