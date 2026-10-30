@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, createApiClient } from "../src/api-client.js";
+
+function jsonResponse(body: unknown, init?: { status?: number; etag?: string }): Response {
+  const headers = new Headers();
+  if (init?.etag !== undefined) headers.set("ETag", init.etag);
+  return new Response(body === null ? "" : JSON.stringify(body), {
+    status: init?.status ?? 200,
+    headers,
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("createApiClient", () => {
+  it("attaches the bearer token and parses the document", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ id: "1", customer_name: "Acme" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token-123" });
+
+    const doc = await api.getDocument("crm.Customer", "1");
+
+    expect(doc).toEqual({ id: "1", customer_name: "Acme" });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token-123");
+  });
+
+  it("throws a 400 ApiError with field errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          { errors: [{ field: "customer_name", message: "is required" }] },
+          { status: 400 },
+        ),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api
+      .createDocument("crm.Customer", {})
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(400);
+    expect((error as ApiError).fieldErrors).toEqual([
+      { field: "customer_name", message: "is required" },
+    ]);
+  });
+
+  it("throws a 409 ApiError with the current version", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ title: "modified concurrently", details: { current_version: 4 } }, { status: 409 }),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api
+      .updateDocument("crm.Customer", "1", { version: 3 })
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).details?.["current_version"]).toBe(4);
+  });
+
+  it("notifies on 401 so the shell can sign out", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("", { status: 401 })));
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
+
+    await expect(api.listDocuments("crm.Customer")).rejects.toBeInstanceOf(ApiError);
+    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the cached copy on 304", async () => {
+    const notModified = { status: 304, headers: new Headers() } as Response;
+    vi.stubGlobal("fetch", vi.fn(async () => notModified));
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.getMeta("crm.Customer", { etag: '"1:abc"' });
+
+    expect(result.notModified).toBe(true);
+    expect(result.etag).toBe('"1:abc"');
+  });
+
+  it("sends list params and returns the cursor page", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ items: [{ id: "1" }], next_cursor: "cursor-2" }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const page = await api.listDocuments("crm.Customer", {
+      filters: { field: "status", op: "=", value: "Active" },
+      order_by: "-modified_at",
+      limit: 20,
+    });
+
+    expect(page.next_cursor).toBe("cursor-2");
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toContain("/api/v1/resource/crm.Customer?");
+    expect(url).toContain("order_by=-modified_at");
+    expect(url).toContain("filters=");
+  });
+});

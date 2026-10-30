@@ -40,11 +40,72 @@ export interface FieldDef {
   label?: string;
   /** Show/hide expression evaluated against `{ doc, user, today }`. */
   depends_on?: string | null;
+  /** Physical storage: `column` (default) or `custom` (tenant JSONB). */
+  storage?: string;
+  /** Owning module (`tenant` for tenant custom fields). */
+  module?: string;
+  unique?: boolean;
+  default?: unknown;
+  /** Link target entity, e.g. `crm.Customer` (mirrors `options.target`). */
+  target?: string | null;
+  permlevel?: number;
+  in_list_view?: boolean;
+  in_filter?: boolean;
   options?: FieldOptions;
 }
 
+/** One node of a compiled form or list layout tree (`ARCHITECTURE.md` §7.4). */
+export type LayoutNode =
+  | { tab: { id: string; label?: string }; children?: LayoutNode[] }
+  | { section: { id: string; label?: string; columns?: number }; children?: LayoutNode[] }
+  | { field: { id: string; field: string }; children?: LayoutNode[] }
+  | {
+      table: { id: string; default_sort_field?: string; default_sort_direction?: string };
+      children?: LayoutNode[];
+    }
+  | { column: { id: string; field: string; label?: string }; children?: LayoutNode[] };
+
+/** One compiled view layout, stored or synthesized (§7.4). */
+export interface CompiledView {
+  key: string;
+  view_type: string;
+  layout: LayoutNode[];
+}
+
 export interface EntityMeta {
-  entity: string;
+  /** Entity key, e.g. `crm.Customer`. */
+  key: string;
+  /** Deprecated alias of `key`; new code uses `key`. */
+  entity?: string;
+  module: string;
+  table: string;
   label: string;
+  naming?: Record<string, unknown> | null;
+  title_field?: string | null;
+  search_fields?: string[];
+  metadata_version: number;
   fields: FieldDef[];
+  views: Record<string, CompiledView>;
+}
+
+/** A stored document: standard columns plus metadata fields, all flattened. */
+export type Document = Record<string, unknown>;
+
+/** One page of a keyset-paginated list (`GET /api/v1/resource/{entity}`). */
+export interface ListResponse {
+  items: Document[];
+  next_cursor: string | null;
+}
+
+/** One field problem from a 400 response (`errors: [{ field, message }]`). */
+export interface FieldValidationError {
+  field: string;
+  message: string;
+}
+
+/** Details carried by a 409 response (`details.current_version`). */
+export interface ConflictDetails {
+  current_version?: number;
+  constraint?: string;
+  [key: string]: unknown;
 }
