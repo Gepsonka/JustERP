@@ -2,31 +2,40 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
+from erp_core.metadata.compiler import start_meta_invalidation_listener
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from erp_api.meta import router as meta_router
 from erp_api.session import router as session_router
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    """Warm up the ``erp_engine`` pool on startup, close it on shutdown."""
+    """Warm up the ``erp_engine`` pool; listen for metadata invalidation."""
     del app  # the pool is process-wide (see ``erp_core.db``).
     await db.get_pool()
+    listener = await start_meta_invalidation_listener()
     try:
         yield
     finally:
+        if listener is not None:
+            listener.cancel()
+            with suppress(asyncio.CancelledError):
+                await listener
         await db.close_pool()
 
 
 def create_app() -> FastAPI:
     app = FastAPI(title="JustERP API", lifespan=lifespan)
 
+    app.include_router(meta_router)
     app.include_router(session_router)
 
     @app.get("/health")
