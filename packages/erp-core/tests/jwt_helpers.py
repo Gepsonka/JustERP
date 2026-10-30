@@ -88,9 +88,7 @@ def make_claims(**overrides: Any) -> dict[str, Any]:
     return base
 
 
-def sign_token(
-    payload: dict[str, Any], key: str, alg: str, kid: str | None
-) -> str:
+def sign_token(payload: dict[str, Any], key: str, alg: str, kid: str | None) -> str:
     headers = {"kid": kid} if kid is not None else None
     token: str = jwt.encode(payload, key, algorithm=alg, headers=headers)
     return token

@@ -100,9 +100,7 @@ class JwksKeyCache:
     triggers exactly one refresh before the lookup fails.
     """
 
-    def __init__(
-        self, loader: JwksLoader, *, ttl_seconds: float = JWKS_CACHE_TTL_SECONDS
-    ) -> None:
+    def __init__(self, loader: JwksLoader, *, ttl_seconds: float = JWKS_CACHE_TTL_SECONDS) -> None:
         self._loader = loader
         self._ttl_seconds = ttl_seconds
         self._keys: dict[str, Mapping[str, Any]] = {}
@@ -149,10 +147,7 @@ class JwtVerifier:
         cache_ttl_seconds: float = JWKS_CACHE_TTL_SECONDS,
     ) -> None:
         if not settings.jwks_url or not settings.audience or not settings.issuer:
-            raise ValueError(
-                "incomplete JWT configuration: "
-                "set JWT_JWKS_URL, JWT_AUD and JWT_ISS"
-            )
+            raise ValueError("incomplete JWT configuration: set JWT_JWKS_URL, JWT_AUD and JWT_ISS")
         self._settings = settings
         self._keys = JwksKeyCache(
             loader if loader is not None else _default_loader(settings),

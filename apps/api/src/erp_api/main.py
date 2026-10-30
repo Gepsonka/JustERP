@@ -29,6 +29,8 @@ def create_app() -> FastAPI:
             "tenant_id": ctx.tenant_id,
             "roles": list(ctx.roles),
             "platform_admin": ctx.platform_admin,
+            "principal_type": ctx.principal_type,
+            "scopes": list(ctx.scopes),
         }
 
     @app.exception_handler(errors.NotFound)

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
 from fastapi import FastAPI
@@ -24,6 +26,8 @@ def test_me_returns_request_context() -> None:
         tenant_id="tenant-abc",
         roles=("Tenant Admin",),
         platform_admin=False,
+        principal_type="user",
+        scopes=(),
     )
     client = TestClient(_app_with_context(ctx))
 
@@ -35,6 +39,8 @@ def test_me_returns_request_context() -> None:
         "tenant_id": "tenant-abc",
         "roles": ["Tenant Admin"],
         "platform_admin": False,
+        "principal_type": "user",
+        "scopes": [],
     }
 
 
@@ -44,4 +50,14 @@ def test_me_without_token_is_401() -> None:
     r = client.get("/api/v1/me")
 
     assert r.status_code == 401
+    assert r.json() == {"detail": "Missing bearer token"}
     assert r.headers["www-authenticate"] == "Bearer"
+
+
+def test_me_declares_bearer_security_in_openapi() -> None:
+    spec: dict[str, Any] = TestClient(create_app()).get("/openapi.json").json()
+
+    schemes = spec["components"]["securitySchemes"]
+    assert schemes["HTTPBearer"] == {"type": "http", "scheme": "bearer"}
+    operation = spec["paths"]["/api/v1/me"]["get"]
+    assert {"HTTPBearer": []} in operation.get("security", [])

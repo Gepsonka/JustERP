@@ -7,11 +7,13 @@ database connections: the transaction context is set by a later ticket.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import Depends, HTTPException, status
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
 
@@ -22,14 +24,26 @@ __all__ = [
     "get_request_context",
     "get_verifier",
     "request_context_from_claims",
-    "service_principal_context",
 ]
+
+logger = logging.getLogger(__name__)
+
+#: Published as the OpenAPI security scheme so ``/docs`` gets an
+#: Authorize button. ``auto_error=False`` keeps our own 401 responses.
+bearer_scheme = HTTPBearer(auto_error=False)
+
+#: Detail returned for every verification failure. The specific reason is
+#: logged, never sent to the client.
+INVALID_TOKEN_DETAIL = "Invalid or expired token"
 
 
 @dataclass(frozen=True, slots=True)
 class RequestContext:
     """Identity resolved from the request's bearer token.
 
+    Service accounts are ordinary Supabase Auth users (``ARCHITECTURE.md``
+    §15.1): they verify exactly like people and differ only in the
+    ``principal_type``/``scopes`` claims plus a valid ``tenant_id``.
     ``roles`` comes from the compact ``roles`` claim written by the Supabase
     Custom Access Token Hook; ``platform_admin`` mirrors the
     ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
@@ -40,36 +54,32 @@ class RequestContext:
     tenant_id: str
     roles: tuple[str, ...] = ()
     platform_admin: bool = False
-
-
-def service_principal_context(claims: Mapping[str, Any]) -> RequestContext:
-    """Build a context for a service-principal token (workers, remote modules).
-
-    Stub for ``ARCHITECTURE.md`` §15.1: the core does not issue scoped
-    service tokens yet, so any token carrying the service marker is rejected
-    until that ticket lands.
-    """
-    raise NotImplementedError(
-        "service-principal tokens are not supported yet (ARCHITECTURE.md §15.1)"
-    )
+    principal_type: Literal["user", "service"] = "user"
+    scopes: tuple[str, ...] = ()
 
 
 def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
     """Map verified JWT claims onto a :class:`RequestContext`.
 
-    Raises :class:`TokenVerificationError` when the subject or tenant claim
-    is missing or malformed. The "user is still a member of the tenant"
-    check is intentionally left out: it needs ``core.user_role`` reads,
-    which arrive with the transaction context in a later ticket.
+    Raises :class:`TokenVerificationError` when the subject, tenant,
+    principal-type, roles, or scopes claim is missing or malformed. The
+    "user is still a member of the tenant" check is intentionally left out:
+    it needs ``core.user_role`` reads, which arrive with the transaction
+    context in a later ticket.
     """
-    if claims.get("token_type") == "service":
-        return service_principal_context(claims)
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
         raise TokenVerificationError("token is missing a subject claim")
     tenant_id = claims.get("tenant_id")
     if not isinstance(tenant_id, str) or not tenant_id:
         raise TokenVerificationError("token is missing a valid tenant claim")
+    principal_type_claim = claims.get("principal_type", "user")
+    if principal_type_claim == "user":
+        principal_type: Literal["user", "service"] = "user"
+    elif principal_type_claim == "service":
+        principal_type = "service"
+    else:
+        raise TokenVerificationError("token has an invalid principal_type claim")
     roles_claim = claims.get("roles", ())
     if roles_claim is None:
         roles: tuple[str, ...] = ()
@@ -79,6 +89,15 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
         roles = tuple(roles_claim)
     else:
         raise TokenVerificationError("token has an invalid roles claim")
+    scopes_claim = claims.get("scopes", ())
+    if scopes_claim is None:
+        scopes: tuple[str, ...] = ()
+    elif isinstance(scopes_claim, (list, tuple)) and all(
+        isinstance(scope, str) for scope in scopes_claim
+    ):
+        scopes = tuple(scopes_claim)
+    else:
+        raise TokenVerificationError("token has an invalid scopes claim")
     # ``is True`` on purpose: only a real JSON boolean grants the flag,
     # never a truthy string like "true".
     platform_admin = claims.get("platform_admin") is True
@@ -87,6 +106,8 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
         tenant_id=tenant_id,
         roles=roles,
         platform_admin=platform_admin,
+        principal_type=principal_type,
+        scopes=scopes,
     )
 
 
@@ -107,22 +128,28 @@ def get_verifier() -> JwtVerifier:
     return _verifier
 
 
-async def get_request_context(request: Request) -> RequestContext:
+async def get_request_context(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> RequestContext:
     """FastAPI dependency: verify the bearer token, return the context."""
-    scheme, _, token = request.headers.get("authorization", "").partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
+    ):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Missing bearer token",
             headers={"WWW-Authenticate": "Bearer"},
         )
     try:
-        claims = await get_verifier().verify_token(token.strip())
+        claims = await get_verifier().verify_token(credentials.credentials.strip())
         return request_context_from_claims(claims)
     except TokenVerificationError as exc:
+        logger.info("rejected bearer token: %s", exc)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=str(exc),
+            detail=INVALID_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
 

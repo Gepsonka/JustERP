@@ -55,9 +55,7 @@ def test_incomplete_settings_are_rejected_with_a_clear_error() -> None:
 
 async def test_expired_token_is_rejected() -> None:
     verifier, _ = make_verifier(StubJwks())
-    token = sign_token(
-        make_claims(exp=int(time.time()) - 60), RSA_PEM, "RS256", "test-rsa-1"
-    )
+    token = sign_token(make_claims(exp=int(time.time()) - 60), RSA_PEM, "RS256", "test-rsa-1")
 
     with pytest.raises(TokenVerificationError):
         await verifier.verify_token(token)
@@ -65,9 +63,7 @@ async def test_expired_token_is_rejected() -> None:
 
 async def test_wrong_audience_is_rejected() -> None:
     verifier, _ = make_verifier(StubJwks())
-    token = sign_token(
-        make_claims(aud="someone-else"), RSA_PEM, "RS256", "test-rsa-1"
-    )
+    token = sign_token(make_claims(aud="someone-else"), RSA_PEM, "RS256", "test-rsa-1")
 
     with pytest.raises(TokenVerificationError):
         await verifier.verify_token(token)
@@ -105,9 +101,7 @@ async def test_none_algorithm_is_rejected() -> None:
 
 async def test_hs256_is_rejected() -> None:
     verifier, _ = make_verifier(StubJwks())
-    token = jwt.encode(
-        make_claims(), "a-shared-secret-of-sufficient-length", algorithm="HS256"
-    )
+    token = jwt.encode(make_claims(), "a-shared-secret-of-sufficient-length", algorithm="HS256")
 
     with pytest.raises(TokenVerificationError, match="unsupported signing algorithm"):
         await verifier.verify_token(token)
