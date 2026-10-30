@@ -28,7 +28,7 @@ def _manifests() -> dict[str, ModuleManifest]:
 def test_help_lists_commands(runner: CliRunner, clean: Callable[[str | None], str]) -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0, clean(result.output)
-    for command in ("modules", "tenant", "metadata", "dev", "version"):
+    for command in ("modules", "tenant", "metadata", "dev", "build", "version"):
         assert command in clean(result.output)
 
 
