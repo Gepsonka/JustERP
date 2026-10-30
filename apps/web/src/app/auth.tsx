@@ -107,6 +107,18 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
+/**
+ * Re-read the Supabase session (fresh JWT) after a tenant switch and mirror
+ * it into the session store. The access-token hook writes the new
+ * `tenant_id` claim when the session refreshes (`ARCHITECTURE.md` §15.1),
+ * so the store lands on the new tenant without a full sign-in.
+ */
+export async function refreshSessionAfterSwitch(): Promise<void> {
+  const { data, error } = await getSupabase().auth.refreshSession();
+  if (error !== null) throw new Error(error.message);
+  await syncSession(data.session);
+}
+
 /** Auth state for the shell and login page. Must be used under AuthProvider. */
 export function useAuth(): AuthContextValue {
   const ctx = useContext(AuthContext);

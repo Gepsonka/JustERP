@@ -7,6 +7,8 @@ export interface FakeBackendOptions {
   listView?: CompiledView;
   records?: Record<string, unknown>[];
   etag?: string;
+  /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
+  navigation?: { section: string; label: string; path: string }[];
 }
 
 interface Condition {
@@ -134,6 +136,16 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
     }),
     http.get("/api/v1/me", () => {
       return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" });
+    }),
+    http.get("/api/v1/meta/navigation", () => {
+      return HttpResponse.json({
+        navigation: options.navigation ?? [
+          { section: "Entities", label: entity, path: `/app/${entity}` },
+        ],
+      });
+    }),
+    http.post("/api/v1/session/switch-tenant", () => {
+      return new HttpResponse(null, { status: 204 });
     }),
   ];
 }
