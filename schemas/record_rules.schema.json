@@ -18,7 +18,7 @@
           "roles": {
             "type": "array",
             "minItems": 1,
-            "items": {"type": "string", "minLength": 1}
+            "items": { "type": "string", "minLength": 1 }
           },
           "apply_to": {
             "type": "array",
@@ -28,7 +28,7 @@
               "enum": ["read", "write", "create", "delete", "submit", "cancel", "export", "print"]
             }
           },
-          "filter": {"type": "object", "minProperties": 1}
+          "filter": { "type": "object", "minProperties": 1 }
         },
         "additionalProperties": false
       }
