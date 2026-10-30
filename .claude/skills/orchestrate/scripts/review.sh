@@ -36,6 +36,8 @@ check() {
 }
 
 check "committed (clean worktree)" test -z "$(git status --porcelain)"
+check "merges cleanly with $BASE" git merge-tree --write-tree HEAD "origin/$BASE"
+check "pyproject files valid and lock current after merging $BASE" "$SKILL_DIR/scripts/check-merged-files.sh" "$BASE"
 check "ruff" uv run --all-packages --all-groups ruff check .
 check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
 check "mypy" uv run --all-packages --all-groups mypy packages apps tools
