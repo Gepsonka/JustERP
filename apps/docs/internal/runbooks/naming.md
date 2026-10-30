@@ -1,0 +1,80 @@
+---
+title: "Runbook: naming series"
+sidebar_position: 1
+---
+
+# Runbook: naming series
+
+Document names (`SO-2026-00042`) come from a **naming series** declared in
+entity metadata (`ARCHITECTURE.md` §20). The engine allocates each name from
+a per-tenant counter row in `core.naming_counter`, so concurrent creates
+never produce duplicates.
+
+## Declaring a series
+
+```yaml
+# modules/<module>/metadata/entities/order.yaml
+naming:
+  series: "SO-.YYYY.-.#####"
+  gap_free: false
+```
+
+A series is a sequence of `.`-separated parts — the dots are separators and
+are never rendered. Each part is one of:
+
+| Part          | Meaning                                                                           | Example                                  |
+| ------------- | --------------------------------------------------------------------------------- | ---------------------------------------- |
+| `#`, `#####`  | Counter: the zero-padded sequence number (exactly one per series)                 | `#####` → `00042`                        |
+| `YYYY`        | Four-digit UTC year                                                               | `2026`                                   |
+| `YY`          | Two-digit UTC year                                                                | `26`                                     |
+| `MM`          | Two-digit UTC month                                                               | `03`                                     |
+| `DD`          | Two-digit UTC day                                                                 | `07`                                     |
+| `{field}`     | The document's own field, rendered into the name                                  | `SO-{customer}-.#####` → `SO-ACME-00001` |
+| anything else | Literal text (only a whole part counts as a date token, so `COMM-` stays literal) | `SO-`                                    |
+
+More examples:
+
+```yaml
+naming: { series: "COMP-.#####" } # COMP-00007, never resets
+naming: { series: "SO-.YYYY.-.#####" } # SO-2026-00042, restarts every year
+naming: { series: "INV-.YYYY.MM.-.####" } # INV-202603-0117, restarts every month
+naming: { series: "LOT-{site}-.#####" } # LOT-BERLIN-00001, one sequence per site
+```
+
+The counter key is the series with the counter part removed and every date
+and field token rendered — that is what makes a yearly or monthly series
+restart at 1. Rules:
+
+- Exactly one counter run; an unknown or empty `{field}` is a 400 naming
+  the field.
+- A bad series fails `erp metadata compile --check` with a clear error, so
+  validate before shipping (`uv run erp metadata compile --check`).
+
+## Gap-free mode and the trade-off
+
+- **Default (`gap_free: false`).** The counter is bumped in its own short
+  transaction on a pooled connection, so concurrent creates never hold one
+  row lock for the whole request. A request that later rolls back still
+  burns its number — gaps are allowed.
+- **Gap-free (`gap_free: true`).** The counter is bumped inside the request
+  transaction, so a rolled-back document burns no number — at the cost of
+  serializing concurrent creates of that series on the counter row.
+
+Use the default unless a regulator or an auditor numbers the documents.
+The allocation always times out after a few seconds rather than hanging a
+request on a contended series row.
+
+## Tenant override
+
+A tenant customizes an entity's series without touching module YAML through
+a `naming_override` customization on the entity target:
+
+```json
+{ "series": "TENANT-.YY.-.###", "gap_free": true }
+```
+
+The override replaces the base rule outright (both series and gap-free flag),
+is validated like any series — including `{field}` references, which must
+name fields of that entity — and is audited like every other customization
+row. The last `naming_override` row written for the target wins, and it
+applies only to that tenant.
