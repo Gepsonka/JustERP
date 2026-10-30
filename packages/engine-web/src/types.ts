@@ -97,15 +97,31 @@ export interface ListResponse {
   next_cursor: string | null;
 }
 
-/** One field problem from a 400 response (`errors: [{ field, message }]`). */
+/** One field problem from a 400 response (`errors: [{ field, message }]`).
+ *
+ * 409 duplicate responses reuse the same shape with an extra
+ * `code: "duplicate"` so the client can tell a unique violation apart
+ * from an optimistic-lock conflict.
+ */
 export interface FieldValidationError {
   field: string;
   message: string;
+  code?: string;
 }
 
 /** Details carried by a 409 response (`details.current_version`). */
 export interface ConflictDetails {
   current_version?: number;
   constraint?: string;
+  /** The offending field for a unique violation (absent for lock conflicts). */
+  field?: string;
   [key: string]: unknown;
+}
+
+/** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */
+export interface TenantMembership {
+  id: string;
+  name: string;
+  slug: string;
+  current: boolean;
 }

@@ -68,7 +68,55 @@ describe("createApiClient", () => {
     );
     expect(error).toBeInstanceOf(ApiError);
     expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).fieldErrors).toEqual([]);
     expect((error as ApiError).details?.["current_version"]).toBe(4);
+  });
+
+  it("throws a 409 ApiError with field errors for a duplicate", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(
+          {
+            title: "Duplicate crm.Customer: email already exists",
+            errors: [{ field: "email", code: "duplicate", message: "already exists" }],
+            details: { constraint: "uq_customer_tenant_id_email", field: "email" },
+          },
+          { status: 409 },
+        ),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.createDocument("crm.Customer", {}).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(409);
+    expect((error as ApiError).fieldErrors).toEqual([
+      { field: "email", message: "already exists" },
+    ]);
+    expect((error as ApiError).details?.["field"]).toBe("email");
+    expect((error as ApiError).message).toBe("email: already exists");
+  });
+
+  it("lists the tenant memberships", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse([
+        { id: "t1", name: "Acme", slug: "acme", current: true },
+        { id: "t2", name: "Globex", slug: "globex", current: false },
+      ]),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.listTenants()).resolves.toEqual([
+      { id: "t1", name: "Acme", slug: "acme", current: true },
+      { id: "t2", name: "Globex", slug: "globex", current: false },
+    ]);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("/api/v1/session/tenants");
   });
 
   it("surfaces the server title on 403", async () => {

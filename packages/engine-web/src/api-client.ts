@@ -7,6 +7,7 @@ import type {
   EntityMeta,
   FieldValidationError,
   ListResponse,
+  TenantMembership,
 } from "./types.js";
 
 /**
@@ -117,6 +118,12 @@ function detailsFrom(body: unknown): ConflictDetails | null {
  * Typed client for the generic metadata and resource APIs
  * (`ARCHITECTURE.md` §12). The access token is attached per request;
  * a 401 notifies `onUnauthorized` once so the auth shell can sign out.
+ * A 409 carries version-conflict `details` (`current_version`), a
+ * duplicate-violation `errors: [{ field, code: "duplicate", message }]`
+ * (plus `details.field`), or both shapes at once — `fieldErrors` is
+ * populated whenever the `errors[]` envelope is present so forms can map
+ * duplicates onto fields and reserve the "changed by someone else"
+ * banner for version conflicts only.
  */
 export function createApiClient(opts: ApiClientOptions) {
   async function parseBody(res: Response): Promise<unknown> {
@@ -164,9 +171,12 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 409) {
       const body = await parseBody(res);
-      throw new ApiError(409, errorMessage(body, "Conflict — reload and retry"), {
-        details: detailsFrom(body),
-      });
+      const fieldErrors = fieldErrorsFrom(body);
+      const message =
+        fieldErrors.length > 0
+          ? fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ")
+          : errorMessage(body, "Conflict — reload and retry");
+      throw new ApiError(409, message, { fieldErrors, details: detailsFrom(body) });
     }
     if (res.status === 400) {
       const body = await parseBody(res);
@@ -218,7 +228,8 @@ export function createApiClient(opts: ApiClientOptions) {
     /**
      * Switch the active tenant (`ARCHITECTURE.md` §15.1). Resolves with
      * no body (204); the caller must then refresh the Supabase session so
-     * the next JWT carries the new `tenant_id` claim.
+     * the next JWT carries the new `tenant_id` claim. A 403 means "not a
+     * member of that tenant" and never signs the still-valid session out.
      */
     switchTenant: (tenantId: string): Promise<void> =>
       request<void>(
@@ -229,6 +240,13 @@ export function createApiClient(opts: ApiClientOptions) {
         },
         { silentUnauthorized: true },
       ),
+
+    /**
+     * The caller's tenant memberships for the switcher (`ARCHITECTURE.md`
+     * §15.1): tenant id, name and slug, plus which one is active.
+     */
+    listTenants: (): Promise<TenantMembership[]> =>
+      request<TenantMembership[]>("/api/v1/session/tenants"),
 
     getMeta: async (
       entity: string,

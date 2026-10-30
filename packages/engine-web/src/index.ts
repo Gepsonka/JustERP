@@ -9,6 +9,7 @@ export type {
   FieldValidationError,
   LayoutNode,
   ListResponse,
+  TenantMembership,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
 export type {
@@ -63,6 +64,7 @@ export type { NavigationResponse, NavigationSection } from "./navigation.js";
 export { realtimeChannelName, parseRealtimeHint } from "./realtime.js";
 export type { RealtimeHint } from "./realtime.js";
 export { buildZodSchema } from "./schema.js";
+export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient } from "./api-client.js";
 export type {
   ApiClient,

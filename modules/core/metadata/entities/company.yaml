@@ -9,8 +9,10 @@ naming:
 fields:
   - name: company_name
     type: text
+    label: Company name
     required: true
     in_list_view: true
   - name: country
     type: text
+    label: Country
     in_list_view: true
