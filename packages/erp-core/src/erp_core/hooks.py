@@ -47,6 +47,15 @@ code; tests use a fake implementation. Every ``sudo()`` call must be
 audited: implementations record the escalation (tenant, user, reason,
 timestamp) in the audit log, and fakes record it in memory so tests can
 assert privileged access was explicit.
+
+Contract notes for the real transaction context (issue #5), kept here so
+both implementations agree:
+
+- :meth:`HookRegistry.dispatch` runs the controller method **before**
+  hooks, so owner invariants hold before extensions react.
+- :meth:`HookContext.emit` is a **synchronous staging** call: it only
+  records the event for the outbox write in the same transaction and
+  never performs I/O itself.
 """
 
 from __future__ import annotations
@@ -127,6 +136,8 @@ class HookContext(Protocol):
     ``insert`` / ``emit``. :meth:`sudo` returns a privileged view of the
     same context and must record the escalation (tenant, user, reason,
     timestamp) in the audit log, so privileged access is always audited.
+    ``emit`` is a synchronous staging call: it records the event for the
+    outbox write in the same transaction and never performs I/O itself.
     """
 
     tenant_id: UUID
@@ -144,8 +155,13 @@ class HookContext(Protocol):
         """Stage a custom event (``ARCHITECTURE.md`` section 13.2)."""
         ...
 
-    def sudo(self, reason: str = "") -> HookContext:
-        """Return a privileged view; the escalation itself is audited."""
+    def sudo(self, *, reason: str) -> HookContext:
+        """Return a privileged view; the escalation itself is audited.
+
+        ``reason`` is required and keyword-only so callers can never skip
+        the audit trail by accident. Implementations must reject a blank
+        reason (raise ``ValueError``) instead of recording an empty entry.
+        """
         ...
 
 

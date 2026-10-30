@@ -62,7 +62,9 @@ class FakeHookContext(HookContext):
     def emit(self, event_type: str, payload: Mapping[str, Any] | None = None) -> None:
         self.emitted.append((event_type, payload))
 
-    def sudo(self, reason: str = "") -> HookContext:
+    def sudo(self, *, reason: str) -> HookContext:
+        if not reason.strip():
+            raise ValueError("sudo() requires a non-blank reason for the audit log.")
         self.sudo_calls.append(reason)
         return self
 
@@ -471,7 +473,7 @@ async def test_sudo_escalation_is_recorded() -> None:
     ctx = FakeHookContext()
 
     async def privileged_hook(doc: SaleDoc, ctx: HookContext) -> None:
-        admin = ctx.sudo("read loyalty ledger hidden from the user")
+        admin = ctx.sudo(reason="read loyalty ledger hidden from the user")
         await admin.get("loyalty.Ledger", "LED-1")
 
     ctx.seed("loyalty.Ledger", "LED-1", SaleDoc(name="LED-1"))
@@ -480,6 +482,21 @@ async def test_sudo_escalation_is_recorded() -> None:
 
     assert ctx.sudo_calls == ["read loyalty ledger hidden from the user"]
     assert ctx.got == [("loyalty.Ledger", "LED-1")]
+
+
+async def test_sudo_without_reason_is_a_type_error() -> None:
+    """The audit reason cannot be skipped: it is required and keyword-only."""
+    ctx = FakeHookContext()
+    with pytest.raises(TypeError):
+        ctx.sudo()  # type: ignore[call-arg]
+
+
+async def test_sudo_with_blank_reason_is_rejected() -> None:
+    """A blank reason would leave an empty audit entry, so it is refused."""
+    ctx = FakeHookContext()
+    with pytest.raises(ValueError, match="non-blank reason"):
+        ctx.sudo(reason="   ")
+    assert ctx.sudo_calls == []
 
 
 async def test_global_dispatch_hooks_runs_controller_and_hooks() -> None:
