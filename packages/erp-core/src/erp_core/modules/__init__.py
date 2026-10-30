@@ -51,6 +51,7 @@ from erp_core.modules.migrations import (
     read_applied,
     sha256_bytes,
     sha256_file,
+    verify_module_migrations,
 )
 from erp_core.modules.registration import (
     BoundControllers,
@@ -119,4 +120,5 @@ __all__ = [
     "sha256_bytes",
     "sha256_file",
     "validate_against_schema",
+    "verify_module_migrations",
 ]

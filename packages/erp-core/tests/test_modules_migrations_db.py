@@ -20,6 +20,7 @@ from erp_core.modules.migrations import (
     MigrationChecksumError,
     apply_module_migrations,
     sha256_bytes,
+    verify_module_migrations,
 )
 
 ADMIN_DSN = os.environ.get(
@@ -226,3 +227,91 @@ async def test_failed_migration_leaves_no_ledger_row(
         assert failed_total == 0
     finally:
         await _cleanup(conn, module)
+
+
+async def test_verify_blocks_all_modules_before_anything_applies(
+    conn: asyncpg.Connection, tmp_path: Path
+) -> None:
+    """A tamper in module B must block module A's new migration too."""
+    module_a = _module()
+    module_b = _module()
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    table = f"{module_a}_proof"
+    try:
+        _write(dir_a, "0001_new.sql", f"create table {table} (id integer);\n")
+        _write(dir_b, "0001_old.sql", "select 1;\n")
+        await apply_module_migrations(conn, module_b, dir_b)
+        # Tamper B's applied file after the fact.
+        (dir_b / "0001_old.sql").write_text("select 2;\n", encoding="utf-8")
+
+        with pytest.raises(MigrationChecksumError) as excinfo:
+            await verify_module_migrations(conn, [(module_a, dir_a), (module_b, dir_b)])
+        assert module_b in str(excinfo.value)
+        assert "0001_old.sql" in str(excinfo.value)
+
+        # Nothing was applied for A: no ledger row, no object created.
+        assert (
+            await conn.fetchval(
+                "select count(*) from meta.module_migrations where module = $1", module_a
+            )
+            == 0
+        )
+        assert not await conn.fetchval("select to_regclass($1)", f"public.{table}")
+        # B's ledger row is untouched.
+        assert await conn.fetchval(
+            "select checksum from meta.module_migrations where module = $1 and filename = $2",
+            module_b,
+            "0001_old.sql",
+        ) == sha256_bytes(b"select 1;\n")
+    finally:
+        await conn.execute(f"drop table if exists {table}")
+        await _cleanup(conn, module_a)
+        await _cleanup(conn, module_b)
+
+
+async def test_verify_passes_clean_and_writes_nothing(
+    conn: asyncpg.Connection, tmp_path: Path
+) -> None:
+    """Verify is read-only: no adoption, no rows, no objects."""
+    module_a = _module()
+    module_b = _module()
+    dir_a = tmp_path / "a"
+    dir_b = tmp_path / "b"
+    dir_a.mkdir()
+    dir_b.mkdir()
+    table = f"{module_a}_proof"
+    try:
+        _write(dir_a, "0001_new.sql", f"create table {table} (id integer);\n")
+        _write(dir_b, "0001_old.sql")
+        await apply_module_migrations(conn, module_b, dir_b)
+        # Pre-checksum row: adopted at apply time, never by verify.
+        await conn.execute(
+            "update meta.module_migrations set checksum = null where module = $1 and filename = $2",
+            module_b,
+            "0001_old.sql",
+        )
+
+        await verify_module_migrations(conn, [(module_a, dir_a), (module_b, dir_b)])
+
+        assert (
+            await conn.fetchval(
+                "select count(*) from meta.module_migrations where module = $1", module_a
+            )
+            == 0
+        )
+        assert not await conn.fetchval("select to_regclass($1)", f"public.{table}")
+        assert (
+            await conn.fetchval(
+                "select checksum from meta.module_migrations where module = $1 and filename = $2",
+                module_b,
+                "0001_old.sql",
+            )
+            is None
+        )
+    finally:
+        await conn.execute(f"drop table if exists {table}")
+        await _cleanup(conn, module_a)
+        await _cleanup(conn, module_b)

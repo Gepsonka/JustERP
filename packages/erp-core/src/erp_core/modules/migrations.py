@@ -27,6 +27,7 @@ order within a module.
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -45,6 +46,7 @@ __all__ = [
     "read_applied",
     "sha256_bytes",
     "sha256_file",
+    "verify_module_migrations",
 ]
 
 #: Session-level advisory lock serializing module-migration installers per
@@ -155,6 +157,40 @@ async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str |
         raw: object = row["checksum"]
         applied[str(row["filename"])] = None if raw is None else str(raw)
     return applied
+
+
+async def verify_module_migrations(
+    conn: asyncpg.Connection, modules: Sequence[tuple[str, Path]]
+) -> None:
+    """Fail fast on any tampered file across ``modules``, writing nothing.
+
+    Called once for every targeted module before anything is applied, so a
+    tampered file later in dependency order blocks earlier modules' new
+    migrations too (the per-module check inside
+    :func:`apply_module_migrations` stays for direct library callers).
+    Rows with a null checksum (applied before checksums existed) are
+    skipped here; they are adopted, not rejected, at apply time.
+    """
+    await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
+    try:
+        await ensure_migrations_table(conn)
+        for module, migrations_dir in modules:
+            digests = {
+                path.name: sha256_bytes(path.read_bytes())
+                for path in migration_files(migrations_dir)
+            }
+            applied = await read_applied(conn, module)
+            for name in sorted(digests):
+                recorded = applied.get(name)
+                if recorded is not None and recorded != digests[name]:
+                    raise MigrationChecksumError(
+                        module=module,
+                        filename=name,
+                        recorded=recorded,
+                        current=digests[name],
+                    )
+    finally:
+        await conn.execute("select pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
 
 
 async def apply_module_migrations(

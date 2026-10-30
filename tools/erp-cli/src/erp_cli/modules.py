@@ -18,7 +18,11 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.metadata.sync import MetadataError, SyncResult, sync_module_metadata
-from erp_core.modules.migrations import MigrationChecksumError, apply_module_migrations
+from erp_core.modules.migrations import (
+    MigrationChecksumError,
+    apply_module_migrations,
+    verify_module_migrations,
+)
 
 from erp_cli.common import (
     manifests_or_error,
@@ -61,6 +65,11 @@ async def _ensure_many(
     try:
         outcomes: dict[str, tuple[int, int, SyncResult]] = {}
         warnings: list[str] = []
+        targets = [(name, root / "modules" / name / "migrations") for name in names]
+        # Fail fast: verify every targeted module before applying anything,
+        # so a tampered file later in dependency order blocks earlier
+        # modules' new migrations too (§9.5).
+        await verify_module_migrations(conn, targets)
         for name in names:
             # Thin caller: the checksummed runner in erp-core owns the
             # ledger, the tamper check, and the installer lock (§9.5).
