@@ -75,6 +75,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 | AI access      | **MCP server** (Python, FastMCP, stdio)   | Structured tools for agents: metadata, module status, docs |
 | Frontend       | **React + TypeScript + Vite**             | Single-page app                                            |
 | UI kit         | **shadcn/ui + Tailwind**                  | Component library                                          |
+| Icons          | **lucide-react**                          | The only icon set; modules name icons by their Lucide name |
 | Data fetching  | **TanStack Query**                        | Caching, mutations                                         |
 | Client state   | **Zustand**                               | Session/tenant, toasts, palette, presence (no server data) |
 | Tables         | **TanStack Table**                        | List views, grids, child tables                            |
@@ -1533,6 +1534,8 @@ export default defineFrontendModule({
   navigation: [{ section: "Sales", label: "Loyalty", path: "/loyalty", icon: "Gift" }],
 });
 ```
+
+**Icons:** `icon` values are [Lucide](https://lucide.dev) icon names (PascalCase, as exported by `lucide-react`). `@justerp/ui` resolves a name to a component and falls back to a neutral icon for an unknown name, so a typo never breaks a page. `lucide-react` is the only icon set in the codebase (ISC license, allowed by `license-policy.toml`).
 
 **Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
 

@@ -29,6 +29,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 | Files          | RustFS (S3-compatible), presigned URLs                                         |
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
 | Frontend       | React + TypeScript, shadcn/ui, TanStack Query/Table, Zod, Vite, pnpm           |
+| Icons          | lucide-react (ISC), the only icon set                                          |
 | Frontend tests | Vitest + Testing Library + MSW, Playwright for E2E                             |
 | AI agents      | MCP server (`erp-mcp`, stdio)                                                  |
 

@@ -72,7 +72,9 @@ select is(
   5, 'RLS is enabled and forced on all tenancy tables');
 
 -- Policies.
-select policies_are('core', 'tenant', array['tenant_isolation'], 'tenant has tenant_isolation policy');
+-- worker_tenant_list (#30) lets the worker read core.tenant id/status for the
+-- @scheduled per-tenant fan-out; it grants no other column and no writes.
+select policies_are('core', 'tenant', array['tenant_isolation', 'worker_tenant_list'], 'tenant has tenant_isolation policy');
 select policies_are('core', 'user', array['tenant_membership'], 'user has tenant_membership policy');
 select policies_are('core', 'role', array['tenant_isolation'], 'role has tenant_isolation policy');
 select policies_are('core', 'user_role', array['tenant_isolation'], 'user_role has tenant_isolation policy');
