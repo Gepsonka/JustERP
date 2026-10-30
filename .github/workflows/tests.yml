@@ -67,7 +67,14 @@ jobs:
         run: |
           if find "${{ matrix.scope.tests }}" \
             -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
-            uv run pytest "${{ matrix.scope.tests }}" -m "not db" -q
+            uv run pytest "${{ matrix.scope.tests }}" -m "not db" -q || {
+              rc=$?
+              if [ "$rc" -eq 5 ]; then
+                echo "Only database tests here; they run in the db job."
+              else
+                exit "$rc"
+              fi
+            }
           else
             echo "No tests in ${{ matrix.scope.tests }} yet."
           fi
@@ -186,7 +193,7 @@ jobs:
           ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
         run: >
           uv run pytest -m db packages/erp-core/tests apps/api/tests
-          tools/erp-cli/tests -q
+          apps/worker/tests tools/erp-cli/tests -q
 
   e2e:
     if: inputs.e2e

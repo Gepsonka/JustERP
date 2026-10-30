@@ -26,6 +26,8 @@ def test_leaf_change_runs_only_that_scope() -> None:
     assert run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py") == {"erp-remote-sdk"}
     # API changes also run the db job (it runs pytest -m db for the API).
     assert run("apps/api/src/erp_api/main.py") == {"api", "e2e", "db"}
+    # Worker changes also run the db job (it runs pytest -m db for the worker).
+    assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db"}
 
 
 def test_core_change_retests_dependents() -> None:

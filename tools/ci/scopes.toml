@@ -97,7 +97,7 @@ kind = "db"
 paths = ["supabase/**"]
 # The db job also runs the Python database tests (pytest -m db), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there.
-deps = ["erp-cli", "erp-core", "api"]
+deps = ["erp-cli", "erp-core", "api", "worker"]
 
 [scopes.e2e]
 kind = "e2e"

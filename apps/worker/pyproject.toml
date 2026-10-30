@@ -3,7 +3,13 @@ name = "erp-worker"
 version = "0.1.0"
 description = "JustERP background worker (same codebase as API)"
 requires-python = ">=3.12"
-dependencies = ["erp-core", "anyio>=4.6"]
+dependencies = [
+  "erp-core",
+  "anyio>=4.6",
+  "asyncpg>=0.29",
+  "pydantic>=2.9",
+  "pydantic-settings>=2.5",
+]
 
 [tool.uv.sources]
 erp-core = { workspace = true }
