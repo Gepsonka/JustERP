@@ -1,0 +1,1912 @@
+# ERP Platform: Architecture and Extensibility System
+
+**Stack:** Supabase (PostgreSQL, Auth, Realtime, Queues) + RustFS (S3 files) + FastAPI (core engine and modules) + React with shadcn/ui
+**Goal:** A fully fledged ERP that is as customizable and extensible as Odoo or ERPNext.
+**Status:** Design proposal, version 0.1
+
+---
+
+## Table of Contents
+
+1. Vision and Design Principles
+2. Technology Stack
+3. High-Level Architecture
+4. Core Concepts (Glossary)
+5. Tenancy Model
+6. Data Layer
+7. Metadata System
+8. Customization Layers
+9. Module System
+10. Extension Mechanisms
+11. Request Lifecycle
+12. Generic API
+13. Events, Jobs, and Integrations
+14. Remote Modules (Out-of-Process FastAPI Services)
+15. Authentication and Permissions
+16. Workflow Engine
+17. Frontend Architecture
+18. Reporting
+19. Audit, Versioning, and Compliance
+20. Core Business Services
+21. Repository Layout and Developer Workflow
+22. Testing Strategy
+23. Security Considerations
+24. Performance and Scaling
+25. Worked Example: Building a Module End to End
+26. Roadmap
+27. Open Decisions
+
+---
+
+## 1. Vision and Design Principles
+
+### Vision
+
+A modern ERP where **every business object is described by metadata**, rendered by a **generic engine**, and extended by **installable modules** written in Python (FastAPI) and React. Administrators can customize fields, forms, workflows, permissions, and reports **without writing code**. Developers can extend anything **without editing another module's source**.
+
+### Principles
+
+- **Metadata first.** Entities, fields, views, workflows, and permissions are data. The UI, API, validation, and reports are generated from that data.
+- **Extend, never fork.** Modules add to or modify other modules through declared extension points (patches, hooks, controller mixins, slots). Core code is never edited by modules.
+- **Customizations survive upgrades.** Tenant customizations are stored as separate layers on top of module definitions, so module upgrades never overwrite them.
+- **The database is the source of truth.** Integrity rules that must never break (tenant isolation, balanced ledgers, non-negative stock where required) are enforced in PostgreSQL, not only in application code.
+- **One write path.** Every write goes through the core engine so hooks, permissions, audit, and events always run. No direct client writes to business tables.
+- **Append-only for money and stock.** Financial and inventory effects are ledger entries. Balances are derived, never edited.
+- **Boring infrastructure.** Prefer PostgreSQL features (queues, cron, LISTEN/NOTIFY, RLS) over adding new infrastructure until scale demands it.
+
+---
+
+## 2. Technology Stack
+
+| Layer          | Technology                                | Purpose                                                    |
+| -------------- | ----------------------------------------- | ---------------------------------------------------------- |
+| Database       | **Supabase PostgreSQL**                   | Business data, metadata, audit, outbox                     |
+| Auth           | **Supabase Auth**                         | Login, SSO, MFA, JWT issuance                              |
+| Files          | **RustFS (S3)**                           | Attachments, generated PDFs, imports                       |
+| Realtime       | **Supabase Realtime**                     | Live list and form updates                                 |
+| Queues         | **Supabase Queues (pgmq)**                | Background jobs, event delivery                            |
+| Scheduling     | **pg_cron**                               | Recurring jobs (reorder checks, recurring invoices)        |
+| Core engine    | **FastAPI** (Python 3.12+)                | Generic API, metadata compiler, hooks, permissions         |
+| ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**      | Dynamic queries built from metadata                        |
+| Validation     | **Pydantic v2**                           | Dynamic models generated from metadata (`create_model`)    |
+| Workers        | **Python worker process** (same codebase) | Async event handlers, PDFs, imports, heavy jobs            |
+| Modules        | **Python packages + FastAPI routers**     | In-process extensions                                      |
+| Remote modules | **Standalone FastAPI services**           | Isolated or third-party extensions                         |
+| AI access      | **MCP server** (Python, FastMCP, stdio)   | Structured tools for agents: metadata, module status, docs |
+| Frontend       | **React + TypeScript + Vite**             | Single-page app                                            |
+| UI kit         | **shadcn/ui + Tailwind**                  | Component library                                          |
+| Data fetching  | **TanStack Query**                        | Caching, mutations                                         |
+| Client state   | **Zustand**                               | Session/tenant, toasts, palette, presence (no server data) |
+| Tables         | **TanStack Table**                        | List views, grids, child tables                            |
+| Routing        | **TanStack Router** (or React Router)     | Typed routes, module routes                                |
+| Forms          | **React Hook Form + Zod**                 | Zod schemas generated at runtime from metadata             |
+| PDFs           | **WeasyPrint** (in worker)                | Print formats (invoices, delivery notes)                   |
+
+---
+
+## 3. High-Level Architecture
+
+```
++--------------------------------------------------------------------+
+|                         React + shadcn/ui                          |
+|  Metadata renderer (Form / List / Kanban / Report views)           |
+|  Widget registry  |  Slot registry  |  Module routes  |  Actions   |
++-----------+-----------------------------------------+--------------+
+            | HTTPS (JWT)                             | WebSocket
+            v                                         v
++-----------------------------------+     +--------------------------+
+|        FastAPI Core Engine        |     |   Supabase Realtime      |
+|                                   |     |   (read-only change feed,|
+|  Auth middleware (JWT verify)     |     |    tenant-scoped by RLS) |
+|  Metadata compiler + cache        |     +--------------------------+
+|  Permission engine                |
+|  Generic resource API             |
+|  Controller chain (hooks)         |
+|  Workflow engine                  |
+|  Query builder (filter DSL)       |
+|  Module loader + registries       |
+|                                   |
+|  +-----------------------------+  |      +-------------------------+
+|  | In-process modules          |  |      | Remote modules          |
+|  |  crm, sales, inventory,     |  |<---->| (separate FastAPI apps) |
+|  |  accounting, hr, ...        |  | HTTP |  signed webhooks,       |
+|  +-----------------------------+  |      |  scoped service tokens  |
++----------------+------------------+      +-------------------------+
+                 | SQL (asyncpg, per-request tenant context)
+                 v
++--------------------------------------------------------------------+
+|                       Supabase PostgreSQL                          |
+|  meta.*   core.*   <module schemas>   audit.*   events.*           |
+|  RLS (tenant isolation safety net)   triggers   pgmq   pg_cron     |
++----------------+---------------------------------------------------+
+                 | pgmq / outbox
+                 v
++-----------------------------------+     +--------------------------+
+|        Python Worker(s)           |---->|   RustFS (S3)              |
+|  Async hooks, webhooks, PDFs,     |     |   (attachments, PDFs)    |
+|  imports/exports, scheduled jobs  |     +--------------------------+
++-----------------------------------+
+```
+
+### Responsibilities at a glance
+
+- **Frontend** never writes to the database directly. It reads compiled metadata and calls the generic API. It may subscribe to Realtime for live updates.
+- **Core engine** owns every write: validation, permissions, hooks, naming, audit, and events.
+- **PostgreSQL** guarantees integrity and tenant isolation, even if application code has a bug.
+- **Workers** handle everything slow or retryable.
+- **Modules** plug into all of the above through registries.
+
+---
+
+## 4. Core Concepts (Glossary)
+
+| Term              | Meaning                                                            | Odoo / ERPNext equivalent     |
+| ----------------- | ------------------------------------------------------------------ | ----------------------------- |
+| **Entity**        | A business object type (Customer, Sales Order) defined by metadata | Model / DocType               |
+| **Document**      | One record of an entity                                            | Record / Document             |
+| **Field**         | A typed attribute of an entity                                     | Field / DocField              |
+| **Child entity**  | A line-item table owned by a parent (Sales Order Item)             | One2many / Child Table        |
+| **View**          | A layout definition (form, list, kanban, calendar)                 | View (XML) / Form layout      |
+| **Module**        | An installable package of entities, views, logic, and UI           | Addon / App                   |
+| **Controller**    | Python class holding an entity's business logic                    | Model methods / Controller    |
+| **Hook**          | A function run at a lifecycle point (before save, on submit)       | Overrides / doc_events        |
+| **Patch**         | A declarative change one module makes to another's metadata        | `_inherit` / view inheritance |
+| **Customization** | A tenant-level change made by an admin in the UI                   | Studio / Customize Form       |
+| **Docstatus**     | 0 = Draft, 1 = Submitted, 2 = Cancelled                            | docstatus                     |
+| **Tenant**        | One customer organization                                          | Database / Site               |
+
+---
+
+## 5. Tenancy Model
+
+### Decision: shared database, shared schema, `tenant_id` on every row
+
+| Option                          | Pros                                                                | Cons                                                          | Verdict                         |
+| ------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------- | ------------------------------- |
+| **Shared schema + `tenant_id`** | One migration path, cheap, simple ops, works with Supabase features | Custom fields cannot be real per-tenant columns               | **Chosen**                      |
+| Schema per tenant               | Real per-tenant columns possible                                    | PostgREST/Realtime exposure gets complex, migrations multiply | Rejected                        |
+| Supabase project per tenant     | Full isolation, real columns                                        | Expensive, heavy ops, cross-tenant tooling is hard            | Offer later as "dedicated" tier |
+
+### Consequences
+
+- **Module-defined fields** are real columns (created by module migrations, same for all tenants).
+- **Tenant custom fields** live in a `custom` JSONB column, described by metadata, with optional per-tenant partial expression indexes (see Section 6).
+- **Isolation** is enforced twice: in the engine (every query filtered) and in PostgreSQL via RLS (safety net).
+- A **dedicated tier** (one Supabase project per large customer) can run the same code later, because nothing in the design assumes multiple tenants share a database.
+
+---
+
+## 6. Data Layer
+
+### 6.1 Schemas
+
+| Schema        | Contents                                                                                                    |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `core`        | tenants, users, roles, user_roles, settings, naming counters, attachments, comments                         |
+| `meta`        | entities, fields, views, workflows, permissions, reports, customizations, installed modules, compiled cache |
+| `<module>`    | One schema per module: `crm`, `sales`, `inventory`, `accounting`, `hr`                                      |
+| `audit`       | Change log and document versions                                                                            |
+| `events`      | Outbox table, delivery log, webhook subscriptions                                                           |
+| `rm_<module>` | Managed entity tables generated for a remote module (14.3)                                                  |
+
+### 6.2 Standard columns on every entity table
+
+| Column                       | Type                                | Purpose                                                             |
+| ---------------------------- | ----------------------------------- | ------------------------------------------------------------------- |
+| `id`                         | `uuid` (v7 preferred, time-ordered) | Primary key                                                         |
+| `tenant_id`                  | `uuid not null`                     | Tenant isolation                                                    |
+| `name`                       | `text`                              | Human-readable identifier from naming series (e.g. `SO-2026-00042`) |
+| `docstatus`                  | `smallint default 0`                | 0 Draft, 1 Submitted, 2 Cancelled                                   |
+| `workflow_state`             | `text`                              | Current workflow state (if a workflow applies)                      |
+| `owner_id`                   | `uuid`                              | Creator, used by record rules                                       |
+| `created_at`, `created_by`   | `timestamptz`, `uuid`               | Audit                                                               |
+| `modified_at`, `modified_by` | `timestamptz`, `uuid`               | Audit                                                               |
+| `version`                    | `integer default 1`                 | Optimistic locking                                                  |
+| `custom`                     | `jsonb default '{}'`                | Tenant custom field values                                          |
+| `deleted_at`                 | `timestamptz`                       | Soft delete                                                         |
+
+**Child tables** add `parent_id`, `parent_field`, and `idx` (row order).
+
+**Unique constraint:** `(tenant_id, name)` on every parent entity table.
+
+### 6.3 Base table helper
+
+Modules call a helper in their migrations so every table is consistent:
+
+```sql
+-- Provided by core. Creates standard columns, indexes, RLS, and audit trigger.
+select core.create_entity_table(
+  p_schema   => 'sales',
+  p_table    => 'sales_order',
+  p_is_child => false
+);
+
+-- The module then adds its own real columns.
+alter table sales.sales_order
+  add column customer_id   uuid not null references crm.customer(id),
+  add column order_date    date not null,
+  add column currency      char(3) not null,
+  add column grand_total   numeric(18,4) not null default 0;
+```
+
+### 6.4 Row Level Security (safety net)
+
+The engine connects with a dedicated database role (`erp_engine`) that **does not** have `BYPASSRLS`. Every transaction sets the tenant context:
+
+```sql
+select set_config('app.tenant_id', :tenant_id, true);  -- true = transaction-local
+select set_config('app.user_id',   :user_id,   true);
+```
+
+Policy applied by `core.create_entity_table`:
+
+```sql
+alter table sales.sales_order enable row level security;
+alter table sales.sales_order force row level security;  -- applies to table owner too
+
+create policy tenant_isolation on sales.sales_order
+  using (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid)
+  with check (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid);
+
+grant select, insert, update, delete on sales.sales_order to erp_engine;
+```
+
+- **Engine connections** get isolation from `app.tenant_id`. A connection that has not set it sees no rows.
+- **Only the engine reads or writes business tables.** The `anon` and `authenticated` roles get **no grants at all** (not even `select`) on module schemas, and module schemas are not exposed through PostgREST (`supabase/config.toml` `api.schemas` stays `["public"]`). A grant to `authenticated` would let clients read every column of their tenant's rows directly, skipping field permissions and record rules (Section 15.4).
+- **Realtime does not read business tables** either. Live updates use Realtime Broadcast on private, tenant-scoped channels, published by the worker from the outbox (Section 17.3).
+
+### 6.5 Custom field storage and indexing
+
+Tenant custom fields are stored in `custom` JSONB:
+
+```json
+{ "loyalty_tier": "gold", "delivery_window": "morning" }
+```
+
+- **Validation:** the engine validates values against field metadata (type, options, required) before writing.
+- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'` with the correct cast for the field type.
+- **Indexing:** when an admin marks a custom field as "indexed" or "filterable," a background job creates a partial expression index for that tenant:
+
+```sql
+create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
+  on sales.sales_order ((custom ->> 'loyalty_tier'))
+  where tenant_id = '<tenant uuid>';
+```
+
+- **Index rules:**
+  - `create index concurrently` cannot run inside a transaction, so it never runs in the request. The customization is saved first, then a `long` queue job builds the index on its own connection and records the result. Failed builds leave an `INVALID` index, which the job drops and retries.
+  - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Indexed custom fields are capped per tenant and table (default 5, set by the platform admin). Above the cap, the field stays filterable without an index.
+  - A GIN index on `custom` (`jsonb_path_ops`) per table is the fallback for equality filters on fields that are not indexed.
+- **Promotion path:** if a custom field becomes universally useful, a module can adopt it as a real column with a data migration that moves values out of JSONB.
+
+### 6.6 Connection pooling note
+
+When connecting through Supabase's pooler in **transaction mode**, asyncpg prepared statements must be disabled (`statement_cache_size=0`), or use **session mode** / direct connections for the engine. Verify current guidance in the Supabase docs before deployment.
+
+---
+
+## 7. Metadata System
+
+Metadata is authored as **YAML files inside modules**, synced into `meta.*` tables on install or upgrade, layered with tenant customizations, and **compiled** into a single resolved definition per tenant and entity.
+
+### 7.1 Metadata tables (simplified)
+
+```sql
+create table meta.entity (
+  key            text primary key,          -- 'sales.SalesOrder'
+  module         text not null,
+  table_name     text not null,             -- 'sales.sales_order'
+  label          text not null,
+  is_child       boolean default false,
+  is_submittable boolean default false,     -- supports docstatus submit/cancel
+  naming_rule    jsonb,                     -- {"series": "SO-.YYYY.-.#####"}
+  title_field    text,
+  search_fields  text[],
+  track_changes  boolean default true,
+  definition     jsonb not null             -- full raw definition from YAML
+);
+
+create table meta.field (
+  entity_key   text references meta.entity(key),
+  fieldname    text not null,
+  module       text not null,               -- module that defined it (may differ from entity's module)
+  fieldtype    text not null,
+  label        text not null,
+  storage      text not null default 'column', -- 'column' | 'custom' | 'virtual'
+  options      jsonb,                       -- select options, link target, precision...
+  required     boolean default false,
+  read_only    boolean default false,
+  unique_field boolean default false,
+  default_val  jsonb,
+  depends_on   text,                        -- show/hide expression
+  permlevel    smallint default 0,          -- field-level permission tier
+  in_list_view boolean default false,
+  in_filter    boolean default false,
+  primary key (entity_key, fieldname)
+);
+
+create table meta.view (
+  key        text primary key,              -- 'sales.SalesOrder.form'
+  entity_key text references meta.entity(key),
+  view_type  text not null,                 -- form | list | kanban | calendar | report
+  module     text not null,
+  layout     jsonb not null                 -- tree of tabs/sections/columns/fields with stable ids
+);
+
+create table meta.customization (
+  id          uuid primary key default gen_random_uuid(),
+  tenant_id   uuid not null,
+  target      text not null,                -- entity key, view key, or field path
+  kind        text not null,                -- custom_field | property_override | view_patch | ...
+  payload     jsonb not null,
+  created_by  uuid,
+  created_at  timestamptz default now()
+);
+```
+
+Also: `meta.workflow`, `meta.permission`, `meta.record_rule`, `meta.report`, `meta.print_format`, `meta.patch` (module patches), `meta.installed_module`, `meta.tenant_module`.
+
+### 7.2 Supported field types
+
+| Type                                         | Storage                            | UI widget (default)                     |
+| -------------------------------------------- | ---------------------------------- | --------------------------------------- |
+| `data` (short text)                          | `text`                             | Input                                   |
+| `text`, `long_text`                          | `text`                             | Textarea                                |
+| `rich_text`                                  | `text` (sanitized HTML)            | Rich text editor                        |
+| `int`                                        | `bigint`                           | Number input                            |
+| `decimal`, `currency`, `percent`, `quantity` | `numeric(18,p)`                    | Number input with formatting            |
+| `check`                                      | `boolean`                          | Checkbox / Switch                       |
+| `date`, `datetime`, `time`                   | `date`, `timestamptz`, `time`      | Date / time pickers                     |
+| `select`                                     | `text`                             | Select                                  |
+| `multi_select`                               | `text[]`                           | Multi-select combobox                   |
+| `link`                                       | `uuid` FK                          | Async Combobox (searches target entity) |
+| `dynamic_link`                               | `uuid` + entity key column         | Combobox with entity switcher           |
+| `table` (child rows)                         | child table                        | Editable data grid                      |
+| `attachment`, `image`                        | `uuid` → `core.attachment`         | Upload / preview                        |
+| `json`                                       | `jsonb`                            | Code editor                             |
+| `computed`                                   | virtual (Python or SQL expression) | Read-only display                       |
+| `section`, `tab`, `column`                   | layout only                        | Layout containers                       |
+
+### 7.3 Entity definition (YAML)
+
+```yaml
+# modules/sales/metadata/entities/sales_order.yaml
+entity: SalesOrder
+module: sales
+table: sales.sales_order
+label: Sales Order
+submittable: true
+naming:
+  series: "SO-.YYYY.-.#####"
+title_field: customer
+search_fields: [name, customer]
+
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: order_date
+    type: date
+    required: true
+    default: "today"
+
+  - name: currency
+    type: link
+    target: core.Currency
+    required: true
+
+  - name: items
+    type: table
+    target: sales.SalesOrderItem
+    required: true
+
+  - name: grand_total
+    type: currency
+    read_only: true
+    options: { currency_field: currency }
+    in_list_view: true
+
+  - name: status
+    type: select
+    options: { choices: [Draft, To Deliver, To Bill, Completed, Cancelled] }
+    read_only: true
+```
+
+### 7.4 View definition (YAML, stable element IDs)
+
+Every layout element has an `id` so other modules and tenants can target it with patches.
+
+```yaml
+# modules/sales/metadata/views/sales_order.form.yaml
+view: SalesOrder.form
+entity: sales.SalesOrder
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_header, columns: 2 }
+        children:
+          - field: { id: f_customer, field: customer }
+          - field: { id: f_order_date, field: order_date }
+          - field: { id: f_currency, field: currency }
+      - section: { id: sec_items, label: Items }
+        children:
+          - field: { id: f_items, field: items }
+      - section: { id: sec_totals, columns: 2 }
+        children:
+          - field: { id: f_grand_total, field: grand_total }
+  - tab: { id: tab_more, label: More Info }
+    children:
+      - field: { id: f_status, field: status }
+```
+
+### 7.5 Metadata compilation
+
+```
+Module YAML  ->  meta.* tables  ->  + module patches (dependency order)
+                                ->  + tenant customizations (creation order)
+                                ->  Compiled definition (per tenant, per entity)
+                                ->  Cached in memory, invalidated by NOTIFY
+```
+
+- **Compiler output** is a single JSON document per entity containing resolved fields, views, permissions, workflow, and derived artifacts (Pydantic model, SQL column map, Zod-ready schema for the frontend).
+- **Cache:** in-process LRU keyed by `(tenant_id, entity_key, metadata_version)`.
+- **Invalidation:** any metadata or customization change runs `NOTIFY meta_changed, '<tenant_id>:<entity_key>'`. Every engine and worker process `LISTEN`s and evicts the entry.
+- **Frontend:** fetches compiled metadata from `GET /api/v1/meta/{entity}` with an `ETag`, so unchanged metadata costs one 304 response.
+
+---
+
+## 8. Customization Layers
+
+This is the mechanism that makes upgrades safe. Each layer only stores **its own changes**.
+
+| Layer                    | Who                         | Stored in                              | Example                                              |
+| ------------------------ | --------------------------- | -------------------------------------- | ---------------------------------------------------- |
+| 1. Base                  | Module that owns the entity | Module YAML → `meta.entity/field/view` | Sales defines SalesOrder                             |
+| 2. Module patches        | Other installed modules     | Module YAML → `meta.patch`             | Loyalty module adds `loyalty_tier` field             |
+| 3. Tenant customizations | Tenant admins via UI        | `meta.customization`                   | Tenant renames "Customer" to "Client", hides a field |
+| 4. User preferences      | Individual users            | `core.user_view_settings`              | Column order, saved filters                          |
+
+**Resolution order:** 1 → 2 → 3 → 4. Later layers win.
+
+### Customization kinds (admin UI, no code)
+
+| Kind                | What it does                                                                                                 |
+| ------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `custom_field`      | Adds a field stored in `custom` JSONB                                                                        |
+| `property_override` | Changes a property of an existing field (label, required, hidden, default, options, read_only, in_list_view) |
+| `view_patch`        | Moves, hides, inserts, or regroups layout elements                                                           |
+| `naming_override`   | Changes the naming series                                                                                    |
+| `permission_rule`   | Adds or tightens role permissions                                                                            |
+| `record_rule`       | Adds row-level visibility rules                                                                              |
+| `workflow`          | Assigns or edits a workflow for an entity                                                                    |
+| `print_format`      | Custom invoice or document templates                                                                         |
+| `report`            | Saved report definitions                                                                                     |
+| `automation`        | No-code rules (when X, do Y). Server scripts come later (Section 10.8)                                       |
+
+### Safety rules
+
+- Customizations may **tighten** but never **loosen** a module's constraints. A tenant can make a field required, but cannot make a module's required field optional, because the module's code may depend on it.
+- If an upgrade removes a field that a customization targets, the customization is **flagged as orphaned** in the admin UI, not silently deleted.
+
+---
+
+## 9. Module System
+
+### 9.1 What a module contains
+
+```
+modules/inventory/
+  module.yaml                       # manifest
+  backend/
+    erp_inventory/
+      __init__.py                   # exports `module` (Module subclass)
+      controllers/
+        stock_entry.py
+        item.py
+      hooks.py                      # hooks on other modules' entities
+      api.py                        # extra FastAPI routes
+      jobs.py                       # background and scheduled jobs
+      services.py                   # public Python API other modules may call
+  metadata/
+    entities/*.yaml
+    views/*.yaml
+    workflows/*.yaml
+    reports/*.yaml
+    print_formats/*.html
+    roles.yaml
+    permissions.yaml
+    patches/*.yaml                  # changes to other modules' metadata
+  migrations/
+    0001_init.sql
+    0002_add_batches.sql
+  fixtures/                         # default data (units of measure, item groups)
+    uom.yaml
+  frontend/
+    package.json                    # @justerp/module-inventory
+    src/index.ts                    # defineFrontendModule(...)
+    src/widgets/
+    src/pages/
+  tests/
+    backend/
+    frontend/
+```
+
+### 9.2 Manifest
+
+```yaml
+# modules/inventory/module.yaml
+name: inventory
+title: Inventory
+version: 1.4.0
+license: Proprietary
+python_package: erp_inventory
+frontend_package: "@justerp/module-inventory"
+
+depends:
+  - core >=1.0,<2.0
+  - crm  >=1.2
+
+optional_depends: # integrate only if installed
+  - accounting >=1.0
+
+provides:
+  entities: [Item, Warehouse, StockEntry, StockEntryItem, StockLedgerEntry, Bin]
+  roles: [Stock User, Stock Manager]
+
+trust: first_party # first_party (in-process) | remote
+```
+
+### 9.3 Discovery
+
+Modules are standard Python packages registered via **entry points**, so installing a module is `pip install` (or `uv add`) plus an install command.
+
+```toml
+# modules/inventory/backend/pyproject.toml
+[project]
+name = "erp-inventory"
+version = "1.4.0"
+
+[project.entry-points."erp.modules"]
+inventory = "erp_inventory:module"
+```
+
+```python
+# core: discovery
+from importlib.metadata import entry_points
+
+def discover_modules() -> dict[str, "Module"]:
+    return {ep.name: ep.load() for ep in entry_points(group="erp.modules")}
+```
+
+### 9.4 Module class
+
+```python
+# erp_inventory/__init__.py
+from erp_core.modules import Module
+from . import api, hooks, jobs
+from .controllers import item, stock_entry  # importing registers controllers
+
+class InventoryModule(Module):
+    name = "inventory"
+
+    def register(self, ctx):
+        ctx.routers.add(api.router, prefix="/inventory")
+        ctx.hooks.load(hooks)                         # @hook decorators
+        ctx.jobs.load(jobs)                           # @job / @scheduled decorators
+        ctx.services.provide("inventory.stock", stock_entry.StockService)
+
+    async def on_install(self, tenant_ctx):
+        await tenant_ctx.load_fixtures("fixtures/uom.yaml")
+
+    async def on_upgrade(self, tenant_ctx, from_version: str):
+        ...
+
+module = InventoryModule()
+```
+
+### 9.5 Lifecycle
+
+```
+discover -> resolve dependencies -> migrate -> sync metadata -> register -> enable per tenant
+```
+
+| Step                  | What happens                                                                                                                                             |
+| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Discover**          | Load entry points, read manifests                                                                                                                        |
+| **Resolve**           | Topological sort on `depends`; fail fast on missing modules, version conflicts, or cycles                                                                |
+| **Migrate**           | Run new SQL files in `migrations/`, tracked in `meta.module_migrations (module, filename, checksum, applied_at)`. Runs once per database, not per tenant |
+| **Sync metadata**     | Upsert YAML into `meta.*`; mark removed items; bump metadata version; `NOTIFY`                                                                           |
+| **Register**          | At process start, in dependency order: controllers, hooks, routers, jobs, services                                                                       |
+| **Enable per tenant** | `meta.tenant_module` row; run `on_install` (fixtures, defaults); tenant now sees the module's entities and menus                                         |
+| **Disable**           | Hidden from tenant; data kept. Removing schema is a database-level uninstall, allowed only when no tenant has the module enabled (9.7)                   |
+
+**CLI:**
+
+```bash
+erp modules list
+erp modules install inventory          # migrate + sync (database-wide)
+erp tenant enable acme inventory       # enable for one tenant
+erp modules upgrade --all
+erp metadata compile --check           # validate patches and customizations
+```
+
+### 9.6 Versioning rules
+
+- **Semantic versioning.** Breaking changes to a module's public surface (entities, fields, service APIs, slot names, view element IDs) require a major version bump.
+- **Element IDs are public API.** Renaming `f_customer` breaks every patch that targets it.
+- **Deprecation:** mark fields/services as `deprecated: true` for one major version before removal.
+- **Migrations are backward compatible with the previous release (expand, then contract).** During a rolling upgrade the old code keeps serving while the new schema is in place (21, Deployment). A release may add tables, nullable columns, and indexes. Renames, drops, type changes, and new `not null` constraints are split: release N adds the new shape and writes both, release N+1 removes the old one. `erp modules upgrade --check` flags destructive statements that are not marked `-- contract: <previous version>`.
+
+### 9.7 Apps (Odoo-style module management)
+
+The module system follows Odoo's model: everything is a module. Modules that a business user would recognize as a product area are **apps** that admins browse, install, upgrade, and uninstall from the UI. Other modules are **technical** or **bridge** modules that are pulled in automatically.
+
+**Manifest additions:**
+
+```yaml
+# modules/inventory/module.yaml (in addition to the fields in 9.2)
+application: true # listed as an app in the Apps catalog
+category: Operations/Inventory # catalog grouping (Sales, Accounting, Operations/..., Technical)
+summary: Stock levels, warehouses, and stock movements
+description: README.md # long description rendered in the catalog
+icon: static/icon.svg
+author: JustERP
+website: https://justerp.example/apps/inventory
+auto_install: false # true = install when all depends are enabled; or a list of trigger modules
+demo:
+  - demo/items.yaml # loaded only for tenants created with demo data
+```
+
+**Bridge modules (`auto_install`):** glue between two apps lives in its own module and installs itself when its trigger modules are present, like Odoo's `sale_stock`:
+
+```yaml
+# modules/sales_inventory/module.yaml
+name: sales_inventory
+application: false
+category: Technical
+depends: [sales >=1.0, inventory >=1.0]
+auto_install: true # enabled for a tenant as soon as both sales and inventory are
+```
+
+This keeps `sales` and `inventory` independent: neither depends on the other, and the integration (delivery notes from sales orders, reserved stock) is optional.
+
+**Module states.** Availability is per database; activation is per tenant.
+
+| Level    | Table                   | States                                                              |
+| -------- | ----------------------- | ------------------------------------------------------------------- |
+| Database | `meta.installed_module` | `available` → `installed` → `to_upgrade` → `installed`; `to_remove` |
+| Tenant   | `meta.tenant_module`    | `disabled` → `enabled`; `disabled` again keeps data                 |
+
+- **Available** means the module's code is present in the running image (in-process) or registered (remote). Only a deployment can make new in-process code available (see 9.8). The UI never downloads or executes code.
+- **Installing** (database level: migrations + metadata sync) is a **platform admin** action, run as a job.
+- **Enabling** for a tenant is a **tenant admin** action in the Apps UI. It enables missing dependencies first, then any `auto_install` modules whose triggers are now all enabled, then runs `on_install` and fixtures.
+- **Disabling** for a tenant is the tenant admin's "uninstall". It previews every dependent module that will also be disabled (including bridge modules), requires confirmation, and keeps all data. Tables and columns are shared by every tenant, so a tenant action never drops schema.
+- **Removing tenant data** for a module is a tenant admin action that exports first, then deletes that tenant's rows in the module's tables and its values in patched columns.
+- **Uninstalling** from the database (dropping the module's tables and patched columns) is a **platform admin** action. It is allowed only when no tenant has the module enabled, and dependent modules must be uninstalled first.
+
+**Apps UI** (admin): a catalog with search and category filters, app cards (icon, summary, version, state), detail pages (description, dependencies, provided entities and roles), and actions (Enable, Upgrade, Disable, Uninstall) that show the dependency impact before running.
+
+### 9.8 Distribution manifest and image build
+
+Users and partners build their own in-process modules. A **distribution manifest** declares which modules (first-party, custom, third-party) make up a deployment, and `erp build` turns it into reproducible container images and deployment files.
+
+```yaml
+# justerp.deploy.yaml
+apiVersion: justerp/v1
+kind: Distribution
+name: acme-erp
+version: 2026.11.0
+platform: ">=0.4,<0.5" # JustERP core version range
+
+modules:
+  - name: crm
+    source: builtin # shipped in this repository
+  - name: sales
+    source: builtin
+  - name: acme_pricing
+    source: { path: ./custom/acme_pricing } # local custom module
+  - name: loyalty
+    source: { git: https://github.com/acme/erp-loyalty.git, ref: v1.2.0 }
+  - name: shipping
+    source: { package: erp-shipping==2.0.1, index: https://pypi.acme.internal/simple }
+
+remote_modules: # registered at deploy time (Section 14)
+  - url: https://loyalty-cloud.example.com
+
+defaults:
+  enabled_for_new_tenants: [crm, sales]
+
+image:
+  registry: ghcr.io/acme
+  name: acme-erp
+  platforms: [linux/amd64, linux/arm64]
+```
+
+**`erp build` pipeline:**
+
+```
+read manifest -> fetch sources -> validate manifests + resolve dependencies
+              -> erp metadata compile --check -> write justerp.lock (resolved versions, commits, hashes)
+              -> generate build/Dockerfile.* + build/frontend/modules/index.ts
+              -> generate build/docker-compose.yml + build/helm-values.yaml
+              -> (optional) docker buildx build --push
+```
+
+| Generated artifact   | Contents                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `Dockerfile.backend` | Multi-stage: `uv` builds wheels for core + every module; one runtime image used by `api`, `worker`, `migrate` |
+| `Dockerfile.web`     | Builds the React app with the generated build-time module import list (17.5); served by a static server       |
+| `justerp.lock`       | Pinned module versions, git commits, and package hashes, so builds are reproducible                           |
+| `docker-compose.yml` | Single-host deployment (api, worker, web, migrate job, RustFS) against an external or local Supabase          |
+| `helm-values.yaml`   | Image tags and module defaults for the Helm chart (21)                                                        |
+
+**Rules:**
+
+- The image **is** the set of available modules. Adding or upgrading an in-process module means changing the manifest and rolling out a new image. This keeps the "no third-party code in-process at runtime" rule (Section 23).
+- `erp build` fails on missing dependencies, version conflicts, cycles, a `platform` range that excludes the core version, or patches that do not compile.
+- Migrations run once per rollout in the `migrate` job (`erp modules upgrade --all`) before new `api` and `worker` pods take traffic. Old pods keep running against the new schema until they are replaced, which is why migrations must follow the expand/contract rule (9.6).
+- Secrets never appear in the manifest; they come from the environment or a secrets manager.
+
+---
+
+## 10. Extension Mechanisms
+
+Ten ways a module can extend the system, from least to most powerful. **Prefer the least powerful mechanism that solves the problem.**
+
+| #     | Mechanism            | Use it to                                | Runs where              |
+| ----- | -------------------- | ---------------------------------------- | ----------------------- |
+| 10.1  | Entity patches       | Add fields to another module's entity    | Metadata                |
+| 10.2  | View patches         | Change another module's forms and lists  | Metadata                |
+| 10.3  | Lifecycle hooks      | React to document events                 | Backend, in transaction |
+| 10.4  | Controller mixins    | Override or extend entity business logic | Backend, in transaction |
+| 10.5  | Async event handlers | Side effects after commit                | Worker                  |
+| 10.6  | API routers          | Add custom endpoints                     | Backend                 |
+| 10.7  | Service registry     | Expose or replace Python services        | Backend                 |
+| 10.8  | Server scripts       | Tenant-authored logic without deploys    | Sandbox (later phase)   |
+| 10.9  | Frontend extensions  | Widgets, slots, pages, actions           | Browser                 |
+| 10.10 | Remote modules       | Isolated extensions in separate services | Separate FastAPI app    |
+
+### 10.1 Entity patches
+
+```yaml
+# modules/loyalty/metadata/patches/customer.yaml
+target: crm.Customer
+add_fields:
+  - name: loyalty_tier
+    type: select
+    options: { choices: [Bronze, Silver, Gold] }
+    default: Bronze
+    in_list_view: true
+modify_fields:
+  - name: email
+    required: true # tightening only
+```
+
+Patched fields from modules are **real columns**, added by the patching module's migration:
+
+```sql
+-- modules/loyalty/migrations/0001_init.sql
+alter table crm.customer add column loyalty_tier text default 'Bronze';
+```
+
+The column is owned by the `loyalty` module (`meta.field.module = 'loyalty'`), so disabling Loyalty for a tenant hides it, and uninstalling Loyalty from the database (only possible once no tenant has it enabled, see 9.7) drops it.
+
+### 10.2 View patches
+
+```yaml
+# modules/loyalty/metadata/patches/customer_form.yaml
+target: crm.Customer.form
+operations:
+  - op: insert_after
+    ref: f_email
+    element: { field: { id: f_loyalty_tier, field: loyalty_tier } }
+
+  - op: insert_into
+    ref: tab_details
+    position: end
+    element:
+      section:
+        id: sec_loyalty
+        label: Loyalty
+        children:
+          - field: { id: f_loyalty_points, field: loyalty_points }
+
+  - op: set_props
+    ref: sec_contact
+    props: { collapsible: true }
+
+  - op: hide
+    ref: f_fax
+```
+
+**Supported ops:** `insert_before`, `insert_after`, `insert_into`, `move`, `replace`, `hide`, `remove`, `set_props`. Tenant view customizations use the same format, so one patch engine serves both.
+
+### 10.3 Lifecycle hooks
+
+Hooks let a module react to **another module's** entity without touching its controller.
+
+**Events (in order for a create + submit):**
+
+```
+before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_submit -> on_submit
+before_cancel -> on_cancel
+before_update -> [UPDATE] -> after_update
+before_delete -> [DELETE] -> after_delete
+```
+
+```python
+# erp_loyalty/hooks.py
+from erp_core.hooks import hook
+from erp_core.errors import ValidationError
+
+@hook("sales.SalesOrder", "validate")
+async def block_low_tier_large_orders(doc, ctx):
+    customer = await ctx.get("crm.Customer", doc.customer)
+    if customer.loyalty_tier == "Bronze" and doc.grand_total > 50_000:
+        raise ValidationError("Bronze customers need approval above 50,000.")
+
+@hook("sales.SalesInvoice", "on_submit", priority=50)
+async def award_points(doc, ctx):
+    points = int(doc.grand_total // 100)
+    await ctx.insert("loyalty.PointEntry", {
+        "customer": doc.customer, "points": points, "source": doc.name,
+    })
+```
+
+**Rules:**
+
+- Sync hooks run **inside the document's transaction**. Raising an error rolls everything back.
+- `priority` controls order (lower runs first). Ties break by module dependency order.
+- Sync hooks must be fast (target under 50 ms). Anything slow belongs in an async handler (10.5).
+- Hooks receive a `ctx` with tenant, user, permission-aware data access, and `ctx.sudo()` for explicit privileged access (audited).
+
+### 10.4 Controller mixins (Odoo-style inheritance)
+
+Each entity has one **controller class** built at startup by composing mixins from every module that extends it, in dependency order. Modules call `super()` to chain behavior, just like Odoo's `_inherit`.
+
+```python
+# erp_sales/controllers/sales_order.py  (owning module)
+from erp_core.controllers import Controller, controller
+
+@controller("sales.SalesOrder")
+class SalesOrder(Controller):
+    async def validate(self):
+        await super().validate()
+        self.compute_totals()
+
+    def compute_totals(self):
+        self.doc.grand_total = sum(i.qty * i.rate for i in self.doc.items)
+
+    async def on_submit(self):
+        await super().on_submit()
+        self.doc.status = "To Deliver"
+```
+
+```python
+# erp_discounts/controllers/sales_order.py  (extending module)
+from erp_core.controllers import extends
+
+@extends("sales.SalesOrder")
+class SalesOrderDiscount:
+    def compute_totals(self):
+        super().compute_totals()
+        if self.doc.custom.get("discount_pct"):
+            self.doc.grand_total *= 1 - self.doc.custom["discount_pct"] / 100
+```
+
+**How composition works:**
+
+```python
+# erp_core/controllers/registry.py (simplified)
+def build_controller(entity_key: str) -> type:
+    base = _owners[entity_key]                       # SalesOrder
+    mixins = _extensions[entity_key]                 # ordered by module dependency
+    # Last-loaded mixin first in the MRO, so it wraps everything below it.
+    bases = tuple(reversed(mixins)) + (base,)
+    return type(f"{entity_key}Controller", bases, {})
+```
+
+**Hooks vs mixins:** use **hooks** to add behavior at a lifecycle point; use **mixins** to change how an existing method works (override a calculation, alter defaults).
+
+### 10.5 Async event handlers
+
+Run after commit, in a worker, with retries. Use for emails, webhooks, syncing to external systems, recalculations.
+
+```python
+from erp_core.events import on_event
+
+@on_event("sales.SalesOrder.submitted", retries=5, backoff="exponential")
+async def notify_warehouse(event, ctx):
+    order = await ctx.get("sales.SalesOrder", event.document_id)
+    await ctx.notify(role="Stock User", template="new_order_to_pick", doc=order)
+```
+
+Handlers must be **idempotent** (delivery is at least once). Each event carries a unique `event_id` for deduplication.
+
+### 10.6 API routers
+
+For endpoints that do not fit the generic resource API (dashboards, wizards, integrations).
+
+```python
+# erp_inventory/api.py
+from fastapi import APIRouter, Depends
+from erp_core.deps import RequestContext, require_permission
+
+router = APIRouter(tags=["inventory"])
+
+@router.get("/stock-balance/{item_id}")
+async def stock_balance(
+    item_id: str,
+    ctx: RequestContext = Depends(require_permission("inventory.Bin", "read")),
+):
+    return await ctx.services.get("inventory.stock").balance(item_id)
+```
+
+Mounted at `/api/v1/m/inventory/stock-balance/{item_id}`. The context dependency applies auth, tenant, and transaction setup, identical to generic endpoints.
+
+### 10.7 Service registry
+
+Modules expose public Python services and may **replace** another module's service (for example, a custom pricing engine).
+
+```python
+ctx.services.provide("sales.pricing", DefaultPricing)            # in sales
+ctx.services.override("sales.pricing", ContractPricing)          # in contracts module
+```
+
+`override` requires a declared dependency on the module that provides the service, and the replacement must subclass or implement the same protocol (checked at startup).
+
+### 10.8 Server scripts (later phase)
+
+Tenant-authored logic (like ERPNext Server Scripts) without deployments.
+
+- **Phase 1:** no-code **automation rules** only (condition builder + fixed actions: set field, create document, send notification, call webhook).
+- **Phase 2:** sandboxed scripts in a **separate runtime** (for example, a JavaScript isolate service or a restricted WebAssembly runtime) with CPU/memory/time limits, no network or file access, and a narrow API (`get`, `insert`, `update`, `throw`).
+- **Never** run tenant Python with `exec` inside the engine process. Python cannot be sandboxed safely in-process.
+
+### 10.9 Frontend extensions
+
+See Section 17.4.
+
+### 10.10 Remote modules
+
+See Section 14.
+
+---
+
+## 11. Request Lifecycle
+
+### Create a document: `POST /api/v1/resource/sales.SalesOrder`
+
+```
+ 1. Middleware     Verify JWT (Supabase JWKS), resolve user, tenant, roles
+ 2. Transaction    BEGIN; set_config('app.tenant_id'), set_config('app.user_id')
+ 3. Metadata       Load compiled definition (cache hit in most cases)
+ 4. Permission     Check role permission: create on sales.SalesOrder
+ 5. Field filter   Drop fields the user cannot write (permlevel); reject unknown fields
+ 6. Parse          Validate payload with the generated Pydantic model (types, required, options)
+ 7. Defaults       Apply field defaults and customization defaults
+ 8. Controller     before_validate -> validate (owner + mixins), plus registered hooks
+ 9. Links          Verify link targets exist and are visible to the user
+10. Naming         Allocate name from naming series (row-locked counter)
+11. Controller     before_insert
+12. Write          INSERT parent + child rows (RLS check applies)
+13. Controller     after_insert
+14. Audit          Audit trigger records the change (same transaction)
+15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
+16. Commit         COMMIT (all or nothing)
+17. After commit   Run registered after_commit callbacks (cache busts, realtime hints)
+18. Respond        Serialize with read permissions applied; return 201 + document
+```
+
+### Update: optimistic locking
+
+The client sends the `version` it loaded. The update statement includes `WHERE id = :id AND version = :version` and increments `version`. Zero rows updated means someone else saved first: return **409 Conflict** with the latest version so the UI can show a merge prompt.
+
+### Submit / cancel
+
+- **Submit** sets `docstatus = 1` and makes the document immutable (except fields marked `allow_on_submit`). Ledger postings happen in `on_submit`.
+- **Cancel** sets `docstatus = 2` and posts **reversing** ledger entries. Submitted documents are never edited or deleted, only cancelled and amended (`SO-2026-00042-1`).
+
+---
+
+## 12. Generic API
+
+One set of endpoints works for every entity, including ones added by modules and tenants.
+
+| Method   | Path                                              | Purpose                                                           |
+| -------- | ------------------------------------------------- | ----------------------------------------------------------------- |
+| `GET`    | `/api/v1/resource/{entity}`                       | List with `filters`, `fields`, `order_by`, `limit`, `cursor`      |
+| `GET`    | `/api/v1/resource/{entity}/{id}`                  | Get one document (with child tables)                              |
+| `POST`   | `/api/v1/resource/{entity}`                       | Create                                                            |
+| `PATCH`  | `/api/v1/resource/{entity}/{id}`                  | Update (requires `version`)                                       |
+| `DELETE` | `/api/v1/resource/{entity}/{id}`                  | Delete (drafts only) or soft delete                               |
+| `POST`   | `/api/v1/resource/{entity}/{id}/actions/{action}` | `submit`, `cancel`, `amend`, workflow transitions, module actions |
+| `GET`    | `/api/v1/resource/{entity}/search?q=`             | Link field autocomplete                                           |
+| `POST`   | `/api/v1/resource/{entity}/bulk`                  | Bulk create/update (job for large sets)                           |
+| `GET`    | `/api/v1/meta/{entity}`                           | Compiled metadata for the UI (ETag)                               |
+| `GET`    | `/api/v1/meta/{entity}/views/{view_type}`         | Compiled view layout                                              |
+| `GET`    | `/api/v1/meta/navigation`                         | Menus/workspaces for enabled modules                              |
+| `POST`   | `/api/v1/reports/{report}/run`                    | Run a report                                                      |
+| `POST`   | `/api/v1/import/{entity}`                         | Start CSV/XLSX import job                                         |
+| `GET`    | `/api/v1/export/{entity}`                         | Start export job                                                  |
+| `*`      | `/api/v1/m/{module}/...`                          | Module custom routes                                              |
+| `GET`    | `/openapi.json`                                   | Generated per tenant, includes custom fields                      |
+
+### Filter DSL
+
+JSON filters, compiled to parameterized SQL. Field names are **whitelisted from metadata**, so user input never becomes raw SQL.
+
+```json
+{
+  "and": [
+    { "field": "status", "op": "in", "value": ["To Deliver", "To Bill"] },
+    { "field": "grand_total", "op": ">=", "value": 1000 },
+    { "field": "customer.loyalty_tier", "op": "=", "value": "Gold" },
+    { "field": "custom.delivery_window", "op": "=", "value": "morning" }
+  ]
+}
+```
+
+- **Operators:** `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of` (tree entities).
+- **Dot paths** follow link fields (one or two levels) with automatic joins.
+- **Pagination:** keyset cursors on `(sort_field, id)` for large lists; offset allowed for small ones.
+
+---
+
+## 13. Events, Jobs, and Integrations
+
+### 13.1 Transactional outbox
+
+Every document change writes an event row **in the same transaction**, so events are never lost and never sent for rolled-back changes.
+
+```sql
+create table events.outbox (
+  id           uuid primary key default core.uuid_v7(),  -- event_id, used for idempotency
+  tenant_id    uuid not null,
+  event_type   text not null,                 -- 'sales.SalesOrder.submitted'
+  entity_key   text,                          -- null for custom events (ctx.emit)
+  document_id  uuid,
+  payload      jsonb not null,                -- changed fields, docstatus, actor
+  created_at   timestamptz default now(),
+  dispatched_at timestamptz
+);
+```
+
+A **dispatcher** in the worker moves outbox rows into pgmq queues (one per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
+
+### 13.2 Standard event types
+
+`{entity}.created`, `.updated`, `.submitted`, `.cancelled`, `.deleted`, `.workflow.{state}`, plus custom events modules emit with `ctx.emit("inventory.stock.below_reorder", {...})`.
+
+### 13.3 Background jobs
+
+```python
+from erp_core.jobs import job, scheduled
+
+@job(queue="default", timeout=600)
+async def rebuild_stock_balances(ctx, warehouse_id: str): ...
+
+@scheduled(cron="0 2 * * *")          # registered with pg_cron, executed by worker
+async def nightly_reorder_check(ctx): ...
+```
+
+- **Queues:** `default`, `long` (imports, PDFs, month-end), `events`, `webhooks`.
+- **Tenant context** is serialized with the job, so jobs run with the same isolation as requests.
+- **Scaling path:** if pgmq throughput becomes a limit, swap the queue backend (for example, Redis) behind the same `@job` interface.
+
+### 13.4 Outbound webhooks
+
+Tenants subscribe to event types in the admin UI. Deliveries are signed (`X-ERP-Signature: HMAC-SHA256`), retried with exponential backoff, and logged in `events.delivery_log`.
+
+### 13.5 Inbound integrations
+
+Modules expose routers (10.6) for inbound webhooks (payment providers, e-commerce). Inbound requests authenticate with per-integration secrets and are processed as jobs.
+
+### 13.6 MCP server (Model Context Protocol)
+
+`apps/mcp` exposes the ERP to AI agents (coding assistants, support copilots) as versioned
+tools over stdio (`erp-mcp` console script, FastMCP). Agents get structure (metadata, manifests,
+install status, health) instead of raw SQL or file reads.
+
+v0 tool catalog (read-only; writes stay on the single write path, §11):
+
+| Tool                                    | Input               | Source                                    |
+| --------------------------------------- | ------------------- | ----------------------------------------- |
+| `ping`                                  | —                   | liveness                                  |
+| `list_modules` / `get_module_manifest`  | `module?`           | `modules/*/module.yaml`                   |
+| `list_entities` / `get_entity_metadata` | `module`, `entity?` | `modules/*/metadata/entities/*.yaml`      |
+| `get_install_status`                    | `module`            | `meta.module_migrations` (`DATABASE_URL`) |
+| `api_health`                            | —                   | `GET {ERP_API_URL}/health`                |
+
+Rules: every data tool takes an explicit `tenant_id` (no ambient tenant, §5); no tool executes
+DDL or raw SQL; doc-level tools (`doc_get/list/create/submit`) arrive with the generic API (§12)
+and call it over HTTP with a scoped, tenant-bound token (§15), never the database directly.
+Client config points at the stdio command with `ERP_REPO_ROOT` / `DATABASE_URL` / `ERP_API_URL`
+env. Streamable HTTP (behind auth) is a later phase; stdio keeps v0 local-only by construction.
+
+---
+
+## 14. Remote Modules (Out-of-Process FastAPI Services)
+
+Remote modules are standalone FastAPI apps. Use them for **third-party extensions, untrusted code, different scaling needs, or separate release cycles**.
+
+### 14.1 In-process vs remote
+
+| Capability                        | In-process module    | Remote module                                                        |
+| --------------------------------- | -------------------- | -------------------------------------------------------------------- |
+| Entities, fields, views, patches  | Yes                  | Yes (via manifest)                                                   |
+| Migrations on core database       | Yes                  | **No** (own database; core generates DDL for managed entities, 14.3) |
+| Sync hooks inside the transaction | Yes                  | Limited: validation webhooks with timeout                            |
+| Controller mixins                 | Yes                  | No                                                                   |
+| Async event handlers              | Yes                  | Yes (signed webhooks)                                                |
+| Custom API routes                 | Yes, mounted in core | Yes, proxied by core under `/api/v1/m/{module}`                      |
+| Calls back into ERP               | Python `ctx`         | REST API with scoped service token                                   |
+| Failure isolation                 | Shares process       | Fully isolated                                                       |
+| Trust level                       | First party only     | First or third party                                                 |
+
+### 14.2 Registration
+
+The remote service exposes a manifest endpoint:
+
+```
+GET https://loyalty.example.com/.well-known/erp-module
+```
+
+```json
+{
+  "name": "loyalty_cloud",
+  "version": "2.1.0",
+  "depends": ["crm>=1.2", "sales>=1.0"],
+  "metadata_url": "/erp/metadata",
+  "subscriptions": ["sales.SalesInvoice.submitted", "sales.SalesInvoice.cancelled"],
+  "validation_hooks": [
+    {
+      "entity": "sales.SalesOrder",
+      "event": "validate",
+      "path": "/erp/hooks/validate-order",
+      "timeout_ms": 800,
+      "on_failure": "allow"
+    }
+  ],
+  "routes_prefix": "/erp/api",
+  "scopes": ["crm.Customer:read", "loyalty.*:write"]
+}
+```
+
+An admin registers it (`erp modules register-remote <url>`); the core stores it, syncs metadata, creates a **service principal** with the requested scopes (admin approves), and starts routing.
+
+### 14.3 Communication
+
+- **Core → remote:** HTTPS with HMAC-signed payloads and a timestamp (replay protection).
+- **Remote → core:** generic REST API with a short-lived service token (scoped, tenant-bound, rotated).
+- **Validation hooks:** called synchronously during `validate` with a strict timeout. `on_failure: allow | deny` decides what happens if the remote is down. Default is `allow` for non-critical checks.
+- **Data storage:** remote modules store their own data in their own database, or in **managed entities** they define via metadata. Managed entities live in the core database and are written only through the core API.
+- **Managed entity tables:** remote modules never send SQL. When a remote module is registered or upgraded, the core generates the DDL itself from the entity metadata: `core.create_entity_table` plus one typed column per field, using the field type map in 7.2. Tables go in a dedicated schema per remote module (`rm_<module>`). Only additive changes are applied automatically (new tables, new nullable columns). Type changes, removals, and new required fields wait for platform admin approval and follow the expand/contract rule (9.6). The DDL plan is shown to the admin at registration together with the requested scopes.
+
+### 14.4 Remote module SDK (Python)
+
+A small SDK package keeps remote modules simple:
+
+```python
+from fastapi import FastAPI
+from erp_remote_sdk import ErpModule, ValidationResult
+
+app = FastAPI()
+erp = ErpModule(app, manifest="module.json")
+
+@erp.on_event("sales.SalesInvoice.submitted")
+async def award_points(event, client):
+    inv = await client.get("sales.SalesInvoice", event.document_id)
+    await client.create("loyalty.PointEntry", {"customer": inv["customer"], "points": int(inv["grand_total"] // 100)})
+
+@erp.validation_hook("sales.SalesOrder", "validate")
+async def check_order(doc) -> ValidationResult:
+    return ValidationResult.ok()
+```
+
+The SDK handles signature verification, token refresh, retries, and idempotency.
+
+---
+
+## 15. Authentication and Permissions
+
+### 15.1 Authentication
+
+- **Supabase Auth** handles sign-in (email, OAuth, SAML SSO, MFA).
+- A **Custom Access Token Hook** adds `tenant_id` and a compact `roles` claim to the JWT.
+- **FastAPI** verifies the JWT on every request using Supabase's signing keys (JWKS endpoint for asymmetric keys, or the legacy shared secret). Verify current options in the Supabase docs.
+- **Multi-tenant users:** a user can belong to several tenants. The Access Token Hook only receives the user and the token being issued, so the active tenant is **stored**: `core.user.active_tenant_id`.
+  - On first login it defaults to the user's only (or most recently used) tenant.
+  - `POST /api/v1/session/switch-tenant` checks membership in `core.user_role`, updates `active_tenant_id`, and the client then calls Supabase `refreshSession()`. The hook reads the stored value, re-checks membership, and writes `tenant_id` and `roles` into the new token.
+  - A token whose `tenant_id` the user no longer belongs to is rejected by the API, even before it expires.
+- **Service principals** (workers, remote modules, integrations) use separate scoped tokens issued by the core.
+- **Platform admins** operate the deployment, not a tenant: they install, upgrade, and uninstall modules at database level (9.7), register remote modules (14.2), set platform limits (6.5), and create tenants. They are listed in `core.platform_admin` (user id, granted by, granted at), a table no tenant role can write. The flag reaches the JWT as a `platform_admin: true` claim and is checked on every platform endpoint (`/api/v1/platform/...`). It gives **no** access to tenant data: reading a tenant's documents still needs a role in that tenant, and support access goes through an audited, time-limited `ctx.sudo()` grant.
+
+### 15.2 Permission model (four layers)
+
+| Layer                 | Question it answers                                                            | Defined in                                 |
+| --------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ |
+| **Role permissions**  | Can this role read/create/write/delete/submit/cancel/export/print this entity? | `meta.permission`                          |
+| **Field permissions** | Can this role see or edit fields at permlevel N?                               | `meta.field.permlevel` + `meta.permission` |
+| **Record rules**      | Which rows can this user see or change?                                        | `meta.record_rule`                         |
+| **Tenant isolation**  | Is this row in the user's tenant?                                              | Engine filter + RLS                        |
+
+### 15.3 Record rules
+
+Expressed in the same filter DSL, with user variables:
+
+```yaml
+# Sales users see only their own territory's orders
+entity: sales.SalesOrder
+roles: [Sales User]
+apply_to: [read, write]
+filter:
+  or:
+    - { field: owner_id, op: "=", value: "$user.id" }
+    - { field: territory, op: in, value: "$user.territories" }
+```
+
+Record rules are **added to every query** by the query builder (lists, reports, link searches, exports), so there is no way to bypass them through a different endpoint.
+
+### 15.4 Where permissions are enforced
+
+- **Engine:** all four layers, for every read and write.
+- **Database (RLS):** tenant isolation only. Encoding role and record rules into RLS would make policies complex and slow. Engine enforcement is sufficient because the engine is the **only** path to business tables, for reads as well as writes: client roles have no grants and Realtime does not read those tables (6.4, 17.3).
+- **Frontend:** only hides what the user cannot use. Never trusted.
+
+---
+
+## 16. Workflow Engine
+
+Configurable approval flows on any entity.
+
+```yaml
+# modules/purchasing/metadata/workflows/purchase_order_approval.yaml
+workflow: PurchaseOrderApproval
+entity: purchasing.PurchaseOrder
+state_field: workflow_state
+states:
+  - { name: Draft, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Pending Approval, docstatus: 0, edit_roles: [] }
+  - { name: Approved, docstatus: 1 }
+  - { name: Rejected, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Cancelled, docstatus: 2 }
+transitions:
+  - { from: Draft, action: Submit for Approval, to: Pending Approval, roles: [Purchase User] }
+  - {
+      from: Pending Approval,
+      action: Approve,
+      to: Approved,
+      roles: [Purchase Manager],
+      condition: "doc.grand_total <= 100000",
+    }
+  - {
+      from: Pending Approval,
+      action: Approve (Director),
+      to: Approved,
+      roles: [Director],
+      condition: "doc.grand_total > 100000",
+    }
+  - {
+      from: Pending Approval,
+      action: Reject,
+      to: Rejected,
+      roles: [Purchase Manager, Director],
+      require_comment: true,
+    }
+  - { from: Approved, action: Cancel, to: Cancelled, roles: [Purchase Manager] }
+```
+
+- **Conditions** use a small safe expression language (parsed, not `eval`), with access to `doc`, `user`, and `today`.
+- **Transitions** run through `POST .../actions/{action}`, which fires `workflow.{state}` events and the normal submit/cancel hooks when `docstatus` changes.
+- **The UI** renders available transitions as buttons, based on current state, user roles, and conditions.
+- **Notifications and SLAs:** optional per state (notify roles on entry, escalate after N hours via a scheduled job).
+- **Tenants** can create or edit workflows in the admin UI (stored as customizations).
+
+---
+
+## 17. Frontend Architecture
+
+### 17.1 App structure
+
+```
+apps/web/src/
+  app/                 # shell: auth, layout, navigation, tenant switcher
+  engine/
+    metadata/          # fetch + cache compiled metadata (TanStack Query, ETag)
+    renderer/
+      FormView.tsx     # renders form layout tree
+      ListView.tsx     # TanStack Table + filters + saved views
+      KanbanView.tsx
+      CalendarView.tsx
+      ReportView.tsx
+    fields/            # default widget per field type
+    schema/            # metadata -> Zod schema at runtime
+    actions/           # submit, cancel, workflow transitions, module actions
+    registry/          # widget, slot, route, action registries
+    store/             # zustand: session (tenant/user), ui (toasts, palette)
+  modules/             # generated import list of installed frontend modules
+```
+
+### 17.2 Metadata-driven rendering
+
+```tsx
+// Simplified FormView
+export function FormView({ entity, id }: { entity: string; id?: string }) {
+  const meta = useEntityMeta(entity); // compiled metadata
+  const doc = useDocument(entity, id);
+  const schema = useMemo(() => buildZodSchema(meta), [meta]);
+  const form = useForm({ resolver: zodResolver(schema), values: doc.data });
+
+  return (
+    <FormProvider {...form}>
+      <Slot name={`${entity}.form.header`} doc={doc.data} />
+      <LayoutNode node={meta.views.form.layout} meta={meta} />
+      <Slot name={`${entity}.form.footer`} doc={doc.data} />
+    </FormProvider>
+  );
+}
+
+function FieldNode({ field, meta }: FieldNodeProps) {
+  const def = meta.fields[field];
+  const Widget = widgetRegistry.resolve(meta.key, def); // entity-specific override, then type default
+  return <Widget def={def} />;
+}
+```
+
+**Default widget map (shadcn/ui):**
+
+| Field type   | Component                             |
+| ------------ | ------------------------------------- |
+| `data`       | `Input`                               |
+| `text`       | `Textarea`                            |
+| `select`     | `Select`                              |
+| `check`      | `Checkbox` or `Switch`                |
+| `date`       | `Popover` + `Calendar`                |
+| `link`       | `Command`-based async combobox        |
+| `table`      | Editable `DataTable` (TanStack Table) |
+| `currency`   | `Input` with locale formatting        |
+| `attachment` | Upload dropzone + preview             |
+
+**Expressions** like `depends_on: "doc.status == 'To Bill'"` are evaluated client-side with the same safe expression grammar the backend uses.
+
+### 17.3 Live updates
+
+- Live updates use **Supabase Realtime Broadcast**, not Postgres Changes. Postgres Changes would need `select` on business tables for `authenticated` and would send whole rows, skipping field permissions and record rules.
+- The worker's outbox dispatcher publishes a minimal message per change: `{ entity, id, version, event }`, with no field values.
+- Channels are **private** and tenant-scoped: `tenant:<tenant_id>:<entity>`. An RLS policy on `realtime.messages` only lets a user join channels whose `tenant_id` matches the `tenant_id` claim in their JWT.
+- Clients subscribe to the entities they have on screen and treat messages as **invalidation hints**: they refetch through the API, so all four permission layers apply. A hint for a record the user cannot see costs one refetch that returns nothing new.
+
+### 17.4 Frontend module API
+
+```ts
+// modules/loyalty/frontend/src/index.ts
+import { defineFrontendModule } from "@justerp/engine";
+import { LoyaltyBadge } from "./widgets/LoyaltyBadge";
+import { PointsHistory } from "./widgets/PointsHistory";
+import { LoyaltyDashboard } from "./pages/LoyaltyDashboard";
+
+export default defineFrontendModule({
+  name: "loyalty",
+
+  // Replace the widget for one field
+  widgets: {
+    "crm.Customer.loyalty_tier": LoyaltyBadge,
+  },
+
+  // Inject components into named slots
+  slots: {
+    "crm.Customer.form.sidebar": [PointsHistory],
+    "sales.SalesOrder.list.toolbar": [],
+  },
+
+  // New pages
+  routes: [
+    { path: "/loyalty", component: LoyaltyDashboard, permission: "loyalty.PointEntry:read" },
+  ],
+
+  // Extra buttons on documents
+  actions: [
+    {
+      entity: "crm.Customer",
+      label: "Adjust points",
+      placement: "form.menu",
+      visible: (doc, user) => user.hasRole("Loyalty Manager"),
+      run: (doc, api) => api.openDialog("loyalty.AdjustPoints", { customer: doc.id }),
+    },
+  ],
+
+  // Navigation entries
+  navigation: [{ section: "Sales", label: "Loyalty", path: "/loyalty", icon: "Gift" }],
+});
+```
+
+**Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
+
+### 17.5 Loading frontend modules
+
+| Phase       | Approach                                                                                                                                     | Trade-off                                                                                                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| **Phase 1** | **Build-time:** monorepo packages; a generated `modules/index.ts` imports every installed module; app rebuilds on install                    | Simple, type-safe, fast. Requires a rebuild per module change                                            |
+| **Phase 2** | **Runtime:** module bundles as ES modules loaded via dynamic `import()` from a manifest; shared deps (React, engine, shadcn) via import maps | Install without rebuild. More complex; third-party code runs in your app, so restrict to trusted modules |
+
+Modules **disabled for a tenant** are filtered out at runtime using `GET /api/v1/meta/navigation`, even when bundled.
+
+### 17.6 Admin customization UI
+
+- **Customize Form:** drag-and-drop layout editor that writes `view_patch` customizations.
+- **Field manager:** add custom fields, override properties.
+- **Workflow designer:** state/transition editor.
+- **Permission manager:** role × entity matrix, record rules.
+- **Report builder:** see Section 18.
+- **Print format editor:** HTML/Jinja template with live preview.
+
+---
+
+## 18. Reporting
+
+| Report type                  | Built by               | How it runs                                                                                                         |
+| ---------------------------- | ---------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Report builder** (no code) | Admins and power users | Entity + fields + filters + group by + aggregates, compiled through the query builder (permissions apply)           |
+| **Query reports**            | Module developers      | Parameterized SQL in YAML, executed with tenant context and RLS; record rules applied via a required filter wrapper |
+| **Script reports**           | Module developers      | Python function returning columns and rows (for complex logic like aging, financial statements)                     |
+| **Dashboards**               | Admins                 | Charts and number cards built on saved reports                                                                      |
+
+**Performance:**
+
+- Run heavy reports on a **read replica** when available.
+- Use **materialized views** refreshed by pg_cron for expensive aggregates (for example, monthly sales by item).
+- Long reports run as **jobs**, with results stored and the user notified.
+- **Exports** (CSV, XLSX, PDF) always run as jobs.
+
+---
+
+## 19. Audit, Versioning, and Compliance
+
+- **Audit trigger** on every entity table writes to `audit.change_log`: tenant, entity, document, action, actor, timestamp, and a JSON diff of changed fields.
+- **Document timeline:** UI shows versions, comments, workflow transitions, emails, and attachments in one activity feed.
+- **Immutability:** submitted documents and ledger entries are protected by triggers (updates rejected except allowed fields).
+- **Retention:** audit partitions by month (`pg_partman` or native partitioning) with configurable retention.
+- **Data export:** tenants can export all their data (supports GDPR access requests and offboarding).
+- **Personal data:** fields can be flagged `personal_data: true`, enabling anonymization jobs.
+
+---
+
+## 20. Core Business Services
+
+Shared building blocks every module uses, provided by `core`:
+
+| Service                          | Purpose                                                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Naming series**                | `SO-.YYYY.-.#####` patterns with per-tenant counters, gap-free when required (row-locked counters) |
+| **Ledger framework**             | Base pattern for append-only ledgers (stock ledger, general ledger) with reversal on cancel        |
+| **Currency and exchange rates**  | Multi-currency amounts, rate tables, rounding rules                                                |
+| **Units of measure**             | UOM and conversion factors                                                                         |
+| **Tax engine interface**         | Pluggable tax calculation (country modules provide implementations)                                |
+| **Attachments**                  | Files in RustFS (S3), linked via `core.attachment` with permission checks                          |
+| **Comments, mentions, activity** | Collaboration on any document                                                                      |
+| **Notifications**                | In-app, email, and webhook channels with templates                                                 |
+| **Print formats**                | Jinja HTML templates rendered to PDF in the worker                                                 |
+| **Import / export**              | CSV/XLSX with mapping, validation preview, and error reports                                       |
+| **Localization**                 | Translations (UI and metadata labels), date/number formats, country packs                          |
+| **Settings**                     | Per-tenant and per-module settings entities (singleton documents)                                  |
+
+### The ledger rule
+
+**Never store a balance you cannot rebuild.** Stock levels (`inventory.Bin`) and account balances are caches derived from ledger entries and can be recomputed by a job at any time.
+
+```
+StockEntry (submitted) -> StockLedgerEntry rows (append-only) -> Bin (cached balance)
+SalesInvoice (submitted) -> GLEntry rows (debits = credits, enforced by constraint trigger) -> Account balances
+```
+
+---
+
+## 21. Repository Layout and Developer Workflow
+
+```
+JustERP/
+  apps/
+    api/                  # FastAPI app factory: loads core + installed modules
+    worker/               # worker entrypoint (same codebase as api)
+    web/                  # React app
+    mcp/                  # MCP server for AI agents (stdio, FastMCP)
+  packages/
+    erp-core/             # Python: engine, metadata compiler, hooks, permissions, query builder
+    erp-remote-sdk/       # Python SDK for remote modules
+    engine-web/           # @justerp/engine: renderer, registries, defineFrontendModule
+    ui/                   # shared shadcn/ui components and theme
+  modules/
+    core/                 # base entities: Company, Currency, UOM, Country...
+    crm/
+    sales/
+    purchasing/
+    inventory/
+    accounting/
+    hr/
+  supabase/
+    config.toml
+    migrations/           # platform-level migrations (schemas, roles, core helpers)
+  tools/
+    erp-cli/              # erp modules / tenant / metadata / build commands
+  deploy/
+    helm/justerp/         # Helm chart (see Deployment below)
+  docs/
+    internal/             # contributor docs, ADRs, runbooks
+    public/               # user, admin, and module developer docs site
+  justerp.deploy.yaml     # distribution manifest (9.8)
+  docker-compose.yml      # api, worker, web, rustfs (S3), local Supabase
+```
+
+**Tooling:** `uv` (Python workspaces), `pnpm` workspaces (frontend), `ruff` + `mypy`, `eslint` + `tsc`, Supabase CLI for local development.
+
+### Daily workflow
+
+```bash
+supabase start                         # local Postgres, Auth, Storage, Realtime
+erp modules install --all              # migrate + sync metadata
+erp tenant create demo --with-sample-data
+uv run erp dev                         # api + worker with reload
+pnpm --filter web dev                  # frontend
+```
+
+### Adding a field to a module (developer)
+
+1. Add the field to the entity YAML.
+2. Add a migration (`alter table ... add column ...`).
+3. Optionally place it in the view YAML.
+4. Run `erp modules upgrade inventory`. Form, list, API, filters, and reports update automatically.
+
+### Deployment (Kubernetes / Helm)
+
+The `deploy/helm/justerp` chart runs a distribution built by `erp build` (9.8):
+
+| Resource                | Purpose                                                                                    |
+| ----------------------- | ------------------------------------------------------------------------------------------ |
+| `api` Deployment + HPA  | Stateless FastAPI pods; readiness and liveness on `/health`                                |
+| `worker` Deployments    | One Deployment per queue pool (`default`, `long`, `events`, `webhooks`), scaled separately |
+| `web` Deployment        | Static frontend                                                                            |
+| `migrate` Job           | Helm `pre-install` / `pre-upgrade` hook running `erp modules upgrade --all`                |
+| Ingress                 | Routes `/api` to `api` and everything else to `web`; TLS via cert-manager                  |
+| ConfigMap / Secret refs | Non-secret config in values; secrets from existing Secrets or External Secrets             |
+| PodDisruptionBudgets    | Keep `api` and `worker` available during node drains                                       |
+
+- **Supabase** is external (Supabase Cloud or a separately managed self-hosted install); the chart takes its URL, keys, and database connection as values.
+- **Object storage** is RustFS as an optional subchart, or any external S3 endpoint.
+- **Dedicated tenant tier** (Section 5) is one Helm release per dedicated customer, pointing at that customer's Supabase project.
+
+---
+
+## 22. Testing Strategy
+
+| Level               | Tooling                      | What it covers                                                                           |
+| ------------------- | ---------------------------- | ---------------------------------------------------------------------------------------- |
+| **SQL**             | pgTAP                        | Constraints, RLS isolation, ledger triggers, immutability                                |
+| **Engine unit**     | pytest                       | Metadata compiler, patch engine, filter DSL, expression language                         |
+| **Module**          | pytest + test tenant fixture | Controllers, hooks, workflows against a real database (transaction rollback per test)    |
+| **Contract**        | pytest + SDK test harness    | Remote module manifests, signatures, event payload schemas                               |
+| **Frontend**        | Vitest + Testing Library     | Renderer, widgets, Zod generation                                                        |
+| **End to end**      | Playwright                   | Critical flows: order to cash, procure to pay, stock movements                           |
+| **Isolation suite** | pytest                       | Every endpoint called with tenant A's token against tenant B's IDs must fail             |
+| **Upgrade tests**   | CI                           | Install previous release, add customizations, upgrade, verify customizations still apply |
+
+---
+
+## 23. Security Considerations
+
+- **Single data path:** the `anon` and `authenticated` database roles get no grants on business tables (no reads either); module schemas are not exposed through PostgREST; Realtime uses Broadcast hints only.
+- **RLS forced** on all tenant tables, including for the table owner.
+- **No raw SQL from users:** filters and reports compile from whitelisted metadata.
+- **Expressions are parsed,** never `eval`'d (frontend and backend).
+- **Module trust:** only first-party code runs in-process. Third-party code runs as remote modules or in the script sandbox.
+- **Secrets:** stored in a secrets manager or Supabase Vault, never in metadata or module YAML.
+- **Signed webhooks** with timestamps for replay protection, both directions.
+- **Rate limiting** per user, tenant, and service principal.
+- **`ctx.sudo()`** usage is audited.
+- **Dependency scanning** for Python and npm packages in CI.
+
+---
+
+## 24. Performance and Scaling
+
+| Concern              | Approach                                                                                  |
+| -------------------- | ----------------------------------------------------------------------------------------- |
+| Metadata overhead    | Compiled and cached per tenant; ETag on the frontend                                      |
+| Large lists          | Keyset pagination, indexes on `(tenant_id, <sort field>)`, only requested fields selected |
+| Custom field filters | Per-tenant partial expression indexes on JSONB paths                                      |
+| Heavy reads          | Read replica for reports and exports                                                      |
+| Aggregates           | Materialized views refreshed by pg_cron                                                   |
+| Slow side effects    | Async handlers and jobs, never in the request                                             |
+| Hot counters         | Naming series counters in their own rows, short row locks                                 |
+| API scaling          | Stateless FastAPI instances behind a load balancer                                        |
+| Worker scaling       | Separate worker pools per queue (`long` isolated from `events`)                           |
+| Big tenants          | Dedicated Supabase project tier, same codebase                                            |
+
+**Targets to validate in the proof of concept:** list endpoint p95 under 200 ms at 1M rows per entity; document save p95 under 300 ms including hooks.
+
+---
+
+## 25. Worked Example: Building a Module End to End
+
+**Goal:** a `quality` module that adds Quality Inspections, requires an inspection before certain stock receipts are submitted, and shows inspection status on the Stock Entry form. It extends `inventory` without modifying it.
+
+### Step 1: Manifest
+
+```yaml
+# modules/quality/module.yaml
+name: quality
+title: Quality Management
+version: 1.0.0
+python_package: erp_quality
+frontend_package: "@justerp/module-quality"
+depends:
+  - core >=1.0
+  - inventory >=1.4
+```
+
+### Step 2: Entity
+
+```yaml
+# modules/quality/metadata/entities/quality_inspection.yaml
+entity: QualityInspection
+module: quality
+table: quality.quality_inspection
+label: Quality Inspection
+submittable: true
+naming: { series: "QI-.YYYY.-.#####" }
+fields:
+  - { name: item, type: link, target: inventory.Item, required: true, in_list_view: true }
+  - { name: reference, type: link, target: inventory.StockEntry, required: true }
+  - { name: inspected_by, type: link, target: core.User, default: "$user.id" }
+  - {
+      name: result,
+      type: select,
+      options: { choices: [Pending, Accepted, Rejected] },
+      default: Pending,
+      in_list_view: true,
+    }
+  - { name: remarks, type: text }
+```
+
+### Step 3: Patch inventory's Item entity and Stock Entry form
+
+```yaml
+# modules/quality/metadata/patches/item.yaml
+target: inventory.Item
+add_fields:
+  - {
+      name: inspection_required,
+      type: check,
+      default: false,
+      label: Inspection Required on Receipt,
+    }
+```
+
+```yaml
+# modules/quality/metadata/patches/stock_entry_form.yaml
+target: inventory.StockEntry.form
+operations:
+  - op: insert_into
+    ref: tab_details
+    position: end
+    element:
+      section:
+        id: sec_quality
+        label: Quality
+        children:
+          - field: { id: f_quality_status, field: quality_status }
+```
+
+### Step 4: Migration
+
+```sql
+-- modules/quality/migrations/0001_init.sql
+create schema if not exists quality;
+
+select core.create_entity_table('quality', 'quality_inspection', false);
+
+alter table quality.quality_inspection
+  add column item_id      uuid not null references inventory.item(id),
+  add column reference_id uuid not null references inventory.stock_entry(id),
+  add column inspected_by uuid references core.user_profile(id),
+  add column result       text not null default 'Pending',
+  add column remarks      text;
+
+create index on quality.quality_inspection (tenant_id, reference_id);
+
+alter table inventory.item add column inspection_required boolean not null default false;
+```
+
+### Step 5: Hook on another module's entity
+
+```python
+# erp_quality/hooks.py
+from erp_core.hooks import hook
+from erp_core.errors import ValidationError
+
+@hook("inventory.StockEntry", "before_submit")
+async def require_accepted_inspection(doc, ctx):
+    if doc.purpose != "Material Receipt":
+        return
+    for row in doc.items:
+        item = await ctx.get("inventory.Item", row.item)
+        if not item.inspection_required:
+            continue
+        accepted = await ctx.exists(
+            "quality.QualityInspection",
+            filters={"and": [
+                {"field": "reference", "op": "=", "value": doc.id},
+                {"field": "item", "op": "=", "value": row.item},
+                {"field": "result", "op": "=", "value": "Accepted"},
+                {"field": "docstatus", "op": "=", "value": 1},
+            ]},
+        )
+        if not accepted:
+            raise ValidationError(f"Row {row.idx}: {item.name} needs an accepted Quality Inspection.")
+```
+
+### Step 6: Computed field via controller mixin
+
+```python
+# erp_quality/controllers/stock_entry.py
+from erp_core.controllers import extends, computed
+
+@extends("inventory.StockEntry")
+class StockEntryQuality:
+    @computed("quality_status", fieldtype="data", label="Quality Status")
+    async def quality_status(self):
+        pending = await self.ctx.count("quality.QualityInspection", filters={"and": [
+            {"field": "reference", "op": "=", "value": self.doc.id},
+            {"field": "result", "op": "=", "value": "Pending"},
+        ]})
+        return "Inspections pending" if pending else "OK"
+```
+
+### Step 7: Custom action and route
+
+```python
+# erp_quality/api.py
+from fastapi import APIRouter, Depends
+from erp_core.deps import RequestContext, require_permission
+
+router = APIRouter(tags=["quality"])
+
+@router.post("/stock-entry/{entry_id}/create-inspections")
+async def create_inspections(
+    entry_id: str,
+    ctx: RequestContext = Depends(require_permission("quality.QualityInspection", "create")),
+):
+    entry = await ctx.get("inventory.StockEntry", entry_id)
+    created = []
+    for row in entry.items:
+        item = await ctx.get("inventory.Item", row.item)
+        if item.inspection_required:
+            qi = await ctx.insert("quality.QualityInspection", {"item": row.item, "reference": entry.id})
+            created.append(qi.name)
+    return {"created": created}
+```
+
+### Step 8: Frontend extension
+
+```ts
+// modules/quality/frontend/src/index.ts
+import { defineFrontendModule } from "@justerp/engine";
+import { QualityStatusBadge } from "./widgets/QualityStatusBadge";
+
+export default defineFrontendModule({
+  name: "quality",
+  widgets: { "inventory.StockEntry.quality_status": QualityStatusBadge },
+  actions: [
+    {
+      entity: "inventory.StockEntry",
+      label: "Create inspections",
+      placement: "form.primary",
+      visible: (doc) => doc.docstatus === 0 && doc.purpose === "Material Receipt",
+      run: async (doc, api) => {
+        const res = await api.post(`/m/quality/stock-entry/${doc.id}/create-inspections`);
+        api.toast(`Created ${res.created.length} inspection(s)`);
+        api.refresh();
+      },
+    },
+  ],
+  navigation: [
+    { section: "Stock", label: "Quality Inspections", path: "/app/quality.QualityInspection" },
+  ],
+});
+```
+
+### Step 9: Register and install
+
+```python
+# erp_quality/__init__.py
+from erp_core.modules import Module
+from . import api, hooks
+from .controllers import stock_entry  # registers the mixin
+
+class QualityModule(Module):
+    name = "quality"
+    def register(self, ctx):
+        ctx.routers.add(api.router, prefix="/quality")
+        ctx.hooks.load(hooks)
+
+module = QualityModule()
+```
+
+```bash
+uv add ./modules/quality/backend
+erp modules install quality
+erp tenant enable acme quality
+```
+
+**Result:** Quality Inspections get full list/form/API/report support from metadata alone. Inventory gains a field, a form section, a computed status, a submit rule, and a button, with **zero changes to the inventory module's code**.
+
+---
+
+## 26. Roadmap
+
+### Phase 0: Proof of concept (3 to 4 weeks)
+
+- Tenancy, RLS, JWT verification, engine transaction context
+- Metadata for one entity (Customer) rendered by generic Form and List views
+- One custom field added via UI, flowing to form, list, filter, and API
+- **Exit criteria:** isolation tests pass; performance targets in Section 24 met with seeded data
+
+### Phase 1: Framework core (3 to 5 months)
+
+- Metadata compiler, customization layers, patch engine
+- Module loader, migrations runner, CLI
+- Controllers, hooks, mixins, outbox, worker, jobs
+- Permissions (all four layers), naming series, audit, attachments
+- Frontend renderer, widget/slot registries, Customize Form
+- Odoo-style apps: manifest catalog fields, bridge modules (`auto_install`), Apps UI
+- Distribution manifest and `erp build` (generated Dockerfiles, compose, lockfile)
+- **Exit criteria:** a second module extends the first using only patches, hooks, and slots
+
+### Phase 2: First business modules (4 to 6 months)
+
+- CRM, Sales, Purchasing, Inventory (stock ledger)
+- Workflow engine, print formats, import/export, report builder
+- Helm chart for Kubernetes deployment of the pilot tenant
+- Public user and admin documentation
+- **Exit criteria:** quote to delivery and purchase to receipt work end to end for a pilot tenant
+
+### Phase 3: Accounting and finance (4 to 6 months)
+
+- Chart of accounts, general ledger, invoices, payments, reconciliation, financial statements
+- Tax engine interface and first country pack
+- **Exit criteria:** books balance; trial balance, P&L, and balance sheet reconcile with source documents
+
+### Phase 4: Ecosystem (ongoing)
+
+- Remote module SDK and registration
+- Public module developer documentation and SDK reference
+- Runtime frontend module loading
+- Automation rules, then sandboxed server scripts
+- HR, manufacturing, projects, POS, more country packs
+
+**Reality check:** a small team should expect 12 to 18 months before the platform matches the breadth people associate with "full ERP." The extensibility design is what lets that breadth grow without rewrites.
+
+---
+
+## 27. Open Decisions
+
+| Decision                | Options                                       | Recommendation                                        |
+| ----------------------- | --------------------------------------------- | ----------------------------------------------------- |
+| Frontend module loading | Build-time vs runtime                         | Build-time first                                      |
+| Queue backend           | pgmq vs Redis-based                           | pgmq first, swap behind `@job` if needed              |
+| Script sandbox runtime  | JS isolate service vs WebAssembly             | Decide in Phase 4; automation rules first             |
+| Child table storage     | Separate tables vs JSONB arrays               | Separate tables (queryable, reportable)               |
+| Report engine           | Query builder only vs add an OLAP store later | Postgres + replicas first                             |
+| Dedicated tenant tier   | Supabase project per tenant                   | Design-compatible now, build when a customer needs it |
+| Licensing of modules    | Proprietary vs open core                      | Decide before publishing the SDK                      |
+| Primary key type        | UUID v7 vs bigint                             | UUID v7 (safe across tenants and remote modules)      |
+
+---
+
+_Note: Supabase-specific details (JWKS signing keys, Custom Access Token Hook, Queues/pgmq, pooler behavior, plan limits) reflect knowledge as of mid-2026 and should be checked against the current Supabase documentation before implementation._
