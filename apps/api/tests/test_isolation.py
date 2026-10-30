@@ -85,6 +85,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/resource/{entity}/{document_id}": (
         "test_resource_delete_cross_tenant_is_404_and_unchanged",
     ),
+    "GET /api/v1/resource/{entity}/{document_id}/timeline": (
+        "test_timeline_cross_tenant_is_404_and_unchanged",
+    ),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
         "test_metadata_etag_is_tenant_scoped",
@@ -218,9 +221,6 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
-                    "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
-                )
-                await admin.execute(
                     "DELETE FROM events.outbox WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
@@ -228,6 +228,11 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 )
                 await admin.execute(
                     "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                # Last: the audit triggers on role/user_role fire during
+                # teardown, so their rows are cleaned up here too.
+                await admin.execute(
+                    "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
@@ -310,6 +315,41 @@ async def test_resource_get_and_patch_cross_tenant_are_404_and_unchanged(
     admin = await _admin()
     try:
         assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_timeline_cross_tenant_is_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's token gets 404 on tenant A's timeline and never its rows."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+
+    foreign = await _request(app_b, "GET", f"/api/v1/resource/{entity}/{document['id']}/timeline")
+    assert foreign.status_code == 404
+
+    own = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}/timeline")
+    assert own.status_code == 200, own.text
+    assert own.json()["items"], "the owner's timeline shows the creation"
+
+    # Scoped to the document: tenant B's own membership seeding commits
+    # role/user_role audit rows, which are unrelated to this scenario.
+    admin = await _admin()
+    try:
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1 AND document_id = $2",
+                seed["tenant_b"]["tenant_id"],
+                document["id"],
+            )
+            == 0
+        )
     finally:
         await admin.close()
 

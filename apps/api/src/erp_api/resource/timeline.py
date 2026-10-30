@@ -1,0 +1,325 @@
+"""Document timeline: audit versions with lifecycle transitions (§19).
+
+``GET /api/v1/resource/{entity}/{id}/timeline`` returns the document's
+``audit.change_log`` rows newest first, keyset-paginated on
+``(created_at, id)``. Every item looks like::
+
+    {id, kind, action, actor: {id}, at, changes: [{field, label, old, new}]}
+
+``kind`` is derived from the row: ``insert`` → ``created`` (relabeled to
+``amended`` when the lifecycle outbox holds an ``amended`` event for the
+document), updates carrying a ``0 → 1`` / ``1 → 2`` ``docstatus`` change →
+``submitted`` / ``cancelled``, ``delete`` → ``deleted`` and ``sudo`` →
+``system``. The schema is extensible (``kind`` is an open set): comments,
+emails and attachments do not exist yet, so nothing is invented for them.
+
+Visibility mirrors reads: the caller needs a read grant on the entity and
+the document must pass tenant scope plus record rules, otherwise the
+timeline is 404 like a normal read. ``changes`` only contains fields the
+caller may read at their permlevel (system columns are always hidden and
+``custom`` is expanded to its own keys); an update whose changes are all
+hidden is omitted rather than shown empty. ``system`` (sudo) entries are
+visible only to the Tenant Admin role. Child-table rows of the document
+are included with a ``child`` marker. Other tenants' rows are never
+visible (the forced ``tenant_isolation`` policy plus an explicit
+``tenant_id`` filter).
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from erp_core import errors
+
+from erp_api.models import READABLE_STANDARD_FIELDS
+from erp_api.resource.children import _child_request
+from erp_api.resource.common import (
+    CHILD_LINK_COLUMNS,
+    _check_entity_key,
+)
+from erp_api.resource.compiled import (
+    EngineHandle,
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _readable_names,
+    _record_clause,
+)
+
+_TIMELINE_LIMIT_DEFAULT = 50
+_TIMELINE_LIMIT_MAX = 200
+
+#: Audit payload keys that are engine bookkeeping, never user data.
+_SYSTEM_COLUMNS = frozenset({"tenant_id", "modified_at", "modified_by", "version", "deleted_at"})
+
+_ADMIN_ROLE = "Tenant Admin"
+
+
+def _encode_timeline_cursor(at: datetime, row_id: UUID) -> str:
+    payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
+    return base64.urlsafe_b64encode(payload).decode()
+
+
+def _decode_timeline_cursor(cursor: str) -> tuple[datetime, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        return datetime.fromisoformat(payload["at"]), UUID(str(payload["id"]))
+    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
+        raise errors.ValidationError(
+            "Invalid cursor: not decodable",
+            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
+        ) from exc
+
+
+def _derive_kind(action: str, diff: dict[str, Any]) -> str:
+    if action == "insert":
+        return "created"
+    if action == "delete":
+        return "deleted"
+    if action == "sudo":
+        return "system"
+    transition = diff.get("docstatus")
+    if isinstance(transition, dict):
+        if transition.get("old") == 0 and transition.get("new") == 1:
+            return "submitted"
+        if transition.get("old") == 1 and transition.get("new") == 2:
+            return "cancelled"
+    return "updated"
+
+
+def _change_entries(
+    action: str,
+    diff: dict[str, Any],
+    *,
+    readable: set[str],
+    labels: dict[str, str],
+) -> list[dict[str, Any]]:
+    """Map one audit diff to visible ``changes`` entries.
+
+    Inserts and deletes carry the full row (old ``None`` / new ``None``
+    respectively); updates carry ``{field: {old, new}}`` pairs. ``custom``
+    is expanded to its own keys; system columns are hidden.
+    """
+
+    def visible(field: str) -> bool:
+        # Mirror reads: standard fields are always visible; permlevels
+        # gate only the entity's own fields.
+        return field in readable or field in READABLE_STANDARD_FIELDS
+
+    def entry(field: str, old: Any, new: Any) -> dict[str, Any]:
+        return {
+            "field": field,
+            "label": labels.get(field, field),
+            "old": old,
+            "new": new,
+        }
+
+    def expand_custom(old: Any, new: Any) -> list[dict[str, Any]]:
+        old_map = old if isinstance(old, dict) else {}
+        new_map = new if isinstance(new, dict) else {}
+        return [
+            entry(key, old_map.get(key), new_map.get(key))
+            for key in sorted(set(old_map) | set(new_map))
+            if key in readable
+        ]
+
+    changes: list[dict[str, Any]] = []
+    if action in ("insert", "delete"):
+        old_none = action == "insert"
+        for field, value in diff.items():
+            if field in _SYSTEM_COLUMNS or (field != "custom" and not visible(field)):
+                continue
+            if field == "custom":
+                expanded = expand_custom(None if old_none else value, value if old_none else None)
+                changes.extend(expanded)
+                continue
+            changes.append(entry(field, None if old_none else value, value if old_none else None))
+        return changes
+    for field, transition in diff.items():
+        if field in _SYSTEM_COLUMNS or (field != "custom" and not visible(field)):
+            continue
+        if field == "custom":
+            old = transition.get("old") if isinstance(transition, dict) else None
+            new = transition.get("new") if isinstance(transition, dict) else None
+            changes.extend(expand_custom(old, new))
+            continue
+        if not isinstance(transition, dict):
+            continue
+        changes.append(entry(field, transition.get("old"), transition.get("new")))
+    return changes
+
+
+async def read_timeline(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    limit: int = _TIMELINE_LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """Return the document's timeline page (404 when hidden, like reads)."""
+    if not 1 <= limit <= _TIMELINE_LIMIT_MAX:
+        raise errors.ValidationError(
+            f"Invalid limit {limit}: must be between 1 and {_TIMELINE_LIMIT_MAX}",
+            field_errors=[{"field": "limit", "message": "must be between 1 and 200"}],
+        )
+    since: tuple[datetime, UUID] | None = None
+    if cursor is not None:
+        since = _decode_timeline_cursor(cursor)
+
+    _check_entity_key(entity_key)
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+
+    # The document must be visible through tenant scope and record rules,
+    # exactly as a read: hidden rows surface as 404, never as an empty list.
+    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    visibility = (
+        f"SELECT 1 FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        visibility += f" AND {clause}"
+    if await engine.tx.connection.fetchval(visibility, *params) is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
+    )
+    labels = {field.name: field.label for field in bundle.entity.fields}
+    schema_table = f"{bundle.schema}.{bundle.table}"
+    show_system = _ADMIN_ROLE in engine.roles
+
+    parent_rows = await engine.tx.connection.fetch(
+        "SELECT id, action, diff::text AS diff, actor, created_at"
+        " FROM audit.change_log"
+        " WHERE tenant_id = $1 AND entity = $2 AND document_id = $3"
+        + (" AND (created_at, id) < ($4, $5)" if since is not None else "")
+        + " ORDER BY created_at DESC, id DESC",
+        *(
+            [engine.tenant_id, schema_table, document_id]
+            + ([since[0], since[1]] if since is not None else [])
+        ),
+    )
+
+    # An amend creates a fresh draft: relabel its creation when the
+    # lifecycle outbox holds the matching amended event.
+    amended = await engine.tx.connection.fetchval(
+        "SELECT 1 FROM events.outbox"
+        " WHERE tenant_id = $1 AND entity_key = $2 AND document_id = $3"
+        " AND event_type = $4 LIMIT 1",
+        engine.tenant_id,
+        entity_key,
+        document_id,
+        f"{entity_key}.amended",
+    )
+
+    items: list[dict[str, Any]] = []
+    for row in parent_rows:
+        if row["action"] == "sudo" and not show_system:
+            continue
+        diff = json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
+        kind = _derive_kind(row["action"], diff)
+        if kind == "created" and amended is not None and row["action"] == "insert":
+            kind = "amended"
+        changes = (
+            []
+            if row["action"] == "sudo"
+            else _change_entries(row["action"], diff, readable=readable, labels=labels)
+        )
+        if row["action"] == "update" and not changes:
+            continue  # every visible change is hidden: omit, don't show empty
+        actor = row["actor"]
+        items.append(
+            {
+                "id": str(row["id"]),
+                "kind": kind,
+                "action": row["action"],
+                "actor": {"id": str(actor) if actor is not None else None},
+                "at": row["created_at"].isoformat(),
+                "changes": changes,
+            }
+        )
+
+    # Child-table rows of this document, one item per child write with a
+    # child marker. Gated exactly like reads: the parent's table field must
+    # be readable, and each change is filtered by the child permlevels.
+    for field_name, child_key in bundle.spec.child_targets.items():
+        if field_name not in readable:
+            continue
+        child_bundle = await _child_request(engine, child_key)
+        child_schema_table = f"{child_bundle.schema}.{child_bundle.table}"
+        child_grants = await _bundle_for(engine, child_key)
+        child_readable = _readable_names(
+            child_grants,
+            engine=engine,
+            entity_key=child_key,
+            spec=child_bundle.spec,
+            compiled=child_bundle.entity,
+        ) | set(CHILD_LINK_COLUMNS)
+        child_labels = {field.name: field.label for field in child_bundle.entity.fields}
+        child_rows = await engine.tx.connection.fetch(
+            "SELECT id, action, diff::text AS diff, actor, created_at, document_id"
+            " FROM audit.change_log"
+            " WHERE tenant_id = $1 AND entity = $2"
+            " AND (diff->>'parent_id' = $3 OR document_id IN ("
+            f' SELECT id FROM "{child_bundle.schema}"."{child_bundle.table}"'
+            " WHERE tenant_id = $1 AND parent_id = $4))",
+            engine.tenant_id,
+            child_schema_table,
+            str(document_id),
+            document_id,
+        )
+        for row in child_rows:
+            created_at = row["created_at"]
+            if since is not None and not ((created_at, row["id"]) < (since[0], since[1])):
+                continue
+            if row["action"] == "sudo" and not show_system:
+                continue
+            diff = json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
+            changes = (
+                []
+                if row["action"] == "sudo"
+                else [
+                    change
+                    for change in _change_entries(
+                        row["action"], diff, readable=child_readable, labels=child_labels
+                    )
+                    if change["field"] not in CHILD_LINK_COLUMNS
+                ]
+            )
+            if row["action"] == "update" and not changes:
+                continue
+            actor = row["actor"]
+            items.append(
+                {
+                    "id": str(row["id"]),
+                    "kind": _derive_kind(row["action"], diff),
+                    "action": row["action"],
+                    "actor": {"id": str(actor) if actor is not None else None},
+                    "at": created_at.isoformat(),
+                    "changes": changes,
+                    "child": {
+                        "entity": child_key,
+                        "field": field_name,
+                        "id": str(row["document_id"]) if row["document_id"] is not None else None,
+                    },
+                }
+            )
+
+    items.sort(key=lambda item: (item["at"], item["id"]), reverse=True)
+    page = items[:limit]
+    next_cursor = (
+        _encode_timeline_cursor(datetime.fromisoformat(page[-1]["at"]), UUID(page[-1]["id"]))
+        if len(items) > limit and page
+        else None
+    )
+    return {"items": page, "next_cursor": next_cursor}

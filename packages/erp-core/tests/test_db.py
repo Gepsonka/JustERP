@@ -110,9 +110,6 @@ class SeedState:
         """Delete every seeded row (reverse dependency order)."""
         for seed in self.tenants:
             await self.admin.execute(
-                "DELETE FROM audit.change_log WHERE tenant_id = $1", seed.tenant_id
-            )
-            await self.admin.execute(
                 "DELETE FROM events.outbox WHERE tenant_id = $1", seed.tenant_id
             )
             await self.admin.execute(
@@ -125,6 +122,11 @@ class SeedState:
                 "DELETE FROM core.service_account WHERE tenant_id = $1", seed.tenant_id
             )
             await self.admin.execute("DELETE FROM core.role WHERE tenant_id = $1", seed.tenant_id)
+            # Last: the audit triggers on role/user_role fire during teardown,
+            # so their rows are cleaned up here too.
+            await self.admin.execute(
+                "DELETE FROM audit.change_log WHERE tenant_id = $1", seed.tenant_id
+            )
             await self.admin.execute('DELETE FROM core."user" WHERE id = $1', seed.user_id)
             await self.admin.execute("DELETE FROM core.tenant WHERE id = $1", seed.tenant_id)
         for auth_id in self.auth_ids:
@@ -224,9 +226,13 @@ async def test_rollback_discards_document_audit_and_outbox(
         )
         == 0
     )
+    # Scoped to the rolled-back document: membership seeding commits its
+    # own role/user_role audit rows, which the rollback must not erase.
     assert (
         await seed.admin.fetchval(
-            "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1", member.tenant_id
+            "SELECT count(*) FROM audit.change_log"
+            " WHERE tenant_id = $1 AND entity = 'core.company'",
+            member.tenant_id,
         )
         == 0
     )

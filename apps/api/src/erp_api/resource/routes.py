@@ -22,6 +22,7 @@ from erp_api.resource.lifecycle import (
     submit_document,
 )
 from erp_api.resource.read import list_documents, read_document, search_documents
+from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import create_document, patch_document
 
 router = APIRouter(prefix="/api/v1/resource", tags=["resource"])
@@ -137,6 +138,33 @@ async def get_resource(
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     document = await read_document(_engine(ctx, tx, registries), entity, wanted)
     return JSONResponse(content=document)
+
+
+@router.get(
+    "/{entity}/{document_id}/timeline",
+    responses={
+        400: {"description": "Bad limit or cursor"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def get_timeline(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """Document history: versions and lifecycle transitions, newest first (§19)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await read_timeline(
+        _engine(ctx, tx, registries), entity, wanted, limit=limit, cursor=cursor
+    )
+    return JSONResponse(content=result)
 
 
 @router.post(
