@@ -1,0 +1,465 @@
+"""Child-table reads and writes (§6.2, issue #24)."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+from erp_core import errors
+from erp_core.db import EngineConnection
+from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.permissions import writable_fields
+
+from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
+from erp_api.resource.common import (
+    CHILD_LINK_COLUMNS,
+    _bind_value,
+    _check_identifier,
+    _json_default,
+    _row_to_document,
+    _split_table,
+)
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    EngineHandle,
+    _bundle_for,
+    _field_levels,
+    _qualified,
+    _readable_names,
+    _strip_unreadable,
+)
+from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+
+
+def _require_parent_entity(bundle: CompiledRequest, entity_key: str, action: str) -> None:
+    """Reject direct child writes: child rows are managed through the parent.
+
+    Child rows are created, reordered and deleted by the parent's create and
+    PATCH flows in the parent's transaction; a direct write would bypass the
+    parent's lifecycle (a backdoor around submit/cancel immutability), so it
+    is a 400, never a silent success. Reads and lists stay available so
+    child rows are reportable through the query builder.
+    """
+    if bundle.entity.is_child:
+        raise errors.ValidationError(
+            f"Cannot {action} {entity_key} directly:"
+            " child rows are managed through the parent document",
+            field_errors=[
+                {
+                    "field": "document",
+                    "message": "write the parent document instead; child rows are saved with it",
+                }
+            ],
+        )
+
+
+async def _child_request(engine: EngineHandle, child_key: str) -> CompiledRequest:
+    """Load the compiled request bundle for a ``table`` field's child entity."""
+    try:
+        compiled, etag = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=child_key
+        )
+    except errors.NotFound:
+        raise errors.IntegrationError(f"Unknown child entity {child_key!r}") from None
+    if not compiled.is_child:
+        raise errors.IntegrationError(
+            f"Entity {child_key!r} is not a child entity: table fields must target child entities"
+        )
+    spec = get_write_spec(str(engine.tenant_id), child_key, compiled, etag)
+    schema, table = _split_table(compiled.table)
+    return CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+
+
+def _validate_child_rows(
+    entity_key: str,
+    field_name: str,
+    *,
+    child_key: str,
+    child_spec: WriteSpec,
+    writable: set[str],
+    known: set[str],
+    rows: Any,
+    partial: bool,
+) -> list[tuple[UUID | None, dict[str, Any]]]:
+    """Validate raw child rows against the child entity's write model.
+
+    Returns ``(row_id, values)`` pairs: ``row_id`` is set only on PATCH for
+    rows that match a stored row, ``None`` for rows to insert. New rows on
+    create carrying an ``id`` are rejected (ids are engine-assigned).
+
+    Rows may echo back what a read returned: ``id`` is the row identity
+    and the link columns plus standard columns are engine-managed, so they
+    are stripped before validation and ``idx`` is recomputed from the
+    incoming position. Anything else unknown or unwritable is 400.
+    """
+    if not isinstance(rows, list):
+        raise errors.ValidationError(
+            f"Invalid {entity_key} document: {len([field_name])} field problem(s)",
+            field_errors=[{"field": field_name, "message": "table field must be a list of rows"}],
+        )
+    validated: list[tuple[UUID | None, dict[str, Any]]] = []
+    for index, raw in enumerate(rows):
+        where = f"{field_name}[{index}]"
+        if not isinstance(raw, dict):
+            raise errors.ValidationError(
+                f"Invalid {entity_key} document: 1 field problem(s)",
+                field_errors=[{"field": where, "message": "child row must be a mapping"}],
+            )
+        row_id: UUID | None = None
+        if raw.get("id") is not None:
+            try:
+                row_id = UUID(str(raw["id"]))
+            except ValueError:
+                raise errors.ValidationError(
+                    f"Invalid {entity_key} document: 1 field problem(s)",
+                    field_errors=[
+                        {"field": f"{where}.id", "message": "child row id must be a UUID"}
+                    ],
+                ) from None
+            if not partial:
+                raise errors.ValidationError(
+                    f"Invalid {entity_key} document: 1 field problem(s)",
+                    field_errors=[
+                        {
+                            "field": f"{where}.id",
+                            "message": "child row ids are assigned by the engine",
+                        }
+                    ],
+                )
+        body = {
+            key: value
+            for key, value in raw.items()
+            if key != "id" and key not in CHILD_LINK_COLUMNS and key not in READABLE_STANDARD_FIELDS
+        }
+        denied = sorted(key for key in body if key in known and key not in writable)
+        unknown = sorted(key for key in body if key not in writable and key not in known)
+        problems = [
+            {"field": f"{where}.{key}", "message": f"unknown field {key!r}"} for key in unknown
+        ]
+        problems += [
+            {"field": f"{where}.{key}", "message": f"field {key!r} is not writable"}
+            for key in denied
+        ]
+        if problems:
+            raise errors.ValidationError(
+                f"Invalid {entity_key} document: {len(problems)} field problem(s)",
+                field_errors=problems,
+            )
+        try:
+            validated_row = validate_write_values(child_key, child_spec, body, partial=partial)
+        except errors.ValidationError as exc:
+            raise errors.ValidationError(
+                f"Invalid {entity_key} document: {len(exc.field_errors)} field problem(s)",
+                field_errors=[
+                    {
+                        "field": f"{where}.{error.get('field', '?')}",
+                        "message": error.get("message", ""),
+                    }
+                    for error in exc.field_errors
+                ],
+            ) from exc
+        validated.append((row_id, validated_row))
+    return validated
+
+
+async def _prepare_child_rows(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    parent_spec: WriteSpec,
+    raw: dict[str, Any],
+    partial: bool,
+) -> dict[str, tuple[CompiledRequest, list[tuple[UUID | None, dict[str, Any]]]]]:
+    """Validate incoming ``table`` payloads against each child entity (§7.2).
+
+    Returns ``field name -> (child bundle, validated rows)`` for every
+    table field present in the payload. Row columns keep the child
+    entity's own permlevels: a row column the caller cannot write is 400,
+    same as writing it through the parent field.
+    """
+    prepared: dict[str, tuple[CompiledRequest, list[tuple[UUID | None, dict[str, Any]]]]] = {}
+    for field_name, child_key in parent_spec.child_targets.items():
+        if field_name not in raw:
+            continue
+        child_bundle = await _child_request(engine, child_key)
+        child_grants = await _bundle_for(engine, child_key)
+        child_levels = _field_levels(child_bundle.entity)
+        child_writable = set(
+            writable_fields(
+                child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels
+            )
+        )
+        rows = _validate_child_rows(
+            entity_key,
+            field_name,
+            child_key=child_key,
+            child_spec=child_bundle.spec,
+            writable=child_writable,
+            known={name for name, _ in child_levels},
+            rows=raw[field_name],
+            partial=partial,
+        )
+        prepared[field_name] = (child_bundle, rows)
+    return prepared
+
+
+async def _load_child_rows(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    bundle: CompiledRequest,
+    parent_id: UUID,
+    parent_field: str,
+) -> list[Any]:
+    """Load stored child rows for one parent field, in ``idx`` order (§6.2)."""
+    names = [
+        "custom",
+        *(name for name in READABLE_STANDARD_FIELDS if name != "deleted_at"),
+        *bundle.spec.column_fields,
+        *CHILD_LINK_COLUMNS,
+    ]
+    select_list = ", ".join(
+        f'"{_check_identifier("column", name)}"' for name in dict.fromkeys(names)
+    )
+    rows: list[Any] = await connection.fetch(
+        f"SELECT {select_list} FROM {_qualified(bundle)}"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
+        ' AND deleted_at IS NULL ORDER BY "idx" ASC, "id" ASC',
+        tenant_id,
+        parent_id,
+        parent_field,
+    )
+    return rows
+
+
+async def _attach_child_tables(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    document: dict[str, Any],
+    *,
+    readable: set[str],
+) -> dict[str, Any]:
+    """Embed child tables into a parent document, ordered by ``idx`` (§12)."""
+    targets = bundle.spec.child_targets
+    if not targets:
+        return document
+    parent_id = UUID(str(document["id"]))
+    for field_name, child_key in targets.items():
+        if field_name not in readable:
+            continue
+        child_bundle = await _child_request(engine, child_key)
+        stored = await _load_child_rows(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            bundle=child_bundle,
+            parent_id=parent_id,
+            parent_field=field_name,
+        )
+        grants = await _bundle_for(engine, child_key)
+        child_readable = _readable_names(
+            grants,
+            engine=engine,
+            entity_key=child_key,
+            spec=child_bundle.spec,
+            compiled=child_bundle.entity,
+        ) | set(CHILD_LINK_COLUMNS)
+        document[field_name] = [
+            _strip_unreadable(_row_to_document(item), readable=child_readable) for item in stored
+        ]
+    return document
+
+
+async def _insert_child_rows(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    parent_id: UUID,
+    parent_field: str,
+    rows: list[tuple[UUID | None, dict[str, Any]]],
+    start_idx: int = 0,
+) -> None:
+    """Insert validated child rows with dense ``idx`` ordering (§6.2)."""
+    spec = bundle.spec
+    field_names = set(spec.writable) | set(spec.read_only)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    try:
+        for offset, (_, values) in enumerate(rows):
+            columns, custom = spec.split_storage(values)
+            insert_columns = [
+                "tenant_id",
+                "parent_id",
+                "parent_field",
+                "idx",
+                "owner_id",
+                "created_by",
+                "modified_by",
+            ]
+            insert_values: list[Any] = [
+                engine.tenant_id,
+                parent_id,
+                parent_field,
+                start_idx + offset,
+                engine.user_id,
+                engine.user_id,
+                engine.user_id,
+            ]
+            for name in spec.column_fields:
+                if name in columns:
+                    insert_columns.append(name)
+                    insert_values.append(_bind_value(columns[name]))
+            insert_columns.append("custom")
+            insert_values.append(json.dumps(custom, default=_json_default))
+            placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
+            quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
+            await engine.tx.connection.execute(
+                f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})",
+                *insert_values,
+            )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(
+            bundle.entity.key, exc, unique_columns=unique_columns, field_names=field_names
+        )
+
+
+async def _delete_child_rows(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    parent_id: UUID,
+    parent_field: str | None = None,
+) -> None:
+    """Delete child rows of one parent (one field, or every table field)."""
+    query = (
+        f"DELETE FROM {_qualified(bundle)}"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [engine.tenant_id, parent_id]
+    if parent_field is not None:
+        params.append(parent_field)
+        query += f" AND parent_field = ${len(params)}"
+    await engine.tx.connection.execute(query, *params)
+
+
+async def _save_child_diff(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    field_name: str,
+    child_bundle: CompiledRequest,
+    parent_id: UUID,
+    incoming: list[tuple[UUID | None, dict[str, Any]]],
+) -> None:
+    """Apply a diff-based child save in the parent's transaction (§11).
+
+    Rows carrying a stored id are updated in place, rows without an id are
+    inserted, and stored rows missing from the incoming list are deleted.
+    The incoming order sets ``idx``, so a reorder is just a PATCH that
+    resends the rows in the new order. Unknown ids are 400 (they cannot
+    belong to another parent's field, so this is never a hijack).
+    """
+    spec = child_bundle.spec
+    current = await _load_child_rows(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        bundle=child_bundle,
+        parent_id=parent_id,
+        parent_field=field_name,
+    )
+    known_ids = {row["id"] for row in current}
+    field_names = set(spec.writable) | set(spec.read_only)
+    unique_columns = await _unique_index_columns(
+        engine.tx.connection, child_bundle.schema, child_bundle.table
+    )
+    try:
+        seen: set[UUID] = set()
+        for index, (row_id, values) in enumerate(incoming):
+            columns, custom = spec.split_storage(values)
+            if row_id is None:
+                await _insert_child_rows(
+                    engine,
+                    bundle=child_bundle,
+                    parent_id=parent_id,
+                    parent_field=field_name,
+                    rows=[(None, values)],
+                    start_idx=index,
+                )
+                continue
+            if row_id not in known_ids:
+                raise errors.ValidationError(
+                    f"Invalid {entity_key} document: 1 field problem(s)",
+                    field_errors=[
+                        {
+                            "field": f"{field_name}[{index}].id",
+                            "message": f"unknown {child_bundle.entity.key} row {row_id}",
+                        }
+                    ],
+                )
+            seen.add(row_id)
+            assignments: list[str] = []
+            params: list[Any] = []
+            for name in spec.column_fields:
+                if name in columns:
+                    params.append(_bind_value(columns[name]))
+                    assignments.append(f'"{_check_identifier("column", name)}" = ${len(params)}')
+            params.append(json.dumps(custom, default=_json_default))
+            assignments.append(f'"custom" = ${len(params)}')
+            params.append(index)
+            assignments.append(f'"idx" = ${len(params)}')
+            params.append(engine.user_id)
+            assignments.append(f'"modified_by" = ${len(params)}')
+            assignments.append('"modified_at" = now()')
+            assignments.append('"version" = "version" + 1')
+            params.extend([row_id, engine.tenant_id])
+            id_pos, tenant_pos = len(params) - 1, len(params)
+            await engine.tx.connection.execute(
+                f"UPDATE {_qualified(child_bundle)} SET {', '.join(assignments)}"
+                f" WHERE id = ${id_pos} AND tenant_id = ${tenant_pos} AND deleted_at IS NULL",
+                *params,
+            )
+        for stored_id in known_ids:
+            if stored_id not in seen:
+                await engine.tx.connection.execute(
+                    f"DELETE FROM {_qualified(child_bundle)}"
+                    " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+                    stored_id,
+                    engine.tenant_id,
+                )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(
+            child_bundle.entity.key, exc, unique_columns=unique_columns, field_names=field_names
+        )
+
+
+async def _copy_child_rows(
+    engine: EngineHandle,
+    *,
+    child_bundle: CompiledRequest,
+    source_parent_id: UUID,
+    target_parent_id: UUID,
+    parent_field: str,
+) -> None:
+    """Copy child rows to an amended draft (``NAME-1`` owns its own rows).
+
+    Amendments duplicate the document: the copy gets fresh row identities
+    under the new parent id with the same field, order, values and custom
+    payload, so editing the amendment never touches the cancelled original.
+    """
+    spec = child_bundle.spec
+    stored = [f'"{_check_identifier("column", name)}"' for name in spec.column_fields]
+    extra = f", {', '.join(stored)}" if stored else ""
+    await engine.tx.connection.execute(
+        f"INSERT INTO {_qualified(child_bundle)}"
+        f" (tenant_id, parent_id, parent_field, idx, owner_id, created_by, modified_by{extra},"
+        ' "custom")'
+        f" SELECT tenant_id, $1, parent_field, idx, owner_id, created_by, modified_by{extra},"
+        ' "custom"'
+        f" FROM {_qualified(child_bundle)}"
+        " WHERE tenant_id = $2 AND parent_id = $3 AND parent_field = $4"
+        " AND deleted_at IS NULL",
+        target_parent_id,
+        engine.tenant_id,
+        source_parent_id,
+        parent_field,
+    )

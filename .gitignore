@@ -16,3 +16,6 @@ supabase/.temp/
 .pi/tasks/
 .orchestrator/
 .claude/launch.json
+apps/docs/root-docs/
+apps/docs/build/
+apps/docs/.docusaurus/

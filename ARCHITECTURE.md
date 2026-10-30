@@ -1643,6 +1643,7 @@ JustERP/
     worker/               # worker entrypoint (same codebase as api)
     web/                  # React app
     mcp/                  # MCP server for AI agents (stdio, FastMCP)
+    docs/                 # Docusaurus site: internal/ (contributors) and public/ (users, admins, module developers)
   packages/
     erp-core/             # Python: engine, metadata compiler, hooks, permissions, query builder
     erp-remote-sdk/       # Python SDK for remote modules
@@ -1663,9 +1664,6 @@ JustERP/
     erp-cli/              # erp modules / tenant / metadata / dist / build / dev / test commands
   deploy/
     helm/justerp/         # Helm chart (see Deployment below)
-  docs/
-    internal/             # contributor docs, ADRs, runbooks
-    public/               # user, admin, and module developer docs site
   justerp.deploy.yaml     # distribution manifest (9.8)
   docker-compose.yml      # api, worker, web, rustfs (S3), local Supabase
 ```
@@ -1676,13 +1674,17 @@ JustERP/
 
 ```bash
 supabase start                         # local Postgres, Auth, Storage, Realtime
-erp modules install --all              # migrate + sync metadata
-erp tenant create demo --with-sample-data
-uv run erp dev                         # api + worker with reload
-pnpm --filter web dev                  # frontend
+supabase migration up --local            # apply platform migrations
+uv run erp modules install --all         # migrate + sync metadata
+uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
+uv run erp dev                         # api + worker + web app with reload
 ```
 
 This is the platform contributors' flow. **Module developers** use `erp dev` and `erp test` from their own module repository instead (9.10), without cloning this repository.
+
+### Documentation
+
+All documentation is written in **Docusaurus**: one site in `apps/docs` with an `internal` docs instance (contributor guide, ADRs, runbooks) and a `public` one (user and admin guides, module authoring, API reference, self-hosting). `README.md`, this file (cited by section number in code and issues) and `skills/*.md` stay at the repository root and are rendered by the site, not copied. A change that alters behaviour, commands, APIs or procedures updates the docs in the same pull request, and the docs build (broken links and anchors fail it) is a CI gate. The full directive is in `skills/DOCS.md`.
 
 ### Adding a field to a module (developer)
 

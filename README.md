@@ -41,6 +41,7 @@ apps/
   worker/         background worker (outbox, jobs, schedules)
   web/            React app
   mcp/            MCP server for AI agents
+  docs/           Docusaurus site: internal (contributors) and public docs
 packages/
   erp-core/       engine: controllers, hooks, errors, storage
   erp-remote-sdk/ SDK for out-of-process (remote) modules
@@ -69,7 +70,7 @@ supabase start
 ```
 
 ```bash
-supabase migration up
+supabase migration up --local
 ```
 
 ```bash
@@ -90,7 +91,7 @@ Create a demo tenant with a login and sample data (the initial admin
 password is printed once; use `--password-stdin` for scripts):
 
 ```bash
-uv run erp tenant create demo --with-sample-data
+uv run erp tenant create demo --admin-email admin@example.com --with-sample-data
 ```
 
 Run everything with reload and prefixed logs (API + worker + web app;
@@ -143,7 +144,7 @@ Database rules: migrations are **forward-only** (never edit an applied file) and
 
 ## CI
 
-- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end and licenses. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
+- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](https://github.com/Gepsonka/JustERP/blob/master/tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end and licenses. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
 - **Releases** (`.github/workflows/release.yml`) run every scope on a `v*` tag, or on demand.
 - The **CI result** job is the one to require in branch protection. It passes when every selected job passed or was skipped.
 - Changes to the workflows or to `tools/ci/` run everything. A new package needs an entry in `scopes.toml`.
@@ -160,7 +161,7 @@ A module is a folder in `modules/` with a `module.yaml` manifest, entity and vie
 
 ## Deployment
 
-The distribution manifest (`justerp.deploy.yaml`) lists the first-party, custom and third-party modules in a deployment; `erp build` fetches the sources, validates manifests, resolves dependencies, writes `justerp.lock`, and generates the backend/web Docker images, a compose file and Helm values. A Helm chart deploys it to Kubernetes (`ARCHITECTURE.md` §9.8, §21; `docs/adr/0001-distribution-manifest.md`; example in `examples/notes-distribution/`). Desktop and mobile clients are on the roadmap.
+The distribution manifest (`justerp.deploy.yaml`) lists the first-party, custom and third-party modules in a deployment; `erp build` fetches the sources, validates manifests, resolves dependencies, writes `justerp.lock`, and generates the backend/web Docker images, a compose file and Helm values. A Helm chart deploys it to Kubernetes (`ARCHITECTURE.md` §9.8, §21; `apps/docs/internal/adr/0001-distribution-manifest.md`; example in `examples/notes-distribution/`). Desktop and mobile clients are on the roadmap.
 
 ## Dependency license policy
 
@@ -175,7 +176,7 @@ Every third-party dependency (Python and npm, including transitive and dev depen
 
 **Never allowed:** AGPL, SSPL, BUSL, Elastic License, Commons Clause, non-commercial licenses, and anything proprietary or without a license.
 
-- The policy lives in [`license-policy.toml`](license-policy.toml). Any other license needs an entry under `[[exceptions]]` with a reason, approved in the PR.
+- The policy lives in [`license-policy.toml`](https://github.com/Gepsonka/JustERP/blob/master/license-policy.toml). Any other license needs an entry under `[[exceptions]]` with a reason, approved in the PR.
 - Check before adding a dependency:
 
 ```bash
@@ -193,12 +194,13 @@ Shared rules live in `skills/`:
 - `SUPABASE.md`: schema, RLS, ledgers, pgTAP
 - `REACT.md`: TypeScript and pnpm, Vitest
 - `FRONTEND_TESTING.md`: Vitest unit tests and Playwright E2E
+- `DOCS.md`: documentation is written in Docusaurus
 
 ## Documentation and roadmap
 
 - [`ARCHITECTURE.md`](ARCHITECTURE.md): the full design
 - [Roadmap](https://github.com/Gepsonka/JustERP/issues/82) and [milestones](https://github.com/Gepsonka/JustERP/milestones): five phases from proof of concept to ecosystem
-- Internal and public documentation sites are planned (`docs/internal`, `docs/public`)
+- All documentation is written in Docusaurus (`apps/docs`: an internal site for contributors and a public one for users, admins and module developers); see [`skills/DOCS.md`](skills/DOCS.md). The internal site is live (#87); user and admin guides land in #88, module authoring and API reference in #89. Preview locally with `pnpm --filter @justerp/docs start`.
 
 ## License
 

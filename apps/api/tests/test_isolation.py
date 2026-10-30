@@ -78,6 +78,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "PATCH /api/v1/resource/{entity}/{document_id}": (
         "test_resource_get_and_patch_cross_tenant_are_404_and_unchanged",
     ),
+    "GET /api/v1/resource/{entity}/search": ("test_search_returns_only_own_rows",),
     "POST /api/v1/resource/{entity}/{document_id}/actions/{action}": (
         "test_lifecycle_actions_cross_tenant_are_404_and_unchanged",
     ),
@@ -715,6 +716,38 @@ async def test_cursor_from_other_tenant_cannot_leak(seed: dict[str, Any]) -> Non
             item["tenant_id"] == str(seed["tenant_b"]["tenant_id"])
             for item in tampered.json()["items"]
         )
+
+
+async def test_search_returns_only_own_rows(seed: dict[str, Any]) -> None:
+    """The search endpoint never returns another tenant's rows."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    for app in (app_a, app_b):
+        created = await _request(
+            app,
+            "POST",
+            f"/api/v1/resource/{CUSTOMER}",
+            json={"customer_name": "Iso Searchable", "status": "Lead"},
+        )
+        assert created.status_code == 201, created.text
+
+    found_a = await _request(
+        app_a, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "Iso Search"}
+    )
+    assert found_a.status_code == 200, found_a.text
+    items_a = found_a.json()["items"]
+    assert len(items_a) == 1, items_a
+    assert items_a[0]["customer_name"] == "Iso Searchable"
+    assert set(items_a[0]) <= {"id", "name", "customer_name", "email"}, items_a
+
+    found_b = await _request(
+        app_b, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "Iso Search"}
+    )
+    assert found_b.status_code == 200, found_b.text
+    items_b = found_b.json()["items"]
+    assert len(items_b) == 1, items_b
+    assert items_b[0]["id"] != items_a[0]["id"]
 
 
 async def test_me_returns_only_own_identity(seed: dict[str, Any]) -> None:

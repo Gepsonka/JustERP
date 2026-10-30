@@ -1,0 +1,25 @@
+{
+  "name": "@justerp/docs",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "start": "node scripts/copy-root-docs.mjs && docusaurus start --port 3149",
+    "build": "node scripts/copy-root-docs.mjs && docusaurus build",
+    "serve": "docusaurus serve --port 3149",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "echo lint-ok"
+  },
+  "devDependencies": {
+    "@docusaurus/core": "^3.10.0",
+    "@docusaurus/plugin-content-docs": "^3.10.0",
+    "@docusaurus/preset-classic": "^3.10.0",
+    "@docusaurus/theme-mermaid": "^3.10.0",
+    "@docusaurus/tsconfig": "^3.10.0",
+    "@docusaurus/types": "^3.10.0",
+    "@mdx-js/react": "^3.0.0",
+    "@mermaid-js/layout-elk": "^0.1.9",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "typescript": "^5.6.3"
+  }
+}

@@ -37,6 +37,7 @@ jobs:
       db: true
       e2e: true
       licenses: true
+      docs: true
 
   result:
     name: Release result

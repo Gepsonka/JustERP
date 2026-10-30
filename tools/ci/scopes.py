@@ -144,6 +144,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "db": flag("db"),
         "e2e": flag("e2e"),
         "licenses": flag("licenses"),
+        "docs": flag("docs"),
         "summary": ", ".join(s.name for s in chosen) or "nothing to test",
     }
 
