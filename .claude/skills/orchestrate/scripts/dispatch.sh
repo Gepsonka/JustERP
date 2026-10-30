@@ -13,11 +13,17 @@ mkdir -p "$STATE"
 issue_json="$(gh issue view "$ISSUE" --json number,title,body,state,labels,milestone)"
 [[ "$(jq -r .state <<<"$issue_json")" == "OPEN" ]] || { echo "issue #$ISSUE is not open" >&2; exit 1; }
 
+# Several dispatches may start at once; git refuses concurrent ref updates, so serialize this part.
+lock="$ROOT/.orchestrator/.git-lock"
+until mkdir "$lock" 2>/dev/null; do sleep 1; done
+trap 'rmdir "$lock" 2>/dev/null || true' EXIT
 git -C "$ROOT" fetch --quiet origin "$BASE"
 if [[ ! -d "$WT" ]]; then
   mkdir -p "$WORKTREES"
   git -C "$ROOT" worktree add --quiet -b "$BRANCH" "$WT" "origin/$BASE"
 fi
+rmdir "$lock"
+trap - EXIT
 
 echo "installing dependencies in $WT"
 {

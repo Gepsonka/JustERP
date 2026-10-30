@@ -15,7 +15,8 @@ The `GITHUB_TOKEN` environment variable holds a fine-grained token that can read
 
 ## 1. Pick tickets
 
-1. Read the roadmap issue (#82) and the current phase epic. Work in phase order; inside a phase, follow the order in the epic's checklist unless an issue says it depends on another.
+1. Always read each issue's title and body before writing its notes; never infer an issue from its number.
+2. Read the roadmap issue (#82) and the current phase epic. Work in phase order; inside a phase, follow the order in the epic's checklist unless an issue says it depends on another.
 2. Skip issues that are closed, labeled `decision` or `epic`, already have an open PR, or already have a `.orchestrator/issue-<n>/` folder that is not archived.
 3. Confirm the batch with the user before dispatching, unless they already named the tickets.
 
@@ -51,6 +52,8 @@ Check on agents at any time with:
 ```
 
 Never poll in a loop. Wait for the background-task notification.
+
+A run that makes no progress (its session and log stop growing) for 20 minutes is killed and retried once in a fresh session (`ORCH_STALL_SECONDS`). Even so, check `status.sh` whenever no notification has arrived for a long time.
 
 ## 3. Review
 
@@ -157,15 +160,11 @@ Review again when it finishes. After **3 rounds** that still are not satisfactor
 4. **Merge only when every check has passed**, including the **CI result** job, which sums up the scoped PR checks. Never merge with no checks reported, or while any check is pending. Never use `--admin`, and never bypass branch protection or failing checks.
 
    ```bash
-   env -u GITHUB_TOKEN gh pr merge <pr> --squash --delete-branch
-   ```
-5. Clean up:
-
-   ```bash
-   .claude/skills/orchestrate/scripts/cleanup.sh <issue-number>
+   .claude/skills/orchestrate/scripts/merge.sh <issue-number>
    ```
 
-   This removes the worktree and local branch, and archives the ticket's state and logs.
+   `merge.sh` refuses unless every check passed, then squash-merges, deletes the branch, runs `cleanup.sh` (worktree, local branch, archived logs) and ticks the ticket in its epic.
+5. Watch CI for a PR in the background with `scripts/watch-ci.sh <issue-number>`.
 6. Tick the ticket in its phase epic if GitHub did not already. Then dispatch the next ticket.
 
 ## Rules

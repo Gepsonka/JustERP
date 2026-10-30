@@ -8,6 +8,8 @@ BASE="${ORCH_BASE:-master}"
 # Every agent run uses this model; change it here, not per run.
 PI_MODEL="opencode-go/muse-spark-1.3-contributor"
 MAX_NUDGES="${ORCH_MAX_NUDGES:-2}"
+# A run whose session and log stop growing for this long is considered hung and is killed.
+STALL_SECONDS="${ORCH_STALL_SECONDS:-1200}"
 NUDGE="Your last message ended your turn without finishing the ticket. If it contained a tool call written as text, that call was NOT executed: make it again as a real tool call. Continue the work until the ticket is done and committed, then reply with the final report in the required shape."
 
 require_issue() {
@@ -41,39 +43,65 @@ run_pi() {
   }
   pi_args
 
-  echo "running" > "$STATE/status"
-  echo "issue #$ISSUE round $round: pi running in $WT (log: $log)"
-  local code=0 nudges=0
-  ( cd "$WT" && pi "${args[@]}" -- "$(cat "$prompt_file")" ) > "$log" 2>&1 || code=$?
-  # The provider can refuse to replay a long session (HTTP 400). Start a fresh session that
-  # picks up from the worktree, with the original brief and this round's request.
-  if [[ "$code" != 0 && "$round" -gt 1 ]] && grep -q "API error (400)" "$log"; then
-    SESSION_ID="issue-$ISSUE-s$round"
+  # Run pi with one prompt, appending to the round log. Kill it (exit 124) if neither its session
+  # nor the log grows for STALL_SECONDS: a provider hiccup can leave pi waiting forever.
+  run_watched() {
+    ( cd "$WT" && exec pi "${args[@]}" -- "$1" ) >> "$log" 2>&1 &
+    local pid=$! last size cur
+    last=$(date +%s)
+    size=-1
+    while kill -0 "$pid" 2>/dev/null; do
+      sleep 20
+      cur=$( { cat "$STATE"/session/*.jsonl 2>/dev/null; cat "$log"; } | wc -c | tr -d ' ')
+      if [[ "$cur" != "$size" ]]; then size=$cur; last=$(date +%s); fi
+      if (( $(date +%s) - last > STALL_SECONDS )); then
+        echo "----- no progress for ${STALL_SECONDS}s, killing pi -----" >> "$log"
+        kill "$pid" 2>/dev/null; sleep 5; kill -9 "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        return 124
+      fi
+    done
+    wait "$pid"
+  }
+
+  # Start a fresh session that picks up from the worktree, with the brief and this round's request.
+  start_fresh() {
+    SESSION_ID="issue-$ISSUE-s$round-$1"
     echo "$SESSION_ID" > "$STATE/session-id"
     pi_args
-    local fresh="$STATE/resume-$round.md"
+    local fresh="$STATE/resume-$round-$1.md"
     {
       cat "$STATE/brief.md"
       echo
       echo "--- Continuing earlier work ---"
-      echo "An earlier agent session on this ticket can no longer be resumed. Its work is in this worktree:"
+      echo "An earlier agent session on this ticket cannot be continued. Any work it did is in this worktree:"
       echo "start with \`git log --oneline origin/$BASE..HEAD\`, \`git status\` and \`git diff\`, then continue from there."
       echo
       echo "--- Current request ---"
       cat "$prompt_file"
     } > "$fresh"
-    echo "issue #$ISSUE round $round: session could not be resumed, starting fresh session $SESSION_ID"
-    echo "----- fresh session $SESSION_ID -----" >> "$log"
+    echo "issue #$ISSUE round $round: starting fresh session $SESSION_ID ($1)"
+    echo "----- fresh session $SESSION_ID ($1) -----" >> "$log"
     code=0
-    ( cd "$WT" && pi "${args[@]}" -- "$(cat "$fresh")" ) >> "$log" 2>&1 || code=$?
-  fi
+    run_watched "$(cat "$fresh")" || code=$?
+  }
+
+  echo "running" > "$STATE/status"
+  echo "issue #$ISSUE round $round: pi running in $WT (log: $log)"
+  local code=0 nudges=0
+  : > "$log"
+  run_watched "$(cat "$prompt_file")" || code=$?
+  # A hung run is retried once in a fresh session.
+  if [[ "$code" == 124 ]]; then start_fresh stalled; fi
+  # The provider can refuse to replay a long session (HTTP 400).
+  if [[ "$code" != 0 && "$round" -gt 1 ]] && grep -q "API error (400)" "$log"; then start_fresh unresumable; fi
   # Some models end a turn by writing a tool call as text, or stop before the report. Nudge the
   # same session to carry on, at most MAX_NUDGES times, until the final report appears.
   while [[ "$code" == 0 && "$nudges" -lt "$MAX_NUDGES" ]] && ! grep -q "^## Acceptance criteria" "$log"; do
     nudges=$((nudges + 1))
     echo "issue #$ISSUE round $round: no final report yet, nudging the agent ($nudges/$MAX_NUDGES)"
     echo "----- nudge $nudges -----" >> "$log"
-    ( cd "$WT" && pi "${args[@]}" -- "$NUDGE" ) >> "$log" 2>&1 || code=$?
+    run_watched "$NUDGE" || code=$?
   done
   echo "$code" > "$STATE/exit-code"
   if [[ "$code" == 0 ]]; then echo "needs-review" > "$STATE/status"; else echo "failed" > "$STATE/status"; fi
