@@ -19,7 +19,11 @@ if [[ "$total" == 0 || "$failing" != 0 || "$pending" != 0 ]]; then
   exit 1
 fi
 
-gh_ pr merge "$pr" -R "$repo" --squash --delete-branch > /dev/null
+if ! gh_ pr merge "$pr" -R "$repo" --squash --delete-branch > /dev/null 2>&1; then
+  echo "gh pr merge failed (GraphQL?); using the REST API" >&2
+  gh_ api -X PUT "repos/$repo/pulls/$pr/merge" -f merge_method=squash --jq .merged > /dev/null
+  gh_ api -X DELETE "repos/$repo/git/refs/heads/$BRANCH" > /dev/null 2>&1 || true
+fi
 [[ "$(gh_ pr view "$pr" -R "$repo" --json state --jq .state)" == "MERGED" ]] || { echo "merge of PR #$pr failed" >&2; exit 1; }
 echo "merged PR #$pr for issue #$ISSUE"
 

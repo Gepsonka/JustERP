@@ -6,8 +6,14 @@ source "$(dirname "$0")/common.sh"
 
 creds="$ROOT/.orchestrator/test-user.env"
 if [[ -f "$creds" ]]; then
-  echo "test user already exists; credentials in $creds"
-  exit 0
+  # The stored credentials only count if the user still exists (a database reset removes it).
+  eval "$(cd "$ROOT" && supabase status -o env 2>/dev/null | grep -E '^(API_URL|ANON_KEY)=')"
+  ( set -a; source "$creds"; set +a
+    curl -sf -o /dev/null -X POST "$API_URL/auth/v1/token?grant_type=password" -H "apikey: $ANON_KEY" \
+      -H "Content-Type: application/json" -d "{\"email\": \"$TEST_USER_EMAIL\", \"password\": \"$TEST_USER_PASSWORD\"}" ) \
+    && { echo "test user already exists; credentials in $creds"; exit 0; }
+  echo "stored test user no longer signs in; recreating"
+  rm -f "$creds"
 fi
 mkdir -p "$ROOT/.orchestrator"
 

@@ -63,7 +63,7 @@ When an agent finishes, read its final report at the end of `.orchestrator/issue
 .claude/skills/orchestrate/scripts/review.sh <issue-number>
 ```
 
-Add `--db` for tickets that touch the database. This resets the local Supabase database, so only use it when no other database ticket is running.
+Add `--db` for tickets that touch the database. It applies the branch's migrations to the shared local Supabase database, reinstalls the `core` module and runs pgTAP. It never resets the database, because other agents work in it; CI's database job tests a fresh database on every PR.
 
 `review.sh` prints the commits, the diff stat and the result of every check (ruff, mypy, pytest, typecheck, unit tests, theme check, license check, and pgTAP with `--db`). Then read the full diff yourself:
 
