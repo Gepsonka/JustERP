@@ -34,9 +34,12 @@ The ``fieldtype`` values below are the storage-relevant types #15 will map onto:
 
 Out of scope for v0 (each raises a clear :class:`FilterError` on use):
 
-- ``descendant_of`` (tree entities) and dot-path link joins such as
-  ``customer.loyalty_tier``. Only ``custom.*`` dotted names work, because they
-  address the tenant ``custom`` JSONB column, not a join.
+- ``descendant_of`` (tree entities). Dot-path link joins such as
+  ``customer.loyalty_tier`` are resolved by the API layer (issue #25), which
+  compiles each join target with an aliased field spec; a dotted name passed
+  to :func:`compile_filter` directly is still rejected (only ``custom.*``
+  dotted names work here, because they address the tenant ``custom`` JSONB
+  column, not a join).
 """
 
 from __future__ import annotations
@@ -123,12 +126,19 @@ class FilterField:
 
     ``column``/``custom_key`` are validated as SQL identifiers at construction
     (a programmer error fails fast here, not at request time).
+
+    ``table_alias`` renders the field against a joined table (issue #25): the
+    API layer compiles link-join targets with an alias such as ``"j0"`` so
+    the same whitelist and casts apply inside ``EXISTS`` subqueries. Direct
+    dotted field names are still rejected by :func:`compile_filter`; the API
+    layer resolves dot paths into aliased field specs before compiling.
     """
 
     name: str
     column: str
     fieldtype: FieldType = "text"
     custom_key: str | None = None
+    table_alias: str | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -136,6 +146,8 @@ class FilterField:
         _check_identifier("column", self.column)
         if self.custom_key is not None:
             _check_identifier("custom_key", self.custom_key)
+        if self.table_alias is not None:
+            _check_identifier("table_alias", self.table_alias)
         if self.fieldtype not in (
             "text",
             "int",
@@ -282,10 +294,21 @@ def _compile_condition(
 
 
 def _target_expression(field: FilterField) -> ColumnElement[Any]:
-    """SQL expression for a field: bare column, or ``custom ->> 'key'`` cast."""
+    """SQL expression for a field: bare column, or ``custom ->> 'key'`` cast.
+
+    With ``table_alias`` the expression renders against the joined table
+    (``"j0"."status"``, ``j0.custom ->> 'key'``); otherwise the base table.
+    """
+    if field.table_alias is None:
+        if field.custom_key is None:
+            return sa.column(field.column)
+        text = sa.column(field.column).op("->>")(sa.literal(field.custom_key))
+        return _cast_custom_text(text, field)
+    aliased_table = sa.table(field.table_alias, sa.column(field.column))
+    aliased_column = aliased_table.c[field.column]
     if field.custom_key is None:
-        return sa.column(field.column)
-    text = sa.column(field.column).op("->>")(sa.literal(field.custom_key))
+        return aliased_column
+    text = aliased_column.op("->>")(sa.literal(field.custom_key))
     return _cast_custom_text(text, field)
 
 
