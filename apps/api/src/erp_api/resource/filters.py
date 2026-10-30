@@ -1,0 +1,728 @@
+"""Dot-path joins, filter compilation, sorting and order-by parsing."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from erp_core import errors
+from erp_core.filters import (
+    MAX_CONDITIONS,
+    MAX_DEPTH,
+    FieldType,
+    FilterError,
+    compile_filter,
+    compile_to_sql,
+)
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.permissions import PermissionBundle, readable_fields
+
+from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
+from erp_api.resource.common import (
+    _CHILD_SORTABLE,
+    _FILTERABLE_TYPES,
+    _IDENTIFIER,
+    _SORTABLE_STANDARD,
+    _check_identifier,
+    _filter_fields,
+    _offset_placeholders,
+    _parse_json_object,
+    _split_table,
+)
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    EngineHandle,
+    _bundle_for,
+    _ensure_any_grant,
+    _field_levels,
+    _qualified,
+    _readable_names,
+    _record_clause,
+)
+
+# ---------------------------------------------------------------------------
+# Dot-path joins (issue #25, §12)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class _DotHop:
+    """One link hop of a dot path: the declared link and its target entity."""
+
+    link_name: str
+    storage: str  # "column" | "custom"
+    target_key: str
+    target: CompiledRequest
+    grants: PermissionBundle
+    readable: set[str]
+
+
+@dataclass
+class _DotTarget:
+    """A resolved dot path: one or two hops plus the filterable final field."""
+
+    hops: list[_DotHop]
+    final_name: str
+    target: CompiledRequest
+    grants: PermissionBundle
+    readable: set[str]
+    fieldtype: FieldType
+
+
+def _dot_identifier(part: object, *, path: str) -> str:
+    """Validate one dot-path segment; anything hostile is a 400 (never SQL)."""
+    if not isinstance(part, str) or _IDENTIFIER.match(part) is None:
+        raise FilterError(f"{path}.field: invalid field path segment {part!r}", path=path)
+    return part
+
+
+def _dot_not_readable(entity_key: str, field_path: str, name: str) -> errors.ValidationError:
+    return errors.ValidationError(
+        f"Invalid filter on {entity_key}: field {field_path!r} is not readable for your roles",
+        field_errors=[
+            {
+                "field": field_path,
+                "message": f"field {field_path!r} is not readable for your roles",
+            }
+        ],
+    )
+
+
+def _link_storage(spec: WriteSpec, *, entity_key: str, field_name: str) -> str:
+    """Where a link field's UUID lives: a real column or the custom JSONB."""
+    if field_name in spec.custom_fields:
+        return "custom"
+    if field_name in spec.column_fields:
+        return "column"
+    raise errors.IntegrationError(
+        f"Entity {entity_key!r} field {field_name!r}: link has no column or custom storage"
+    )
+
+
+async def _resolve_dot_target(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    compiled: CompiledEntity,
+    spec: WriteSpec,
+    grants: PermissionBundle,
+    segments: list[str],
+    path: str,
+    for_order: bool,
+    order_by: str | None = None,
+) -> _DotTarget:
+    """Resolve ``a.b`` / ``a.b.c`` through declared link fields (issue #25).
+
+    Only ``link`` fields are followed — never arbitrary identifiers, never
+    ``dynamic_link`` (its target varies per row). Every hop's link column
+    and the final field must be readable at the caller's permlevel; every
+    traversed entity needs a read grant. Failures are 400s naming the path,
+    except a missing read grant, which stays 403 like the base list.
+    """
+    field_path = ".".join(segments)
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=spec, compiled=compiled
+    )
+    current_key, current_compiled, current_spec, current_grants = (
+        entity_key,
+        compiled,
+        spec,
+        grants,
+    )
+    current_readable = readable
+    hops: list[_DotHop] = []
+    for link_name in segments[:-1]:
+        if link_name in READABLE_STANDARD_FIELDS or link_name not in current_readable:
+            raise _dot_not_readable(current_key, field_path, link_name)
+        declared = next((item for item in current_compiled.fields if item.name == link_name), None)
+        if declared is None or declared.type not in ("link", "dynamic_link"):
+            raise FilterError(f"{path}.field: unknown link field {field_path!r}", path=path)
+        if declared.type == "dynamic_link":
+            raise FilterError(
+                f"{path}.field: cannot follow dynamic_link {field_path!r};"
+                " filter the entity key column instead",
+                path=path,
+            )
+        if not declared.target:
+            raise errors.IntegrationError(
+                f"Entity {current_key!r} field {link_name!r}: link needs a target entity"
+            )
+        storage = _link_storage(current_spec, entity_key=current_key, field_name=link_name)
+        try:
+            target_compiled, etag = await get_compiled_entity(
+                engine.tx, tenant_id=engine.tenant_id, entity_key=declared.target
+            )
+        except errors.NotFound as exc:
+            raise errors.ValidationError(
+                f"Invalid filter on {entity_key}: {field_path!r} points at an"
+                " unknown or disabled entity",
+                field_errors=[
+                    {
+                        "field": field_path,
+                        "message": f"{field_path!r} points at an unknown or disabled entity",
+                    }
+                ],
+            ) from exc
+        if target_compiled.is_child:
+            raise FilterError(
+                f"{path}.field: cannot follow {field_path!r} into a child entity",
+                path=path,
+            )
+        target_grants = await _bundle_for(engine, declared.target)
+        _ensure_any_grant(target_grants, engine=engine, entity_key=declared.target, right="read")
+        target_spec = get_write_spec(str(engine.tenant_id), declared.target, target_compiled, etag)
+        schema, table = _split_table(target_compiled.table)
+        hops.append(
+            _DotHop(
+                link_name=link_name,
+                storage=storage,
+                target_key=declared.target,
+                target=CompiledRequest(
+                    entity=target_compiled,
+                    etag=etag,
+                    spec=target_spec,
+                    schema=schema,
+                    table=table,
+                ),
+                grants=target_grants,
+                readable=set(
+                    readable_fields(
+                        target_grants,
+                        roles=engine.roles,
+                        entity_key=declared.target,
+                        fields=_field_levels(target_compiled),
+                    )
+                ),
+            )
+        )
+        current_key, current_compiled, current_spec, current_grants = (
+            declared.target,
+            target_compiled,
+            target_spec,
+            target_grants,
+        )
+        current_readable = hops[-1].readable
+    final_name = segments[-1]
+    final_fields = _filter_fields(current_spec)
+    final_declared = final_fields.get(final_name)
+    if final_declared is None:
+        raise FilterError(f"{path}.field: unknown field {field_path!r}", path=path)
+    if final_name not in READABLE_STANDARD_FIELDS and final_name not in current_readable:
+        raise _dot_not_readable(current_key, field_path, final_name)
+    if for_order:
+        _require_dot_sortable(
+            current_spec,
+            final_name=final_name,
+            field_path=field_path,
+            order_by=order_by,
+        )
+    schema, table = _split_table(current_compiled.table)
+    return _DotTarget(
+        hops=hops,
+        final_name=final_name,
+        target=CompiledRequest(
+            entity=current_compiled,
+            etag=hops[-1].target.etag if hops else "",
+            spec=current_spec,
+            schema=schema,
+            table=table,
+        ),
+        grants=current_grants,
+        readable=current_readable,
+        fieldtype=final_declared.fieldtype,
+    )
+
+
+def _require_dot_sortable(
+    spec: WriteSpec, *, final_name: str, field_path: str, order_by: str | None
+) -> None:
+    """Mirror :func:`_parse_order_by` for a dot-path final field.
+
+    Only real columns sort in v0; custom JSONB keyset ordering arrives later.
+    """
+    if final_name in _SORTABLE_STANDARD:
+        return
+    if final_name in spec.custom_fields:
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0",
+            field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
+        )
+    mapped = _FILTERABLE_TYPES.get(spec.field_types.get(final_name, ""))
+    if final_name and final_name in spec.column_fields and mapped is not None:
+        return
+    raise errors.ValidationError(
+        f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}",
+        field_errors=[
+            {"field": "order_by", "message": f"unknown or unsortable field {field_path!r}"}
+        ],
+    )
+
+
+def _link_ref_sql(*, parent_qual: str, storage: str, field_name: str) -> str:
+    """SQL for a link's UUID: a qualified column or a ``custom ->>`` cast.
+
+    ``parent_qual`` is an already-quoted qualifier with a trailing dot
+    (``'"customer".'`` for the base table, ``'"__link0".'`` for a join).
+    The field name passed :func:`_check_identifier`, so inlining it is safe.
+    """
+    column = _check_identifier("column", field_name)
+    if storage == "column":
+        return f'{parent_qual}"{column}"'
+    return f"CAST({parent_qual}\"custom\" ->> '{column}' AS UUID)"
+
+
+def _dot_alias(index: int) -> str:
+    """Join alias for one dot-path level (internal constant, always valid)."""
+    return _check_identifier("table", f"__link{index}")
+
+
+def _compile_aliased_leaf(
+    *, spec: WriteSpec, alias: str, field_name: str, op: object, value: Any
+) -> tuple[str, list[Any]]:
+    """Compile one ``{field, op, value}`` leaf against an aliased table."""
+    predicate = compile_filter(
+        {"field": field_name, "op": op, "value": value},
+        fields=_filter_fields(spec, table_alias=alias),
+    )
+    assert predicate is not None
+    sql, bound = compile_to_sql(predicate)
+    return sql, list(bound.values())
+
+
+async def _dot_exists_sql(
+    engine: EngineHandle,
+    *,
+    base_bundle: CompiledRequest,
+    dot: _DotTarget,
+    op: object,
+    value: Any,
+    path: str,
+) -> tuple[str, list[Any]]:
+    """Compile a dot-path leaf to an ``EXISTS`` subquery (local ``$n``).
+
+    Each join applies the target level's tenant scope, soft-delete guard and
+    record rules, so a base row only matches when its linked row is visible
+    to the caller through the same path as reads.
+    """
+    del path  # inner leaf errors already carry the field; the 400 maps the same.
+    aliases = [_dot_alias(index) for index in range(len(dot.hops))]
+    base_qual = f'"{base_bundle.table}".'
+    final_alias = aliases[-1]
+    final_bundle = dot.target
+    final_key = dot.hops[-1].target_key
+    leaf_sql_raw, leaf_params = _compile_aliased_leaf(
+        spec=final_bundle.spec,
+        alias=final_alias,
+        field_name=dot.final_name,
+        op=op,
+        value=value,
+    )
+    final_rec_sql, final_rec_params = _record_clause(
+        engine,
+        dot.grants,
+        final_bundle.spec,
+        final_key,
+        "read",
+        offset=1,
+        table_alias=final_alias,
+    )
+    final_alias_quoted = f'"{final_alias}".'
+    final_qualified = _qualified(final_bundle)
+    if len(dot.hops) == 1:
+        parent_ref = _link_ref_sql(
+            parent_qual=base_qual,
+            storage=dot.hops[0].storage,
+            field_name=dot.hops[0].link_name,
+        )
+        body = (
+            f'{final_alias_quoted}"id" = {parent_ref}'
+            f' AND {final_alias_quoted}"tenant_id" = $1'
+            f' AND {final_alias_quoted}"deleted_at" IS NULL'
+        )
+        params: list[Any] = [engine.tenant_id]
+        if final_rec_sql is not None:
+            body += f" AND {final_rec_sql}"
+            params.extend(final_rec_params)
+        body += f" AND ({_offset_placeholders(leaf_sql_raw, len(params))})"
+        params.extend(leaf_params)
+        return f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {body})', params
+    outer_alias = aliases[0]
+    outer = dot.hops[0]
+    outer_bundle = outer.target
+    outer_qualified = _qualified(outer_bundle)
+    outer_alias_quoted = f'"{outer_alias}".'
+    outer_rec_sql, outer_rec_params = _record_clause(
+        engine,
+        outer.grants,
+        outer_bundle.spec,
+        outer.target_key,
+        "read",
+        offset=1,
+        table_alias=outer_alias,
+    )
+    inner_parent_ref = _link_ref_sql(
+        parent_qual=outer_alias_quoted,
+        storage=dot.hops[1].storage,
+        field_name=dot.hops[1].link_name,
+    )
+    inner_body = (
+        f'{final_alias_quoted}"id" = {inner_parent_ref}'
+        f' AND {final_alias_quoted}"tenant_id" = $1'
+        f' AND {final_alias_quoted}"deleted_at" IS NULL'
+    )
+    inner_params: list[Any] = [engine.tenant_id]
+    if final_rec_sql is not None:
+        # Already offset for a leading tenant $1, which is also $1 locally here.
+        inner_body += f" AND {final_rec_sql}"
+        inner_params.extend(final_rec_params)
+    inner_body += f" AND ({_offset_placeholders(leaf_sql_raw, len(inner_params))})"
+    inner_params.extend(leaf_params)
+    outer_parent_ref = _link_ref_sql(
+        parent_qual=base_qual, storage=outer.storage, field_name=outer.link_name
+    )
+    outer_body = (
+        f'{outer_alias_quoted}"id" = {outer_parent_ref}'
+        f' AND {outer_alias_quoted}"tenant_id" = $1'
+        f' AND {outer_alias_quoted}"deleted_at" IS NULL'
+    )
+    params = [engine.tenant_id]
+    if outer_rec_sql is not None:
+        outer_body += f" AND {outer_rec_sql}"
+        params.extend(outer_rec_params)
+    inner_exists = f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {inner_body})'
+    outer_body += f" AND ({_offset_placeholders(inner_exists, len(params))})"
+    params.extend(inner_params)
+    return (
+        f'EXISTS(SELECT 1 FROM {outer_qualified} AS "{outer_alias}" WHERE {outer_body})',
+        params,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Dot-path filter recursion, dot-path sort, and search (issue #25, §12)
+# ---------------------------------------------------------------------------
+async def _compile_filter_node(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    node: object,
+    path: str,
+    depth: int,
+    budget: list[int],
+) -> tuple[str, list[Any]]:
+    """Compile one filter node to SQL with local ``$n`` (dot paths join).
+
+    Mirrors :func:`erp_core.filters.compile_filter` node for node — same
+    depth/condition budgets and the same 400s — except dotted leaves, which
+    compile to ``EXISTS`` subqueries over declared link fields (§12).
+    """
+    if depth > MAX_DEPTH:
+        raise FilterError(f"{path}: filter nesting exceeds maximum depth of {MAX_DEPTH}", path=path)
+    if not isinstance(node, Mapping):
+        raise FilterError(f"{path}: filter must be a JSON object", path=path)
+    keys = set(node.keys())
+    if keys == {"and"} or keys == {"or"}:
+        keyword = "and" if "and" in node else "or"
+        children = node[keyword]
+        if not isinstance(children, list) or not children:
+            raise FilterError(f"{path}.{keyword}: must be a non-empty list of filters", path=path)
+        parts: list[str] = []
+        params: list[Any] = []
+        for index, child in enumerate(children):
+            child_sql, child_params = await _compile_filter_node(
+                engine,
+                bundle=bundle,
+                grants=grants,
+                node=child,
+                path=f"{path}.{keyword}[{index}]",
+                depth=depth + 1,
+                budget=budget,
+            )
+            parts.append(f"({_offset_placeholders(child_sql, len(params))})")
+            params.extend(child_params)
+        joiner = " AND " if keyword == "and" else " OR "
+        return f"({joiner.join(parts)})", params
+    if "field" in node:
+        extra = keys - {"field", "op", "value"}
+        if extra:
+            raise FilterError(
+                f"{path}: unexpected keys {sorted(extra)}; a condition needs only field/op/value",
+                path=path,
+            )
+        return await _compile_filter_leaf(
+            engine, bundle=bundle, grants=grants, node=node, path=path, budget=budget
+        )
+    raise FilterError(
+        f'{path}: filter must be {{"and": [...]}}/{{"or": [...]}} '
+        'or a {"field": ..., "op": ..., "value": ...} condition',
+        path=path,
+    )
+
+
+async def _compile_filter_leaf(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    node: Mapping[str, Any],
+    path: str,
+    budget: list[int],
+) -> tuple[str, list[Any]]:
+    """Compile one ``{field, op, value}`` leaf (dot paths become joins)."""
+    budget[0] += 1
+    if budget[0] > MAX_CONDITIONS:
+        raise FilterError(f"{path}: too many conditions (at most {MAX_CONDITIONS})", path=path)
+    field_name = node.get("field")
+    if not isinstance(field_name, str) or not field_name:
+        raise FilterError(f"{path}.field: must be a non-empty string", path=path)
+    if "." in field_name and not field_name.startswith("custom."):
+        parts = field_name.split(".")
+        if len(parts) not in (2, 3):
+            raise FilterError(
+                f"{path}.field: invalid field path {field_name!r}:"
+                " only one or two link levels are supported",
+                path=path,
+            )
+        segments = [_dot_identifier(part, path=path) for part in parts]
+        dot = await _resolve_dot_target(
+            engine,
+            entity_key=bundle.entity.key,
+            compiled=bundle.entity,
+            spec=bundle.spec,
+            grants=grants,
+            segments=segments,
+            path=path,
+            for_order=False,
+        )
+        return await _dot_exists_sql(
+            engine,
+            base_bundle=bundle,
+            dot=dot,
+            op=node.get("op"),
+            value=node.get("value"),
+            path=path,
+        )
+    predicate = compile_filter(
+        {"field": field_name, "op": node.get("op"), "value": node.get("value")},
+        fields=_filter_fields(bundle.spec),
+    )
+    assert predicate is not None
+    sql, bound = compile_to_sql(predicate)
+    return sql, list(bound.values())
+
+
+async def _compile_list_filter(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    filters: str | None,
+) -> tuple[str | None, list[Any]]:
+    """Compile the list ``filters`` query param (``None`` when absent)."""
+    if filters is None:
+        return None, []
+    node = _parse_json_object(filters, what="filters")
+    sql, params = await _compile_filter_node(
+        engine, bundle=bundle, grants=grants, node=node, path="$", depth=0, budget=[0]
+    )
+    return sql, params
+
+
+@dataclass
+class _SortPlan:
+    """How one list page is ordered: a base column or a dot-path subquery."""
+
+    key: str  # cursor "f" and page lookup key: column name or dotted path
+    direction: str
+    fieldtype: FieldType
+    is_dot: bool
+    column: str | None  # base column when not dot
+    expr_sql: str  # ORDER/keyset fragment with local $n (column or subquery)
+    expr_params: list[Any]
+
+
+async def _resolve_sort(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    order_by: str | None,
+) -> _SortPlan:
+    """Resolve ``order_by`` to a base column or a dot-path scalar subquery."""
+    raw = (order_by or "").strip()
+    if not raw:
+        return _SortPlan(
+            key="modified_at",
+            direction="desc",
+            fieldtype="datetime",
+            is_dot=False,
+            column="modified_at",
+            expr_sql='"modified_at"',
+            expr_params=[],
+        )
+    if "," in raw:
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: only one sort field is supported in v0",
+            field_errors=[{"field": "order_by", "message": "only one sort field is supported"}],
+        )
+    direction = "asc"
+    name = raw
+    if raw.startswith("-"):
+        direction = "desc"
+        name = raw[1:]
+    if "." not in name or name.startswith("custom."):
+        column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
+        return _SortPlan(
+            key=column,
+            direction=resolved_direction,
+            fieldtype=fieldtype,
+            is_dot=False,
+            column=column,
+            expr_sql=f'"{column}"',
+            expr_params=[],
+        )
+    parts = name.split(".")
+    if len(parts) not in (2, 3):
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: only one or two link levels are supported",
+            field_errors=[
+                {"field": "order_by", "message": "only one or two link levels are supported"}
+            ],
+        )
+    for part in parts:
+        if _IDENTIFIER.match(part) is None:
+            raise errors.ValidationError(
+                f"Invalid order_by {order_by!r}: invalid field path segment {part!r}",
+                field_errors=[{"field": "order_by", "message": "invalid field path"}],
+            )
+    try:
+        dot = await _resolve_dot_target(
+            engine,
+            entity_key=bundle.entity.key,
+            compiled=bundle.entity,
+            spec=bundle.spec,
+            grants=grants,
+            segments=list(parts),
+            path="$.order_by",
+            for_order=True,
+            order_by=order_by,
+        )
+    except FilterError as exc:
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: {exc}",
+            field_errors=[{"field": "order_by", "message": str(exc)}],
+        ) from exc
+    expr_sql, expr_params = await _dot_sort_expr(engine, base_bundle=bundle, dot=dot)
+    return _SortPlan(
+        key=name,
+        direction=direction,
+        fieldtype=dot.fieldtype,
+        is_dot=True,
+        column=None,
+        expr_sql=expr_sql,
+        expr_params=expr_params,
+    )
+
+
+async def _dot_sort_expr(
+    engine: EngineHandle, *, base_bundle: CompiledRequest, dot: _DotTarget
+) -> tuple[str, list[Any]]:
+    """Scalar subquery yielding a dot path's sort value (local ``$n``).
+
+    Record rules move into the subquery's ``WHERE``: a base row whose link
+    target is hidden sorts as ``NULL`` instead of disappearing from the list.
+    """
+    aliases = [_dot_alias(index) for index in range(len(dot.hops))]
+    base_qual = f'"{base_bundle.table}".'
+    froms = [
+        f'{_qualified(hop.target)} AS "{alias}"'
+        for hop, alias in zip(dot.hops, aliases, strict=True)
+    ]
+    parent_refs = [
+        _link_ref_sql(
+            parent_qual=base_qual,
+            storage=dot.hops[0].storage,
+            field_name=dot.hops[0].link_name,
+        )
+    ]
+    parent_refs.extend(
+        _link_ref_sql(
+            parent_qual=f'"{aliases[index]}".',
+            storage=hop.storage,
+            field_name=hop.link_name,
+        )
+        for index, hop in enumerate(dot.hops[1:])
+    )
+    conditions: list[str] = []
+    params: list[Any] = []
+    for hop, alias, parent_ref in zip(dot.hops, aliases, parent_refs, strict=True):
+        alias_quoted = f'"{alias}".'
+        level = (
+            f'{alias_quoted}"id" = {parent_ref}'
+            f' AND {alias_quoted}"tenant_id" = ${len(params) + 1}'
+            f' AND {alias_quoted}"deleted_at" IS NULL'
+        )
+        params.append(engine.tenant_id)
+        record_sql, record_params = _record_clause(
+            engine,
+            hop.grants,
+            hop.target.spec,
+            hop.target_key,
+            "read",
+            offset=len(params),
+            table_alias=alias,
+        )
+        if record_sql is not None:
+            level += f" AND {record_sql}"
+            params.extend(record_params)
+        conditions.append(level)
+    last_alias = aliases[-1]
+    column = _check_identifier("column", dot.final_name)
+    select = f'"{last_alias}"."{column}"'
+    return (
+        f"(SELECT {select} FROM {', '.join(froms)} WHERE {' AND '.join(conditions)})",
+        params,
+    )
+
+
+def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, FieldType]:
+    """Resolve ``order_by`` to ``(column, direction, filter-field type)``.
+
+    Accepts one field with an optional ``-`` prefix for descending; the
+    default is ``modified_at`` descending. Only real columns sort in v0
+    (custom JSONB keyset ordering arrives later); unknown fields are 400.
+    The returned column always passes through :func:`_check_identifier`:
+    sort names originate from metadata, but every identifier that reaches
+    SQL text goes through that one function.
+    """
+    raw = (order_by or "").strip()
+    if not raw:
+        return "modified_at", "desc", "datetime"
+    if "," in raw:
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: only one sort field is supported in v0",
+            field_errors=[{"field": "order_by", "message": "only one sort field is supported"}],
+        )
+    direction = "asc"
+    name = raw
+    if raw.startswith("-"):
+        direction = "desc"
+        name = raw[1:]
+    if name in _SORTABLE_STANDARD:
+        return _check_identifier("column", name), direction, _SORTABLE_STANDARD[name]
+    if spec.is_child and name in _CHILD_SORTABLE:
+        return _check_identifier("column", name), direction, _CHILD_SORTABLE[name]
+    if name in spec.custom_fields:
+        raise errors.ValidationError(
+            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0",
+            field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
+        )
+    mapped = _FILTERABLE_TYPES.get(spec.field_types.get(name, ""))
+    if name and name in spec.column_fields and mapped is not None:
+        return _check_identifier("column", name), direction, mapped
+    raise errors.ValidationError(
+        f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}",
+        field_errors=[{"field": "order_by", "message": f"unknown or unsortable field {name!r}"}],
+    )

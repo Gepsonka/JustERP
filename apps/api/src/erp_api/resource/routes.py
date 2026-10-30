@@ -1,0 +1,228 @@
+"""HTTP routes for the generic resource API."""
+
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.deps import CurrentContext, TransactionContext
+from fastapi import Depends, Request
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRouter
+
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
+from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.lifecycle import (
+    _ACTION_RIGHTS,
+    amend_document,
+    cancel_document,
+    delete_document,
+    submit_document,
+)
+from erp_api.resource.read import list_documents, read_document, search_documents
+from erp_api.resource.write import create_document, patch_document
+
+router = APIRouter(prefix="/api/v1/resource", tags=["resource"])
+
+
+RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
+
+
+# ---------------------------------------------------------------------------
+# HTTP routes
+# ---------------------------------------------------------------------------
+def _engine(
+    ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
+) -> EngineHandle:
+    return EngineHandle(
+        tx=tx,
+        registries=registries,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
+    )
+
+
+@router.get(
+    "/{entity}",
+    responses={
+        400: {"description": "Bad filter, fields, order_by, limit or cursor"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def list_resources(
+    entity: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    filters: str | None = None,
+    fields: str | None = None,
+    order_by: str | None = None,
+    limit: int = _LIST_LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """List documents with filter DSL and keyset pagination (§12)."""
+    result = await list_documents(
+        _engine(ctx, tx, registries),
+        entity,
+        filters=filters,
+        fields=fields,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+    return JSONResponse(content=result)
+
+
+@router.post(
+    "/{entity}",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def create_resource(
+    entity: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Create a document through the §11 lifecycle (201 with the document)."""
+    body = await _json_body(request)
+    document = await create_document(_engine(ctx, tx, registries), entity, body)
+    return JSONResponse(status_code=201, content=document)
+
+
+@router.get(
+    "/{entity}/search",
+    responses={
+        400: {"description": "Bad q, limit or unknown entity"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def search_resources(
+    entity: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    q: str = "",
+    limit: int = _SEARCH_LIMIT_DEFAULT,
+) -> JSONResponse:
+    """Autocomplete search over an entity's search_fields (§12)."""
+    result = await search_documents(_engine(ctx, tx, registries), entity, q=q, limit=limit)
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}",
+    responses={
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def get_resource(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Read one document by id (404 when missing, deleted or foreign)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    document = await read_document(_engine(ctx, tx, registries), entity, wanted)
+    return JSONResponse(content=document)
+
+
+@router.post(
+    "/{entity}/{document_id}/actions/{action}",
+    responses={
+        400: {"description": "Wrong state, non-submittable entity or bad version"},
+        404: {"description": "Unknown entity, document or action"},
+        409: {"description": "Stale version or name clash on amend"},
+    },
+)
+async def run_lifecycle_action(
+    entity: str,
+    document_id: str,
+    action: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Run a lifecycle action: ``submit``, ``cancel`` or ``amend`` (§11, §12)."""
+    if action not in _ACTION_RIGHTS:
+        raise errors.NotFound(f"Unknown {entity} action {action!r}")
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    engine = _engine(ctx, tx, registries)
+    if action == "submit":
+        document = await submit_document(engine, entity, wanted, body)
+    elif action == "cancel":
+        document = await cancel_document(engine, entity, wanted, body)
+    else:
+        document = await amend_document(engine, entity, wanted, body)
+    return JSONResponse(content=document)
+
+
+@router.delete(
+    "/{entity}/{document_id}",
+    responses={
+        400: {"description": "Missing version or submitted document"},
+        404: {"description": "Unknown entity or document"},
+        409: {"description": "Stale version"},
+    },
+)
+async def delete_resource(
+    entity: str,
+    document_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Delete a draft outright (204) or soft-delete a cancelled document (§11)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    result = await delete_document(_engine(ctx, tx, registries), entity, wanted, body)
+    if result is None:
+        return Response(status_code=204)
+    return JSONResponse(content=result)
+
+
+@router.patch(
+    "/{entity}/{document_id}",
+    responses={
+        400: {"description": "Validation failed or version missing"},
+        404: {"description": "Unknown entity or document"},
+        409: {"description": "Stale version or non-editable document"},
+    },
+)
+async def patch_resource(
+    entity: str,
+    document_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Patch a document; the body must carry the current ``version`` (§11)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
+    return JSONResponse(content=document)

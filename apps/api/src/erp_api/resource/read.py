@@ -1,0 +1,404 @@
+"""Read one, search and keyset-paginated list (filter DSL, §12)."""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+import logging
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.filters import FieldType
+
+from erp_api.models import READABLE_STANDARD_FIELDS
+from erp_api.resource.children import _attach_child_tables
+from erp_api.resource.common import (
+    _IDENTIFIER,
+    _LIST_LIMIT_MAX,
+    _SEARCH_LIMIT_MAX,
+    _SEARCH_QUERY_MAX,
+    CHILD_LINK_COLUMNS,
+    _check_identifier,
+    _offset_placeholders,
+    _row_to_document,
+)
+from erp_api.resource.compiled import (
+    EngineHandle,
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _readable_names,
+    _record_clause,
+    _strip_unreadable,
+)
+from erp_api.resource.filters import _compile_list_filter, _resolve_sort
+
+logger = logging.getLogger(__name__)
+
+
+async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID) -> dict[str, Any]:
+    """Load one document; 403 without any read grant, 404 when hidden."""
+    bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    query = (
+        f"SELECT {select_list} FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        query += f" AND {clause}"
+    row = await engine.tx.connection.fetchrow(query, *params)
+    if row is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
+    )
+    if bundle.spec.is_child:
+        readable |= set(CHILD_LINK_COLUMNS)
+    document = _strip_unreadable(_row_to_document(row), readable=readable)
+    return await _attach_child_tables(engine, bundle, document, readable=readable)
+
+
+def _escape_like(value: str) -> str:
+    """Escape ``%``, ``_`` and ``\\`` for an ``ILIKE ... ESCAPE '\\'`` match."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+async def search_documents(
+    engine: EngineHandle, entity_key: str, *, q: str | None, limit: int
+) -> dict[str, Any]:
+    """Autocomplete search over an entity's ``search_fields`` (§12).
+
+    Returns only ``id``/``name`` plus the entity's readable ``search_fields``
+    and title field, ranked by name. Tenant scope, the soft-delete guard,
+    record rules and permlevels apply exactly as in reads and lists.
+    """
+    if not 1 <= limit <= _SEARCH_LIMIT_MAX:
+        raise errors.ValidationError(
+            f"Invalid limit {limit}: must be between 1 and {_SEARCH_LIMIT_MAX}",
+            field_errors=[{"field": "limit", "message": "must be between 1 and 50"}],
+        )
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    spec = bundle.spec
+    compiled = bundle.entity
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    query = (q or "").strip()
+    if not query:
+        return {"items": []}
+    if len(query) > _SEARCH_QUERY_MAX:
+        raise errors.ValidationError(
+            "Invalid q: search text is too long (at most 200 characters)",
+            field_errors=[{"field": "q", "message": "search text is too long"}],
+        )
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=spec, compiled=compiled
+    )
+    wanted: list[str] = []
+    candidates = [compiled.title_field or "", *compiled.search_fields]
+    for candidate in (*candidates, "name"):
+        if not candidate or candidate in wanted:
+            continue
+        if candidate not in READABLE_STANDARD_FIELDS and candidate not in readable:
+            continue
+        if _IDENTIFIER.match(candidate) is None:
+            logger.warning("Search skips non-identifier field %r on %s", candidate, entity_key)
+            continue
+        if (
+            candidate not in READABLE_STANDARD_FIELDS
+            and candidate not in spec.column_fields
+            and candidate not in spec.custom_fields
+        ):
+            logger.warning("Search skips unknown field %r on %s", candidate, entity_key)
+            continue
+        wanted.append(candidate)
+    matchers: list[str] = []
+    params: list[Any] = [engine.tenant_id]
+    escaped = _escape_like(query)
+    for candidate in wanted:
+        params.append(escaped)
+        placeholder = f"${len(params)}"
+        if candidate in spec.custom_fields:
+            key = _check_identifier("custom_key", candidate)
+            matchers.append(f"(custom ->> '{key}') ILIKE '%' || {placeholder} || '%' ESCAPE '\\'")
+        else:
+            column = _check_identifier("column", candidate)
+            matchers.append(
+                f"CAST(\"{column}\" AS TEXT) ILIKE '%' || {placeholder} || '%' ESCAPE '\\'"
+            )
+    select_names = [
+        "id",
+        "name",
+        "custom",
+        *(
+            name
+            for name in wanted
+            if name not in ("id", "name", "custom") and name in spec.column_fields
+        ),
+    ]
+    select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
+    clauses = ["tenant_id = $1", "deleted_at IS NULL", f"({' OR '.join(matchers)}) "]
+    record_clause, record_params = _record_clause(
+        engine, grants, spec, entity_key, "read", offset=len(params)
+    )
+    if record_clause is not None:
+        params.extend(record_params)
+        clauses.append(record_clause)
+    params.append(limit)
+    limit_pos = len(params)
+    rows = await engine.tx.connection.fetch(
+        f"SELECT {select_list} FROM {_qualified(bundle)}"
+        f" WHERE {' AND '.join(clauses)}"
+        f' ORDER BY "name" ASC, "id" ASC LIMIT ${limit_pos}',
+        *params,
+    )
+    items = []
+    for row in rows:
+        document = _row_to_document(row)
+        item = {"id": document["id"], "name": document.get("name")}
+        for name in wanted:
+            if name not in ("id", "name") and name in document:
+                item[name] = document[name]
+        items.append(item)
+    return {"items": items}
+
+
+def _cursor_json(value: Any) -> Any:
+    if isinstance(value, UUID | datetime | date | time | Decimal):
+        return str(value)
+    return value
+
+
+def _cursor_python(fieldtype: FieldType, value: Any) -> Any:
+    if value is None:
+        return None
+    if fieldtype == "datetime":
+        parsed = datetime.fromisoformat(str(value))
+        return parsed
+    if fieldtype == "date":
+        return date.fromisoformat(str(value))
+    if fieldtype == "time":
+        return time.fromisoformat(str(value))
+    if fieldtype == "decimal":
+        return Decimal(str(value))
+    if fieldtype == "boolean":
+        return bool(value)
+    if fieldtype == "int":
+        return int(str(value))
+    if fieldtype == "uuid":
+        return UUID(str(value))
+    if not isinstance(value, str):
+        raise errors.ValidationError(
+            "Invalid cursor: sort value has the wrong type",
+            field_errors=[{"field": "cursor", "message": "sort value has the wrong type"}],
+        )
+    return value
+
+
+def _encode_cursor(column: str, direction: str, value: Any, document_id: UUID) -> str:
+    payload = {"f": column, "d": direction, "v": _cursor_json(value), "i": str(document_id)}
+    return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+
+
+def _decode_cursor(
+    raw: str, *, column: str, direction: str, fieldtype: FieldType
+) -> tuple[Any, UUID]:
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(raw.encode()).decode())
+    except (ValueError, binascii.Error) as exc:
+        raise errors.ValidationError(
+            "Invalid cursor: not decodable",
+            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
+        ) from exc
+    if (
+        not isinstance(payload, dict)
+        or payload.get("f") != column
+        or payload.get("d") != direction
+        or "v" not in payload
+        or "i" not in payload
+    ):
+        raise errors.ValidationError(
+            "Invalid cursor: does not match this list (sort field or direction changed)",
+            field_errors=[{"field": "cursor", "message": "cursor does not match this list"}],
+        )
+    try:
+        value = _cursor_python(fieldtype, payload["v"])
+        document_id = UUID(str(payload["i"]))
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        raise errors.ValidationError(
+            "Invalid cursor: sort value or id is malformed",
+            field_errors=[{"field": "cursor", "message": "cursor value is malformed"}],
+        ) from exc
+    return value, document_id
+
+
+async def list_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    *,
+    filters: str | None,
+    fields: str | None,
+    order_by: str | None,
+    limit: int,
+    cursor: str | None,
+) -> dict[str, Any]:
+    """List documents with filter DSL and keyset pagination (§12)."""
+    if not 1 <= limit <= _LIST_LIMIT_MAX:
+        raise errors.ValidationError(
+            f"Invalid limit {limit}: must be between 1 and {_LIST_LIMIT_MAX}",
+            field_errors=[{"field": "limit", "message": "must be between 1 and 200"}],
+        )
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    spec = bundle.spec
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
+
+    readable = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
+    if spec.is_child:
+        readable.update(dict.fromkeys(CHILD_LINK_COLUMNS))
+    readable.pop("custom", None)
+    readable.pop("deleted_at", None)
+    if fields is not None:
+        wanted = [name.strip() for name in fields.split(",") if name.strip()]
+        unknown = sorted(name for name in wanted if name not in readable)
+        if unknown:
+            raise errors.ValidationError(
+                f"Invalid fields {unknown[0]!r}: unknown field",
+                field_errors=[
+                    {"field": name, "message": f"unknown field {name!r}"} for name in unknown
+                ],
+            )
+        selected = ["id", *(name for name in wanted if name != "id")]
+    else:
+        selected = list(readable)
+    # Only physical columns are selected; custom fields ride along in the
+    # `custom` JSONB column and are projected after the read.
+    column_field_names = set(spec.column_fields)
+    select_names = [
+        "custom",
+        *(
+            name
+            for name in selected
+            if name != "custom"
+            and (
+                name in READABLE_STANDARD_FIELDS
+                or name in column_field_names
+                or (spec.is_child and name in CHILD_LINK_COLUMNS)
+            )
+        ),
+    ]
+    select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
+
+    params: list[Any] = [engine.tenant_id]
+    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    filter_sql, filter_params = await _compile_list_filter(
+        engine, bundle=bundle, grants=grants, filters=filters
+    )
+    if filter_sql is not None:
+        clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
+        params.extend(filter_params)
+    record_clause, record_params = _record_clause(
+        engine, grants, spec, entity_key, "read", offset=len(params)
+    )
+    if record_clause is not None:
+        params.extend(record_params)
+        clauses.append(record_clause)
+    if sort.is_dot:
+        select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
+        params.extend(sort.expr_params)
+    if cursor is not None:
+        cursor_value, cursor_id = _decode_cursor(
+            cursor, column=sort.key, direction=sort.direction, fieldtype=sort.fieldtype
+        )
+        if sort.is_dot:
+            dot_base = len(params)
+            dot_width = len(sort.expr_params)
+            if cursor_value is None:
+                params.extend(sort.expr_params)
+                params.append(cursor_id)
+                id_pos = len(params)
+                first = _offset_placeholders(sort.expr_sql, dot_base)
+                clauses.append(f'({first} IS NULL AND "id" > ${id_pos})')
+            else:
+                params.extend(sort.expr_params)
+                params.append(cursor_value)
+                value_pos = len(params)
+                params.extend(sort.expr_params)
+                params.extend(sort.expr_params)
+                params.append(cursor_id)
+                id_pos = len(params)
+                first = _offset_placeholders(sort.expr_sql, dot_base)
+                second = _offset_placeholders(sort.expr_sql, dot_base + dot_width + 1)
+                third = _offset_placeholders(sort.expr_sql, dot_base + 2 * dot_width + 1)
+                comparator = ">" if sort.direction == "asc" else "<"
+                clauses.append(
+                    f"({first} {comparator} ${value_pos} OR {second} IS NULL"
+                    f' OR ({third} = ${value_pos} AND "id" > ${id_pos}))'
+                )
+        else:
+            params.append(cursor_value)
+            value_pos = len(params)
+            params.append(cursor_id)
+            id_pos = len(params)
+            quoted = f'"{sort.column}"'
+            if cursor_value is None:
+                clauses.append(f'({quoted} IS NULL AND "id" > ${id_pos})')
+            elif sort.direction == "asc":
+                clauses.append(
+                    f"({quoted} > ${value_pos} OR {quoted} IS NULL"
+                    f' OR ({quoted} = ${value_pos} AND "id" > ${id_pos}))'
+                )
+            else:
+                clauses.append(
+                    f"({quoted} < ${value_pos} OR {quoted} IS NULL"
+                    f' OR ({quoted} = ${value_pos} AND "id" > ${id_pos}))'
+                )
+    params.append(limit + 1)
+    limit_pos = len(params)
+    if sort.is_dot:
+        ordered = _offset_placeholders(sort.expr_sql, len(params))
+        params.extend(sort.expr_params)
+        order_clause = (
+            f'{ordered} {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
+        )
+    else:
+        order_clause = (
+            f'"{sort.column}" {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
+        )
+    rows = await engine.tx.connection.fetch(
+        f"SELECT {select_list} FROM {_qualified(bundle)}"
+        f" WHERE {' AND '.join(clauses)}"
+        f" ORDER BY {order_clause}"
+        f" LIMIT ${limit_pos}",
+        *params,
+    )
+    overflow = len(rows) > limit
+    page = rows[:limit]
+    readable_names = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
+    )
+    if spec.is_child:
+        readable_names |= set(CHILD_LINK_COLUMNS)
+    items = [_strip_unreadable(_row_to_document(row), readable=readable_names) for row in page]
+    if fields is not None:
+        keep = set(selected)
+        items = [{k: v for k, v in item.items() if k in keep} for item in items]
+    next_cursor = (
+        _encode_cursor(
+            sort.key,
+            sort.direction,
+            page[-1]["__sort" if sort.is_dot else sort.column or sort.key],
+            page[-1]["id"],
+        )
+        if overflow and page
+        else None
+    )
+    return {"items": items, "next_cursor": next_cursor}
