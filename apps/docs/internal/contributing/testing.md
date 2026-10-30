@@ -1,0 +1,67 @@
+---
+title: Testing, lint and types
+sidebar_position: 2
+---
+
+Run the suites below in order. Database-backed suites need the local stack
+from [Setup](index.md#setup-clone-to-green) (`DATABASE_URL` pointing at it);
+pure suites run anywhere.
+
+```bash
+supabase test db                                   # pgTAP: constraints, RLS, triggers
+```
+
+```bash
+# Python, excluding tests marked `db` (this is what CI runs per scope):
+uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests -m "not db" -q
+```
+
+```bash
+# Python database tests (what the CI `db` job runs; needs DATABASE_URL and ENGINE_DATABASE_URL):
+uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests tools/erp-cli/tests -q
+```
+
+```bash
+pnpm test:unit                                      # Vitest across workspaces
+pnpm e2e                                            # Playwright (Chromium)
+```
+
+A full green run is: `supabase test db`, both pytest invocations, `pnpm
+test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment
+had no live database; `pnpm typecheck` was run and passes. Say which suites
+you ran in your PR description.)
+
+## Lint, types, licenses
+
+```bash
+uv run --all-packages --all-groups ruff format --check packages apps tools
+uv run --all-packages --all-groups ruff check .
+uv run --all-packages --all-groups mypy packages apps tools
+```
+
+```bash
+pnpm lint && pnpm typecheck
+pnpm --filter @justerp/ui build:theme --check
+```
+
+```bash
+uv run --all-packages --all-groups python tools/license-check/check_licenses.py
+```
+
+The license check enforces [`license-policy.toml`](https://github.com/Gepsonka/JustERP/blob/master/license-policy.toml):
+only the listed permissive and GPL-family licenses are allowed, never AGPL,
+SSPL, BUSL, Elastic, Commons Clause, non-commercial, or unlicensed code. A new
+GPL dependency makes the combined work GPL, so call it out in the PR (see
+[`ARCHITECTURE.md` §27](/root/ARCHITECTURE#27-open-decisions)).
+
+```bash
+pnpm audit --prod --audit-level high
+```
+
+The audit gate only sees production dependencies. The docs site keeps its
+whole toolchain (Docusaurus, React, Mermaid) in `devDependencies`: it ships a
+static build, nothing from `apps/docs` runs as an npm service in production.
+The known high/critical findings inside the Docusaurus build tree (tinypool,
+serialize-javascript) are build-time only and unreachable from the served
+static pages, so they stay out of the `--prod` audit until upstream releases
+fixed versions.

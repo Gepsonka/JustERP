@@ -96,6 +96,12 @@ extra = ["pnpm --filter @justerp/web build"]
 
 # --- Cross-cutting ------------------------------------------------------------------------
 
+[scopes.docs]
+kind = "docs"
+# The Docusaurus site plus the root files it renders. Docs-only PRs run just
+# the docs build (see the `docs` job in tests.yml).
+paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock.yaml"]
+
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.

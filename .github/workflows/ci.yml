@@ -31,6 +31,7 @@ jobs:
       db: ${{ steps.scopes.outputs.db }}
       e2e: ${{ steps.scopes.outputs.e2e }}
       licenses: ${{ steps.scopes.outputs.licenses }}
+      docs: ${{ steps.scopes.outputs.docs }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -61,6 +62,7 @@ jobs:
       db: ${{ needs.scope.outputs.db == 'true' }}
       e2e: ${{ needs.scope.outputs.e2e == 'true' }}
       licenses: ${{ needs.scope.outputs.licenses == 'true' }}
+      docs: ${{ needs.scope.outputs.docs == 'true' }}
 
   result:
     name: CI result
