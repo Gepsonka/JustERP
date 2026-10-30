@@ -47,9 +47,11 @@ ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are ful
 
 [[tool.mypy.overrides]]
 module = "jsonschema.*"
-ignore_missing_imports = true  # no stubs; schema validation boundary is fully annotated
+ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema validation is fully annotated at our boundary
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]
 testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests"]
+markers = [
+    "db: needs the local Supabase database (deselected in CI python jobs, run in the db job)",
+]

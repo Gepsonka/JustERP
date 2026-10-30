@@ -1,0 +1,233 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP metadata patch",
+  "description": "One module patch (ARCHITECTURE.md §10.1 entity patches, §10.2 view patches). Stored in meta.patch and applied by erp_core.metadata.patches. Tenant view_patch customizations (§8) reuse the view operations list shape.",
+  "oneOf": [
+    { "$ref": "#/definitions/entityPatch" },
+    { "$ref": "#/definitions/viewPatch" }
+  ],
+  "definitions": {
+    "entityPatch": {
+      "type": "object",
+      "required": ["target"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Patched entity key, e.g. crm.Customer"
+        },
+        "add_fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/newField" }
+        },
+        "modify_fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/fieldModification" }
+        }
+      },
+      "additionalProperties": false,
+      "anyOf": [{ "required": ["add_fields"] }, { "required": ["modify_fields"] }]
+    },
+    "newField": {
+      "type": "object",
+      "required": ["name", "type"],
+      "properties": {
+        "name": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
+        "type": { "$ref": "#/definitions/fieldType" },
+        "label": { "type": "string", "minLength": 1 },
+        "target": { "type": "string" },
+        "required": { "type": "boolean" },
+        "read_only": { "type": "boolean" },
+        "unique_field": { "type": "boolean" },
+        "in_list_view": { "type": "boolean" },
+        "in_filter": { "type": "boolean" },
+        "default": {},
+        "depends_on": { "type": "string" },
+        "permlevel": { "type": "integer", "minimum": 0 },
+        "options": { "type": "object" }
+      },
+      "additionalProperties": true
+    },
+    "fieldModification": {
+      "type": "object",
+      "required": ["name"],
+      "description": "Tightening only (§8): required/read_only may only go false->true, select choices may only narrow, type/target may only be restated unchanged.",
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "label": { "type": "string", "minLength": 1 },
+        "required": { "type": "boolean" },
+        "read_only": { "type": "boolean" },
+        "options": { "type": "object" },
+        "in_list_view": { "type": "boolean" },
+        "in_filter": { "type": "boolean" },
+        "type": { "$ref": "#/definitions/fieldType" },
+        "target": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "fieldType": {
+      "type": "string",
+      "enum": [
+        "data",
+        "text",
+        "long_text",
+        "rich_text",
+        "int",
+        "decimal",
+        "currency",
+        "percent",
+        "quantity",
+        "check",
+        "date",
+        "datetime",
+        "time",
+        "select",
+        "multi_select",
+        "link",
+        "dynamic_link",
+        "table",
+        "attachment",
+        "image",
+        "json",
+        "computed"
+      ]
+    },
+    "viewPatch": {
+      "type": "object",
+      "required": ["target", "operations"],
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$",
+          "description": "Patched view key, e.g. crm.Customer.form"
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/definitions/viewOperation" }
+        }
+      },
+      "additionalProperties": false
+    },
+    "viewOperation": {
+      "oneOf": [
+        { "$ref": "#/definitions/insertBeforeOp" },
+        { "$ref": "#/definitions/insertAfterOp" },
+        { "$ref": "#/definitions/insertIntoOp" },
+        { "$ref": "#/definitions/moveOp" },
+        { "$ref": "#/definitions/replaceOp" },
+        { "$ref": "#/definitions/hideOp" },
+        { "$ref": "#/definitions/removeOp" },
+        { "$ref": "#/definitions/setPropsOp" }
+      ]
+    },
+    "layoutElement": {
+      "type": "object",
+      "minProperties": 1,
+      "description": "One layout node: a kind key (tab/section/column/field/...) holding props with a stable id, plus an optional children list.",
+      "properties": {
+        "children": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/layoutElement" }
+        }
+      },
+      "additionalProperties": true
+    },
+    "insertBeforeOp": {
+      "type": "object",
+      "required": ["op", "ref", "element"],
+      "properties": {
+        "op": { "const": "insert_before" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "element": { "$ref": "#/definitions/layoutElement" }
+      },
+      "additionalProperties": false
+    },
+    "insertAfterOp": {
+      "type": "object",
+      "required": ["op", "ref", "element"],
+      "properties": {
+        "op": { "const": "insert_after" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "element": { "$ref": "#/definitions/layoutElement" }
+      },
+      "additionalProperties": false
+    },
+    "insertIntoOp": {
+      "type": "object",
+      "required": ["op", "ref", "element"],
+      "properties": {
+        "op": { "const": "insert_into" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "position": { "$ref": "#/definitions/containerPosition" },
+        "element": { "$ref": "#/definitions/layoutElement" }
+      },
+      "additionalProperties": false
+    },
+    "moveOp": {
+      "type": "object",
+      "required": ["op", "ref", "target"],
+      "description": "position before/after moves ref next to target; start/end/index moves ref into target.",
+      "properties": {
+        "op": { "const": "move" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "target": { "$ref": "#/definitions/elementId" },
+        "position": { "$ref": "#/definitions/movePosition" }
+      },
+      "additionalProperties": false
+    },
+    "replaceOp": {
+      "type": "object",
+      "required": ["op", "ref", "element"],
+      "properties": {
+        "op": { "const": "replace" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "element": { "$ref": "#/definitions/layoutElement" }
+      },
+      "additionalProperties": false
+    },
+    "hideOp": {
+      "type": "object",
+      "required": ["op", "ref"],
+      "properties": {
+        "op": { "const": "hide" },
+        "ref": { "$ref": "#/definitions/elementId" }
+      },
+      "additionalProperties": false
+    },
+    "removeOp": {
+      "type": "object",
+      "required": ["op", "ref"],
+      "properties": {
+        "op": { "const": "remove" },
+        "ref": { "$ref": "#/definitions/elementId" }
+      },
+      "additionalProperties": false
+    },
+    "setPropsOp": {
+      "type": "object",
+      "required": ["op", "ref", "props"],
+      "properties": {
+        "op": { "const": "set_props" },
+        "ref": { "$ref": "#/definitions/elementId" },
+        "props": { "type": "object" }
+      },
+      "additionalProperties": false
+    },
+    "elementId": { "type": "string", "minLength": 1 },
+    "containerPosition": {
+      "anyOf": [
+        { "enum": ["start", "end"] },
+        { "type": "integer", "minimum": 0 }
+      ]
+    },
+    "movePosition": {
+      "anyOf": [
+        { "enum": ["start", "end", "before", "after"] },
+        { "type": "integer", "minimum": 0 }
+      ]
+    }
+  }
+}

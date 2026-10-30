@@ -1,14 +1,16 @@
-"""FastAPI dependency that builds a :class:`RequestContext` from a JWT.
+"""FastAPI dependencies: JWT identity plus per-request tenant transaction.
 
-Verifies the bearer token with :mod:`erp_core.auth` and maps the Supabase
-claims (``ARCHITECTURE.md`` §15.1) onto a frozen context value. Opens no
-database connections: the transaction context is set by a later ticket.
+:func:`get_request_context` verifies the bearer token with :mod:`erp_core.auth`
+and maps the Supabase claims (``ARCHITECTURE.md`` §15.1) onto a frozen
+context value. :func:`get_request_transaction` builds on it and opens one
+tenant-scoped transaction per request (``app.tenant_id`` / ``app.user_id``
+set transaction-locally, §6.4) with the §15.1 membership check enforced.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Annotated, Any, Literal
 
@@ -16,12 +18,15 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
+from erp_core.db import EngineTransaction, MembershipRevokedError, engine_transaction_for
 
 __all__ = [
     "CurrentContext",
     "RequestContext",
+    "TransactionContext",
     "configure_verifier",
     "get_request_context",
+    "get_request_transaction",
     "get_verifier",
     "request_context_from_claims",
 ]
@@ -155,3 +160,35 @@ async def get_request_context(
 
 
 CurrentContext = Annotated[RequestContext, Depends(get_request_context)]
+
+
+async def get_request_transaction(
+    ctx: Annotated[RequestContext, Depends(get_request_context)],
+) -> AsyncIterator[EngineTransaction]:
+    """FastAPI dependency: one tenant-scoped transaction per request (§11).
+
+    Verifies the bearer token (via :func:`get_request_context`), then opens
+    a transaction on the ``erp_engine`` pool with ``app.tenant_id`` /
+    ``app.user_id`` set transaction-locally (§6.4) and the §15.1 membership
+    check enforced. Commits on clean exit (running ``after_commit``
+    callbacks); rolls back on any exception. Every endpoint that touches
+    data depends on this (directly or via ``require_permission``) instead of
+    :func:`get_request_context`.
+    """
+    try:
+        async with engine_transaction_for(
+            user_id=ctx.user_id,
+            tenant_id=ctx.tenant_id,
+            principal_type=ctx.principal_type,
+        ) as tx:
+            yield tx
+    except MembershipRevokedError as exc:
+        logger.info("rejected revoked membership: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=INVALID_TOKEN_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+
+TransactionContext = Annotated[EngineTransaction, Depends(get_request_transaction)]

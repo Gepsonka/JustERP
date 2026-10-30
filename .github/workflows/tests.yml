@@ -67,7 +67,7 @@ jobs:
         run: |
           if find "${{ matrix.scope.tests }}" \
             -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
-            uv run pytest "${{ matrix.scope.tests }}" -q
+            uv run pytest "${{ matrix.scope.tests }}" -m "not db" -q
           else
             echo "No tests in ${{ matrix.scope.tests }} yet."
           fi
@@ -180,6 +180,11 @@ jobs:
           done
       - name: pgTAP
         run: supabase test db
+      - name: Python database tests
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
+        run: uv run pytest -m db packages/erp-core/tests apps/api/tests -q
 
   e2e:
     if: inputs.e2e

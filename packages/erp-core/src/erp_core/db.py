@@ -1,0 +1,231 @@
+"""Engine database pool and per-request transaction context.
+
+``ARCHITECTURE.md`` §6.4, §6.6, §11: every request runs in one transaction on
+the ``erp_engine`` role (which has no ``BYPASSRLS``) with ``app.tenant_id`` /
+``app.user_id`` set transaction-locally. A connection that never sets the
+context sees no rows (RLS).
+
+Pooler note (§6.6): when connecting through Supavisor in transaction mode,
+asyncpg prepared statements must be disabled, hence
+``statement_cache_size=0`` below. With session mode / a direct connection
+the setting is harmless.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from typing import Literal
+from uuid import UUID
+
+import asyncpg
+from pydantic import Field, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+__all__ = [
+    "AfterCommitCallback",
+    "EngineSettings",
+    "EngineTransaction",
+    "MembershipRevokedError",
+    "close_pool",
+    "engine_transaction_for",
+    "get_pool",
+    "update_active_tenant",
+]
+
+logger = logging.getLogger(__name__)
+
+#: Connection handed out by :func:`get_pool`. ``Pool.acquire()`` returns a
+#: ``PoolConnectionProxy`` (not a ``Connection``), so both are accepted.
+#: (asyncpg ships no type stubs, so this resolves to ``Any`` under mypy;
+#: every use is still annotated at our boundary.)
+type EngineConnection = asyncpg.Connection | asyncpg.pool.PoolConnectionProxy
+
+#: Callbacks run after the transaction commits (§11 step 17: cache busts,
+#: realtime hints). They run outside any transaction, so callbacks that need
+#: the database must acquire their own connection.
+AfterCommitCallback = Callable[[], "Awaitable[None] | None"]
+
+
+class MembershipRevokedError(ValueError):
+    """A verified JWT no longer authorizes its tenant.
+
+    Raised when the token's user is no longer a member of the token's tenant
+    (``core.user_role``), the service account is disabled or missing
+    (``core.service_account``), or the ids are not usable UUIDs. The API maps
+    this to 401 so revocation takes effect before token expiry (§15.1).
+    """
+
+
+class EngineSettings(BaseSettings):
+    """Engine pool settings. Environment names match ``.env.example``."""
+
+    model_config = SettingsConfigDict(populate_by_name=True)
+
+    database_url: SecretStr = Field(
+        default=SecretStr("postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"),
+        validation_alias="ENGINE_DATABASE_URL",
+    )
+
+
+_pool: asyncpg.Pool | None = None
+_pool_lock = asyncio.Lock()
+
+
+async def get_pool(settings: EngineSettings | None = None) -> asyncpg.Pool:
+    """Return the process-wide ``erp_engine`` pool, creating it on first use."""
+    global _pool
+    if _pool is None:
+        async with _pool_lock:
+            if _pool is None:
+                resolved = settings or EngineSettings()
+                _pool = await asyncpg.create_pool(
+                    resolved.database_url.get_secret_value(),
+                    min_size=1,
+                    max_size=10,
+                    # §6.6: prepared statements break under Supavisor in
+                    # transaction mode; harmless for session/direct connections.
+                    statement_cache_size=0,
+                )
+    return _pool
+
+
+async def close_pool() -> None:
+    """Close the process-wide pool (FastAPI lifespan shutdown, tests)."""
+    global _pool
+    pool, _pool = _pool, None
+    if pool is not None:
+        await pool.close()
+
+
+class EngineTransaction:
+    """One request transaction on a tenant-scoped ``erp_engine`` connection.
+
+    Register post-commit work with :meth:`on_commit`; callbacks run once, in
+    registration order, only after the transaction commits. They never run
+    after a rollback. A failing callback is logged and does not block the
+    remaining callbacks: the transaction has already committed, so there is
+    nothing left to roll back.
+    """
+
+    def __init__(self, connection: EngineConnection) -> None:
+        self._connection = connection
+        self._after_commit: list[AfterCommitCallback] = []
+
+    @property
+    def connection(self) -> EngineConnection:
+        """The underlying tenant-scoped connection (still inside the transaction)."""
+        return self._connection
+
+    def on_commit(self, callback: AfterCommitCallback) -> None:
+        """Register ``callback`` to run once after a successful commit."""
+        self._after_commit.append(callback)
+
+    async def _run_after_commit(self) -> None:
+        for callback in list(self._after_commit):
+            try:
+                result = callback()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                logger.exception("after_commit callback failed; continuing")
+
+
+async def _enforce_membership(
+    connection: EngineConnection,
+    *,
+    user_id: str,
+    tenant_id: str,
+    principal_type: Literal["user", "service"],
+) -> None:
+    """Reject tokens whose tenant access was revoked (§15.1).
+
+    Runs inside the tenant-scoped transaction, so RLS confines every check
+    to the token's own tenant: a user proves membership with a visible
+    ``core.user_role`` row, a service account with an enabled
+    ``core.service_account`` row.
+    """
+    try:
+        tenant_uuid = UUID(tenant_id)
+        user_uuid = UUID(user_id)
+    except ValueError as exc:
+        raise MembershipRevokedError(f"unusable tenant or user id: {exc}") from exc
+    if principal_type == "service":
+        row = await connection.fetchrow(
+            "SELECT enabled FROM core.service_account WHERE auth_user_id = $1 AND tenant_id = $2",
+            user_uuid,
+            tenant_uuid,
+        )
+        if row is None or not row["enabled"]:
+            raise MembershipRevokedError("service account is disabled or unknown")
+        return
+    member = await connection.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2)",
+        tenant_uuid,
+        user_uuid,
+    )
+    if not member:
+        raise MembershipRevokedError("user is no longer a member of the tenant")
+
+
+@asynccontextmanager
+async def engine_transaction_for(
+    *,
+    user_id: str,
+    tenant_id: str,
+    principal_type: Literal["user", "service"] = "user",
+    pool: asyncpg.Pool | None = None,
+) -> AsyncIterator[EngineTransaction]:
+    """Open one tenant-scoped transaction for ``(user_id, tenant_id)``.
+
+    Sets ``app.tenant_id`` / ``app.user_id`` transaction-locally (§6.4),
+    enforces the §15.1 membership check, then yields an
+    :class:`EngineTransaction`. Commits on clean exit (running
+    ``after_commit`` callbacks) and rolls back on any exception, in which
+    case callbacks never run and the rollback discards everything written in
+    the transaction, including audit and outbox rows.
+    """
+    resolved_pool = pool if pool is not None else await get_pool()
+    connection = await resolved_pool.acquire()
+    try:
+        transaction = connection.transaction()
+        await transaction.start()
+        try:
+            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
+            await connection.execute("SELECT set_config('app.user_id', $1, true)", user_id)
+            await _enforce_membership(
+                connection,
+                user_id=user_id,
+                tenant_id=tenant_id,
+                principal_type=principal_type,
+            )
+            tx = EngineTransaction(connection)
+            yield tx
+        except BaseException:
+            await transaction.rollback()
+            raise
+        else:
+            await transaction.commit()
+            await tx._run_after_commit()
+    finally:
+        await resolved_pool.release(connection)
+
+
+async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_id: UUID) -> None:
+    """Point ``core.user.active_tenant_id`` at ``tenant_id`` (§15.1).
+
+    Must run in a transaction scoped to the *target* tenant, so the
+    membership check that opened the transaction already proved the user
+    belongs there. A zero rowcount (user row invisible or missing) is treated
+    as revoked membership and raises :class:`MembershipRevokedError`.
+    """
+    status = await tx.connection.execute(
+        'UPDATE core."user" SET active_tenant_id = $1 WHERE id = $2',
+        tenant_id,
+        user_id,
+    )
+    if status != "UPDATE 1":
+        raise MembershipRevokedError("user row is not visible in the target tenant")
