@@ -1,0 +1,286 @@
+import { useMemo, useState } from "react";
+import type { JSX } from "react";
+import type { FieldDef } from "@justerp/engine";
+import { shouldShowField } from "@justerp/engine";
+import {
+  AttachmentWidget,
+  CheckWidget,
+  ComputedWidget,
+  CurrencyWidget,
+  DataWidget,
+  DateTimeWidget,
+  DateWidget,
+  DecimalWidget,
+  DynamicLinkWidget,
+  ImageWidget,
+  IntWidget,
+  JsonWidget,
+  LinkWidget,
+  MultiSelectWidget,
+  PercentWidget,
+  QuantityWidget,
+  RichTextWidget,
+  SelectWidget,
+  TableWidget,
+  TextWidget,
+  TimeWidget,
+} from "@justerp/ui";
+import type { AttachmentRef, DynamicLinkValue, LinkOption } from "@justerp/ui";
+
+type Doc = Record<string, unknown>;
+
+const CUSTOMERS: LinkOption[] = [
+  { id: "c1", label: "Acme Corp" },
+  { id: "c2", label: "Globex" },
+];
+
+const TARGETS = [
+  { key: "crm.Customer", label: "Customer" },
+  { key: "crm.Supplier", label: "Supplier" },
+];
+
+function searchCustomers(query: string): Promise<LinkOption[]> {
+  const needle = query.trim().toLowerCase();
+  return Promise.resolve(
+    needle.length === 0
+      ? CUSTOMERS
+      : CUSTOMERS.filter((c) => c.label.toLowerCase().includes(needle)),
+  );
+}
+
+function searchTarget(target: string, query: string): Promise<LinkOption[]> {
+  const pool =
+    target === "crm.Customer"
+      ? CUSTOMERS
+      : [
+          { id: "s1", label: "Initech" },
+          { id: "s2", label: "Umbrella" },
+        ];
+  const needle = query.trim().toLowerCase();
+  return Promise.resolve(
+    needle.length === 0 ? pool : pool.filter((c) => c.label.toLowerCase().includes(needle)),
+  );
+}
+
+function uploadLocal(file: File): Promise<AttachmentRef> {
+  return Promise.resolve({ name: file.name, url: URL.createObjectURL(file), mime: file.type });
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }): JSX.Element {
+  return (
+    <section className="flex flex-col gap-3 rounded-md border border-border p-4">
+      <h2 className="text-sm font-semibold text-foreground">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+const STATUS_DEF: FieldDef = {
+  name: "status",
+  type: "select",
+  label: "Status",
+  options: { choices: ["Draft", "To Bill", "Paid"] },
+};
+
+const REASON_DEF: FieldDef = {
+  name: "reason",
+  type: "data",
+  label: "Billing reason",
+  depends_on: 'doc.status == "To Bill"',
+};
+
+/** Temporary demo page for issue #39: every default widget, one screen. */
+export function WidgetGallery(): JSX.Element {
+  const [doc, setDoc] = useState<Doc>({
+    name: "Acme Corp",
+    notes: "Line one\nLine two",
+    rich: "<b>Bold terms</b> apply.",
+    age: 41,
+    price: 1999.5,
+    total: 2399.4,
+    rate: 21,
+    weight: 2.5,
+    active: true,
+    notify: false,
+    day: "2025-02-14",
+    at: "2025-02-14T10:30",
+    alarm: "08:00",
+    status: "Draft",
+    reason: "",
+    tags: ["vip"],
+    customer: "c1",
+    party: { target: "crm.Customer", id: "c1" } as DynamicLinkValue,
+    lines: [{ item: "Widget", qty: 2 }],
+    files: [],
+    photo: null,
+    meta: { priority: "high" },
+  });
+  const set = (name: string) => (value: unknown) => setDoc((prev) => ({ ...prev, [name]: value }));
+  const computedTotal = useMemo(() => `Total: ${String(doc.total ?? "—")}`, [doc.total]);
+
+  return (
+    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 sm:p-8">
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Field widgets</h1>
+      <p className="text-sm text-muted-foreground">
+        Every default widget from the registry, bound to one document. Temporary demo for issue #39.
+      </p>
+
+      <Section title="Text">
+        <DataWidget
+          def={{ name: "name", type: "data", label: "Name" }}
+          value={doc.name}
+          onChange={set("name")}
+        />
+        <TextWidget
+          def={{ name: "notes", type: "long_text", label: "Notes" }}
+          value={doc.notes}
+          onChange={set("notes")}
+        />
+        <RichTextWidget
+          def={{ name: "rich", type: "rich_text", label: "Terms" }}
+          value={doc.rich}
+          onChange={set("rich")}
+        />
+      </Section>
+
+      <Section title="Numbers (locale formatted)">
+        <IntWidget
+          def={{ name: "age", type: "int", label: "Age" }}
+          value={doc.age}
+          onChange={set("age")}
+        />
+        <DecimalWidget
+          def={{ name: "price", type: "decimal", label: "Price" }}
+          value={doc.price}
+          onChange={set("price")}
+        />
+        <CurrencyWidget
+          def={{ name: "total", type: "currency", label: "Total", options: { currency: "USD" } }}
+          value={doc.total}
+          onChange={set("total")}
+        />
+        <PercentWidget
+          def={{ name: "rate", type: "percent", label: "VAT rate" }}
+          value={doc.rate}
+          onChange={set("rate")}
+        />
+        <QuantityWidget
+          def={{ name: "weight", type: "quantity", label: "Weight (kg)" }}
+          value={doc.weight}
+          onChange={set("weight")}
+        />
+      </Section>
+
+      <Section title="Check, dates">
+        <CheckWidget
+          def={{ name: "active", type: "check", label: "Active" }}
+          value={doc.active}
+          onChange={set("active")}
+        />
+        <CheckWidget
+          def={{ name: "notify", type: "check", label: "Notify", options: { variant: "switch" } }}
+          value={doc.notify}
+          onChange={set("notify")}
+        />
+        <DateWidget
+          def={{ name: "day", type: "date", label: "Day" }}
+          value={doc.day}
+          onChange={set("day")}
+        />
+        <DateTimeWidget
+          def={{ name: "at", type: "datetime", label: "At" }}
+          value={doc.at}
+          onChange={set("at")}
+        />
+        <TimeWidget
+          def={{ name: "alarm", type: "time", label: "Alarm" }}
+          value={doc.alarm}
+          onChange={set("alarm")}
+        />
+      </Section>
+
+      <Section title="Choices and links">
+        <SelectWidget def={STATUS_DEF} value={doc.status} onChange={set("status")} />
+        <MultiSelectWidget
+          def={{
+            name: "tags",
+            type: "multi_select",
+            label: "Tags",
+            options: { choices: ["vip", "new", "eu"] },
+          }}
+          value={doc.tags}
+          onChange={set("tags")}
+        />
+        <LinkWidget
+          def={{
+            name: "customer",
+            type: "link",
+            label: "Customer",
+            options: { target: "crm.Customer" },
+          }}
+          value={doc.customer}
+          onChange={set("customer")}
+          onSearch={searchCustomers}
+          searchDelay={0}
+        />
+        <DynamicLinkWidget
+          def={{ name: "party", type: "dynamic_link", label: "Party" }}
+          value={doc.party}
+          onChange={set("party")}
+          targets={TARGETS}
+          onSearchTarget={searchTarget}
+          searchDelay={0}
+        />
+      </Section>
+
+      <Section title="Depends on">
+        <p className="text-sm text-muted-foreground">
+          The reason field appears only while status is To Bill.
+        </p>
+        {shouldShowField(REASON_DEF.depends_on, doc) ? (
+          <DataWidget def={REASON_DEF} value={doc.reason} onChange={set("reason")} />
+        ) : null}
+      </Section>
+
+      <Section title="Table, files, json, computed">
+        <TableWidget
+          def={{
+            name: "lines",
+            type: "table",
+            label: "Lines",
+            options: {
+              fields: [
+                { name: "item", type: "data", label: "Item" },
+                { name: "qty", type: "int", label: "Qty" },
+              ],
+            },
+          }}
+          value={doc.lines}
+          onChange={set("lines")}
+        />
+        <AttachmentWidget
+          def={{ name: "files", type: "attachment", label: "Files" }}
+          value={doc.files}
+          onChange={set("files")}
+          onUpload={uploadLocal}
+        />
+        <ImageWidget
+          def={{ name: "photo", type: "image", label: "Photo" }}
+          value={doc.photo}
+          onChange={set("photo")}
+          onUpload={uploadLocal}
+        />
+        <JsonWidget
+          def={{ name: "meta", type: "json", label: "Meta" }}
+          value={doc.meta}
+          onChange={set("meta")}
+        />
+        <ComputedWidget
+          def={{ name: "summary", type: "computed", label: "Summary" }}
+          value={computedTotal}
+          onChange={set("summary")}
+        />
+      </Section>
+    </main>
+  );
+}

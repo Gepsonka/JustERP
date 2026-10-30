@@ -1,0 +1,107 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { FieldDef } from "@justerp/engine";
+import { CheckWidget } from "./CheckWidget.js";
+import { DateTimeWidget, DateWidget, TimeWidget } from "./DateWidgets.js";
+
+function def(overrides: Partial<FieldDef> = {}): FieldDef {
+  return { name: "flag", type: "check", label: "Flag", ...overrides };
+}
+
+describe("CheckWidget", () => {
+  it("toggles a checkbox on click", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<CheckWidget def={def()} value={false} onChange={onChange} />);
+    await user.click(screen.getByLabelText("Flag"));
+    expect(onChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("renders a switch when options.variant is switch", () => {
+    const onChange = vi.fn();
+    render(<CheckWidget def={def({ options: { variant: "switch" } })} value onChange={onChange} />);
+    const control = screen.getByLabelText("Flag");
+    expect(control).toHaveAttribute("role", "switch");
+    expect(control).toBeChecked();
+  });
+
+  it("disables and announces errors", () => {
+    const onChange = vi.fn();
+    render(
+      <CheckWidget def={def()} value={false} onChange={onChange} error="Must accept" disabled />,
+    );
+    expect(screen.getByLabelText("Flag")).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Must accept");
+  });
+});
+
+describe("DateWidget", () => {
+  function dateDef(overrides: Partial<FieldDef> = {}): FieldDef {
+    return { name: "day", type: "date", label: "Day", ...overrides };
+  }
+
+  it("writes back the picked date", () => {
+    const onChange = vi.fn();
+    render(<DateWidget def={dateDef()} value="2025-01-01" onChange={onChange} />);
+    fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2025-02-14" } });
+    expect(onChange).toHaveBeenLastCalledWith("2025-02-14");
+  });
+
+  it("shows a locale date when locked", () => {
+    const onChange = vi.fn();
+    render(<DateWidget def={dateDef()} value="2025-02-14" onChange={onChange} readOnly />);
+    // Locked dates render as text: no input, so nothing to disable.
+    expect(screen.getByLabelText("Day")).toHaveTextContent(/2025/);
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("disables the picker and announces errors", () => {
+    const onChange = vi.fn();
+    render(
+      <DateWidget
+        def={dateDef()}
+        value="2025-02-14"
+        onChange={onChange}
+        error="Past date"
+        disabled
+      />,
+    );
+    expect(screen.getByLabelText("Day")).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Past date");
+  });
+});
+
+describe("DateTimeWidget", () => {
+  it("writes back the picked timestamp", () => {
+    const onChange = vi.fn();
+    render(
+      <DateTimeWidget
+        def={{ name: "at", type: "datetime", label: "At" }}
+        value="2025-01-01T10:00"
+        onChange={onChange}
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("At"), { target: { value: "2025-03-01T09:30" } });
+    expect(onChange).toHaveBeenLastCalledWith("2025-03-01T09:30");
+  });
+});
+
+describe("TimeWidget", () => {
+  it("writes back the picked time and surfaces errors", () => {
+    const onChange = vi.fn();
+    render(
+      <TimeWidget
+        def={{ name: "slot", type: "time", label: "Slot" }}
+        value="09:00"
+        onChange={onChange}
+        error="Closed"
+      />,
+    );
+    fireEvent.change(screen.getByLabelText("Slot"), { target: { value: "10:30" } });
+    expect(onChange).toHaveBeenLastCalledWith("10:30");
+    expect(screen.getByRole("alert")).toHaveTextContent("Closed");
+  });
+});

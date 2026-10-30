@@ -1,0 +1,35 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it } from "vitest";
+import { WidgetGallery } from "./gallery.js";
+
+describe("WidgetGallery", () => {
+  it("renders one control per widget family", () => {
+    render(<WidgetGallery />);
+    expect(screen.getByRole("heading", { name: "Field widgets" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Name")).toBeInTheDocument();
+    expect(screen.getByLabelText("Terms")).toBeInTheDocument();
+    expect(screen.getByLabelText("Age")).toBeInTheDocument();
+    expect(screen.getByLabelText("Total")).toBeInTheDocument();
+    expect(screen.getByLabelText("Active")).toBeInTheDocument();
+    expect(screen.getByLabelText("Day")).toBeInTheDocument();
+    expect(screen.getByLabelText("Status")).toBeInTheDocument();
+    expect(screen.getByLabelText("Customer")).toBeInTheDocument();
+    expect(screen.getByLabelText("Party")).toBeInTheDocument();
+    expect(screen.getByLabelText("Lines")).toBeInTheDocument();
+    expect(screen.getByLabelText("Meta")).toBeInTheDocument();
+    expect(screen.getByLabelText("Summary")).toHaveTextContent("Total:");
+  });
+
+  it("reveals the billing reason only while status is To Bill", async () => {
+    const user = userEvent.setup();
+    render(<WidgetGallery />);
+    expect(screen.queryByLabelText("Billing reason")).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Status"), "To Bill");
+    expect(screen.getByLabelText("Billing reason")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Status"), "Draft");
+    expect(screen.queryByLabelText("Billing reason")).not.toBeInTheDocument();
+  });
+});
