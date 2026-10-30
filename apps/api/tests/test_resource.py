@@ -11,6 +11,7 @@ hook fails.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -627,6 +628,25 @@ async def test_duplicate_email_returns_409_with_documented_series_gap(
     retry = await _create(app, _customer_body("C Corp", "other@example.com"), entity=CUSTOMER)
     assert retry.status_code == 201, retry.text
     assert retry.json()["name"] == "CUST-00003"
+
+
+async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:
+    """30 concurrent customer creates through the API stay distinct (issue #27).
+
+    Each request holds a request-pool connection while allocating its name;
+    the dedicated naming pool keeps this from deadlocking (10 request-pool
+    connections would otherwise starve 30 concurrent creates)."""
+    app = _app_for(seed["tenant_a"])
+
+    async def _create_one(index: int) -> str:
+        response = await _create(app, _customer_body(f"Load {index:02d}"), entity=CUSTOMER)
+        assert response.status_code == 201, response.text
+        name = response.json()["name"]
+        assert isinstance(name, str)
+        return name
+
+    names = await asyncio.wait_for(asyncio.gather(*(_create_one(index) for index in range(30))), 60)
+    assert len(set(names)) == 30
 
 
 async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:

@@ -141,6 +141,41 @@ async def test_concurrent_default_allocations_are_distinct_and_sequential(
         await admin.close()
 
 
+async def test_default_allocation_uses_its_own_pool() -> None:
+    """The allocator must never share the request pool (issue #27 review).
+
+    Every create holds a request connection while allocating a name; sharing
+    one pool of 10 would deadlock 10 concurrent creates waiting on an 11th
+    connection."""
+    from erp_core.db import close_pool, get_naming_pool, get_pool
+
+    try:
+        assert await get_naming_pool() is not await get_pool()
+    finally:
+        await close_pool()
+
+
+async def test_concurrent_requests_never_starve_the_allocator(
+    member: tuple[UUID, UUID],
+) -> None:
+    """30 request transactions (each holding its connection) allocate names.
+
+    The request pool holds 10 connections, so at least 20 of these
+    transactions are waiting for a connection while the first 10 allocate.
+    With a shared pool this deadlocks until the allocation timeout; with the
+    dedicated naming pool everything completes in a few seconds."""
+    tenant_id, user_id = member
+
+    async def _create_one(index: int) -> str:
+        async with engine_transaction_for(user_id=str(user_id), tenant_id=str(tenant_id)):
+            return await naming_module.allocate_name(
+                None, tenant_id=tenant_id, series=f"STARVE-{index % 3}-.#####"
+            )
+
+    names = await asyncio.wait_for(asyncio.gather(*(_create_one(index) for index in range(30))), 30)
+    assert len(set(names)) == 30
+
+
 async def test_gap_free_rollback_burns_no_number(member: tuple[UUID, UUID]) -> None:
     tenant_id, user_id = member
 
