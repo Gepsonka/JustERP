@@ -1,0 +1,331 @@
+"""Tenant lifecycle against the shared local DB: unique slugs, full cleanup.
+
+Every test seeds its own tenant (slug ``cli-<hex>``) and deletes every row
+it created plus the Supabase Auth user afterwards. Nothing here resets the
+database or touches containers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import urllib.request
+import uuid
+from collections.abc import Iterator
+
+import asyncpg
+import pytest
+from erp_cli.cli import app
+from erp_cli.common import repo_root
+from erp_cli.tenant import _load_sample_data
+from typer.testing import CliRunner, Result
+
+pytestmark = pytest.mark.db
+
+
+def _slug() -> str:
+    return f"cli-{uuid.uuid4().hex[:10]}"
+
+
+def _auth_headers(key: str) -> dict[str, str]:
+    return {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+
+
+def _auth_get(base_url: str, key: str, user_id: str) -> dict[str, object]:
+    request = urllib.request.Request(
+        f"{base_url}/auth/v1/admin/users/{user_id}", headers=_auth_headers(key)
+    )
+    with urllib.request.urlopen(request, timeout=15) as response:
+        body = json.loads(response.read().decode())
+    assert isinstance(body, dict)
+    return body
+
+
+def _auth_delete(base_url: str, key: str, user_id: str) -> None:
+    request = urllib.request.Request(
+        f"{base_url}/auth/v1/admin/users/{user_id}",
+        method="DELETE",
+        headers=_auth_headers(key),
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15):
+            pass
+    except OSError:
+        pass
+
+
+@pytest.fixture
+def janitor(admin_dsn: str, auth_admin: tuple[str, str]) -> Iterator[list[str]]:
+    """Slugs to remove (rows + auth users) after the test."""
+    slugs: list[str] = []
+    yield slugs
+    base_url, key = auth_admin
+    asyncio.run(_cleanup(slugs, admin_dsn, base_url, key))
+
+
+async def _cleanup(slugs: list[str], owner_dsn: str, base_url: str, key: str) -> None:
+    conn = await asyncpg.connect(owner_dsn)
+    try:
+        for slug in slugs:
+            row = await conn.fetchrow("select id from core.tenant where slug = $1", slug)
+            if row is None:
+                continue
+            tenant_id = row["id"]
+            users = await conn.fetch(
+                "select distinct user_id from core.user_role where tenant_id = $1",
+                tenant_id,
+            )
+            auth_ids = [str(record["user_id"]) for record in users]
+            await conn.execute('delete from core."user" where id = any($1::uuid[])', auth_ids)
+            await conn.execute("delete from crm.customer where tenant_id = $1", tenant_id)
+            await conn.execute("delete from core.tenant where id = $1", tenant_id)
+            for auth_id in auth_ids:
+                await asyncio.to_thread(_auth_delete, base_url, key, auth_id)
+    finally:
+        await conn.close()
+
+
+def _create(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    slug: str,
+    email: str,
+    *extra: str,
+    password_input: str | None = "Test-pw-12345678\n",
+) -> Result:
+    args = ["tenant", "create", slug, "--admin-email", email, *extra]
+    if password_input is not None:
+        args.append("--password-stdin")
+    result = runner.invoke(app, args, input=password_input, env=cli_env)
+    assert result.exit_code == 0, result.output
+    return result
+
+
+async def _tenant_id(owner_dsn: str, slug: str) -> uuid.UUID:
+    conn = await asyncpg.connect(owner_dsn)
+    try:
+        row = await conn.fetchrow("select id from core.tenant where slug = $1", slug)
+        assert row is not None
+        return uuid.UUID(str(row["id"]))
+    finally:
+        await conn.close()
+
+
+def test_create_provisions_login(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+    auth_admin: tuple[str, str],
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    result = _create(runner, cli_env, slug, email)
+    assert slug in result.output
+    assert "Test-pw-12345678" not in result.output
+    base_url, key = auth_admin
+
+    async def check() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            tenant = await conn.fetchrow("select id from core.tenant where slug = $1", slug)
+            assert tenant is not None
+            tenant_id = tenant["id"]
+            role = await conn.fetchrow(
+                "select id from core.role where tenant_id = $1 and name = 'Tenant Admin'",
+                tenant_id,
+            )
+            assert role is not None
+            user = await conn.fetchrow(
+                'select id, active_tenant_id from core."user"'
+                " where id = (select user_id from core.user_role"
+                " where tenant_id = $1 and role_id = $2)",
+                tenant_id,
+                role["id"],
+            )
+            assert user is not None and str(user["active_tenant_id"]) == str(tenant_id)
+            modules = {
+                record["module"]
+                for record in await conn.fetch(
+                    "select module from meta.tenant_module"
+                    " where tenant_id = $1 and state = 'enabled'",
+                    tenant_id,
+                )
+            }
+            assert {"core", "crm"} <= modules
+            auth_user = await asyncio.to_thread(_auth_get, base_url, key, str(user["id"]))
+            assert auth_user.get("email") == email
+        finally:
+            await conn.close()
+
+    asyncio.run(check())
+
+
+def test_create_prints_generated_password_once(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    args = ["tenant", "create", slug, "--admin-email", email]
+    result = runner.invoke(app, args, env=cli_env)
+    assert result.exit_code == 0, result.output
+    match = re.search(r"shown once, never stored\): (\S+)", result.output or "")
+    assert match is not None
+    assert (result.output or "").count(match.group(1)) == 1
+
+
+def test_create_is_idempotent(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email)
+    second = runner.invoke(
+        app,
+        ["tenant", "create", slug, "--admin-email", email, "--password-stdin"],
+        input="Another-pw-1\n",
+        env=cli_env,
+    )
+    assert second.exit_code == 0, second.output
+    assert "already exists" in (second.output or "")
+
+    async def count() -> int:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            return int(
+                await conn.fetchval("select count(*) from core.tenant where slug = $1", slug)
+            )
+        finally:
+            await conn.close()
+
+    assert asyncio.run(count()) == 1
+
+
+def test_create_enables_dependencies_first(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    result = _create(runner, cli_env, slug, email, "--modules", "crm")
+    output = result.output or ""
+    assert "modules enabled: core, crm" in output
+
+
+def test_enable_disable_flow(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email, "--modules", "core")
+
+    enabled = runner.invoke(app, ["tenant", "enable", slug, "crm"], env=cli_env)
+    assert enabled.exit_code == 0, enabled.output
+    assert "module crm enabled" in (enabled.output or "")
+
+    again = runner.invoke(app, ["tenant", "enable", slug, "crm"], env=cli_env)
+    assert again.exit_code == 0, again.output
+    assert "already enabled" in (again.output or "")
+
+    disabled = runner.invoke(app, ["tenant", "disable", slug, "crm"], env=cli_env)
+    assert disabled.exit_code == 0, disabled.output
+    assert "disabled (data kept)" in (disabled.output or "")
+
+    redundant = runner.invoke(app, ["tenant", "disable", slug, "crm"], env=cli_env)
+    assert redundant.exit_code == 0, redundant.output
+    assert "already disabled" in (redundant.output or "")
+
+    shown = runner.invoke(app, ["tenant", "show", slug], env=cli_env)
+    assert shown.exit_code == 0, shown.output
+    body = shown.output or ""
+    assert "core: enabled" in body and "crm: disabled" in body
+    assert "Tenant Admin" in body and email in body
+
+    listed = runner.invoke(app, ["tenant", "list"], env=cli_env)
+    assert listed.exit_code == 0, listed.output
+    assert slug in (listed.output or "")
+
+
+def test_sample_data_loaded_once(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+    engine_dsn: str,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    result = _create(runner, cli_env, slug, email, "--modules", "crm", "--with-sample-data")
+    assert "sample data" in (result.output or "")
+
+    async def counts() -> tuple[int, int]:
+        owner = await asyncpg.connect(admin_dsn)
+        try:
+            tenant_id = await _tenant_id(admin_dsn, slug)
+            customers = int(
+                await owner.fetchval(
+                    "select count(*) from crm.customer where tenant_id = $1", tenant_id
+                )
+            )
+            seeds = int(
+                await owner.fetchval(
+                    "select count(*) from meta.tenant_sample_seed where tenant_id = $1",
+                    tenant_id,
+                )
+            )
+            return customers, seeds
+        finally:
+            await owner.close()
+
+    customers, seeds = asyncio.run(counts())
+    assert customers == 8 and seeds == 1
+
+    async def reload() -> tuple[int, list[str]]:
+        tenant_id = await _tenant_id(admin_dsn, slug)
+        owner = await asyncpg.connect(admin_dsn)
+        try:
+            user_id = uuid.UUID(
+                str(
+                    await owner.fetchval(
+                        "select user_id from core.user_role where tenant_id = $1 limit 1",
+                        tenant_id,
+                    )
+                )
+            )
+        finally:
+            await owner.close()
+        engine = await asyncpg.connect(engine_dsn)
+        try:
+            return await _load_sample_data(engine, tenant_id, user_id, ["core", "crm"], repo_root())
+        finally:
+            await engine.close()
+
+    rows, files = asyncio.run(reload())
+    assert (rows, files) == (0, [])
+    customers_after, _ = asyncio.run(counts())
+    assert customers_after == 8
