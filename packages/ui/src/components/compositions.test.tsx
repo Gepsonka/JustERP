@@ -111,6 +111,37 @@ describe("AlertDialog focus", () => {
   });
 });
 
+describe("Dialog overlays", () => {
+  it("renders the token-based dimming backdrop", async () => {
+    const user = userEvent.setup();
+    render(
+      <AlertDialog>
+        <AlertDialogTrigger asChild>
+          <button type="button">Delete record</button>
+        </AlertDialogTrigger>
+        <AlertDialogContent>
+          <AlertDialogTitle>Are you sure?</AlertDialogTitle>
+          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogAction>Confirm</AlertDialogAction>
+        </AlertDialogContent>
+      </AlertDialog>,
+    );
+    await user.click(screen.getByRole("button", { name: "Delete record" }));
+    await screen.findByRole("alertdialog", { name: "Are you sure?" });
+    // The backdrop uses the `overlay` token (no literal color); the
+    // `opacity-80` utility carries the translucency because Tailwind 3
+    // drops opacity modifiers on var-based token colors.
+    const overlay = document.querySelector(".bg-overlay");
+    expect(overlay).not.toBeNull();
+    expect(overlay).toHaveClass("opacity-80");
+    // AlertDialog keeps its explicit-action contract: an overlay click
+    // does not dismiss it (Radix blocks pointer-down-outside); only an
+    // explicit Cancel/Confirm closes, with focus restored to the trigger.
+    if (overlay instanceof HTMLElement) await user.click(overlay);
+    expect(await screen.findByRole("alertdialog", { name: "Are you sure?" })).toBeVisible();
+  });
+});
+
 describe("ConfirmDialog", () => {
   it("confirms and closes on the confirm action", async () => {
     const user = userEvent.setup();

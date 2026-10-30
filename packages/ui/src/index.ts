@@ -124,6 +124,7 @@ export type { StatusBadgeProps, StatusTone } from "./components/status-badge.js"
 export { ConfirmDialog } from "./components/confirm-dialog.js";
 export type { ConfirmDialogProps } from "./components/confirm-dialog.js";
 export * from "./theme/index.js";
+export { HideFieldLabels } from "./widgets/field.js";
 export { registerDefaultWidgets } from "./widgets/defaults.js";
 export { AttachmentWidget, ImageWidget } from "./widgets/AttachmentWidget.js";
 export type { AttachmentRef } from "./widgets/AttachmentWidget.js";

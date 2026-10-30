@@ -48,6 +48,7 @@ const colors = {
   },
   border: token("border"),
   "border-strong": token("border-strong"),
+  overlay: token("overlay"),
   input: token("input"),
   ring: token("ring"),
   destructive: {

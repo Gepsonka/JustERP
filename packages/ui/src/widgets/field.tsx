@@ -1,10 +1,24 @@
 import type { JSX, ReactNode } from "react";
-import { useId } from "react";
+import { createContext, useContext, useId } from "react";
 import { CircleAlert } from "lucide-react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
 import { cn } from "../cn.js";
 import { Label } from "../components/ui/label.js";
+
+/**
+ * Lets a section hide a redundant field label: when a section holds a
+ * single field whose label repeats the section title ("Notes" / "Notes"),
+ * the section wraps that field in {@link HideFieldLabels} and the label
+ * renders visually hidden but still associated with the control. Context
+ * (not a `WidgetProps` field) so the widget registry contract is untouched
+ * and custom widgets keep working unchanged.
+ */
+const HiddenFieldLabelContext = createContext(false);
+
+export function HideFieldLabels({ children }: { children: ReactNode }): JSX.Element {
+  return <HiddenFieldLabelContext.Provider value>{children}</HiddenFieldLabelContext.Provider>;
+}
 
 export type { WidgetProps };
 
@@ -28,6 +42,7 @@ export interface FieldShellProps {
  */
 export function FieldShell({ def, error, children }: FieldShellProps): JSX.Element {
   const controlId = useId();
+  const hideLabel = useContext(HiddenFieldLabelContext);
   const helpId = useId();
   const errorId = useId();
   const describedBy = [def.options?.help !== undefined ? helpId : null, error ? errorId : null]
@@ -37,7 +52,14 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
 
   return (
     <div className="flex w-full flex-col gap-1">
-      <Label htmlFor={controlId} className="text-[13px] font-medium text-muted-foreground">
+      <Label
+        htmlFor={controlId}
+        className={cn(
+          "text-[13px] font-medium text-muted-foreground",
+          // Visually hidden but still associated: screen readers announce it.
+          hideLabel && "sr-only",
+        )}
+      >
         {label}
         {def.required === true ? (
           <span className="text-destructive" aria-hidden="true">

@@ -3,6 +3,12 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { X } from "lucide-react";
 import { cn } from "../../cn.js";
 
+// Deviation from stock shadcn: `bg-overlay opacity-80` instead of
+// `bg-black/80`. Opacity modifiers (`/80`) do not apply to var-based token
+// colors in Tailwind 3, so the translucency comes from the `opacity-80`
+// utility on the (childless) overlay element instead. The `overlay` token
+// keeps the backdrop themeable with no literal color.
+
 const Dialog = DialogPrimitive.Root;
 const DialogTrigger = DialogPrimitive.Trigger;
 const DialogPortal = DialogPrimitive.Portal;
@@ -15,7 +21,7 @@ const DialogOverlay = React.forwardRef<
   <DialogPrimitive.Overlay
     ref={ref}
     className={cn(
-      "fixed inset-0 z-50 bg-overlay/80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
+      "fixed inset-0 z-50 bg-overlay opacity-80 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0",
       className,
     )}
     {...props}
