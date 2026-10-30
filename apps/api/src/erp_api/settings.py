@@ -18,6 +18,31 @@ class ApiSettings(BaseSettings):
 
     cors_allow_origins: str = Field(default="", validation_alias="CORS_ALLOW_ORIGINS")
 
+    rate_limit_enabled: bool = Field(default=True, validation_alias="RATE_LIMIT_ENABLED")
+    rate_limit_max_requests: int = Field(default=1000, validation_alias="RATE_LIMIT_MAX_REQUESTS")
+    rate_limit_window_seconds: float = Field(
+        default=60.0, validation_alias="RATE_LIMIT_WINDOW_SECONDS"
+    )
+    rate_limit_tenant_max_requests: int = Field(
+        default=5000, validation_alias="RATE_LIMIT_TENANT_MAX_REQUESTS"
+    )
+    rate_limit_tenant_window_seconds: float = Field(
+        default=60.0, validation_alias="RATE_LIMIT_TENANT_WINDOW_SECONDS"
+    )
+    # Best-effort flood guard for deployments where clients reach the API
+    # directly. OFF by default (0 = disabled): behind a reverse
+    # proxy/ingress every client appears as the proxy address and would
+    # share one bucket, so only enable it with no proxy in front. Trusting
+    # X-Forwarded-For is deliberately not implemented (no trusted-proxy
+    # configuration exists); per-user and per-tenant limits after
+    # authentication are the supported protection.
+    rate_limit_ip_max_requests: int = Field(
+        default=0, validation_alias="RATE_LIMIT_IP_MAX_REQUESTS"
+    )
+    rate_limit_ip_window_seconds: float = Field(
+        default=60.0, validation_alias="RATE_LIMIT_IP_WINDOW_SECONDS"
+    )
+
     def cors_origins(self) -> list[str]:
         """Parsed allowlist: split on commas, drop blanks."""
         return [part.strip() for part in self.cors_allow_origins.split(",") if part.strip()]

@@ -7,3 +7,8 @@ depends:
 application: true
 category: Sales
 summary: Customer master data and sales pipeline
+icon: Users
+navigation:
+  - label: Customers
+    icon: Users
+    entity: crm.Customer

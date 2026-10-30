@@ -32,12 +32,24 @@ from erp_core.modules.errors import ManifestError
 
 __all__ = [
     "ModuleManifest",
+    "NavigationEntry",
     "find_repo_schema",
     "load_manifest",
     "validate_against_schema",
 ]
 
 Trust = Literal["first_party", "remote"]
+
+
+@dataclass(frozen=True, slots=True)
+class NavigationEntry:
+    """One menu entry from a module's ``navigation:`` list (§12)."""
+
+    label: str
+    icon: str | None = None
+    entity: str | None = None
+    path: str | None = None
+    section: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,6 +83,7 @@ class ModuleManifest:
     provides_entities: tuple[str, ...] = ()
     provides_roles: tuple[str, ...] = ()
     trust: Trust | None = None
+    navigation: tuple[NavigationEntry, ...] = ()
 
     @property
     def requirements(self) -> tuple[Requirement, ...]:
@@ -219,7 +232,42 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         provides_entities=_string_tuple(provides, "entities", source),
         provides_roles=_string_tuple(provides, "roles", source),
         trust=_trust(data.get("trust"), source),
+        navigation=_navigation(data.get("navigation"), source),
     )
+
+
+def _navigation(value: object, source: Path) -> tuple[NavigationEntry, ...]:
+    """Parse the optional ``navigation:`` menu list (§12)."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ManifestError(f"Manifest {source}: 'navigation' must be a list of entries.")
+    entries: list[NavigationEntry] = []
+    for index, raw in enumerate(value):
+        where = f"Manifest {source}: 'navigation[{index}]'"
+        if not isinstance(raw, dict):
+            raise ManifestError(f"{where} must be a mapping.")
+        label = raw.get("label")
+        if not isinstance(label, str) or not label:
+            raise ManifestError(f"{where} needs a non-empty 'label' string.")
+        icon = raw.get("icon")
+        if icon is not None and not isinstance(icon, str):
+            raise ManifestError(f"{where} 'icon' must be a string.")
+        entity = raw.get("entity")
+        if entity is not None and not isinstance(entity, str):
+            raise ManifestError(f"{where} 'entity' must be a string.")
+        path = raw.get("path")
+        if path is not None and not isinstance(path, str):
+            raise ManifestError(f"{where} 'path' must be a string.")
+        if not entity and not path:
+            raise ManifestError(f"{where} needs either 'entity' or 'path'.")
+        section = raw.get("section")
+        if section is not None and not isinstance(section, str):
+            raise ManifestError(f"{where} 'section' must be a string.")
+        entries.append(
+            NavigationEntry(label=label, icon=icon, entity=entity, path=path, section=section)
+        )
+    return tuple(entries)
 
 
 def _require_string(data: dict[str, object], field_name: str, source: Path) -> str:

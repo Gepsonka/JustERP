@@ -1,0 +1,234 @@
+"""Tenant navigation menu (``ARCHITECTURE.md`` §12).
+
+``GET /api/v1/meta/navigation`` serves the menu the web shell renders:
+one flat entry per visible entity (plus static path entries modules
+declare), grouped by the shell into sections. The shape matches what
+``packages/engine-web`` parses (``navigationEntrySchema``): ``section``,
+``label``, ``path`` (always ``/app/<entity>`` for entities) and an
+optional Lucide ``icon`` name. ``None`` icons are omitted from the JSON
+entirely because the frontend schema allows ``undefined`` but not
+``null``.
+
+Sources, in order: the module manifests (``modules/*/module.yaml``,
+shipped inside the API image at ``/app/modules``) declare the curated
+entries; readable entities without a manifest entry are appended
+automatically so new modules work before their manifest grows a
+``navigation:`` list. Tenant customizations carry no navigation kind
+(``meta.customization`` check constraint), so there is nothing tenant
+specific to merge beyond permissions.
+
+Permission aware: entity entries need the ``read`` grant (checked like
+``meta.py``, owner-blind), path entries are static module declarations
+and always included. Modules with no visible item are hidden, child
+entities never appear (there is no ``internal`` flag on ``meta.entity``
+yet, so ``is_child`` is the only exclusion), everything runs inside the
+request transaction so RLS scopes it to the caller tenant. The ``ETag``
+hashes the metadata version plus the rendered content, so a permission
+or module change invalidates caches; ``enabled_modules`` lists the
+tenant's enabled modules that have at least one visible item for the
+caller, so the shell can scope its frontend registry filter to what the
+menu actually shows.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from functools import lru_cache
+from pathlib import Path
+from uuid import UUID
+
+from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.permissions import PermissionBundle, PermissionStore
+from fastapi import Depends, Request
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRouter
+from pydantic import BaseModel, Field
+
+from erp_api.ratelimit import require_rate_limit
+
+router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
+
+
+class NavigationEntryOut(BaseModel):
+    """One menu row the shell renders (matches engine-web's schema)."""
+
+    section: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    path: str = Field(min_length=1)
+    icon: str | None = None
+
+
+class NavigationResponse(BaseModel):
+    """The menu plus the enabled module names."""
+
+    navigation: list[NavigationEntryOut]
+    enabled_modules: list[str] = Field(default_factory=list)
+
+
+def _modules_dir() -> Path | None:
+    """Locate the ``modules/`` checkout (image, env override, or repo root)."""
+    override = os.environ.get("JUSTERP_MODULES_DIR")
+    if override:
+        candidate = Path(override)
+        return candidate if candidate.is_dir() else None
+    image_dir = Path("/app/modules")
+    if image_dir.is_dir():
+        return image_dir
+    # ``erp_api/navigation.py`` -> src -> api -> apps -> repo root.
+    repo_dir = Path(__file__).resolve().parents[4] / "modules"
+    return repo_dir if repo_dir.is_dir() else None
+
+
+@lru_cache(maxsize=1)
+def _cached_modules_dir() -> str | None:
+    found = _modules_dir()
+    return str(found) if found is not None else None
+
+
+@lru_cache(maxsize=64)
+def _cached_manifest(directory: str, name: str) -> ModuleManifest | None:
+    """Load one module manifest; ``None`` when the module ships none."""
+    candidate = Path(directory) / name / "module.yaml"
+    if not candidate.is_file():
+        return None
+    try:
+        return load_manifest(candidate)
+    except Exception:
+        return None
+
+
+def _manifest_for(name: str) -> ModuleManifest | None:
+    directory = _cached_modules_dir()
+    if directory is None:
+        return None
+    return _cached_manifest(directory, name)
+
+
+async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[str]:
+    """Modules enabled for the tenant; all installed when none are flagged."""
+    rows = await tx.connection.fetch(
+        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+        tenant_id,
+    )
+    enabled = sorted({str(row["module"]) for row in rows})
+    if enabled:
+        return enabled
+    installed = await tx.connection.fetch(
+        "SELECT name FROM meta.installed_module WHERE state = 'installed'"
+    )
+    return sorted({str(row["name"]) for row in installed})
+
+
+async def build_navigation(
+    tx: TransactionContext, *, tenant_id: UUID, roles: tuple[str, ...]
+) -> NavigationResponse:
+    """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
+    enabled = await enabled_modules_for(tx, tenant_id)
+    entity_rows = await tx.connection.fetch(
+        "SELECT key, module, label FROM meta.entity WHERE is_active AND NOT is_child"
+    )
+    by_key = {str(row["key"]): row for row in entity_rows}
+
+    store = PermissionStore()
+    bundles: dict[str, PermissionBundle] = {}
+    for key in by_key:
+        bundles[key] = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
+    role_set = set(roles)
+
+    def readable(entity_key: str) -> bool:
+        return any(
+            row.role in role_set and "read" in row.rights for row in bundles[entity_key].permissions
+        )
+
+    staged: list[tuple[str, NavigationEntryOut]] = []
+    listed: set[str] = set()
+
+    for module in enabled:
+        manifest = _manifest_for(module)
+        title = manifest.title if manifest is not None and manifest.title else module
+        for entry in manifest.navigation if manifest is not None else ():
+            section = entry.section or title
+            if entry.entity is not None:
+                row = by_key.get(entry.entity)
+                if row is None or str(row["module"]) != module:
+                    continue
+                if not readable(entry.entity):
+                    continue
+                listed.add(entry.entity)
+                staged.append(
+                    (
+                        module,
+                        NavigationEntryOut(
+                            section=section,
+                            label=entry.label,
+                            path=f"/app/{entry.entity}",
+                            icon=entry.icon,
+                        ),
+                    )
+                )
+            elif entry.path is not None:
+                staged.append(
+                    (
+                        module,
+                        NavigationEntryOut(
+                            section=section,
+                            label=entry.label,
+                            path=entry.path,
+                            icon=entry.icon,
+                        ),
+                    )
+                )
+        # Entities without a manifest entry get an automatic row so new
+        # modules appear before their manifest grows a navigation list.
+        auto = sorted(
+            (key for key, row in by_key.items() if str(row["module"]) == module),
+            key=lambda key: str(by_key[key]["label"]),
+        )
+        for key in auto:
+            if key in listed or not readable(key):
+                continue
+            staged.append(
+                (
+                    module,
+                    NavigationEntryOut(
+                        section=title, label=str(by_key[key]["label"]), path=f"/app/{key}"
+                    ),
+                )
+            )
+
+    # Only modules with at least one visible item appear above, and
+    # enabled_modules reports exactly those modules: callers with no grant
+    # anywhere (or a tenant with nothing visible) see an empty list.
+    items = [entry for _, entry in staged]
+    visible_modules = sorted({module for module, _ in staged})
+    return NavigationResponse(navigation=items, enabled_modules=visible_modules)
+
+
+async def _metadata_version(tx: TransactionContext) -> int:
+    value = await tx.connection.fetchval("SELECT version FROM meta.metadata_version WHERE id = 1")
+    return int(value or 0)
+
+
+@router.get(
+    "/navigation",
+    response_model=NavigationResponse,
+    responses={304: {"description": "Navigation unchanged (ETag match)"}},
+)
+async def read_navigation(
+    request: Request, ctx: CurrentContext, tx: TransactionContext
+) -> JSONResponse:
+    """Return the caller's menu: visible entities grouped by module section (§12)."""
+    response = await build_navigation(tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles))
+    version = await _metadata_version(tx)
+    fingerprint = hashlib.sha256(
+        json.dumps(response.model_dump(mode="json", exclude_none=True), sort_keys=True).encode()
+    ).hexdigest()[:16]
+    etag = f'"{version}:{fingerprint}"'
+    if request.headers.get("if-none-match") == etag:
+        return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
+    return JSONResponse(
+        content=response.model_dump(mode="json", exclude_none=True), headers={"ETag": etag}
+    )
