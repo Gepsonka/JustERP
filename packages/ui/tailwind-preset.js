@@ -139,6 +139,23 @@ const darkMode = [
   ],
 ];
 
+/** Animations for Radix-driven shadcn/ui primitives (dialog, sheet, dropdown). */
+const keyframes = {
+  "accordion-down": {
+    from: { height: "0" },
+    to: { height: "var(--radix-accordion-content-height)" },
+  },
+  "accordion-up": {
+    from: { height: "var(--radix-accordion-content-height)" },
+    to: { height: "0" },
+  },
+};
+
+const animation = {
+  "accordion-down": "accordion-down 0.2s ease-out",
+  "accordion-up": "accordion-up 0.2s ease-out",
+};
+
 /** @type {import("tailwindcss").Config} */
 export default {
   darkMode,
@@ -149,6 +166,9 @@ export default {
       boxShadow,
       fontFamily,
       spacing,
+      keyframes,
+      animation,
     },
   },
+  plugins: [require("tailwindcss-animate")],
 };
