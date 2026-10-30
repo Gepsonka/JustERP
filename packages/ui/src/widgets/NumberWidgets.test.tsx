@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import type { FieldDef } from "@justerp/engine";
+import { IntWidget } from "./IntWidget.js";
+import { CurrencyWidget, DecimalWidget, PercentWidget, QuantityWidget } from "./NumberWidget.js";
+
+function def(overrides: Partial<FieldDef> = {}): FieldDef {
+  return { name: "amount", type: "decimal", label: "Amount", ...overrides };
+}
+
+describe("IntWidget", () => {
+  it("groups digits when blurred and edits raw when focused", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <IntWidget def={def({ type: "int" })} value={1234567} onChange={onChange} locale="en-US" />,
+    );
+    const input = screen.getByLabelText("Amount");
+    expect(input).toHaveValue("1,234,567");
+    await user.click(input);
+    expect(input).toHaveValue("1234567");
+    await user.clear(input);
+    await user.type(input, "9876");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(9876);
+  });
+
+  it("disables and announces errors", () => {
+    const onChange = vi.fn();
+    render(
+      <IntWidget
+        def={def({ type: "int" })}
+        value={1}
+        onChange={onChange}
+        error="Too big"
+        disabled
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Too big");
+  });
+});
+
+describe("DecimalWidget", () => {
+  it("formats with precision and writes back the typed number", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <DecimalWidget
+        def={def({ options: { precision: 2 } })}
+        value={1234.5}
+        onChange={onChange}
+        locale="en-US"
+      />,
+    );
+    const input = screen.getByLabelText("Amount");
+    expect(input).toHaveValue("1,234.50");
+    await user.click(input);
+    await user.clear(input);
+    await user.type(input, "99.25");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(99.25);
+  });
+});
+
+describe("CurrencyWidget", () => {
+  it("uses the ISO code from options.currency", () => {
+    const onChange = vi.fn();
+    render(
+      <CurrencyWidget
+        def={def({ type: "currency", options: { currency: "USD" } })}
+        value={1234}
+        onChange={onChange}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("$1,234.00");
+  });
+
+  it("disables when the field is read_only", () => {
+    const onChange = vi.fn();
+    render(
+      <CurrencyWidget
+        def={def({ type: "currency", read_only: true, options: { currency: "USD" } })}
+        value={1}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toBeDisabled();
+  });
+});
+
+describe("PercentWidget", () => {
+  it("appends a suffix without scaling the stored value", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <PercentWidget
+        def={def({ type: "percent" })}
+        value={19}
+        onChange={onChange}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("19.00 %");
+    const input = screen.getByLabelText("Amount");
+    await user.click(input);
+    await user.clear(input);
+    await user.type(input, "7.5");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(7.5);
+  });
+});
+
+describe("QuantityWidget", () => {
+  it("formats quantities and surfaces errors", () => {
+    const onChange = vi.fn();
+    render(
+      <QuantityWidget
+        def={def({ type: "quantity" })}
+        value={1500}
+        onChange={onChange}
+        locale="en-US"
+        error="No stock"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("1,500");
+    expect(screen.getByRole("alert")).toHaveTextContent("No stock");
+  });
+});

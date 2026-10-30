@@ -1,0 +1,202 @@
+import type { JSX } from "react";
+import { useRef, useState } from "react";
+import type { WidgetProps } from "@justerp/engine";
+import { FieldShell, isLocked } from "./field.js";
+
+/** A file attached to an `attachment` or `image` field. */
+export interface AttachmentRef {
+  name: string;
+  url?: string;
+  size?: number;
+  type?: string;
+}
+
+/** Extra props the renderer may pass; all optional so registry use still works. */
+export interface AttachmentWidgetExtra {
+  /**
+   * Upload a file and return its stored reference. Without it, files stay
+   * local (an object URL preview) so the widget works before storage is wired.
+   */
+  onUpload?: (file: File, signal: AbortSignal) => Promise<AttachmentRef>;
+}
+
+function asRefs(value: unknown): AttachmentRef[] {
+  if (Array.isArray(value)) {
+    return value.filter(
+      (item): item is AttachmentRef => typeof item === "object" && item !== null && "name" in item,
+    );
+  }
+  if (typeof value === "object" && value !== null && "name" in value)
+    return [value as AttachmentRef];
+  return [];
+}
+
+function formatSize(size: number | undefined): string {
+  if (size === undefined) return "";
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function isImage(ref: AttachmentRef): boolean {
+  return (
+    ref.type?.startsWith("image/") === true || /\.(png|jpe?g|gif|webp|svg|avif)$/i.test(ref.name)
+  );
+}
+
+/**
+ * Dropzone plus preview list for `attachment` fields. Files upload through
+ * `onUpload` when provided, otherwise they stay local with an object-URL
+ * preview. Drag-and-drop is a shortcut: the file input stays keyboard-usable.
+ */
+export function AttachmentWidget(
+  props: WidgetProps & AttachmentWidgetExtra & { single?: boolean; acceptOverride?: string },
+): JSX.Element {
+  const { def, value, onChange, error } = props;
+  const locked = isLocked(def, props);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [dragging, setDragging] = useState(false);
+  const [pending, setPending] = useState(false);
+  const refs = asRefs(value);
+  const accept =
+    props.acceptOverride ??
+    (typeof def.options?.accept === "string" ? def.options.accept : undefined);
+
+  const takeFiles = (files: FileList | File[]): void => {
+    const list = Array.from(files);
+    if (list.length === 0) return;
+    if (props.onUpload === undefined) {
+      const local = list.map((file) => ({
+        name: file.name,
+        url: URL.createObjectURL(file),
+        size: file.size,
+        type: file.type,
+      }));
+      onChange(props.single === true ? (local[0] ?? null) : [...refs, ...local]);
+      return;
+    }
+    const upload = props.onUpload;
+    setPending(true);
+    const controller = new AbortController();
+    Promise.all(list.map((file) => upload(file, controller.signal)))
+      .then((uploaded) => {
+        onChange(props.single === true ? (uploaded[0] ?? null) : [...refs, ...uploaded]);
+      })
+      .catch(() => {
+        // Failed uploads keep the previous attachments.
+      })
+      .finally(() => setPending(false));
+  };
+
+  const remove = (index: number): void => {
+    const next = refs.filter((_, item) => item !== index);
+    onChange(props.single === true ? null : next);
+  };
+
+  return (
+    <FieldShell def={def} error={error}>
+      {(controlId, describedBy) => (
+        <div className="flex w-full flex-col gap-1">
+          {locked ? null : (
+            <div
+              className={
+                dragging
+                  ? "rounded-md border border-dashed border-primary bg-card p-4 text-center"
+                  : "rounded-md border border-dashed border-input bg-card p-4 text-center"
+              }
+              onDragOver={(event) => {
+                event.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(event) => {
+                event.preventDefault();
+                setDragging(false);
+                void takeFiles(event.dataTransfer.files);
+              }}
+            >
+              <input
+                ref={inputRef}
+                id={controlId}
+                type="file"
+                className="sr-only"
+                accept={accept}
+                multiple={props.single !== true}
+                aria-describedby={describedBy}
+                aria-invalid={error !== undefined}
+                disabled={props.disabled}
+                onChange={(event) => {
+                  if (event.target.files !== null) void takeFiles(event.target.files);
+                  event.target.value = "";
+                }}
+              />
+              <label htmlFor={controlId} className="cursor-pointer text-sm text-foreground">
+                <span className="underline">
+                  Choose {props.single === true ? "a file" : "files"}
+                </span>
+                <span className="text-muted-foreground"> or drop them here</span>
+              </label>
+              {pending ? (
+                <p className="mt-1 text-sm text-muted-foreground" role="status">
+                  Uploading…
+                </p>
+              ) : null}
+            </div>
+          )}
+          {refs.length === 0 ? (
+            <p
+              className="text-sm text-muted-foreground"
+              aria-describedby={locked ? describedBy : undefined}
+            >
+              {locked ? "No file attached." : "No files yet."}
+            </p>
+          ) : (
+            <ul
+              className="flex w-full flex-col gap-1"
+              aria-label={`Attached files for ${def.label ?? def.name}`}
+            >
+              {refs.map((ref, index) => (
+                <li
+                  key={`${ref.name}-${index}`}
+                  className="flex items-center gap-2 rounded-md border border-input bg-card px-2 py-1"
+                >
+                  {isImage(ref) && ref.url !== undefined ? (
+                    <img
+                      src={ref.url}
+                      alt={ref.name}
+                      className="h-10 w-10 rounded-md object-cover"
+                    />
+                  ) : null}
+                  <span className="min-w-0 flex-1 truncate text-sm text-foreground">
+                    {ref.name}
+                    {formatSize(ref.size).length > 0 ? (
+                      <span className="text-muted-foreground"> ({formatSize(ref.size)})</span>
+                    ) : null}
+                  </span>
+                  {locked ? null : (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${ref.name}`}
+                      className="h-8 shrink-0 rounded-md border border-input bg-card px-2 text-sm text-muted-foreground"
+                      onClick={() => remove(index)}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </FieldShell>
+  );
+}
+
+/**
+ * Single-image variant: object URLs give an instant preview, `accept` limits
+ * the picker to images, and the preview renders at a larger fixed height.
+ */
+export function ImageWidget(props: WidgetProps & AttachmentWidgetExtra): JSX.Element {
+  return <AttachmentWidget {...props} single acceptOverride="image/*" />;
+}

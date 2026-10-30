@@ -1,4 +1,5 @@
-export type { EntityMeta, FieldDef } from "./types.js";
+export type { EntityMeta, FieldChoice, FieldDef, FieldOptions } from "./types.js";
+export { shouldShowField } from "./depends.js";
 export type {
   FrontendAction,
   FrontendActionApi,
