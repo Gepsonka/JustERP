@@ -62,6 +62,20 @@ async def _apply_pending(conn: asyncpg.Connection, name: str, files: list[Path])
         )
         """
     )
+    # Catalog posture for the ledger (supabase/migrations/0011_*): forced
+    # RLS with an engine-only policy and no client grants. Idempotent, so a
+    # repeat install stays a no-op and heals pre-0011 databases.
+    await conn.execute("alter table meta.module_migrations enable row level security")
+    await conn.execute("alter table meta.module_migrations force row level security")
+    await conn.execute("drop policy if exists engine_all on meta.module_migrations")
+    await conn.execute(
+        "create policy engine_all on meta.module_migrations"
+        " for all to erp_engine using (true) with check (true)"
+    )
+    await conn.execute(
+        "grant select, insert, update, delete on meta.module_migrations to erp_engine"
+    )
+    await conn.execute("revoke all on meta.module_migrations from public, anon, authenticated")
     applied = {
         r["filename"]
         for r in await conn.fetch(
