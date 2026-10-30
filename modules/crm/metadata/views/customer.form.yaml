@@ -1,0 +1,17 @@
+# Customer form view (ARCHITECTURE.md §7.4). Every layout element carries a
+# stable id so other modules and tenant customizations can target it.
+view: Customer.form
+entity: crm.Customer
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_customer_name, field: customer_name }
+          - field: { id: f_email, field: email }
+          - field: { id: f_phone, field: phone }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_notes, field: notes }

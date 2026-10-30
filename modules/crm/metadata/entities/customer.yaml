@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Customer
+module: crm
+table: crm.customer
+label: Customer
+submittable: false
+naming:
+  series: "CUST-.#####"
+title_field: customer_name
+search_fields: [name, customer_name, email]
+fields:
+  - name: customer_name
+    type: data
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: email
+    type: data
+    in_list_view: true
+
+  - name: phone
+    type: data
+
+  - name: status
+    type: select
+    options: { choices: [Lead, Active, Inactive] }
+    default: Lead
+    in_list_view: true
+    in_filter: true
+
+  - name: notes
+    type: text
