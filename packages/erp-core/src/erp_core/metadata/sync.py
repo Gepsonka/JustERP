@@ -78,6 +78,7 @@ class FieldRow:
     default_val: str | None
     depends_on: str | None
     permlevel: int
+    allow_on_submit: bool
     in_list_view: bool
     in_filter: bool
 
@@ -276,6 +277,7 @@ def _normalize_field(entity_key: str, module: str, item: dict[str, Any]) -> Fiel
         default_val=_normalize_json(item.get("default", item.get("default_val"))),
         depends_on=item.get("depends_on") if isinstance(item.get("depends_on"), str) else None,
         permlevel=int(item.get("permlevel", 0)),
+        allow_on_submit=bool(item.get("allow_on_submit", False)),
         in_list_view=bool(item.get("in_list_view", False)),
         in_filter=bool(item.get("in_filter", False)),
     )
@@ -658,7 +660,8 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         for record in await conn.fetch(
             "select entity_key, fieldname, module, fieldtype, label, storage, options,"
             " required, read_only, unique_field, default_val, depends_on, permlevel,"
-            " in_list_view, in_filter, is_active from meta.field where module = $1",
+            " allow_on_submit, in_list_view, in_filter, is_active from meta.field"
+            " where module = $1",
             metadata.module,
         )
     }
@@ -747,9 +750,10 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
             await conn.execute(
                 "insert into meta.field (entity_key, fieldname, module, fieldtype, label,"
                 " storage, options, required, read_only, unique_field, default_val,"
-                " depends_on, permlevel, in_list_view, in_filter, is_active)"
+                " depends_on, permlevel, allow_on_submit, in_list_view, in_filter,"
+                " is_active)"
                 " values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb,"
-                " $12, $13, $14, $15, true)",
+                " $12, $13, $14, $15, $16, true)",
                 item.entity_key,
                 item.fieldname,
                 item.module,
@@ -763,6 +767,7 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                 item.default_val,
                 item.depends_on,
                 item.permlevel,
+                item.allow_on_submit,
                 item.in_list_view,
                 item.in_filter,
             )
@@ -780,6 +785,7 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                 and _db_json(record["default_val"]) == item.default_val
                 and record["depends_on"] == item.depends_on
                 and int(record["permlevel"]) == item.permlevel
+                and bool(record["allow_on_submit"]) == item.allow_on_submit
                 and bool(record["in_list_view"]) == item.in_list_view
                 and bool(record["in_filter"]) == item.in_filter
                 and bool(record["is_active"])
@@ -789,7 +795,8 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                     "update meta.field set module = $3, fieldtype = $4, label = $5,"
                     " storage = $6, options = $7::jsonb, required = $8, read_only = $9,"
                     " unique_field = $10, default_val = $11::jsonb, depends_on = $12,"
-                    " permlevel = $13, in_list_view = $14, in_filter = $15,"
+                    " permlevel = $13, allow_on_submit = $14, in_list_view = $15,"
+                    " in_filter = $16,"
                     " is_active = true, updated_at = now()"
                     " where entity_key = $1 and fieldname = $2",
                     item.entity_key,
@@ -805,6 +812,7 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                     item.default_val,
                     item.depends_on,
                     item.permlevel,
+                    item.allow_on_submit,
                     item.in_list_view,
                     item.in_filter,
                 )
