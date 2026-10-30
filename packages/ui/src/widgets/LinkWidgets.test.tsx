@@ -3,15 +3,15 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FieldDef } from "@justerp/engine";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import { LinkWidget } from "./LinkWidget.js";
+import { clearLinkLabelCache, LinkWidget } from "./LinkWidget.js";
 import type { LinkOption } from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
-  { id: "c1", label: "Acme Corp" },
-  { id: "c2", label: "Globex" },
+  { id: "c1", label: "Acme Corp", name: "CUST-00001" },
+  { id: "c2", label: "Globex", name: "CUST-00002" },
 ];
 
 function def(overrides: Partial<FieldDef> = {}): FieldDef {
@@ -24,25 +24,191 @@ function def(overrides: Partial<FieldDef> = {}): FieldDef {
   };
 }
 
-describe("LinkWidget", () => {
-  it("filters local options and picks with mouse and keyboard", async () => {
-    const onChange = vi.fn();
-    const user = userEvent.setup();
-    render(<LinkWidget def={def()} value={null} onChange={onChange} initialOptions={customers} />);
-    await user.click(screen.getByRole("combobox", { name: "Customer" }));
-    const box = screen.getByRole("combobox", { name: "Search Customer" });
-    await user.type(box, "glob");
-    expect(screen.getByRole("option", { name: "Globex" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Acme Corp" })).not.toBeInTheDocument();
-    await user.keyboard("{ArrowDown}{Enter}");
-    expect(onChange).toHaveBeenLastCalledWith("c2");
-  });
+beforeEach(() => {
+  clearLinkLabelCache();
+});
 
-  it("searches through onSearch and clears the selection", async () => {
+async function openAndType(user: ReturnType<typeof userEvent.setup>, text: string) {
+  await user.click(screen.getByRole("combobox", { name: "Customer" }));
+  const box = screen.getByRole("combobox", { name: "Search Customer" });
+  // Typing fires one debounced search per keystroke batch; searchDelay={0}
+  // in these tests collapses the debounce to the next macrotask.
+  await user.type(box, text);
+  return box;
+}
+
+describe("LinkWidget", () => {
+  it("searches as the user types and shows name plus title", async () => {
     const onSearch = vi.fn(async (query: string) => {
       await Promise.resolve();
       return customers.filter((c) => c.label.toLowerCase().includes(query.toLowerCase()));
     });
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={() => {}}
+        onSearch={onSearch}
+        searchDelay={0}
+      />,
+    );
+    await openAndType(user, "acme");
+    await waitFor(() => expect(onSearch).toHaveBeenLastCalledWith("acme", expect.any(AbortSignal)));
+    expect(await screen.findByRole("option", { name: /Acme Corp/ })).toBeInTheDocument();
+    // The naming-series name renders next to the title.
+    expect(screen.getByText("CUST-00001")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Globex/ })).not.toBeInTheDocument();
+  });
+
+  it("debounces keystrokes into one search request", async () => {
+    const user = userEvent.setup();
+    const onSearch = vi.fn(async () => {
+      await Promise.resolve();
+      return [];
+    });
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={() => {}}
+        onSearch={onSearch}
+        searchDelay={150}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    // Four keystrokes land inside one 150 ms window, so only one request fires.
+    await user.type(screen.getByRole("combobox", { name: "Search Customer" }), "acme");
+    await waitFor(() => expect(onSearch).toHaveBeenCalledTimes(1));
+    expect(onSearch).toHaveBeenLastCalledWith("acme", expect.any(AbortSignal));
+  });
+
+  it("picks with mouse and keyboard, clears the selection", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={onChange}
+        initialOptions={customers}
+        searchDelay={0}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.click(await screen.findByRole("option", { name: /Globex/ }));
+    expect(onChange).toHaveBeenLastCalledWith("c2");
+
+    // Keyboard: arrows move, Enter picks, Home/End jump to the edges.
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    const box = screen.getByRole("combobox", { name: "Search Customer" });
+    await user.type(box, "acme");
+    await user.keyboard("{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith("c1");
+  });
+
+  it("jumps with Home and End", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={onChange}
+        initialOptions={customers}
+        searchDelay={0}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.keyboard("{End}{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith("c2");
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.keyboard("{Home}{Enter}");
+    expect(onChange).toHaveBeenLastCalledWith("c1");
+  });
+
+  it("closes on Escape and hints empty states", async () => {
+    const onSearch = vi.fn(async () => {
+      await Promise.resolve();
+      return [];
+    });
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={() => {}}
+        onSearch={onSearch}
+        searchDelay={0}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    // A cross-tenant or fully hidden target returns no rows: the dropdown
+    // says so instead of rendering an empty list.
+    expect(screen.getByText("Type to search")).toBeInTheDocument();
+    await user.type(screen.getByRole("combobox", { name: "Search Customer" }), "zzz");
+    await waitFor(() => expect(onSearch).toHaveBeenCalled());
+    expect(await screen.findByText("No matches")).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("option", { name: /Acme/ })).not.toBeInTheDocument(),
+    );
+  });
+
+  it("renders a failed search as a status line and keeps old options", async () => {
+    let fail = false;
+    const onSearch = vi.fn(async (_query: string) => {
+      await Promise.resolve();
+      if (fail) throw new Error("denied");
+      return customers.slice(0, 1);
+    });
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={() => {}}
+        onSearch={onSearch}
+        searchDelay={0}
+      />,
+    );
+    await openAndType(user, "ac");
+    expect(await screen.findByRole("option", { name: /Acme Corp/ })).toBeInTheDocument();
+    fail = true;
+    await user.type(screen.getByRole("combobox", { name: "Search Customer" }), "x");
+    await waitFor(() => expect(screen.getByText(/Search failed/)).toBeInTheDocument());
+    // Previous options stay selectable behind the error line.
+    expect(screen.getByRole("option", { name: /Acme Corp/ })).toBeInTheDocument();
+  });
+
+  it("resolves a stored id through loadLabel and caches across mounts", async () => {
+    const loadLabel = vi.fn(async (id: string) => {
+      await Promise.resolve();
+      return id === "c9" ? "Resolved Co" : null;
+    });
+    const { unmount } = render(
+      <LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />,
+    );
+    expect(await screen.findByRole("combobox", { name: "Customer" })).toBeInTheDocument();
+    await waitFor(() =>
+      expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Resolved Co"),
+    );
+    unmount();
+    render(<LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />);
+    expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Resolved Co");
+    expect(loadLabel).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the raw id when the record is hidden", async () => {
+    const loadLabel = vi.fn(async () => {
+      await Promise.resolve();
+      return null;
+    });
+    render(<LinkWidget def={def()} value="c-hidden" onChange={() => {}} loadLabel={loadLabel} />);
+    expect(await screen.findByRole("combobox", { name: "Customer" })).toHaveTextContent("c-hidden");
+  });
+
+  it("sends the plain UUID as the value and clears it", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(
@@ -51,25 +217,27 @@ describe("LinkWidget", () => {
         value="c1"
         onChange={onChange}
         initialOptions={customers}
-        onSearch={onSearch}
         searchDelay={0}
       />,
     );
     expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Acme Corp");
     await user.click(screen.getByRole("button", { name: "Clear Customer" }));
     expect(onChange).toHaveBeenLastCalledWith(null);
-    await user.click(screen.getByRole("combobox", { name: "Customer" }));
-    const box = screen.getByRole("combobox", { name: "Search Customer" });
-    await user.type(box, "acme");
-    await waitFor(() => expect(onSearch).toHaveBeenCalled());
-    expect(await screen.findByRole("option", { name: "Acme Corp" })).toBeInTheDocument();
   });
 
-  it("disables and announces errors", () => {
+  it("disables and renders the server field error", () => {
     const onChange = vi.fn();
-    render(<LinkWidget def={def()} value={null} onChange={onChange} error="Unknown" disabled />);
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={onChange}
+        error="Customer does not exist."
+        disabled
+      />,
+    );
     expect(screen.getByRole("combobox", { name: "Customer" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Unknown");
+    expect(screen.getByRole("alert")).toHaveTextContent("Customer does not exist.");
   });
 });
 
@@ -79,7 +247,7 @@ describe("DynamicLinkWidget", () => {
     { key: "crm.Supplier", label: "Supplier" },
   ];
 
-  it("switches entity, searches within it and writes back target plus id", async () => {
+  it("switches entity, clears the value, searches within it", async () => {
     const onSearchTarget = vi.fn(async (target: string) => {
       await Promise.resolve();
       return target === "crm.Customer" ? customers : [{ id: "s1", label: "Initech" }];
@@ -105,6 +273,7 @@ describe("DynamicLinkWidget", () => {
     render(<Harness />);
     await user.click(screen.getByRole("combobox", { name: "Entity for Party" }));
     await user.click(await screen.findByRole("option", { name: "Supplier" }));
+    // Switching entity clears the document: ids are only unique per entity.
     expect(onChange).toHaveBeenLastCalledWith({ target: "crm.Supplier", id: "" });
     await user.click(screen.getByRole("combobox", { name: "Party" }));
     const box = screen.getByRole("combobox", { name: "Search Party" });
@@ -118,6 +287,24 @@ describe("DynamicLinkWidget", () => {
     );
     await user.click(await screen.findByRole("option", { name: "Initech" }));
     expect(onChange).toHaveBeenLastCalledWith({ target: "crm.Supplier", id: "s1" });
+  });
+
+  it("resolves the stored title within the selected entity", async () => {
+    const loadLabelTarget = vi.fn(async (target: string, id: string) => {
+      await Promise.resolve();
+      return target === "crm.Supplier" && id === "s1" ? "Initech" : null;
+    });
+    render(
+      <DynamicLinkWidget
+        def={{ name: "party", type: "dynamic_link", label: "Party" }}
+        value={{ target: "crm.Supplier", id: "s1" }}
+        onChange={() => {}}
+        targets={targets}
+        loadLabelTarget={loadLabelTarget}
+      />,
+    );
+    expect(await screen.findByRole("combobox", { name: "Party" })).toHaveTextContent("Initech");
+    expect(loadLabelTarget).toHaveBeenCalledWith("crm.Supplier", "s1", expect.any(AbortSignal));
   });
 
   it("announces errors and disables both controls when locked", () => {

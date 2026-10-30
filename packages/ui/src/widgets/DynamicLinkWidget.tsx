@@ -18,7 +18,11 @@ export interface DynamicLinkTarget {
   label: string;
 }
 
-/** Value of a `dynamic_link` field: the entity plus the document id. */
+/**
+ * Value of a `dynamic_link` field widget: the linked document id together
+ * with the sibling entity-key column. The renderer splits this into the
+ * UUID column and the sibling column on write (see `ARCHITECTURE.md` §7.2).
+ */
 export interface DynamicLinkValue {
   target: string;
   id: string;
@@ -30,6 +34,8 @@ export interface DynamicLinkWidgetExtra {
   targets?: DynamicLinkTarget[];
   /** Search within one entity. Defaults to filtering `initialOptionsByTarget`. */
   onSearchTarget?: (target: string, query: string, signal: AbortSignal) => Promise<LinkOption[]>;
+  /** Resolve the display title of a stored id within its entity. */
+  loadLabelTarget?: (target: string, id: string, signal: AbortSignal) => Promise<string | null>;
   /** Options shown before the user types, keyed by entity. */
   initialOptionsByTarget?: Record<string, LinkOption[]>;
   /** Debounce for search requests (ms). Defaults to 250. */
@@ -62,7 +68,10 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
   const locked = isLocked(def, props);
   const current = asValue(value);
   const targets = targetList(def, props);
-  const selectedTarget = current?.target ?? targets[0]?.key ?? "";
+  const selectedTarget =
+    current?.target !== undefined && current.target !== ""
+      ? current.target
+      : (targets[0]?.key ?? "");
   const optionsByTarget = props.initialOptionsByTarget ?? {};
 
   const searchWithin = (query: string, signal: AbortSignal): Promise<LinkOption[]> => {
@@ -121,6 +130,14 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
             }
             extra={{
               onSearch: props.onSearchTarget === undefined ? undefined : searchWithin,
+              loadLabel:
+                props.loadLabelTarget === undefined || selectedTarget === ""
+                  ? undefined
+                  : (id, signal) => {
+                      const load = props.loadLabelTarget;
+                      if (load === undefined) return Promise.resolve(null);
+                      return load(selectedTarget, id, signal);
+                    },
               initialOptions: selectedTarget === "" ? [] : (optionsByTarget[selectedTarget] ?? []),
               searchDelay: props.searchDelay,
             }}

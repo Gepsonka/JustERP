@@ -20,3 +20,9 @@ export const metaKeys = {
   view: (entity: string, viewType: string) =>
     [...metaKeys.entity(entity), "view", viewType] as const,
 };
+
+/** Link autocomplete cache keys (`GET /api/v1/resource/{entity}/search`). */
+export const linkKeys = {
+  all: ["link"] as const,
+  search: (entity: string, query: string) => [...linkKeys.all, entity, "search", query] as const,
+};

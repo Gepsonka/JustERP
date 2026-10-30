@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
         "contributing/testing",
         "contributing/ci-scopes",
         "contributing/conventions",
+        "contributing/frontend-links",
       ],
     },
     {

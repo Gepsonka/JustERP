@@ -263,4 +263,34 @@ describe("createApiClient", () => {
     expect(url).toContain("order_by=-modified_at");
     expect(url).toContain("filters=");
   });
+
+  it("queries the link search endpoint with the query and limit", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ items: [{ id: "c1", name: "CUST-00001", customer_name: "Acme" }] }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.searchLinks("crm.Customer", "acme", { limit: 10 });
+
+    expect(result.items).toEqual([{ id: "c1", name: "CUST-00001", customer_name: "Acme" }]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/resource/crm.Customer/search?q=acme&limit=10");
+    expect((init.headers as Record<string, string>)["authorization"]).toBe("Bearer token");
+  });
+
+  it("aborts a stale link search", async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      init?.signal?.throwIfAborted();
+      return jsonResponse({ items: [] });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(
+      api.searchLinks("crm.Customer", "ac", { signal: controller.signal }),
+    ).rejects.toThrow();
+  });
 });
