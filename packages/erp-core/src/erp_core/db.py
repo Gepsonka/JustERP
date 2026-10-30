@@ -35,6 +35,7 @@ __all__ = [
     "close_pool",
     "engine_transaction_for",
     "get_pool",
+    "list_user_tenants",
     "update_active_tenant",
 ]
 
@@ -261,3 +262,27 @@ async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_i
     )
     if status != "UPDATE 1":
         raise MembershipRevokedError("user row is not visible in the target tenant")
+
+
+async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
+    """List the tenants ``user_id`` holds a role in (§15.1).
+
+    Runs on the engine pool outside any tenant scope: a tenant-scoped
+    transaction would hide every other tenant by RLS. The connection sets
+    only ``app.user_id``, so the ``user_role_self_read`` /
+    ``tenant_member_read`` policies (migration 0016) reveal exactly the
+    caller's own memberships — one row per membership with ``{"id",
+    "name", "slug"}`` ordered by name. Only id/name/slug cross the
+    tenant boundary, never tenant data.
+    """
+    pool = await get_pool()
+    async with pool.acquire() as connection, connection.transaction():
+        await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
+        rows = await connection.fetch(
+            "SELECT t.id, t.name, t.slug FROM core.tenant t"
+            " WHERE EXISTS (SELECT 1 FROM core.user_role m"
+            " WHERE m.tenant_id = t.id AND m.user_id = $1)"
+            " ORDER BY t.name",
+            user_id,
+        )
+    return [{"id": row["id"], "name": row["name"], "slug": row["slug"]} for row in rows]

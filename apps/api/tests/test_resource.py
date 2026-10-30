@@ -602,6 +602,8 @@ async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, An
     body = duplicate.json()
     assert body["type"] == "conflict"
     assert body["details"]["constraint"] == "uq_customer_tenant_id_email"
+    assert body["details"]["field"] == "email"
+    assert body["errors"] == [{"field": "email", "code": "duplicate", "message": "already exists"}]
     assert "email" in body["title"]
     assert CUSTOMER in body["title"]
 
@@ -635,6 +637,10 @@ async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any])
     )
     assert conflicted.status_code == 409
     assert conflicted.json()["details"]["constraint"] == "uq_customer_tenant_id_email"
+    assert conflicted.json()["details"]["field"] == "email"
+    assert conflicted.json()["errors"] == [
+        {"field": "email", "code": "duplicate", "message": "already exists"}
+    ]
 
     reread = await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{beta['id']}")
     assert reread.status_code == 200
@@ -651,6 +657,10 @@ def test_unique_conflict_names_single_field() -> None:
         {"customer_name", "name", "email", "status"},
     )
     assert conflict.details["constraint"] == "customer_tenant_id_name_key"
+    assert conflict.details["field"] == "name"
+    assert conflict.field_errors == [
+        {"field": "name", "code": "duplicate", "message": "already exists"}
+    ]
     assert "name" in str(conflict)
 
 
@@ -663,6 +673,10 @@ def test_unique_conflict_derives_expression_field_from_name() -> None:
     )
     assert "email" in str(conflict)
     assert conflict.details["constraint"] == "uq_customer_tenant_id_email"
+    assert conflict.details["field"] == "email"
+    assert conflict.field_errors == [
+        {"field": "email", "code": "duplicate", "message": "already exists"}
+    ]
 
 
 def test_unique_conflict_generic_when_untellable() -> None:
@@ -671,6 +685,8 @@ def test_unique_conflict_generic_when_untellable() -> None:
     )
     assert "duplicate" in str(conflict).lower()
     assert conflict.details["constraint"] == "mystery_idx"
+    assert "field" not in conflict.details
+    assert conflict.field_errors == []
 
 
 def test_data_violation_error_with_and_without_column() -> None:

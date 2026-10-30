@@ -20,6 +20,55 @@ class SwitchTenantRequest(BaseModel):
     tenant_id: UUID
 
 
+class TenantMembership(BaseModel):
+    """One tenant the calling user holds a role in (§15.1)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    name: str
+    slug: str
+    current: bool
+
+
+@router.get(
+    "/tenants",
+    response_model=list[TenantMembership],
+    summary="List the caller's tenant memberships",
+    description=(
+        "Returns the tenants the calling user holds a role in (tenant id, "
+        "name and slug, plus which one is active), so the tenant switcher "
+        "can offer a pick list instead of a raw UUID input."
+    ),
+    responses={
+        200: {"description": "Membership list (possibly empty for service accounts)."},
+        401: {"description": "Missing or invalid token."},
+    },
+)
+async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
+    """List ``ctx``'s tenant memberships for the switcher (§15.1)."""
+    if ctx.principal_type != "user":
+        return []
+    try:
+        user_uuid = UUID(ctx.user_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid token subject",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    memberships = await db.list_user_tenants(user_uuid)
+    return [
+        TenantMembership(
+            id=row["id"],
+            name=row["name"],
+            slug=row["slug"],
+            current=str(row["id"]) == ctx.tenant_id,
+        )
+        for row in memberships
+    ]
+
+
 @router.post(
     "/switch-tenant",
     status_code=204,
@@ -29,11 +78,15 @@ class SwitchTenantRequest(BaseModel):
         "`core.user.active_tenant_id`, and returns 204 with no body. "
         "The client must then call Supabase `refreshSession()` so the next "
         "JWT carries the new `tenant_id` (and roles) claim. "
-        "Service accounts are bound to one tenant and cannot switch (401)."
+        "Service accounts are bound to one tenant and cannot switch (401); "
+        "a user switching to a tenant they are not a member of gets 403 "
+        "(401 is reserved for a missing or invalid token, which may trigger "
+        "sign-out logic in clients)."
     ),
     responses={
         204: {"description": "Active tenant switched."},
-        401: {"description": "Missing/invalid token, or not a member of the tenant."},
+        401: {"description": "Missing/invalid token, or a service account."},
+        403: {"description": "Not a member of the requested tenant."},
         422: {"description": "Request body is not a valid tenant id."},
     },
 )
@@ -55,8 +108,8 @@ async def switch_tenant(body: SwitchTenantRequest, ctx: CurrentContext) -> None:
         ) from exc
     try:
         # Scope the transaction to the *target* tenant: opening it already
-        # proves membership there (the §15.1 check rejects non-members with
-        # 401), and the update below is then confined to that tenant by RLS.
+        # proves membership there, and the update below is then confined to
+        # that tenant by RLS.
         async with db.engine_transaction_for(
             user_id=ctx.user_id,
             tenant_id=str(body.tenant_id),
@@ -65,8 +118,7 @@ async def switch_tenant(body: SwitchTenantRequest, ctx: CurrentContext) -> None:
             await db.update_active_tenant(tx, user_id=user_uuid, tenant_id=body.tenant_id)
     except db.MembershipRevokedError as exc:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail="Not a member of the requested tenant",
-            headers={"WWW-Authenticate": "Bearer"},
         ) from exc
     return None
