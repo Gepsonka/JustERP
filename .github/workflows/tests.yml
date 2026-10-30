@@ -184,7 +184,8 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
           ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
-        run: uv run pytest -m db packages/erp-core/tests apps/api/tests -q
+        run: uv run pytest -m db packages/erp-core/tests apps/api/tests
+          apps/worker/tests -q
 
   e2e:
     if: inputs.e2e
