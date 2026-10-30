@@ -90,6 +90,18 @@ describe("TenantSwitcher", () => {
     expect(await screen.findByText("This is your only tenant.")).toBeInTheDocument();
   });
 
+  it("closes the dialog on Escape", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<TenantSwitcher />);
+
+    await user.click(screen.getByRole("button", { name: "Switch tenant" }));
+    expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Switch tenant" })).toBeNull(),
+    );
+  });
+
   it("keeps the session on a 403 and explains the failure", async () => {
     const user = userEvent.setup();
     // First match wins: the override goes before the fake backend.

@@ -44,6 +44,17 @@ export function TenantSwitcher(): JSX.Element {
     setSelected(first?.id ?? null);
   }, [open, tenantsQuery.data, selected]);
 
+  // Escape closes the dialog from anywhere (focus may still sit on the
+  // outside "Switch tenant" button), matching the header menu behavior.
+  useEffect(() => {
+    if (!open) return;
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === "Escape") setOpen(false);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
+
   function shortTenant(id: string | null): string {
     if (id === null || id === "") return "No tenant";
     return id.length > 13 ? `${id.slice(0, 8)}…` : id;
