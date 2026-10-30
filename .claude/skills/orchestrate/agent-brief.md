@@ -25,6 +25,7 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
   ```
 
 - No secrets in code, YAML or metadata. No hard-coded colors or radii in the UI; use theme tokens.
+- Icons: use `lucide-react` only (named imports, for example `import { Plus } from 'lucide-react'`), sized with Tailwind classes (`size-4`) and `aria-hidden` when decorative, or with an accessible label when the icon is the only content of a button. No inline SVG icons, no other icon packages, no emoji or Unicode glyphs as icons. It is already a dependency of `@justerp/ui` and `@justerp/web`; a package that imports it must declare it in its own `package.json` with the same version range. Icons named in module metadata or navigation (`icon: "Gift"`) are Lucide component names.
 - Commit as you go with clear messages (imperative subject, body that says why). Never commit `dist/`, caches, `.env` or other generated or ignored files.
 - **Never push, open pull requests, merge, or comment on GitHub.** The orchestrator does that.
 
