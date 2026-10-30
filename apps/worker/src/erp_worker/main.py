@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import asyncio
 
+from erp_worker.dispatcher import run_forever
+
 
 async def run() -> None:
-    # TODO: poll events.outbox / pgmq, run handlers
-    await asyncio.sleep(0)
+    await run_forever()
 
 
 def main() -> None:

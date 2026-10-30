@@ -16,14 +16,16 @@ from __future__ import annotations
 import asyncio
 import inspect
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 import asyncpg
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+from erp_core.outbox import emit_event
 
 __all__ = [
     "AfterCommitCallback",
@@ -111,8 +113,9 @@ class EngineTransaction:
     nothing left to roll back.
     """
 
-    def __init__(self, connection: EngineConnection) -> None:
+    def __init__(self, connection: EngineConnection, *, tenant_id: UUID | None = None) -> None:
         self._connection = connection
+        self._tenant_id = tenant_id
         self._after_commit: list[AfterCommitCallback] = []
 
     @property
@@ -123,6 +126,35 @@ class EngineTransaction:
     def on_commit(self, callback: AfterCommitCallback) -> None:
         """Register ``callback`` to run once after a successful commit."""
         self._after_commit.append(callback)
+
+    async def emit(
+        self,
+        event_type: str,
+        payload: Mapping[str, Any] | None = None,
+        *,
+        entity_key: str | None = None,
+        document_id: UUID | None = None,
+    ) -> UUID:
+        """Write one outbox row in this transaction (ARCHITECTURE.md §13.1).
+
+        The row is dispatched only if the transaction commits; a rollback
+        discards it. Returns the row id (the ``event_id`` for idempotency).
+        """
+        tenant_id = self._tenant_id
+        if tenant_id is None:
+            tenant_id = await self._connection.fetchval(
+                "SELECT nullif(current_setting('app.tenant_id', true), '')::uuid"
+            )
+        if tenant_id is None:
+            raise MembershipRevokedError("no tenant context set for this transaction")
+        return await emit_event(
+            self._connection,
+            tenant_id=tenant_id,
+            event_type=event_type,
+            payload=payload,
+            entity_key=entity_key,
+            document_id=document_id,
+        )
 
     async def _run_after_commit(self) -> None:
         for callback in list(self._after_commit):
@@ -202,7 +234,7 @@ async def engine_transaction_for(
                 tenant_id=tenant_id,
                 principal_type=principal_type,
             )
-            tx = EngineTransaction(connection)
+            tx = EngineTransaction(connection, tenant_id=UUID(tenant_id))
             yield tx
         except BaseException:
             await transaction.rollback()
