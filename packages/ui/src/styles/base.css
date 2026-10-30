@@ -1,0 +1,96 @@
+/*
+ * JustERP base styles: apply the design tokens from theme.css to the page.
+ *
+ * Loaded by the app's Tailwind entry (`@import` before the `@tailwind`
+ * directives, so this file shares the Tailwind pipeline and its `@layer base`
+ * rules sit next to the preflight reset). `color-scheme` is intentionally not
+ * repeated here: theme.css already sets it per mode.
+ *
+ * Specificity contract: the preflight reset comes later in `@layer base`, so
+ * where both style the same property these rules qualify with `:not([class])`
+ * to win. That doubles as the opt-out rule: an element with any class gets no
+ * base element styling and is fully controlled by its utilities.
+ */
+@layer base {
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+  }
+
+  ::selection {
+    background-color: var(--primary-soft);
+    color: var(--primary-soft-foreground);
+  }
+
+  /* Shared focus ring: `--ring` at `--ring-width` with a `--ring-offset` gap. */
+  :focus-visible {
+    outline: var(--ring-width) solid var(--ring);
+    outline-offset: var(--ring-offset);
+  }
+
+  /* Links read as the brand colour; the underline appears on hover only. */
+  a:not([class]) {
+    color: var(--primary);
+    text-decoration: none;
+  }
+
+  a:not([class]):hover {
+    text-decoration: underline;
+  }
+
+  h1:not([class]),
+  h2:not([class]),
+  h3:not([class]),
+  h4:not([class]),
+  h5:not([class]),
+  h6:not([class]) {
+    color: var(--foreground);
+    font-weight: 600;
+  }
+
+  /*
+   * Code and tables align digits: tabular figures keep ERP number columns
+   * (amounts, quantities, dates) from jittering as values change.
+   */
+  code,
+  kbd,
+  samp,
+  pre {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  table {
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Form controls inherit the surrounding type and use the card surface. */
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  input,
+  select,
+  textarea {
+    background-color: var(--card);
+    border: var(--border-width) solid var(--input);
+    border-radius: var(--radius-md);
+  }
+
+  input:not([class])::placeholder,
+  textarea:not([class])::placeholder {
+    color: var(--muted-foreground);
+  }
+
+  input:disabled,
+  select:disabled,
+  textarea:disabled,
+  button:disabled {
+    opacity: var(--opacity-disabled);
+  }
+}
