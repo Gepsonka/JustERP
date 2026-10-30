@@ -1,0 +1,12 @@
+# Note list view (ARCHITECTURE.md §7.4).
+view: Note.list
+entity: notes.Note
+type: list
+layout:
+  - table:
+      id: tbl_notes
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_title, field: title }
+      - column: { id: c_is_pinned, field: is_pinned }
