@@ -1,0 +1,55 @@
+# Release CI: run every scope for a release tag (v*), or on demand.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  scope:
+    name: select scopes (all)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.scopes.outputs.python }}
+      node: ${{ steps.scopes.outputs.node }}
+      modules: ${{ steps.scopes.outputs.modules }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - id: scopes
+        run: python3 tools/ci/scopes.py --all | tee -a "$GITHUB_OUTPUT"
+
+  tests:
+    needs: scope
+    uses: ./.github/workflows/tests.yml
+    with:
+      python: ${{ needs.scope.outputs.python }}
+      node: ${{ needs.scope.outputs.node }}
+      modules: ${{ needs.scope.outputs.modules }}
+      db: true
+      e2e: true
+      licenses: true
+
+  result:
+    name: Release result
+    if: always()
+    needs: [scope, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: every job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            [ "$r" = success ] || { echo "::error::a release job ended with '$r'"; exit 1; }
+          done

@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# Create a worktree for a GitHub issue and run a headless pi agent on it.
+# Usage: dispatch.sh <issue-number>   (run in the background; it returns when the agent finishes)
+source "$(dirname "$0")/common.sh"
+require_issue "${1:-}"
+
+if [[ -f "$STATE/rounds" ]]; then
+  echo "issue #$ISSUE was already dispatched (state in $STATE). Use feedback.sh to continue, or cleanup.sh first." >&2
+  exit 1
+fi
+mkdir -p "$STATE"
+
+issue_json="$(gh issue view "$ISSUE" --json number,title,body,state,labels,milestone)"
+[[ "$(jq -r .state <<<"$issue_json")" == "OPEN" ]] || { echo "issue #$ISSUE is not open" >&2; exit 1; }
+
+git -C "$ROOT" fetch --quiet origin "$BASE"
+if [[ ! -d "$WT" ]]; then
+  mkdir -p "$WORKTREES"
+  git -C "$ROOT" worktree add --quiet -b "$BRANCH" "$WT" "origin/$BASE"
+fi
+
+echo "installing dependencies in $WT"
+{
+  ( cd "$WT" && pnpm install --offline --frozen-lockfile )
+  ( cd "$WT" && uv sync --all-packages --all-groups --quiet )
+} > "$STATE/setup.log" 2>&1 || { echo "dependency setup failed, see $STATE/setup.log" >&2; exit 1; }
+
+{
+  echo "Implement GitHub issue #$ISSUE: $(jq -r .title <<<"$issue_json")"
+  echo
+  echo "Milestone: $(jq -r '.milestone.title // "none"' <<<"$issue_json")"
+  echo "Labels: $(jq -r '[.labels[].name] | join(", ")' <<<"$issue_json")"
+  echo "Branch: $BRANCH (already checked out in this worktree, based on origin/$BASE)"
+  echo
+  echo "--- Issue ---"
+  jq -r .body <<<"$issue_json"
+  if [[ -f "$STATE/notes.md" ]]; then
+    echo
+    echo "--- Notes from the orchestrator ---"
+    cat "$STATE/notes.md"
+  fi
+} > "$STATE/brief.md"
+
+run_pi "$STATE/brief.md"

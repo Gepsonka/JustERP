@@ -1,0 +1,181 @@
+# JustERP
+
+A metadata-driven, modular ERP that aims to be as customizable and extensible as Odoo or ERPNext, built on Supabase, FastAPI and React (shadcn/ui).
+
+> **Status:** early development (Phase 0, proof of concept). The repository currently holds the platform scaffold: database schemas and helpers, engine stubs, the first `core` module, an MCP server and the frontend packages. Most features below are designed in [`ARCHITECTURE.md`](ARCHITECTURE.md) and tracked on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82), but not built yet.
+
+## Why JustERP
+
+- **Metadata first.** Entities, fields, views, workflows, permissions and reports are data. The UI, API, validation and reports are generated from it.
+- **Apps, Odoo-style.** Everything is a module. Admins enable apps per tenant from an Apps catalog, and bridge modules (`auto_install`) connect apps without coupling them.
+- **Extend, never fork.** Modules change other modules only through declared extension points: entity and view patches, lifecycle hooks, controller mixins, services, frontend slots and widgets.
+- **No-code customization that survives upgrades.** Tenant custom fields, form layouts, workflows, permissions and print formats are stored as separate layers on top of module definitions.
+- **Multi-tenant and secure by default.** Shared database with `tenant_id` on every row, enforced by the engine and by forced Row Level Security. Only the engine touches business tables.
+- **API-first.** Everything in the UI is available through the public, versioned API, plus outbound and inbound webhooks.
+- **Ledgers you can rebuild.** Stock and accounting balances are caches derived from append-only ledgers.
+
+## Stack
+
+| Layer          | Technology                                                                     |
+| -------------- | ------------------------------------------------------------------------------ |
+| Database       | Supabase Postgres (RLS, pgmq queues, pg_cron), pgTAP for DB tests              |
+| Auth           | Supabase Auth (JWT verified by the API via JWKS)                               |
+| Files          | RustFS (S3-compatible), presigned URLs                                         |
+| Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
+| Frontend       | React + TypeScript, shadcn/ui, TanStack Query/Table, Zod, Vite, pnpm           |
+| Frontend tests | Vitest + Testing Library + MSW, Playwright for E2E                             |
+| AI agents      | MCP server (`erp-mcp`, stdio)                                                  |
+
+## Repository layout
+
+```
+apps/
+  api/            FastAPI app (core engine, generic API)
+  worker/         background worker (outbox, jobs, schedules)
+  web/            React app
+  mcp/            MCP server for AI agents
+packages/
+  erp-core/       engine: controllers, hooks, errors, storage
+  erp-remote-sdk/ SDK for out-of-process (remote) modules
+  engine-web/     @justerp/engine: renderer libs, query keys, Zod builder, API client
+  ui/             shared shadcn-style components and theme tokens
+modules/
+  core/           first module: manifest, entity YAML, migrations, frontend stub
+schemas/          JSON schemas for module and entity YAML
+supabase/         platform migrations and pgTAP tests
+tools/
+  erp-cli/        `erp` command (modules, tenants, metadata)
+  license-check/  dependency license checker
+skills/           coding conventions (see below)
+```
+
+## Getting started
+
+**Prerequisites:** Docker, [Supabase CLI](https://supabase.com/docs/guides/cli), [uv](https://docs.astral.sh/uv/) with Python 3.12+ (`uv python install 3.12`), Node.js and pnpm 10.
+
+```bash
+cp .env.example .env
+```
+
+```bash
+supabase start
+```
+
+```bash
+supabase migration up
+```
+
+```bash
+uv sync --all-packages --all-groups
+```
+
+```bash
+pnpm install
+```
+
+```bash
+DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" uv run --all-packages --all-groups erp modules install core
+```
+
+Run the API and the frontend (in separate terminals):
+
+```bash
+uv run --project apps/api uvicorn erp_api.main:app --reload --port 8000
+```
+
+```bash
+pnpm dev:web
+```
+
+## Testing
+
+```bash
+supabase test db
+```
+
+```bash
+uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests -q
+```
+
+```bash
+pnpm test:unit
+```
+
+```bash
+pnpm e2e
+```
+
+Lint and type checks:
+
+```bash
+uv run --all-packages --all-groups ruff check . && uv run --all-packages --all-groups mypy packages apps tools
+```
+
+```bash
+pnpm lint && pnpm typecheck
+```
+
+Database rules: migrations are **forward-only** (never edit an applied file) and must follow the expand/contract rule so the previous release keeps working during upgrades (`ARCHITECTURE.md` §9.6).
+
+## CI
+
+- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end and licenses. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
+- **Releases** (`.github/workflows/release.yml`) run every scope on a `v*` tag, or on demand.
+- The **CI result** job is the one to require in branch protection. It passes when every selected job passed or was skipped.
+- Changes to the workflows or to `tools/ci/` run everything. A new package needs an entry in `scopes.toml`.
+
+See which scopes a change would run:
+
+```bash
+python3 tools/ci/scopes.py --base origin/master
+```
+
+## Building a module
+
+A module is a folder in `modules/` with a `module.yaml` manifest, entity and view YAML in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks, routes, jobs) and an optional frontend package. `ARCHITECTURE.md` §9 covers the module system, §10 the extension mechanisms, and §25 walks through building a module end to end.
+
+## Deployment
+
+Planned: a distribution manifest (`justerp.deploy.yaml`) lists the first-party, custom and third-party modules in a deployment, and `erp build` generates the Docker images, a compose file and Helm values; a Helm chart deploys it to Kubernetes (`ARCHITECTURE.md` §9.8, §21). Desktop and mobile clients are on the roadmap.
+
+## Dependency license policy
+
+Every third-party dependency (Python and npm, including transitive and dev dependencies) must use one of these licenses:
+
+| Allowed                                                                   | Why                                        |
+| ------------------------------------------------------------------------- | ------------------------------------------ |
+| **MIT**, **Apache-2.0**                                                   | Core permissive set                        |
+| **GPL-2.0 / GPL-3.0** (incl. `-or-later`), **LGPL-2.1 / LGPL-3.0**        | GPL family                                 |
+| BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, MIT-0, PSF-2.0, Unlicense, CC0-1.0 | Permissive, equivalent to MIT              |
+| MPL-2.0                                                                   | File-level copyleft, no effect on our code |
+
+**Never allowed:** AGPL, SSPL, BUSL, Elastic License, Commons Clause, non-commercial licenses, and anything proprietary or without a license.
+
+- The policy lives in [`license-policy.toml`](license-policy.toml). Any other license needs an entry under `[[exceptions]]` with a reason, approved in the PR.
+- Check before adding a dependency:
+
+```bash
+uv run --all-packages --all-groups python tools/license-check/check_licenses.py
+```
+
+- Note: a GPL dependency that is distributed with JustERP makes the combined work GPL. That matters for the open project-licensing decision (`ARCHITECTURE.md` §27), so call out any new GPL dependency in the PR.
+
+## Coding conventions
+
+Shared rules live in `skills/`:
+
+- `CLEAN_CODE.md`: language-agnostic rules and ERP invariants
+- `FASTAPI.md`: Python via uv, pytest
+- `SUPABASE.md`: schema, RLS, ledgers, pgTAP
+- `REACT.md`: TypeScript and pnpm, Vitest
+- `FRONTEND_TESTING.md`: Vitest unit tests and Playwright E2E
+
+## Documentation and roadmap
+
+- [`ARCHITECTURE.md`](ARCHITECTURE.md): the full design
+- [Roadmap](https://github.com/Gepsonka/JustERP/issues/82) and [milestones](https://github.com/Gepsonka/JustERP/milestones): five phases from proof of concept to ecosystem
+- Internal and public documentation sites are planned (`docs/internal`, `docs/public`)
+
+## License
+
+The project's own license has not been chosen yet (`ARCHITECTURE.md` §27, "Licensing of modules").

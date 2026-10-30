@@ -1,0 +1,107 @@
+# CI scopes: which tests run when which files change. Read by tools/ci/scopes.py.
+#
+# A scope runs on a PR when a changed file matches its `paths`, its kind's shared `paths`, or a
+# global `all` path, or when any scope listed in its `deps` runs (so dependents are retested).
+# Business modules under modules/<name>/ are discovered automatically (see scopes.py), with the
+# dependencies from their module.yaml. Releases run every scope.
+
+[global]
+# A change here runs every scope.
+all = [".github/workflows/**", "tools/ci/**"]
+
+[kinds.python]
+paths = ["pyproject.toml", "uv.lock", ".python-version"]
+
+[kinds.node]
+paths = ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "tsconfig.base.json", ".npmrc"]
+
+# --- Python packages and apps -------------------------------------------------------------
+
+[scopes.erp-core]
+kind = "python"
+paths = ["packages/erp-core/**"]
+src = "packages/erp-core"
+tests = "packages/erp-core/tests"
+
+[scopes.erp-remote-sdk]
+kind = "python"
+paths = ["packages/erp-remote-sdk/**"]
+src = "packages/erp-remote-sdk"
+tests = "packages/erp-remote-sdk/tests"
+
+[scopes.api]
+kind = "python"
+paths = ["apps/api/**"]
+deps = ["erp-core"]
+src = "apps/api"
+tests = "apps/api/tests"
+
+[scopes.worker]
+kind = "python"
+paths = ["apps/worker/**"]
+deps = ["erp-core"]
+src = "apps/worker"
+tests = "apps/worker/tests"
+
+[scopes.mcp]
+kind = "python"
+# The MCP server reads module manifests and entity metadata.
+paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "schemas/module.schema.json", "schemas/entity.schema.json"]
+deps = ["erp-core"]
+src = "apps/mcp"
+tests = "apps/mcp/tests"
+
+[scopes.erp-cli]
+kind = "python"
+paths = ["tools/erp-cli/**"]
+deps = ["erp-core"]
+src = "tools/erp-cli"
+
+[scopes.license-check]
+kind = "python"
+paths = ["tools/license-check/**"]
+src = "tools/license-check"
+
+[scopes.ci-tools]
+kind = "python"
+paths = ["tools/ci/**"]
+src = "tools/ci"
+tests = "tools/ci/tests"
+
+# --- Frontend packages --------------------------------------------------------------------
+
+[scopes.engine]
+kind = "node"
+paths = ["packages/engine-web/**"]
+package = "@justerp/engine"
+
+[scopes.ui]
+kind = "node"
+paths = ["packages/ui/**", "schemas/theme.schema.json"]
+package = "@justerp/ui"
+extra = ["pnpm --filter @justerp/ui build:theme --check"]
+
+[scopes.web]
+kind = "node"
+paths = ["apps/web/**"]
+deps = ["engine", "ui"]
+package = "@justerp/web"
+extra = ["pnpm --filter @justerp/web build"]
+
+# --- Cross-cutting ------------------------------------------------------------------------
+
+[scopes.db]
+kind = "db"
+# Platform migrations and pgTAP tests; module migrations are added by discovery.
+paths = ["supabase/**"]
+deps = ["erp-cli"]
+
+[scopes.e2e]
+kind = "e2e"
+paths = []
+deps = ["web", "api"]
+
+[scopes.licenses]
+kind = "licenses"
+paths = ["**/pyproject.toml", "uv.lock", "**/package.json", "pnpm-lock.yaml", "license-policy.toml"]
+deps = ["license-check"]

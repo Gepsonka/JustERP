@@ -1,0 +1,34 @@
+[project]
+name = "erp-api"
+version = "0.1.0"
+description = "FastAPI core engine app"
+requires-python = ">=3.12"
+dependencies = [
+  "erp-core",
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pydantic-settings>=2.5",
+]
+
+[tool.uv.sources]
+erp-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_api"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx>=0.27", "mypy>=1.11", "ruff>=0.6"]
+
+[tool.pyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+
+[tool.basedpyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]

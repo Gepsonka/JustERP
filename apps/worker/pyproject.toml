@@ -1,0 +1,19 @@
+[project]
+name = "erp-worker"
+version = "0.1.0"
+description = "JustERP background worker (same codebase as API)"
+requires-python = ">=3.12"
+dependencies = ["erp-core", "anyio>=4.6"]
+
+[tool.uv.sources]
+erp-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_worker"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "mypy>=1.11", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://justerp.dev/schemas/theme.schema.json",
+  "title": "JustERP theme",
+  "description": "A base theme (every token, usage notes, contrast rules) or a user theme (`extends` a base and overrides some tokens). Validated and compiled by @justerp/ui's theme engine.",
+  "type": "object",
+  "required": ["id", "name"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$" },
+    "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+    "description": { "type": "string", "maxLength": 400 },
+    "extends": { "type": "string", "description": "Base theme id. Present only on user themes." },
+    "colors": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/tokenName" },
+      "additionalProperties": {
+        "oneOf": [
+          { "$ref": "#/$defs/color" },
+          {
+            "type": "object",
+            "properties": {
+              "light": { "$ref": "#/$defs/color" },
+              "dark": { "$ref": "#/$defs/color" },
+              "usage": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "radius": { "$ref": "#/$defs/scalarGroup" },
+    "borderWidth": { "$ref": "#/$defs/scalarGroup" },
+    "spacing": { "$ref": "#/$defs/scalarGroup" },
+    "opacity": { "$ref": "#/$defs/scalarGroup" },
+    "shadow": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/tokenName" },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "properties": {
+              "light": { "type": "string" },
+              "dark": { "type": "string" },
+              "usage": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "fonts": {
+      "type": "object",
+      "additionalProperties": { "type": "string", "pattern": "^[A-Za-z0-9 ,\"'_-]{1,200}$" }
+    },
+    "contrast": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["text", "on", "min"],
+        "properties": {
+          "text": { "$ref": "#/$defs/tokenName" },
+          "on": { "type": "array", "items": { "$ref": "#/$defs/tokenName" } },
+          "min": { "type": "number", "minimum": 1, "maximum": 21 },
+          "why": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "tokenName": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$" },
+    "color": {
+      "type": "string",
+      "description": "Hex color (#rgb or #rrggbb) or an alias of another color token, like {primary}.",
+      "pattern": "^(#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6}|\\{[A-Za-z0-9][A-Za-z0-9_.-]*\\})$"
+    },
+    "scalarGroup": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/tokenName" },
+      "additionalProperties": {
+        "oneOf": [
+          { "type": "string" },
+          {
+            "type": "object",
+            "required": ["value"],
+            "properties": { "value": { "type": "string" }, "usage": { "type": "string" } },
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  }
+}

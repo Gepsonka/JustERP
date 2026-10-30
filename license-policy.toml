@@ -1,0 +1,41 @@
+# Third-party dependency license policy. Checked by tools/license-check/check_licenses.py.
+# Any license not listed in `allowed` needs an entry in [[exceptions]] with a reason, reviewed in the PR.
+
+allowed = [
+  # Requested core set
+  "MIT",
+  "Apache-2.0",
+  "GPL-2.0-only",
+  "GPL-2.0-or-later",
+  "GPL-3.0-only",
+  "GPL-3.0-or-later",
+  "LGPL-2.1-only",
+  "LGPL-2.1-or-later",
+  "LGPL-3.0-only",
+  "LGPL-3.0-or-later",
+  # Equivalent permissive licenses
+  "MIT-0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "0BSD",
+  "PSF-2.0",
+  "Unlicense",
+  "CC0-1.0",
+  # Weak, file-level copyleft (modified MPL files stay MPL; no effect on our code)
+  "MPL-2.0",
+]
+
+# Never allowed, even with an exception: network copyleft, source-available and non-commercial licenses.
+forbidden = ["AGPL-1.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL-1.1", "Commons-Clause", "CC-BY-NC-4.0", "Elastic-2.0"]
+
+# Workspace packages (our own code) are not checked.
+ignore_packages = [
+  "justerp", "erp-api", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
+  "@justerp/web", "@justerp/engine", "@justerp/ui",
+]
+
+[[exceptions]]
+package = "caniuse-lite"
+license = "CC-BY-4.0"
+reason = "Browser support data used at build time by browserslist; attribution-only data license, not shipped as code."

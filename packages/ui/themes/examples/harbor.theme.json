@@ -1,0 +1,18 @@
+{
+  "$schema": "../../../../schemas/theme.schema.json",
+  "id": "harbor",
+  "name": "Harbor",
+  "extends": "justerp",
+  "description": "Example user theme: navy primary, rounder corners. Only the overridden tokens are listed; foregrounds for recolored fills are picked automatically.",
+  "colors": {
+    "primary": { "light": "#1d4f91", "dark": "#7fb0f0" },
+    "primary-soft": { "light": "#e2ebf7", "dark": "#14284a" },
+    "primary-soft-foreground": { "light": "#173f75", "dark": "#b5d0f6" },
+    "sidebar": { "light": "#0e1f3a" },
+    "sidebar-accent": { "light": "#1c3560" }
+  },
+  "radius": {
+    "radius-md": "8px",
+    "radius-lg": "12px"
+  }
+}

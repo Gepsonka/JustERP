@@ -1,0 +1,16 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Company
+module: core
+table: core.company
+label: Company
+submittable: false
+naming:
+  series: COMP-.#####
+fields:
+  - name: company_name
+    type: text
+    required: true
+    in_list_view: true
+  - name: country
+    type: text
+    in_list_view: true
