@@ -28,6 +28,10 @@ on:
       licenses:
         type: boolean
         default: false
+      docs:
+        description: Run the internal documentation link check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -225,6 +229,16 @@ jobs:
             apps/web/playwright-report
             apps/web/test-results
           retention-days: 7
+
+  docs:
+    if: inputs.docs
+    name: docs (link check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: internal links and anchors
+        run: python3 tools/ci/check_doc_links.py
 
   licenses:
     if: inputs.licenses

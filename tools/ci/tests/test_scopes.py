@@ -1,16 +1,29 @@
+import importlib.util
 import json
 import sys
 from pathlib import Path
+from types import ModuleType
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import scopes as ci
+def _load_script(name: str) -> ModuleType:
+    """Load a stdlib-only script from tools/ci by file path (no install needed)."""
+    path = Path(__file__).resolve().parents[1] / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses resolve their module via sys.modules
+    spec.loader.exec_module(module)
+    return module
+
+
+ci = _load_script("scopes")
 
 SCOPES, KIND_PATHS, GLOBAL_ALL = ci.load()
 
 
 def run(*files: str) -> set[str]:
-    return ci.affected(list(files), SCOPES, KIND_PATHS, GLOBAL_ALL)
+    selected: set[str] = ci.affected(list(files), SCOPES, KIND_PATHS, GLOBAL_ALL)
+    return selected
 
 
 def test_glob_matching() -> None:
@@ -63,8 +76,17 @@ def test_ci_changes_run_everything() -> None:
     assert run(".github/workflows/ci.yml") == set(SCOPES)
 
 
-def test_docs_only_change_runs_nothing() -> None:
-    assert run("README.md", "ARCHITECTURE.md") == set()
+def test_docs_only_change_runs_only_the_docs_check() -> None:
+    assert run("README.md", "ARCHITECTURE.md") == {"docs"}
+    assert run("docs/internal/README.md") == {"docs"}
+    assert run("skills/REACT.md") == {"docs"}
+    # Docs plus code: both run.
+    assert run("docs/internal/README.md", "apps/api/src/erp_api/main.py") == {
+        "api",
+        "e2e",
+        "db",
+        "docs",
+    }
 
 
 def test_module_dependencies_from_manifest(tmp_path: Path) -> None:

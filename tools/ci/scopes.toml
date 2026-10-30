@@ -96,6 +96,14 @@ extra = ["pnpm --filter @justerp/web build"]
 
 # --- Cross-cutting ------------------------------------------------------------------------
 
+[scopes.docs]
+kind = "docs"
+# Contributor docs, ADRs, conventions, and the design docs that link to them.
+# Docs-only PRs run just the link check (see the `docs` job in tests.yml).
+paths = ["README.md", "ARCHITECTURE.md", "docs/**", "skills/**"]
+src = "tools/ci"
+tests = "tools/ci/tests"
+
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
