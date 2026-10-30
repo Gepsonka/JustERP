@@ -1,0 +1,14 @@
+{
+  "venvPath": "/Users/macbook/Documents/GitHub/JustERP",
+  "venv": ".venv",
+  "pythonPath": "/Users/macbook/Documents/GitHub/JustERP/.venv/bin/python",
+  "typeCheckingMode": "basic",
+  "executionEnvironments": [
+    { "root": "packages/erp-core", "extraPaths": ["packages/erp-core/src"] },
+    { "root": "packages/erp-remote-sdk", "extraPaths": ["packages/erp-remote-sdk/src"] },
+    { "root": "apps/api", "extraPaths": ["apps/api/src", "packages/erp-core/src"] },
+    { "root": "apps/worker", "extraPaths": ["apps/worker/src", "packages/erp-core/src"] },
+    { "root": "apps/mcp", "extraPaths": ["apps/mcp/src", "packages/erp-core/src"] },
+    { "root": "tools/erp-cli", "extraPaths": ["tools/erp-cli/src", "packages/erp-core/src"] }
+  ]
+}

@@ -1,0 +1,5 @@
+{
+  "pythonPath": "/Users/macbook/Documents/GitHub/JustERP/.venv/bin/python",
+  "typeCheckingMode": "basic",
+  "extraPaths": ["/Users/macbook/Documents/GitHub/JustERP/packages/erp-remote-sdk/src"]
+}

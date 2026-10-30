@@ -1,0 +1,42 @@
+[project]
+name = "erp-mcp"
+version = "0.1.0"
+description = "JustERP MCP server: structured ERP tools for AI agents (stdio)"
+requires-python = ">=3.12"
+dependencies = [
+  "erp-core",
+  "mcp>=1.9,<2",  # v1 FastMCP API; v2 renames FastMCP to MCPServer (follow-up)
+  "httpx>=0.27",
+  "asyncpg>=0.29",
+  "pyyaml>=6.0",
+  "pydantic>=2.9",
+]
+
+[project.scripts]
+erp-mcp = "erp_mcp.server:main"
+
+[tool.uv.sources]
+erp-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_mcp"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "mypy>=1.11", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+
+[tool.pyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+
+[tool.basedpyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]

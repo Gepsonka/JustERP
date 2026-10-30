@@ -1,0 +1,14 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP module manifest",
+  "type": "object",
+  "properties": {
+    "name": { "type": "string" },
+    "title": { "type": "string" },
+    "version": { "type": "string" },
+    "python_package": { "type": "string" },
+    "frontend_package": { "type": "string" },
+    "depends": { "type": "array", "items": { "type": "string" } }
+  },
+  "additionalProperties": true
+}

@@ -1,0 +1,47 @@
+[project]
+name = "justerp"
+version = "0.1.0"
+description = "JustERP monorepo root (uv workspace)"
+requires-python = ">=3.12"
+dependencies = []
+
+[tool.uv.workspace]
+members = [
+  "apps/api",
+  "apps/mcp",
+  "apps/worker",
+  "packages/erp-core",
+  "packages/erp-remote-sdk",
+  "tools/erp-cli",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "W", "C4", "SIM", "RUF"]
+ignore = []
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_return_any = true
+warn_unused_ignores = true
+show_error_codes = true
+[[tool.mypy.overrides]]
+module = "tests.*"
+ignore_errors = false
+
+[[tool.mypy.overrides]]
+module = "asyncpg.*"
+ignore_missing_imports = true  # asyncpg ships no stubs/py.typed; calls are fully annotated at our boundary
+
+[[tool.mypy.overrides]]
+module = "yaml.*"
+ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are fully annotated
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests"]

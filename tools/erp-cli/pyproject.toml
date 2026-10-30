@@ -1,0 +1,32 @@
+[project]
+name = "erp-cli"
+version = "0.1.0"
+description = "erp modules / tenant / metadata commands"
+requires-python = ">=3.12"
+dependencies = ["erp-core", "typer>=0.12", "asyncpg>=0.29"]
+
+[project.scripts]
+erp = "erp_cli.cli:app"
+
+[tool.uv.sources]
+erp-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_cli"]
+
+[dependency-groups]
+dev = ["pytest>=8", "mypy>=1.11", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
+
+[tool.basedpyright]
+venvPath = "/Users/macbook/Documents/GitHub/JustERP"
+venv = ".venv"
+extraPaths = ["src", "/Users/macbook/Documents/GitHub/JustERP/packages/erp-core/src"]
