@@ -125,11 +125,14 @@ class WriteSpec:
         self.read_only: set[str] = set(STANDARD_COLUMNS)
         self.column_fields: list[str] = []
         self.custom_fields: list[str] = []
+        self.allow_on_submit: set[str] = set()
         self.required: set[str] = set()
         for item in entity.fields:
             if item.read_only or item.type == "computed":
                 self.read_only.add(item.name)
                 continue
+            if item.allow_on_submit:
+                self.allow_on_submit.add(item.name)
             annotation = python_type_for(item)
             if item.required:
                 self.required.add(item.name)

@@ -91,6 +91,7 @@ class CompiledField(BaseModel):
     target: str | None = None
     depends_on: str | None = None
     permlevel: int = 0
+    allow_on_submit: bool = False
     in_list_view: bool = False
     in_filter: bool = False
 
@@ -114,6 +115,7 @@ class CompiledEntity(BaseModel):
     module: str
     table: str
     label: str
+    is_submittable: bool = False
     naming: dict[str, JsonValue] | None = None
     title_field: str | None = None
     search_fields: list[str] = Field(default_factory=list)
@@ -176,6 +178,8 @@ def _base_field_mappings(
             "label": str(row["label"]),
             "required": bool(row["required"]),
             "read_only": bool(row["read_only"]),
+            "allow_on_submit": bool(raw.get("allow_on_submit", False))
+            or bool(row.get("allow_on_submit", False)),
             "options": _coerce_json(row.get("options")) or {},
             "in_list_view": bool(row["in_list_view"]),
             "in_filter": bool(row["in_filter"]),
@@ -347,6 +351,7 @@ def compile_entity_document(
             target=item.get("target") if isinstance(item.get("target"), str) else None,
             depends_on=row_by_name.get(str(item["name"]), {}).get("depends_on"),
             permlevel=int(row_by_name.get(str(item["name"]), {}).get("permlevel", 0)),
+            allow_on_submit=bool(item.get("allow_on_submit", False)),
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
         )
@@ -382,6 +387,7 @@ def compile_entity_document(
         module=str(entity["module"]),
         table=str(entity["table_name"]),
         label=str(entity["label"]),
+        is_submittable=bool(entity.get("is_submittable", False)),
         naming=naming if isinstance(naming, dict) else None,
         title_field=entity.get("title_field")
         if isinstance(entity.get("title_field"), str)
@@ -467,7 +473,7 @@ async def get_compiled_entity(
         for row in await connection.fetch(
             "select entity_key, fieldname, module, fieldtype, label, storage, options,"
             " required, read_only, unique_field, default_val, depends_on, permlevel,"
-            " in_list_view, in_filter from meta.field"
+            " allow_on_submit, in_list_view, in_filter from meta.field"
             " where entity_key = $1 and is_active order by created_at, fieldname",
             entity_key,
         )
