@@ -1,13 +1,19 @@
 services:
   api:
-    build: ./apps/api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     ports:
       - "${API_PORT:-8000}:8000"
     env_file: .env
     environment:
-      DATABASE_URL: >-
-        ${DATABASE_URL:-postgresql+asyncpg://postgres:postgres@db:5432/postgres}
-      SUPABASE_URL: ${SUPABASE_URL:-http://kong:8000}
+      ENGINE_DATABASE_URL: >-
+        ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
+      SUPABASE_URL: ${SUPABASE_URL:-http://host.docker.internal:54321}
+      JWT_JWKS_URL: >-
+        ${JWT_JWKS_URL:-http://host.docker.internal:54321/auth/v1/.well-known/jwks.json}
+      JWT_AUD: ${JWT_AUD:-authenticated}
+      JWT_ISS: ${JWT_ISS:-http://127.0.0.1:54321/auth/v1}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
@@ -16,12 +22,18 @@ services:
     depends_on:
       - db
       - rustfs
-    command: uv run uvicorn erp_api.main:app --host 0.0.0.0 --port 8000 --reload
+    command: uvicorn erp_api.main:app --host 0.0.0.0 --port 8000
 
   worker:
-    build: ./apps/api
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
     env_file: .env
     environment:
+      WORKER_DATABASE_URL: >-
+        ${WORKER_DATABASE_URL:-postgresql://erp_worker:postgres@db:5432/postgres}
+      ENGINE_DATABASE_URL: >-
+        ${ENGINE_DATABASE_URL:-postgresql://erp_engine:postgres@db:5432/postgres}
       S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
       S3_BUCKET: ${S3_BUCKET:-justerp}
       S3_ACCESS_KEY: ${S3_ACCESS_KEY:-justerp}
@@ -30,16 +42,18 @@ services:
     depends_on:
       - db
       - rustfs
-    command: uv run python -m erp_worker.main
+    command: python -m erp_worker.main
 
   web:
-    build: ./apps/web
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
     ports:
       - "5173:5173"
     command: pnpm --filter @justerp/web dev --host
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.4
     ports:
       - "9000:9000"
       - "9001:9001"

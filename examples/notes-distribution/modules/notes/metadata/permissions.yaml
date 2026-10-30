@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../../../../schemas/permissions.schema.json
+# Role permissions for the notes example module (ARCHITECTURE.md §15.2).
+permissions:
+  - entity: notes.Note
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true

@@ -1,0 +1,1265 @@
+"""Distribution builds: ``erp build`` (ARCHITECTURE.md section 9.8, ADR 0001).
+
+``erp build`` turns a ``justerp.deploy.yaml`` manifest into a reproducible
+deployment: it fetches every module source, validates module manifests,
+resolves dependencies and the platform range, statically checks metadata
+patches, writes ``justerp.lock``, and generates Dockerfiles, a compose file,
+and Helm values. With an up-to-date lockfile the build runs fully offline and
+byte-identically; ``--frozen`` fails instead of fetching when the manifest
+drifted or the lockfile is stale.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from dataclasses import dataclass
+from importlib import metadata as importlib_metadata
+from pathlib import Path
+from typing import Any, Literal
+
+import typer
+import yaml
+from erp_core.modules.errors import ModuleResolutionError
+from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
+from erp_core.modules.resolver import resolve
+from packaging.requirements import Requirement
+from packaging.specifiers import SpecifierSet
+from packaging.version import Version
+
+from erp_cli.common import repo_root as default_repo_root
+
+DEPLOY_SCHEMA_FILENAME = "justerp.deploy.schema.json"
+PATCH_SCHEMA_FILENAME = "patch.schema.json"
+LOCK_FILENAME = "justerp.lock"
+SOURCE_KINDS = ("builtin", "path", "git", "package")
+
+_DEFAULT_CACHE_DIR = Path.home() / ".cache" / "erp" / "build"
+
+#: Local-dev demo anon key from `.env.example` (public by design). Baked as
+#: the default `VITE_SUPABASE_ANON_KEY` build arg; deployments override it.
+_DEMO_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0"  # noqa: E501
+
+
+class BuildError(Exception):
+    """A distribution build failure with a message safe to show the user."""
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleSource:
+    """One entry of the distribution manifest's ``modules`` list."""
+
+    name: str
+    kind: Literal["builtin", "path", "git", "package"]
+    path: str | None = None
+    git: str | None = None
+    ref: str | None = None
+    package: str | None = None
+    index: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Distribution:
+    """A validated ``justerp.deploy.yaml`` manifest."""
+
+    name: str
+    version: str
+    platform: str
+    modules: tuple[ModuleSource, ...]
+    remote_modules: tuple[str, ...]
+    enabled_for_new_tenants: tuple[str, ...]
+    registry: str
+    image_name: str
+    platforms: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FetchedModule:
+    """A module source, fetched and validated, ready for code generation."""
+
+    name: str
+    version: str
+    kind: str
+    source_dir: Path
+    pin: dict[str, str]
+    frontend_package: str | None
+    has_backend: bool
+
+
+def _extra_frontends(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
+    """Npm specs wiring non-builtin module frontends into the web app.
+
+    Builtin frontends are committed workspace dependencies of ``@justerp/web``
+    (repo convention); fetched modules are added at image build time so the
+    generated module index resolves.
+    """
+    specs = []
+    for name in order:
+        fetched_module = fetched[name]
+        if fetched_module.kind == "builtin":
+            continue
+        if fetched_module.kind == "package":
+            if fetched_module.frontend_package:
+                specs.append(f"{fetched_module.frontend_package}@{fetched_module.version}")
+            continue
+        frontend = fetched_module.source_dir / "frontend"
+        if not frontend.is_dir():
+            if fetched_module.frontend_package:
+                raise BuildError(
+                    f"Module '{name}' declares frontend_package "
+                    f"'{fetched_module.frontend_package}' but ships no frontend/ directory. "
+                    "Ship the frontend sources or drop frontend_package from module.yaml."
+                )
+            continue
+        package_file = frontend / "package.json"
+        if not package_file.is_file():
+            raise BuildError(
+                f"Module '{name}' has a frontend/ directory but no frontend/package.json."
+            )
+        try:
+            package_name = json.loads(package_file.read_text(encoding="utf-8"))["name"]
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise BuildError(
+                f"Module '{name}' has an unreadable frontend/package.json: {exc}."
+            ) from exc
+        specs.append(f"{package_name}@workspace:*")
+    return specs
+
+
+def find_schema(start: Path, filename: str) -> Path | None:
+    """Walk up from ``start`` looking for ``schemas/<filename>``.
+
+    Mirrors ``erp_core.modules.manifest.find_repo_schema`` so manifests kept
+    outside a checkout still validate structurally when no schema is found.
+    """
+    current = start.resolve()
+    if current.is_file():
+        current = current.parent
+    for directory in (current, *current.parents):
+        candidate = directory / "schemas" / filename
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _read_yaml_mapping(path: Path, *, what: str) -> dict[str, Any]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BuildError(f"Cannot read {what} {path}: {exc}") from exc
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise BuildError(f"{what} {path} is not valid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BuildError(f"{what} {path} must be a mapping, got {type(data).__name__}.")
+    return data
+
+
+def _require_str(data: dict[str, Any], key: str, *, what: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value:
+        raise BuildError(f"{what} must set '{key}' to a non-empty string.")
+    return value
+
+
+def _parse_source(entry: dict[str, Any], *, what: str) -> ModuleSource:
+    name = _require_str(entry, "name", what=what)
+    raw = entry.get("source")
+    if raw == "builtin":
+        return ModuleSource(name=name, kind="builtin")
+    if isinstance(raw, dict):
+        if set(raw) == {"path"} and isinstance(raw["path"], str) and raw["path"]:
+            return ModuleSource(name=name, kind="path", path=raw["path"])
+        if (
+            set(raw) == {"git", "ref"}
+            and isinstance(raw["git"], str)
+            and raw["git"]
+            and isinstance(raw["ref"], str)
+            and raw["ref"]
+        ):
+            return ModuleSource(name=name, kind="git", git=raw["git"], ref=raw["ref"])
+        keys = set(raw)
+        if (
+            keys in ({"package"}, {"package", "index"})
+            and isinstance(raw["package"], str)
+            and raw["package"]
+            and isinstance(raw.get("index", ""), str)
+        ):
+            return ModuleSource(
+                name=name,
+                kind="package",
+                package=raw["package"],
+                index=raw.get("index"),
+            )
+    raise BuildError(
+        f"{what} for module '{name}': 'source' must be 'builtin' or a mapping "
+        "with exactly one of {path}, {git, ref}, {package, index} "
+        "(ARCHITECTURE.md section 9.8)."
+    )
+
+
+def load_distribution(path: str | Path, *, schema_path: str | Path | None = None) -> Distribution:
+    """Read and validate the ``justerp.deploy.yaml`` manifest at ``path``."""
+    manifest_path = Path(path)
+    data = _read_yaml_mapping(manifest_path, what="Distribution manifest")
+    schema_file = (
+        Path(schema_path)
+        if schema_path is not None
+        else find_schema(manifest_path, DEPLOY_SCHEMA_FILENAME)
+    )
+    if schema_file is not None and schema_file.is_file():
+        try:
+            schema = json.loads(schema_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BuildError(f"Cannot read schema {schema_file}: {exc}") from exc
+        if not isinstance(schema, dict):
+            raise BuildError(f"Schema {schema_file} must be a JSON object.")
+        try:
+            validate_against_schema(data, schema)
+        except Exception as exc:
+            raise BuildError(f"Distribution manifest {manifest_path}: {exc}") from exc
+
+    what = f"Distribution manifest {manifest_path}"
+    for key, const in (("apiVersion", "justerp/v1"), ("kind", "Distribution")):
+        if data.get(key) != const:
+            raise BuildError(f"{what} must set '{key}' to '{const}'.")
+    name = _require_str(data, "name", what=what)
+    version = _require_str(data, "version", what=what)
+    platform = _require_str(data, "platform", what=what)
+    _check_specifier(f"distribution '{name}' platform range", platform)
+    raw_modules = data.get("modules")
+    if not isinstance(raw_modules, list) or not raw_modules:
+        raise BuildError(f"{what} must set 'modules' to a non-empty list.")
+    sources: list[ModuleSource] = []
+    seen: set[str] = set()
+    for entry in raw_modules:
+        if not isinstance(entry, dict):
+            raise BuildError(f"{what}: every 'modules' entry must be a mapping.")
+        source = _parse_source(entry, what=what)
+        if source.name in seen:
+            raise BuildError(f"{what} lists module '{source.name}' twice.")
+        seen.add(source.name)
+        sources.append(source)
+    remote_modules = data.get("remote_modules", [])
+    if not isinstance(remote_modules, list) or any(
+        not isinstance(item, dict) or not isinstance(item.get("url"), str) or not item["url"]
+        for item in remote_modules
+    ):
+        raise BuildError(f"{what}: 'remote_modules' must be a list of {{url}} mappings.")
+    defaults = data.get("defaults", {})
+    if not isinstance(defaults, dict):
+        raise BuildError(f"{what}: 'defaults' must be a mapping.")
+    enabled = defaults.get("enabled_for_new_tenants", [])
+    if not isinstance(enabled, list) or any(not isinstance(item, str) for item in enabled):
+        raise BuildError(
+            f"{what}: 'defaults.enabled_for_new_tenants' must be a list of module names."
+        )
+    for module_name in enabled:
+        if module_name not in seen:
+            raise BuildError(
+                f"{what}: 'defaults.enabled_for_new_tenants' names unknown "
+                f"module '{module_name}' (not in 'modules')."
+            )
+    image = data.get("image")
+    if not isinstance(image, dict):
+        raise BuildError(f"{what} must set 'image' to a mapping.")
+    registry = _require_str(image, "registry", what=f"{what} image")
+    image_name = _require_str(image, "name", what=f"{what} image")
+    platforms = image.get("platforms", ["linux/amd64", "linux/arm64"])
+    if (
+        not isinstance(platforms, list)
+        or not platforms
+        or any(not isinstance(item, str) for item in platforms)
+    ):
+        raise BuildError(f"{what}: 'image.platforms' must be a non-empty list.")
+    return Distribution(
+        name=name,
+        version=version,
+        platform=platform,
+        modules=tuple(sources),
+        remote_modules=tuple(item["url"] for item in remote_modules),
+        enabled_for_new_tenants=tuple(enabled),
+        registry=registry,
+        image_name=image_name,
+        platforms=tuple(platforms),
+    )
+
+
+def _check_specifier(what: str, specifier: str) -> SpecifierSet:
+    try:
+        return SpecifierSet(specifier)
+    except Exception as exc:
+        raise BuildError(
+            f"{what} {specifier!r} is not a valid version range: {exc} "
+            "(use PEP 440, e.g. '>=0.1,<0.2')."
+        ) from exc
+
+
+def platform_version() -> str:
+    """Return the installed platform (erp-core) version."""
+    try:
+        return importlib_metadata.version("erp-core")
+    except importlib_metadata.PackageNotFoundError as exc:
+        raise BuildError(
+            "Cannot determine the platform version: package 'erp-core' is not "
+            "installed. Run `erp build` from the JustERP workspace."
+        ) from exc
+
+
+def check_platform(what: str, specifier: str, current: str, *, origin: Path | None = None) -> None:
+    """Fail when ``current`` leaves the ``specifier`` range (ARCH 9.8)."""
+    where = f" ({origin})" if origin is not None else ""
+    parsed = _check_specifier(what, specifier)
+    if Version(current) not in parsed:
+        raise BuildError(
+            f"{what} {specifier!r}{where} excludes platform version {current}. "
+            "Upgrade the module or the platform."
+        )
+
+
+def _run(cmd: list[str], *, cwd: Path | None = None) -> str:
+    try:
+        completed = subprocess.run(cmd, check=True, capture_output=True, text=True, cwd=cwd)
+    except FileNotFoundError as exc:
+        raise BuildError(f"Cannot run '{cmd[0]}': executable not found on PATH.") from exc
+    except subprocess.CalledProcessError as exc:
+        tail = (exc.stderr or exc.stdout or "").strip().splitlines()[-3:]
+        raise BuildError(f"Command '{' '.join(cmd)}' failed: {' / '.join(tail)}") from exc
+    return completed.stdout.strip()
+
+
+def _git_commit(source_dir: Path) -> str:
+    return _run(["git", "rev-parse", "HEAD"], cwd=source_dir)
+
+
+def _remove_tree(path: Path, *, what: str) -> None:
+    """Remove a directory tree, reporting failures as build errors."""
+    try:
+        shutil.rmtree(path)
+    except OSError as exc:
+        raise BuildError(f"Cannot remove {what} {path}: {exc}") from exc
+
+
+def _fetch_git(
+    source: ModuleSource, *, cache_dir: Path, locked_commit: str | None
+) -> tuple[Path, str]:
+    """Clone or reuse the cached clone; return (directory, commit)."""
+    assert source.git is not None and source.ref is not None
+    digest = hashlib.sha256(source.git.encode("utf-8")).hexdigest()[:16]
+    dest = cache_dir / f"{source.name}-{digest}"
+    if dest.is_dir() and locked_commit is not None:
+        try:
+            if _git_commit(dest) == locked_commit:
+                return dest, locked_commit
+        except BuildError:
+            pass
+    if dest.is_dir():
+        _remove_tree(dest, what="stale git cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    _run(["git", "clone", "--depth", "1", "--branch", source.ref, source.git, str(dest)])
+    try:
+        commit = _git_commit(dest)
+    except BuildError as exc:
+        raise BuildError(
+            f"Module '{source.name}': cloned {source.git} at ref '{source.ref}' "
+            f"but cannot read its commit: {exc}"
+        ) from exc
+    return dest, commit
+
+
+def _fetch_package(
+    source: ModuleSource, *, cache_dir: Path, locked: dict[str, str] | None
+) -> tuple[Path, dict[str, str]]:
+    """Download a module package; return (extracted dir, pin entries)."""
+    assert source.package is not None
+    try:
+        Requirement(source.package)
+    except Exception as exc:
+        raise BuildError(
+            f"Module '{source.name}': invalid package specifier {source.package!r}: {exc}."
+        ) from exc
+    if locked is not None and locked.get("spec") == source.package and locked.get("sha256"):
+        dest = cache_dir / f"{source.name}-{locked['sha256'][:16]}"
+        if dest.is_dir():
+            pin = {
+                "version": locked.get("version", ""),
+                "spec": source.package,
+                "artifact": locked.get("artifact", ""),
+                "sha256": locked["sha256"],
+            }
+            return dest, pin
+    download_dir = cache_dir / f"{source.name}-download"
+    if download_dir.is_dir():
+        _remove_tree(download_dir, what="stale package download")
+    download_dir.mkdir(parents=True, exist_ok=True)
+    cmd = ["pip", "download", "--no-deps", "--dest", str(download_dir), source.package]
+    if source.index:
+        cmd.extend(["--index-url", source.index])
+    _run(cmd)
+    artifacts = sorted(download_dir.iterdir())
+    if not artifacts:
+        raise BuildError(
+            f"Module '{source.name}': download of {source.package!r} produced no artifact."
+        )
+    if len(artifacts) > 1:
+        names = ", ".join(a.name for a in artifacts)
+        raise BuildError(
+            f"Module '{source.name}': download of {source.package!r} produced "
+            f"several artifacts ({names}); pin an exact version with '=='."
+        )
+    artifact = artifacts[0]
+    digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+    dest = cache_dir / f"{source.name}-{digest[:16]}"
+    if dest.is_dir():
+        _remove_tree(dest, what="stale package cache")
+    dest.mkdir(parents=True, exist_ok=True)
+    if artifact.suffixes[-2:] == [".tar", ".gz"] or artifact.suffix == ".zip":
+        try:
+            shutil.unpack_archive(str(artifact), dest)
+        except Exception as exc:
+            raise BuildError(
+                f"Module '{source.name}': cannot extract artifact {artifact.name}: {exc}"
+            ) from exc
+    else:
+        raise BuildError(
+            f"Module '{source.name}': unsupported artifact type {artifact.name} "
+            "(want an sdist .tar.gz or a .zip)."
+        )
+    candidates = [dest / "module.yaml", *sorted(dest.glob("*/module.yaml"))]
+    manifest_file = next((c for c in candidates if c.is_file()), None)
+    if manifest_file is None:
+        raise BuildError(
+            f"Module '{source.name}': package artifact {artifact.name} does not "
+            "ship module.yaml at its top level. Publish the module with "
+            "module.yaml next to the packaged code (ADR 0001)."
+        )
+    if manifest_file.parent != dest:
+        try:
+            shutil.move(str(manifest_file), dest / "module.yaml")
+        except Exception as exc:
+            raise BuildError(
+                f"Module '{source.name}': cannot stage module.yaml from {artifact.name}: {exc}"
+            ) from exc
+    pin = {"version": "", "spec": source.package, "artifact": artifact.name, "sha256": digest}
+    return dest, pin
+
+
+def fetch_modules(
+    dist: Distribution,
+    *,
+    manifest_dir: Path,
+    repo_root: Path,
+    cache_dir: Path,
+    lock: dict[str, Any] | None,
+    frozen: bool,
+) -> dict[str, FetchedModule]:
+    """Fetch every declared source and validate its module manifest."""
+    locked_modules: dict[str, dict[str, str]] = {}
+    if lock is not None:
+        raw_locked = lock.get("modules")
+        if isinstance(raw_locked, dict):
+            locked_modules = {
+                name: pin for name, pin in raw_locked.items() if isinstance(pin, dict)
+            }
+    fetched: dict[str, FetchedModule] = {}
+    current = platform_version()
+    check_platform(f"distribution '{dist.name}' platform range", dist.platform, current)
+    for source in dist.modules:
+        locked = locked_modules.get(source.name)
+        pin: dict[str, str]
+        if source.kind == "builtin":
+            source_dir = repo_root / "modules" / source.name
+            pin = {}
+        elif source.kind == "path":
+            assert source.path is not None
+            source_dir = (manifest_dir / source.path).resolve()
+            pin = {"path": source.path}
+        elif source.kind == "git":
+            assert source.git is not None and source.ref is not None
+            if frozen and locked is None:
+                raise BuildError(
+                    f"Module '{source.name}': --frozen needs a lockfile entry "
+                    f"with the git commit for {source.git} at ref '{source.ref}'; "
+                    "run `erp build` without --frozen first."
+                )
+            source_dir, commit = _fetch_git(
+                source,
+                cache_dir=cache_dir,
+                locked_commit=locked.get("commit") if locked else None,
+            )
+            pin = {"git": source.git, "ref": source.ref, "commit": commit}
+        else:
+            if frozen and locked is None:
+                raise BuildError(
+                    f"Module '{source.name}': --frozen needs a lockfile entry "
+                    f"for package {source.package!r}; run `erp build` without "
+                    "--frozen first."
+                )
+            source_dir, pin = _fetch_package(source, cache_dir=cache_dir, locked=locked)
+        manifest_file = source_dir / "module.yaml"
+        if not manifest_file.is_file():
+            raise BuildError(
+                f"Module '{source.name}': no module.yaml in {source_dir} (source {source.kind})."
+            )
+        try:
+            manifest = load_manifest(manifest_file)
+        except Exception as exc:
+            raise BuildError(f"Module '{source.name}': invalid module.yaml: {exc}") from exc
+        if manifest.name != source.name:
+            raise BuildError(
+                f"Module '{source.name}': module.yaml declares name "
+                f"'{manifest.name}'. Rename the manifest entry or the module."
+            )
+        module_data = _read_yaml_mapping(manifest_file, what="Module manifest")
+        raw_platform = module_data.get("platform")
+        if raw_platform is not None:
+            if not isinstance(raw_platform, str) or not raw_platform:
+                raise BuildError(
+                    f"Module '{source.name}': 'platform' must be a non-empty version range string."
+                )
+            check_platform(
+                f"module '{source.name}' platform range",
+                raw_platform,
+                current,
+                origin=manifest_file,
+            )
+        pin = {"version": manifest.version, **pin}
+        fetched[source.name] = FetchedModule(
+            name=source.name,
+            version=manifest.version,
+            kind=source.kind,
+            source_dir=source_dir,
+            pin=pin,
+            frontend_package=manifest.frontend_package,
+            has_backend=(source_dir / "backend").is_dir() or manifest.python_package is not None,
+        )
+    return fetched
+
+
+def resolve_distribution(fetched: dict[str, FetchedModule]) -> list[str]:
+    """Resolve dependency order for the fetched modules (ARCH 9.2)."""
+    manifests: dict[str, ModuleManifest] = {}
+    for name, fetched_module in fetched.items():
+        try:
+            manifests[name] = load_manifest(fetched_module.source_dir / "module.yaml")
+        except Exception as exc:
+            raise BuildError(f"Module '{name}': invalid module.yaml: {exc}") from exc
+    try:
+        return list(resolve(manifests).order)
+    except ModuleResolutionError as exc:
+        raise BuildError(
+            f"distribution build failed: cannot resolve module dependencies: {exc}"
+        ) from exc
+
+
+def check_metadata(fetched: dict[str, FetchedModule]) -> None:
+    """Statically check metadata: entities parse, patch targets resolve.
+
+    This is the offline half of ``metadata compile --check``: it catches
+    unknown patch targets and unparsable files without a database. The full
+    compile still runs in the ``migrate`` job and CI.
+    """
+    entities: dict[str, Path] = {}
+    views: dict[str, Path] = {}
+    for name in sorted(fetched):
+        source_dir = fetched[name].source_dir
+        for entity_file in sorted((source_dir / "metadata" / "entities").glob("*.yaml")):
+            data = _read_yaml_mapping(entity_file, what="Entity metadata")
+            entity = data.get("entity")
+            module = data.get("module")
+            if not isinstance(entity, str) or not entity:
+                raise BuildError(
+                    f"Entity metadata {entity_file} must set 'entity' to a non-empty string."
+                )
+            if not isinstance(module, str) or not module:
+                raise BuildError(
+                    f"Entity metadata {entity_file} must set 'module' to a non-empty string."
+                )
+            key = f"{module}.{entity}"
+            if key in entities:
+                raise BuildError(
+                    f"Entity {key} is defined twice ({entities[key]} and {entity_file})."
+                )
+            entities[key] = entity_file
+        for view_file in sorted((source_dir / "metadata" / "views").glob("*.yaml")):
+            data = _read_yaml_mapping(view_file, what="View metadata")
+            view = data.get("view")
+            if not isinstance(view, str) or not view:
+                raise BuildError(
+                    f"View metadata {view_file} must set 'view' to a non-empty string."
+                )
+            owner = data.get("module")
+            if owner is not None and owner != name:
+                raise BuildError(
+                    f"View metadata {view_file} declares module '{owner}' "
+                    f"but lives in module '{name}'."
+                )
+            key = f"{name}.{view}"
+            if key in views:
+                raise BuildError(f"View {key} is defined twice ({views[key]} and {view_file}).")
+            views[key] = view_file
+    for name in sorted(fetched):
+        source_dir = fetched[name].source_dir
+        schema_file = find_schema(source_dir, PATCH_SCHEMA_FILENAME)
+        for patch_file in sorted((source_dir / "metadata" / "patches").glob("*.yaml")):
+            data = _read_yaml_mapping(patch_file, what="Metadata patch")
+            target = data.get("target")
+            if not isinstance(target, str) or not target:
+                raise BuildError(
+                    f"Metadata patch {patch_file} must set 'target' to a non-empty "
+                    "string like 'crm.Customer'."
+                )
+            if schema_file is not None:
+                try:
+                    schema = json.loads(schema_file.read_text(encoding="utf-8"))
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise BuildError(f"Cannot read schema {schema_file}: {exc}") from exc
+                try:
+                    validate_against_schema(data, schema)
+                except Exception as exc:
+                    raise BuildError(f"Metadata patch {patch_file} is invalid: {exc}") from exc
+            if "operations" in data:
+                if target not in views:
+                    known = ", ".join(sorted(views)) or "<none>"
+                    raise BuildError(
+                        f"Metadata patch {patch_file} targets unknown view '{target}'. "
+                        f"Known views in this distribution: {known}."
+                    )
+            elif target not in entities:
+                known = ", ".join(sorted(entities)) or "<none>"
+                raise BuildError(
+                    f"Metadata patch {patch_file} targets unknown entity '{target}'. "
+                    f"Known entities in this distribution: {known}."
+                )
+
+
+def manifest_sha256(manifest_path: Path) -> str:
+    """Content hash of the manifest file, stored in the lockfile."""
+    return hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+
+
+def write_lock(
+    lock_path: Path,
+    *,
+    manifest_path: Path,
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+) -> dict[str, Any]:
+    """Write ``justerp.lock`` and return the lock data."""
+    data: dict[str, Any] = {
+        "lockVersion": 1,
+        "manifest": manifest_path.name,
+        "manifest_sha256": manifest_sha256(manifest_path),
+        "distribution": dist.name,
+        "distribution_version": dist.version,
+        "platform": platform_version(),
+        "modules": {name: {"kind": fetched[name].kind, **fetched[name].pin} for name in order},
+    }
+    lock_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return data
+
+
+def load_lock(lock_path: Path) -> dict[str, Any] | None:
+    """Read the lockfile, or return ``None`` when it does not exist."""
+    if not lock_path.is_file():
+        return None
+    try:
+        data = json.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise BuildError(f"Cannot read lockfile {lock_path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BuildError(f"Lockfile {lock_path} must be a JSON object.")
+    return data
+
+
+def check_lock_fresh(
+    lock: dict[str, Any] | None,
+    *,
+    lock_path: Path,
+    manifest_path: Path,
+    dist: Distribution,
+    fetched: dict[str, FetchedModule],
+) -> None:
+    """Fail when the lockfile is missing or no longer matches the manifest."""
+    if lock is None:
+        raise BuildError(
+            f"--frozen needs {lock_path}, which does not exist. "
+            "Run `erp build` without --frozen first."
+        )
+    _ = dist
+    problems: list[str] = []
+    if lock.get("manifest_sha256") != manifest_sha256(manifest_path):
+        problems.append("the manifest changed")
+    if lock.get("platform") != platform_version():
+        problems.append(f"the platform moved ({lock.get('platform')} != {platform_version()})")
+    raw_locked = lock.get("modules")
+    locked = raw_locked if isinstance(raw_locked, dict) else {}
+    if set(locked) != set(fetched):
+        problems.append("the module set changed")
+    else:
+        for name, fetched_module in fetched.items():
+            want = {"kind": fetched_module.kind, **fetched_module.pin}
+            if locked[name] != want:
+                problems.append(f"module '{name}' changed")
+                break
+    if problems:
+        raise BuildError(
+            f"Lockfile {lock_path} is stale ({'; '.join(problems)}). "
+            "Run `erp build` without --frozen to refresh it."
+        )
+
+
+def backend_tag(dist: Distribution) -> str:
+    """Image tag for the api/worker/migrate image."""
+    return f"{dist.registry}/{dist.image_name}-backend:{dist.version}"
+
+
+def web_tag(dist: Distribution) -> str:
+    """Image tag for the web image."""
+    return f"{dist.registry}/{dist.image_name}-web:{dist.version}"
+
+
+def _header(dist: Distribution) -> str:
+    return (
+        f"Generated by `erp build` for distribution '{dist.name}' — do not edit. "
+        "Regenerate with `erp build`."
+    )
+
+
+def _ctx_path(prefix: str, *parts: str) -> str:
+    """Join a repo-context-relative path (empty prefix = context root)."""
+    return "/".join([prefix, *parts]) if prefix else "/".join(parts)
+
+
+def _copy_lines(
+    order: list[str], fetched: dict[str, FetchedModule], staging_prefix: str
+) -> list[str]:
+    """Docker COPY lines staging non-builtin modules under the staging dir."""
+    return [
+        f"COPY {staging_prefix}/modules/{name} ./modules/{name}"
+        for name in order
+        if fetched[name].kind != "builtin"
+    ]
+
+
+def render_backend_requirements(
+    order: list[str], fetched: dict[str, FetchedModule], staging_prefix: str
+) -> str | None:
+    """Pip requirements for module backends outside the uv workspace."""
+    lines: list[str] = []
+    for name in order:
+        fetched_module = fetched[name]
+        if fetched_module.kind == "builtin" or not fetched_module.has_backend:
+            continue
+        if fetched_module.kind == "package":
+            artifact = fetched_module.pin.get("artifact", "")
+            sha256 = fetched_module.pin.get("sha256", "")
+            if artifact and sha256:
+                lines.append(f"./{staging_prefix}/artifacts/{artifact} \\")
+                lines.append(f"    --hash=sha256:{sha256}")
+            else:
+                lines.append(fetched_module.pin.get("spec", name))
+        else:
+            lines.append(f"./modules/{name}/backend")
+    if not lines:
+        return None
+    return "".join(f"{line}\n" for line in lines)
+
+
+def render_backend_dockerfile(
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    out_prefix: str,
+    staging_prefix: str,
+) -> str:
+    """Multi-stage Dockerfile: one image for api, worker, and migrate."""
+    staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
+    requirements_block = ""
+    if render_backend_requirements(order, fetched, staging_prefix) is not None:
+        req = _ctx_path(out_prefix, "backend-requirements.txt")
+        requirements_block = (
+            f"COPY {req} ./{req}\n"
+            "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
+            f"  uv pip install --system --require-hashes -r {req}\n"
+        )
+    return f"""# {_header(dist)}
+# Context: repo root; build with `docker build -f {_ctx_path(out_prefix, "Dockerfile.backend")} .`.
+ARG PYTHON_VERSION=3.12
+ARG UV_VERSION=0.11.29
+FROM ghcr.io/astral-sh/uv:${{UV_VERSION}} AS uv
+FROM python:${{PYTHON_VERSION}}-slim-bookworm AS builder
+COPY --from=uv /uv /uvx /bin/
+ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/app/.venv
+WORKDIR /src
+COPY pyproject.toml uv.lock .python-version ./
+COPY packages ./packages
+COPY apps/api ./apps/api
+COPY apps/mcp ./apps/mcp
+COPY apps/worker ./apps/worker
+COPY tools/erp-cli ./tools/erp-cli
+COPY modules ./modules
+{staged}RUN --mount=type=cache,target=/root/.cache/uv \\
+  uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
+{requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
+RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
+WORKDIR /app
+COPY --from=builder /app/.venv ./.venv
+COPY --from=builder /src/packages ./packages
+COPY --from=builder /src/apps ./apps
+COPY --from=builder /src/modules ./modules
+COPY --from=builder /src/tools ./tools
+COPY --from=builder /src/pyproject.toml /src/uv.lock ./
+COPY {_ctx_path(out_prefix, "entrypoint.sh")} ./entrypoint.sh
+USER app
+ENTRYPOINT ["/app/entrypoint.sh"]
+"""
+
+
+def render_entrypoint_sh(dist: Distribution, order: list[str]) -> str:
+    """Role switch for the backend image (``$ERP_ROLE``)."""
+    _ = order
+    return f"""#!/bin/sh
+# {_header(dist)}
+set -eu
+case "${{ERP_ROLE:-api}}" in
+  api) exec uvicorn erp_api.main:app --host 0.0.0.0 --port "${{PORT:-8000}}" ;;
+  worker) exec python -m erp_worker.main ;;
+  migrate) exec erp modules upgrade --all "$@" ;;
+  *) echo "unknown ERP_ROLE: $ERP_ROLE (want api|worker|migrate)" >&2; exit 1 ;;
+esac
+"""
+
+
+def _frontend_var(name: str) -> str:
+    return f"{name.replace('_', ' ').title().replace(' ', '')}Module"
+
+
+def render_frontend_index(
+    dist: Distribution, order: list[str], fetched: dict[str, FetchedModule]
+) -> str:
+    """Build-time module list for the web app (ARCH 17.5, Phase 1)."""
+    _ = dist
+    lines = [
+        "// GENERATED by `erp build` — do not edit.",
+        'import type { FrontendModule } from "@justerp/engine";',
+    ]
+    variables: list[str] = []
+    for name in order:
+        package = fetched[name].frontend_package
+        if package is None:
+            continue
+        variable = _frontend_var(name)
+        variables.append(variable)
+        lines.append(f'import {variable} from "{package}";')
+    lines.append("")
+    lines.append("/** Every installed frontend module, in module dependency order. */")
+    lines.append("export const frontendModules: FrontendModule[] = [")
+    lines.extend(f"  {variable}," for variable in variables)
+    lines.append("];")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_web_dockerfile(
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    out_prefix: str,
+    staging_prefix: str,
+) -> str:
+    """Dockerfile building the React app with the generated module list."""
+    staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
+    specs = _extra_frontends(order, fetched)
+    wire = (
+        "RUN pnpm --filter @justerp/web add " + " ".join(specs) + " --lockfile-only\n"
+        if specs
+        else ""
+    )
+    index_src = _ctx_path(out_prefix, "frontend-modules/index.ts")
+    return f"""# {_header(dist)}
+# Context: repo root. Run `docker build -f {_ctx_path(out_prefix, "Dockerfile.web")} `.
+ARG NODE_VERSION=22
+# Browser settings baked into the SPA at build time (Vite only exposes
+# VITE_*). Defaults are the local-dev values from `.env.example` (the anon
+# key is public by design); deployments override with --build-arg. The API
+# base URL needs no setting: the app uses a relative baseUrl and the
+# bundled nginx proxies /api/ to the compose `api` service.
+ARG VITE_SUPABASE_URL=http://127.0.0.1:54321
+ARG VITE_SUPABASE_ANON_KEY={_DEMO_ANON_KEY}
+FROM node:${{NODE_VERSION}}-bookworm-slim AS builder
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable
+WORKDIR /src
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json ./
+COPY packages ./packages
+COPY apps/web ./apps/web
+COPY modules ./modules
+{staged}{wire}COPY {index_src} ./apps/web/src/modules/index.ts
+RUN --mount=type=cache,target=/root/.cache/pnpm \\
+  pnpm install --frozen-lockfile --filter @justerp/web...
+RUN pnpm --filter @justerp/web build
+
+FROM nginx:alpine AS runtime
+COPY --from=builder /src/apps/web/dist /usr/share/nginx/html
+COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+EXPOSE 80
+"""
+
+
+def render_compose(
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    out_prefix: str,
+    build_context: str | None,
+) -> str:
+    """Compose stack running the distribution against local Supabase.
+
+    Environment variables match the settings classes exactly: the api reads
+    ``ENGINE_DATABASE_URL`` (``erp_core.db.EngineSettings``) plus the
+    ``JWT_*`` JWKS settings (``erp_core.auth.JwtSettings``); the worker
+    reads ``WORKER_*`` (``erp_worker.dispatcher.DispatcherSettings``) plus
+    the engine DB its job handlers use; ``migrate`` takes the admin
+    ``DATABASE_URL`` (``erp modules upgrade --database-url``). Every name is
+    covered by ``test_generated_compose_uses_known_variables``.
+    """
+    _ = fetched
+    engine_default = "postgresql://erp_engine:postgres@host.docker.internal:54322/postgres"
+    worker_default = "postgresql://erp_worker:postgres@host.docker.internal:54322/postgres"
+    admin_default = "postgresql://postgres:postgres@host.docker.internal:54322/postgres"
+    supabase_default = "http://host.docker.internal:54321"
+    jwks_default = "http://host.docker.internal:54321/auth/v1/.well-known/jwks.json"
+    backend_dockerfile = _ctx_path(out_prefix, "Dockerfile.backend")
+    web_dockerfile = _ctx_path(out_prefix, "Dockerfile.web")
+    # `docker compose up --build` works out of the box when the out dir is
+    # inside the build context; otherwise the compose file is deploy-only
+    # (images come from the registry after `erp build --push`).
+    api_build = (
+        f"    build:\n      context: {build_context}\n      dockerfile: {backend_dockerfile}\n"
+        if build_context is not None
+        else ""
+    )
+    web_build = (
+        f"    build:\n      context: {build_context}\n      dockerfile: {web_dockerfile}\n"
+        if build_context is not None
+        else ""
+    )
+    modules_comment = ", ".join(order)
+    return f"""# {_header(dist)}
+# Modules: {modules_comment}.
+# Starts a working stack against a local `supabase start` (Postgres 54322,
+# API 54321 on the host, reached from containers via host.docker.internal).
+# JWT_ISS must equal the `iss` claim the local stack mints
+# (GOTRUE_JWT_ISSUER=http://127.0.0.1:54321/auth/v1); JWT_JWKS_URL only needs
+# to be reachable from inside the container. Passwords below are the
+# `.env.example` local-dev defaults; deployments override every variable
+# from their secrets manager. Run the database upgrade once with
+# `docker compose run --rm migrate` (never against a shared database).
+name: {dist.name}
+services:
+  api:
+    image: {backend_tag(dist)}
+{api_build}    environment:
+      ERP_ROLE: api
+      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
+      SUPABASE_URL: ${{SUPABASE_URL:-{supabase_default}}}
+      JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
+      JWT_AUD: ${{JWT_AUD:-authenticated}}
+      JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
+    ports:
+      - "8000:8000"
+    depends_on:
+      - rustfs
+  worker:
+    image: {backend_tag(dist)}
+    environment:
+      ERP_ROLE: worker
+      WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
+      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
+    depends_on:
+      - api
+  web:
+    image: {web_tag(dist)}
+{web_build}    ports:
+      - "8080:80"
+    depends_on:
+      - api
+  migrate:
+    image: {backend_tag(dist)}
+    environment:
+      ERP_ROLE: migrate
+      DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
+    restart: "no"
+  rustfs:
+    image: rustfs/rustfs:1.0.4
+    command: ["--console-address", ":9001"]
+    ports:
+      - "9000:9000"
+    volumes:
+      - rustfs-data:/data
+volumes:
+  rustfs-data:
+"""
+
+
+def render_helm_values(
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    lock: dict[str, Any],
+) -> str:
+    """Values for the ``deploy/helm/justerp`` chart (ARCH 21)."""
+    locked_modules = lock.get("modules", {})
+    module_entries = []
+    for name in order:
+        pin = locked_modules.get(name, {"kind": fetched[name].kind})
+        module_entries.append({"name": name, **pin})
+    values: dict[str, Any] = {
+        "distribution": {
+            "name": dist.name,
+            "version": dist.version,
+            "platform": platform_version(),
+        },
+        "backend": {
+            "repository": f"{dist.registry}/{dist.image_name}-backend",
+            "tag": dist.version,
+        },
+        "web": {"repository": f"{dist.registry}/{dist.image_name}-web", "tag": dist.version},
+        "modules": module_entries,
+        "enabledForNewTenants": list(dist.enabled_for_new_tenants),
+        "remoteModules": [{"url": url} for url in dist.remote_modules],
+        "supabase": {"url": "", "jwtSecretRef": "supabase-jwt"},
+        "rustfs": {"enabled": False},
+    }
+    header = f"# {_header(dist)}\n"
+    dumped: str = yaml.safe_dump(values, sort_keys=True)
+    return header + dumped + "\n"
+
+
+def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, staging: Path) -> None:
+    """Copy non-builtin sources and package artifacts under the out dir."""
+    if staging.is_dir():
+        _remove_tree(staging, what="stale staging dir")
+    for name in order:
+        fetched_module = fetched[name]
+        if fetched_module.kind in ("path", "git"):
+            dest = staging / "modules" / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                shutil.copytree(fetched_module.source_dir, dest)
+            except Exception as exc:
+                raise BuildError(
+                    f"Module '{name}': cannot stage source {fetched_module.source_dir}: {exc}"
+                ) from exc
+        elif fetched_module.kind == "package":
+            artifact = fetched_module.pin.get("artifact")
+            if artifact:
+                download_dir = fetched_module.source_dir.parent
+                candidates = sorted(download_dir.glob(f"{name}-download/*"))
+                src = candidates[0] if candidates else download_dir / artifact
+                if src.is_file():
+                    artifacts_dir = staging / "artifacts"
+                    artifacts_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        shutil.copy2(src, artifacts_dir / artifact)
+                    except OSError as exc:
+                        raise BuildError(
+                            f"Module '{name}': cannot stage artifact {src}: {exc}"
+                        ) from exc
+
+
+def _docker_build(
+    *,
+    context: Path,
+    dockerfile: Path,
+    tag: str,
+    platforms: tuple[str, ...],
+    push: bool,
+) -> None:
+    cmd = [
+        "docker",
+        "buildx",
+        "build",
+        "--platform",
+        ",".join(platforms),
+        "-f",
+        str(dockerfile),
+        "-t",
+        tag,
+    ]
+    cmd.append("--push" if push else "--load")
+    cmd.append(str(context))
+    try:
+        subprocess.run(cmd, check=True, cwd=context)
+    except FileNotFoundError as exc:
+        raise BuildError("Cannot run 'docker': executable not found on PATH.") from exc
+    except subprocess.CalledProcessError as exc:
+        raise BuildError(
+            f"docker buildx for {tag} failed with exit code {exc.returncode}."
+        ) from exc
+
+
+def run_build(
+    *,
+    manifest: Path,
+    out: Path | None,
+    lock_path: Path | None,
+    frozen: bool,
+    push: bool,
+    repo_root: Path,
+    cache_dir: Path,
+) -> dict[str, Path]:
+    """Run the full ``erp build`` pipeline; return written file paths."""
+    manifest = manifest.resolve()
+    manifest_dir = manifest.parent
+    if out is None:
+        out = manifest_dir / "build"
+    repo_root = repo_root.resolve() if str(repo_root) not in ("", ".") else default_repo_root()
+    resolved_lock = lock_path.resolve() if lock_path is not None else manifest_dir / LOCK_FILENAME
+    dist = load_distribution(manifest)
+    lock = load_lock(resolved_lock)
+    fetched = fetch_modules(
+        dist,
+        manifest_dir=manifest_dir,
+        repo_root=repo_root,
+        cache_dir=cache_dir,
+        lock=lock,
+        frozen=frozen,
+    )
+    order = resolve_distribution(fetched)
+    check_metadata(fetched)
+    if frozen:
+        check_lock_fresh(
+            lock,
+            lock_path=resolved_lock,
+            manifest_path=manifest,
+            dist=dist,
+            fetched=fetched,
+        )
+    else:
+        lock = write_lock(
+            resolved_lock, manifest_path=manifest, dist=dist, order=order, fetched=fetched
+        )
+    assert lock is not None
+    out.mkdir(parents=True, exist_ok=True)
+    try:
+        out_rel = out.resolve().relative_to(repo_root.resolve())
+        out_prefix = "" if out_rel == Path(".") else out_rel.as_posix()
+        build_context: str | None = (
+            "." if out_rel == Path(".") else "/".join([".."] * len(out_rel.parts))
+        )
+    except ValueError:
+        typer.echo(
+            "warning: --out is outside the repository, so the generated Dockerfiles "
+            "assume `<repo>/build` layout; build with the out directory inside the context."
+        )
+        out_prefix = "build"
+        build_context = None
+    staging_prefix = _ctx_path(out_prefix, "staging")
+    staging = out / "staging"
+    _stage_sources(order, fetched, staging=staging)
+    written = {
+        "backend_dockerfile": out / "Dockerfile.backend",
+        "web_dockerfile": out / "Dockerfile.web",
+        "entrypoint": out / "entrypoint.sh",
+        "frontend_index": out / "frontend-modules" / "index.ts",
+        "compose": out / "docker-compose.yml",
+        "helm_values": out / "helm-values.yaml",
+    }
+    contents = {
+        "backend_dockerfile": render_backend_dockerfile(
+            dist, order, fetched, out_prefix, staging_prefix
+        ),
+        "web_dockerfile": render_web_dockerfile(dist, order, fetched, out_prefix, staging_prefix),
+        "entrypoint": render_entrypoint_sh(dist, order),
+        "frontend_index": render_frontend_index(dist, order, fetched),
+        "compose": render_compose(dist, order, fetched, out_prefix, build_context),
+        "helm_values": render_helm_values(dist, order, fetched, lock),
+    }
+    requirements = render_backend_requirements(order, fetched, staging_prefix)
+    if requirements is not None:
+        written["backend_requirements"] = out / "backend-requirements.txt"
+        contents["backend_requirements"] = requirements
+    for key, target in written.items():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(contents[key], encoding="utf-8", newline="\n")
+    os.chmod(written["entrypoint"], 0o755)
+    if push:
+        _docker_build(
+            context=repo_root,
+            dockerfile=written["backend_dockerfile"],
+            tag=backend_tag(dist),
+            platforms=dist.platforms,
+            push=True,
+        )
+        _docker_build(
+            context=repo_root,
+            dockerfile=written["web_dockerfile"],
+            tag=web_tag(dist),
+            platforms=dist.platforms,
+            push=True,
+        )
+    return written
+
+
+def build(
+    manifest: str = typer.Option(
+        "justerp.deploy.yaml", "--manifest", help="Distribution manifest."
+    ),
+    out: str = typer.Option(
+        "", "--out", help="Directory for generated files (default: <manifest-dir>/build)."
+    ),
+    lockfile: str | None = typer.Option(
+        None, "--lock", help="Lockfile path (default: <manifest-dir>/justerp.lock)."
+    ),
+    frozen: bool = typer.Option(
+        False,
+        "--frozen",
+        help="Fail instead of fetching when the manifest drifted or the lock is stale.",
+    ),
+    push: bool = typer.Option(
+        False, "--push", help="Build and push multi-arch images with docker buildx."
+    ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        help="Repository root for builtin modules (default: auto-detected).",
+    ),
+    cache_dir: str = typer.Option(
+        "",
+        "--cache-dir",
+        help="Cache for fetched git/package sources (default: ~/.cache/erp/build).",
+    ),
+) -> None:
+    """Build a deployment from justerp.deploy.yaml (ARCH 9.8, ADR 0001)."""
+    try:
+        written = run_build(
+            manifest=Path(manifest),
+            out=Path(out) if out else None,
+            lock_path=Path(lockfile) if lockfile else None,
+            frozen=frozen,
+            push=push,
+            repo_root=Path(repo_root_opt),
+            cache_dir=Path(cache_dir) if cache_dir else _DEFAULT_CACHE_DIR,
+        )
+    except BuildError as exc:
+        typer.echo(f"error: {exc}")
+        raise typer.Exit(code=1) from exc
+    for key in (
+        "backend_dockerfile",
+        "web_dockerfile",
+        "entrypoint",
+        "frontend_index",
+        "compose",
+        "helm_values",
+        "backend_requirements",
+    ):
+        if key in written:
+            typer.echo(f"wrote {written[key]}")

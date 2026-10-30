@@ -160,7 +160,7 @@ A module is a folder in `modules/` with a `module.yaml` manifest, entity and vie
 
 ## Deployment
 
-Planned: a distribution manifest (`justerp.deploy.yaml`) lists the first-party, custom and third-party modules in a deployment, and `erp build` generates the Docker images, a compose file and Helm values; a Helm chart deploys it to Kubernetes (`ARCHITECTURE.md` §9.8, §21). Desktop and mobile clients are on the roadmap.
+The distribution manifest (`justerp.deploy.yaml`) lists the first-party, custom and third-party modules in a deployment; `erp build` fetches the sources, validates manifests, resolves dependencies, writes `justerp.lock`, and generates the backend/web Docker images, a compose file and Helm values. A Helm chart deploys it to Kubernetes (`ARCHITECTURE.md` §9.8, §21; `docs/adr/0001-distribution-manifest.md`; example in `examples/notes-distribution/`). Desktop and mobile clients are on the roadmap.
 
 ## Dependency license policy
 

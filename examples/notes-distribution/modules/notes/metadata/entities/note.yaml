@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../../../../../../schemas/entity.schema.json
+entity: Note
+module: notes
+table: notes.note
+label: Note
+submittable: false
+naming:
+  series: "NOTE-.#####"
+title_field: title
+search_fields: [title]
+fields:
+  - name: title
+    type: text
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: body
+    type: text
+
+  - name: is_pinned
+    type: check
+    default: false
+    in_list_view: true

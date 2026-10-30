@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typer
 
+from erp_cli.build import build as build_command
 from erp_cli.dev import dev
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
@@ -20,6 +21,7 @@ app.add_typer(modules_app)
 app.add_typer(tenant_app)
 app.add_typer(metadata_app)
 app.command("dev")(dev)
+app.command("build")(build_command)
 
 
 @app.command()

@@ -1,0 +1,833 @@
+"""Distribution build tests: manifest validation, fetching, locking (no database)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import stat
+import zipfile
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+import yaml
+from erp_cli import build as build_module
+from erp_cli.build import (
+    BuildError,
+    FetchedModule,
+    check_metadata,
+    fetch_modules,
+    load_distribution,
+    load_lock,
+    resolve_distribution,
+    run_build,
+)
+from erp_cli.cli import app
+from erp_cli.common import repo_root
+from typer.testing import CliRunner
+
+REAL_DEPLOY_SCHEMA = repo_root() / "schemas" / "justerp.deploy.schema.json"
+REAL_PATCH_SCHEMA = repo_root() / "schemas" / "patch.schema.json"
+
+
+def current_platform() -> str:
+    return build_module.platform_version()
+
+
+def write_module(
+    base: Path,
+    name: str,
+    *,
+    depends: tuple[str, ...] = (),
+    platform: str | None = None,
+    frontend_package: str | None = None,
+    entities: dict[str, str] | None = None,
+    views: dict[str, str] | None = None,
+    patches: dict[str, str] | None = None,
+) -> Path:
+    """Create a minimal module directory; return its path."""
+    module_dir = base / name
+    lines = [f"name: {name}", "version: 0.1.0"]
+    if depends:
+        lines.append("depends:")
+        lines.extend(f"  - {dep}" for dep in depends)
+    if platform is not None:
+        lines.append(f"platform: {platform!r}")
+    if frontend_package is not None:
+        lines.append(f"frontend_package: {frontend_package!r}")
+    module_dir.mkdir(parents=True, exist_ok=True)
+    (module_dir / "module.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for kind, files in (
+        ("entities", entities or {}),
+        ("views", views or {}),
+        ("patches", patches or {}),
+    ):
+        for filename, content in files.items():
+            target = module_dir / "metadata" / kind / filename
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, encoding="utf-8")
+    return module_dir
+
+
+def write_manifest(path: Path, modules: list[dict[str, object]], **overrides: object) -> Path:
+    """Write a distribution manifest; return its path."""
+    data: dict[str, object] = {
+        "apiVersion": "justerp/v1",
+        "kind": "Distribution",
+        "name": "demo",
+        "version": "0.1.0",
+        "platform": f"=={current_platform()}",
+        "modules": modules,
+        "image": {"registry": "local", "name": "demo"},
+    }
+    data.update(overrides)
+    path.write_text(yaml.safe_dump(data, sort_keys=True), encoding="utf-8")
+    return path
+
+
+def builtin(path: str = "builtin") -> dict[str, object]:
+    return {"name": "alpha", "source": path}
+
+
+def test_load_valid_manifest(tmp_path: Path) -> None:
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "notes", "source": {"path": "modules/notes"}},
+            {"name": "shop", "source": {"git": "https://example.com/shop.git", "ref": "v1.2.0"}},
+            {
+                "name": "pay",
+                "source": {"package": "justerp-pay==0.3.0", "index": "https://example.com/simple"},
+            },
+        ],
+        remote_modules=[{"url": "https://example.com/remote.yaml"}],
+        defaults={"enabled_for_new_tenants": ["core"]},
+        image={"registry": "example.com/erp", "name": "demo", "platforms": ["linux/amd64"]},
+    )
+    dist = load_distribution(manifest, schema_path=REAL_DEPLOY_SCHEMA)
+    assert [s.name for s in dist.modules] == ["core", "notes", "shop", "pay"]
+    assert [s.kind for s in dist.modules] == ["builtin", "path", "git", "package"]
+    assert dist.remote_modules == ("https://example.com/remote.yaml",)
+    assert dist.enabled_for_new_tenants == ("core",)
+    assert dist.registry == "example.com/erp"
+    assert dist.platforms == ("linux/amd64",)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda m: m.update({"apiVersion": "other/v9"}),
+        lambda m: m.update({"kind": "Deployment"}),
+        lambda m: m.update({"modules": []}),
+        lambda m: m.update({"modules": [{"name": "a", "source": {}}]}),
+        lambda m: m.update(
+            {"modules": [{"name": "a", "source": {"path": "x", "git": "y", "ref": "z"}}]}
+        ),
+        lambda m: m.update({"modules": [{"name": "a", "source": {"git": "https://x/y.git"}}]}),
+        lambda m: m.update({"modules": [{"name": "a", "source": {"package": ""}}]}),
+        lambda m: m.update(
+            {"modules": [{"name": "a", "source": "builtin"}, {"name": "a", "source": "builtin"}]}
+        ),
+        lambda m: m.update({"defaults": {"enabled_for_new_tenants": ["ghost"]}}),
+        lambda m: m.update({"image": {"name": "demo"}}),
+        lambda m: m.update({"platform": "not a range !!!"}),
+        lambda m: m.update({"remote_modules": [{"href": "https://x"}]}),
+    ],
+)
+def test_load_manifest_rejects(tmp_path: Path, mutate: Callable[[dict[str, object]], None]) -> None:
+    manifest = tmp_path / "justerp.deploy.yaml"
+    write_manifest(manifest, [builtin()])
+    data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+    mutate(data)
+    manifest.write_text(yaml.safe_dump(data), encoding="utf-8")
+    with pytest.raises(BuildError):
+        load_distribution(manifest, schema_path=REAL_DEPLOY_SCHEMA)
+
+
+def test_schema_layer_catches_what_structural_checks_ignore(tmp_path: Path) -> None:
+    manifest = tmp_path / "justerp.deploy.yaml"
+    write_manifest(
+        manifest, [{"name": "oops bad name!", "source": "builtin"}], extra_key="surprise"
+    )
+    # Structural validation tolerates both; the JSON schema rejects them.
+    load_distribution(manifest)
+    with pytest.raises(BuildError, match=r"[Aa]dditional properties|fails schema"):
+        load_distribution(manifest, schema_path=REAL_DEPLOY_SCHEMA)
+
+
+def make_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    write_module(repo / "modules", "alpha")
+    write_module(repo / "modules", "beta", depends=("alpha >=0.1",))
+    (repo / "schemas").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REAL_DEPLOY_SCHEMA, repo / "schemas" / "justerp.deploy.schema.json")
+    shutil.copy2(REAL_PATCH_SCHEMA, repo / "schemas" / "patch.schema.json")
+    return repo
+
+
+def test_fetch_builtin_and_path(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    write_module(
+        tmp_path / "custom",
+        "gamma",
+        depends=("beta >=0.1",),
+        entities={"thing.yaml": "entity: Thing\nmodule: gamma\n"},
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "alpha", "source": "builtin"},
+            {"name": "beta", "source": "builtin"},
+            {"name": "gamma", "source": {"path": "custom/gamma"}},
+        ],
+    )
+    dist = load_distribution(manifest)
+    fetched = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        lock=None,
+        frozen=False,
+    )
+    assert set(fetched) == {"alpha", "beta", "gamma"}
+    assert fetched["alpha"].kind == "builtin"
+    assert fetched["gamma"].pin["path"] == "custom/gamma"
+    assert resolve_distribution(fetched) == ["alpha", "beta", "gamma"]
+    check_metadata(fetched)
+
+
+def test_empty_repo_root_uses_default_repo_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty --repo-root falls back to the CLI default, not the manifest directory."""
+    repo = make_repo(tmp_path)
+    monkeypatch.setattr(build_module, "default_repo_root", lambda: repo)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "alpha", "source": "builtin"}],
+    )
+    out = tmp_path / "build"
+    run_build(
+        manifest=manifest,
+        out=out,
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=Path(""),
+        cache_dir=tmp_path / "cache",
+    )
+    assert (out / "Dockerfile.backend").is_file()
+
+
+def test_fetch_missing_module_yaml(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "ghost", "source": "builtin"}]
+    )
+    with pytest.raises(BuildError, match=r"no module\.yaml"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+
+
+def test_fetch_name_mismatch(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    write_module(tmp_path, "other")
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "gamma", "source": {"path": "other"}}]
+    )
+    with pytest.raises(BuildError, match="declares name 'other'"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+
+
+def test_platform_exclusion(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    manifest = write_manifest(tmp_path / "justerp.deploy.yaml", [builtin()], platform=">=99.0")
+    with pytest.raises(BuildError, match="excludes platform version"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+    write_module(repo / "modules", "picky", platform=">=99.0")
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "picky", "source": "builtin"}],
+    )
+    with pytest.raises(BuildError, match=r"picky.*excludes platform version"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+
+
+def test_resolve_errors(tmp_path: Path) -> None:
+    base = tmp_path / "mods"
+    write_module(base, "lonely", depends=("ghost >=0.1",))
+    fetched = {
+        "lonely": build_module.FetchedModule(
+            name="lonely",
+            version="0.1.0",
+            kind="path",
+            source_dir=base / "lonely",
+            pin={},
+            frontend_package=None,
+            has_backend=False,
+        )
+    }
+    with pytest.raises(BuildError, match="missing module"):
+        resolve_distribution(fetched)
+    write_module(base, "old", depends=("lonely ==9.9.9",))
+    fetched["old"] = build_module.FetchedModule(
+        name="old",
+        version="0.1.0",
+        kind="path",
+        source_dir=base / "old",
+        pin={},
+        frontend_package=None,
+        has_backend=False,
+    )
+    with pytest.raises(BuildError, match="cannot resolve module dependencies"):
+        resolve_distribution(fetched)
+    cyclic = tmp_path / "cyclic"
+    write_module(cyclic, "aaa", depends=("bbb >=0.1",))
+    write_module(cyclic, "bbb", depends=("aaa >=0.1",))
+    loop = {
+        name: build_module.FetchedModule(
+            name=name,
+            version="0.1.0",
+            kind="path",
+            source_dir=cyclic / name,
+            pin={},
+            frontend_package=None,
+            has_backend=False,
+        )
+        for name in ("aaa", "bbb")
+    }
+    with pytest.raises(BuildError, match=r"[Cc]ycle"):
+        resolve_distribution(loop)
+
+
+def test_check_metadata_bad_patch_targets(tmp_path: Path) -> None:
+    base = tmp_path / "mods"
+    write_module(
+        base,
+        "notes",
+        entities={"note.yaml": "entity: Note\nmodule: notes\n"},
+        patches={"extra.yaml": "target: notes.Missing\nadd_fields: []\n"},
+    )
+    fetched = {
+        "notes": build_module.FetchedModule(
+            name="notes",
+            version="0.1.0",
+            kind="path",
+            source_dir=base / "notes",
+            pin={},
+            frontend_package=None,
+            has_backend=False,
+        )
+    }
+    with pytest.raises(BuildError, match=r"unknown entity 'notes\.Missing'"):
+        check_metadata(fetched)
+    (base / "notes" / "metadata" / "patches" / "extra.yaml").write_text(
+        "target: notes.Note\nadd_fields:\n  - name: mood\n    type: text\n", encoding="utf-8"
+    )
+    check_metadata(fetched)
+    (base / "notes" / "metadata" / "patches" / "extra.yaml").write_text(
+        "target: notes.Note.card\noperations: []\n", encoding="utf-8"
+    )
+    with pytest.raises(BuildError, match=r"unknown view 'notes\.Note\.card'"):
+        check_metadata(fetched)
+
+
+def test_example_distribution(tmp_path: Path) -> None:
+    """The shipped example builds offline against the real builtin modules."""
+    manifest = repo_root() / "examples" / "notes-distribution" / "justerp.deploy.yaml"
+    out = tmp_path / "build"
+    written = run_build(
+        manifest=manifest,
+        out=out,
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo_root(),
+        cache_dir=tmp_path / "cache",
+    )
+    compose = yaml.safe_load(written["compose"].read_text(encoding="utf-8"))
+    assert set(compose["services"]) == {"api", "worker", "web", "migrate", "rustfs"}
+    index = written["frontend_index"].read_text(encoding="utf-8")
+    assert 'from "@justerp/module-notes"' in index
+    lock = load_lock(tmp_path / "justerp.lock")
+    assert lock is not None and set(lock["modules"]) == {"core", "crm", "notes"}
+
+
+def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> dict[str, Path]:
+    repo = make_repo(tmp_path)
+    gamma_dir = write_module(
+        tmp_path / "custom",
+        "gamma",
+        depends=("beta >=0.1",),
+        frontend_package="@example/module-gamma",
+        entities={"thing.yaml": "entity: Thing\nmodule: gamma\n"},
+        views={"thing.list.yaml": "view: Thing.list\nmodule: gamma\n"},
+        patches={
+            "tweak.yaml": "target: gamma.Thing\nadd_fields:\n  - name: mood\n    type: text\n"
+        },
+    )
+    frontend_src = gamma_dir / "frontend" / "src"
+    frontend_src.mkdir(parents=True, exist_ok=True)
+    (gamma_dir / "frontend" / "package.json").write_text(
+        json.dumps({"name": "@example/module-gamma", "version": "0.1.0", "private": True}),
+        encoding="utf-8",
+    )
+    (frontend_src / "index.ts").write_text("export default {} as const;\n", encoding="utf-8")
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "alpha", "source": "builtin"},
+            {"name": "beta", "source": "builtin"},
+            {"name": "gamma", "source": {"path": "custom/gamma"}},
+        ],
+        defaults={"enabled_for_new_tenants": ["gamma"]},
+    )
+    return run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=None,
+        frozen="--frozen" in (extra_args or []),
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+
+
+def test_build_is_deterministic(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    first = tmp_path / "first"
+    first.mkdir()
+    second = tmp_path_factory.mktemp("second")
+    written_first = run_demo_build(first)
+    written_second = run_demo_build(second)
+    # Same inputs in different directories: identical generated bytes.
+    for key in ("backend_dockerfile", "web_dockerfile", "entrypoint", "frontend_index", "compose"):
+        assert written_first[key].read_bytes() == written_second[key].read_bytes()
+    lock_first = json.loads((first / "justerp.lock").read_text(encoding="utf-8"))
+    lock_second = json.loads((second / "justerp.lock").read_text(encoding="utf-8"))
+    assert lock_first == lock_second
+    # Rebuilding in place is stable too (lockfile keeps its pins).
+    run_demo_build(first)
+    for key in ("backend_dockerfile", "web_dockerfile", "compose", "helm_values"):
+        assert (
+            written_first[key].read_bytes()
+            == (first / "build" / written_first[key].name).read_bytes()
+        )
+
+
+def test_build_outputs_content(tmp_path: Path) -> None:
+    run_demo_build(tmp_path)
+    out = tmp_path / "build"
+    compose = yaml.safe_load((out / "docker-compose.yml").read_text(encoding="utf-8"))
+    assert set(compose["services"]) == {"api", "worker", "web", "migrate", "rustfs"}
+    assert compose["services"]["api"]["environment"]["ERP_ROLE"] == "api"
+    # The demo out dir is outside its repo: compose is deploy-only, no build.
+    assert "build" not in compose["services"]["api"]
+    backend = (out / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "uv sync" in backend and "ERP_ROLE" not in backend
+    entrypoint = (out / "entrypoint.sh").read_text(encoding="utf-8")
+    assert "ERP_ROLE" in entrypoint and "uvicorn" in entrypoint
+    assert os.stat(out / "entrypoint.sh").st_mode & stat.S_IXUSR
+    index = (out / "frontend-modules" / "index.ts").read_text(encoding="utf-8")
+    assert 'from "@example/module-gamma"' in index
+    web = (out / "Dockerfile.web").read_text(encoding="utf-8")
+    assert "--frozen-lockfile" in web
+    assert "pnpm --filter @justerp/web add @example/module-gamma@workspace:* --lockfile-only" in web
+    helm = yaml.safe_load((out / "helm-values.yaml").read_text(encoding="utf-8"))
+    assert [m["name"] for m in helm["modules"]] == ["alpha", "beta", "gamma"]
+    assert helm["enabledForNewTenants"] == ["gamma"]
+    lock = load_lock(tmp_path / "justerp.lock")
+    assert lock is not None and set(lock["modules"]) == {"alpha", "beta", "gamma"}
+    staged = sorted((out / "staging" / "modules" / "gamma").rglob("*"))
+    assert any(p.name == "module.yaml" for p in staged)
+
+
+def test_extra_frontends(tmp_path: Path) -> None:
+    """Non-builtin frontends resolve to installable specs; dangling ones fail."""
+
+    def fetched(
+        name: str,
+        kind: str,
+        source_dir: Path,
+        frontend_package: str | None = None,
+    ) -> FetchedModule:
+        return FetchedModule(
+            name=name,
+            version="0.1.0",
+            kind=kind,
+            source_dir=source_dir,
+            pin={},
+            frontend_package=frontend_package,
+            has_backend=False,
+        )
+
+    local = tmp_path / "local"
+    (local / "frontend").mkdir(parents=True)
+    (local / "frontend" / "package.json").write_text(
+        json.dumps({"name": "@example/local"}), encoding="utf-8"
+    )
+    bare = tmp_path / "bare"
+    bare.mkdir()
+    dangling = tmp_path / "dangling"
+    dangling.mkdir()
+    broken = tmp_path / "broken"
+    (broken / "frontend").mkdir(parents=True)
+    modules = {
+        "core": fetched("core", "builtin", tmp_path, "@example/core"),
+        "local": fetched("local", "path", local, "@example/local"),
+        "bare": fetched("bare", "path", bare),
+        "pay": fetched("pay", "package", tmp_path, "@example/pay"),
+        "plain": fetched("plain", "package", tmp_path),
+    }
+    assert build_module._extra_frontends(["core", "local", "bare", "pay", "plain"], modules) == [
+        "@example/local@workspace:*",
+        "@example/pay@0.1.0",
+    ]
+    with pytest.raises(BuildError, match=r"no frontend/package.json"):
+        build_module._extra_frontends(["broken"], {"broken": fetched("broken", "git", broken)})
+    with pytest.raises(BuildError, match=r"ships no frontend/ directory"):
+        build_module._extra_frontends(
+            ["dangling"],
+            {"dangling": fetched("dangling", "path", dangling, "@example/dangling")},
+        )
+
+
+def _known_env_vars() -> set[str]:
+    """Variable names the backend reads: `.env.example` plus settings aliases.
+
+    `.env.example` is the documented source of truth; the settings classes
+    (`EngineSettings`, `JwtSettings`, `ApiSettings`, `DispatcherSettings`)
+    bind a subset of those names via `validation_alias`/`env_prefix`.
+    `ERP_ROLE`/`PORT` are consumed by the image entrypoint, not Python.
+    """
+    root = repo_root()
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    known = {
+        line.split("=", 1)[0]
+        for line in env_example.splitlines()
+        if line and not line.startswith("#") and "=" in line
+    }
+    settings_files = [
+        root / "packages/erp-core/src/erp_core/db.py",
+        root / "packages/erp-core/src/erp_core/auth.py",
+        root / "apps/api/src/erp_api/settings.py",
+        root / "apps/worker/src/erp_worker/dispatcher.py",
+    ]
+    for settings_file in settings_files:
+        text = settings_file.read_text(encoding="utf-8")
+        known.update(re.findall(r'validation_alias="([A-Z][A-Z0-9_]*)"', text))
+        if 'env_prefix="WORKER_"' in text:
+            known.update(
+                f"WORKER_{name.upper()}"
+                for name in re.findall(r"^    ([a-z][a-z0-9_]*):", text, flags=re.MULTILINE)
+            )
+    known.update({"ERP_ROLE", "PORT"})
+    return known
+
+
+def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
+    """Every generated service variable must be read by the backend.
+
+    Catches drift like `DATABASE_URL`/`SUPABASE_JWT_SECRET`, which no
+    settings class reads (the api needs `ENGINE_DATABASE_URL` + `JWT_*`).
+    """
+    run_demo_build(tmp_path)
+    compose = yaml.safe_load(
+        (tmp_path / "build" / "docker-compose.yml").read_text(encoding="utf-8")
+    )
+    known = _known_env_vars()
+    assert "ENGINE_DATABASE_URL" in known and "JWT_JWKS_URL" in known
+    for service in ("api", "worker", "migrate"):
+        variables = set(compose["services"][service]["environment"])
+        assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
+
+
+def test_render_compose_build_sections() -> None:
+    """In-repo out dirs get `build:` so `compose up --build` works."""
+    dist = build_module.Distribution(
+        name="demo",
+        version="0.1.0",
+        platform=">=0.1,<0.2",
+        modules=(),
+        remote_modules=(),
+        enabled_for_new_tenants=(),
+        registry="local",
+        image_name="demo",
+        platforms=("linux/amd64",),
+    )
+    rendered = yaml.safe_load(build_module.render_compose(dist, [], {}, "build", ".."))
+    assert rendered["services"]["api"]["build"] == {
+        "context": "..",
+        "dockerfile": "build/Dockerfile.backend",
+    }
+    assert rendered["services"]["web"]["build"]["dockerfile"] == "build/Dockerfile.web"
+    assert "build" not in rendered["services"]["worker"]
+    outside = yaml.safe_load(build_module.render_compose(dist, [], {}, "build", None))
+    assert "build" not in outside["services"]["api"]
+
+
+def test_frozen_build(tmp_path: Path) -> None:
+    run_demo_build(tmp_path)
+    manifest = tmp_path / "justerp.deploy.yaml"
+    repo = tmp_path / "repo"
+    # Frozen with a fresh lock passes without fetching.
+    run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=None,
+        frozen=True,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# touched\n", encoding="utf-8")
+    with pytest.raises(BuildError, match=r"stale.*manifest changed"):
+        run_build(
+            manifest=manifest,
+            out=tmp_path / "build",
+            lock_path=None,
+            frozen=True,
+            push=False,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+        )
+
+
+def test_frozen_without_lock(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    manifest = write_manifest(tmp_path / "justerp.deploy.yaml", [builtin()])
+    with pytest.raises(BuildError, match="--frozen needs"):
+        run_build(
+            manifest=manifest,
+            out=tmp_path / "build",
+            lock_path=None,
+            frozen=True,
+            push=False,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+        )
+
+
+def test_push_invokes_buildx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[dict[str, object]] = []
+
+    def fake_docker_build(
+        *,
+        context: Path,
+        dockerfile: Path,
+        tag: str,
+        platforms: tuple[str, ...],
+        push: bool,
+    ) -> None:
+        calls.append({"tag": tag, "platforms": platforms, "push": push})
+
+    monkeypatch.setattr(build_module, "_docker_build", fake_docker_build)
+    run_demo_build(tmp_path)
+    repo = tmp_path / "repo"
+    run_build(
+        manifest=tmp_path / "justerp.deploy.yaml",
+        out=tmp_path / "build",
+        lock_path=None,
+        frozen=False,
+        push=True,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    assert [c["tag"] for c in calls] == ["local/demo-backend:0.1.0", "local/demo-web:0.1.0"]
+    assert all(c["push"] is True for c in calls)
+
+
+def test_cli_build_wiring(
+    runner: CliRunner, tmp_path: Path, clean: Callable[[str | None], str]
+) -> None:
+    repo = make_repo(tmp_path)
+    manifest = write_manifest(tmp_path / "justerp.deploy.yaml", [builtin()])
+    result = runner.invoke(
+        app,
+        [
+            "build",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(tmp_path / "build"),
+            "--repo-root",
+            str(repo),
+            "--cache-dir",
+            str(tmp_path / "cache"),
+        ],
+    )
+    assert result.exit_code == 0, clean(result.output)
+    assert "wrote" in clean(result.output)
+    bad = tmp_path / "bad.deploy.yaml"
+    bad.write_text("kind: Distribution\n", encoding="utf-8")
+    result = runner.invoke(app, ["build", "--manifest", str(bad)])
+    assert result.exit_code == 1
+    assert "error:" in clean(result.output)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git executable not on PATH")
+def test_git_source_end_to_end(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    origin = tmp_path / "origin"
+    origin.mkdir(parents=True, exist_ok=True)
+    (origin / "module.yaml").write_text("name: shop\nversion: 0.1.0\n", encoding="utf-8")
+    for args in (["init", "-b", "main"], ["add", "-A"]):
+        build_module._run(["git", *args], cwd=origin)
+    build_module._run(
+        ["git", "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-m", "init"],
+        cwd=origin,
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "alpha", "source": "builtin"},
+            {"name": "shop", "source": {"git": str(origin), "ref": "main"}},
+        ],
+    )
+    dist = load_distribution(manifest)
+    fetched = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        lock=None,
+        frozen=False,
+    )
+    commit = fetched["shop"].pin["commit"]
+    assert len(commit) == 40
+    lock_path = tmp_path / "justerp.lock"
+    order = resolve_distribution(fetched)
+    lock = build_module.write_lock(
+        lock_path, manifest_path=manifest, dist=dist, order=order, fetched=fetched
+    )
+    # Frozen rebuild reuses the locked commit from the cache without cloning.
+    cached = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        lock=lock,
+        frozen=True,
+    )
+    assert cached["shop"].pin["commit"] == commit
+
+
+def test_package_source_errors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = make_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "pay", "source": {"package": "not a spec !!!"}}],
+    )
+    with pytest.raises(BuildError, match="invalid package specifier"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+
+    def fake_download(cmd: list[str], *, cwd: Path | None = None) -> str:
+        dest = Path(cmd[cmd.index("--dest") + 1])
+        archive = dest / "pay-0.3.0.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("README.md", "no manifest here")
+        return ""
+
+    monkeypatch.setattr(build_module, "_run", fake_download)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "pay", "source": {"package": "pay==0.3.0"}}],
+    )
+    with pytest.raises(BuildError, match=r"does not ship module\.yaml"):
+        fetch_modules(
+            load_distribution(manifest),
+            manifest_dir=tmp_path,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            lock=None,
+            frozen=False,
+        )
+
+
+def test_package_source_download_and_lock_reuse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path)
+
+    def fake_download(cmd: list[str], *, cwd: Path | None = None) -> str:
+        dest = Path(cmd[cmd.index("--dest") + 1])
+        archive = dest / "pay-0.3.0.zip"
+        with zipfile.ZipFile(archive, "w") as bundle:
+            bundle.writestr("pay-0.3.0/module.yaml", "name: pay\nversion: 0.3.0\n")
+        return ""
+
+    monkeypatch.setattr(build_module, "_run", fake_download)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "pay", "source": {"package": "pay==0.3.0"}}],
+    )
+    dist = load_distribution(manifest)
+    fetched = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        lock=None,
+        frozen=False,
+    )
+    assert len(fetched["pay"].pin["sha256"]) == 64
+    lock_path = tmp_path / "justerp.lock"
+    lock = build_module.write_lock(
+        lock_path,
+        manifest_path=manifest,
+        dist=dist,
+        order=["pay"],
+        fetched=fetched,
+    )
+
+    # A locked build never touches the network: the fake raises if called.
+    def no_network(cmd: list[str], *, cwd: Path | None = None) -> str:
+        raise AssertionError(f"network use in locked build: {cmd}")
+
+    monkeypatch.setattr(build_module, "_run", no_network)
+    relocked = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        lock=lock,
+        frozen=True,
+    )
+    assert relocked["pay"].pin["sha256"] == fetched["pay"].pin["sha256"]

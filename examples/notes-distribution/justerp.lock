@@ -1,0 +1,23 @@
+{
+  "distribution": "notes-demo",
+  "distribution_version": "0.1.0",
+  "lockVersion": 1,
+  "manifest": "justerp.deploy.yaml",
+  "manifest_sha256": "f4f710b4953464dbad02b17ca6f7e31da97be08466240deaf171c7d0006182b9",
+  "modules": {
+    "core": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    },
+    "crm": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    },
+    "notes": {
+      "kind": "path",
+      "path": "modules/notes",
+      "version": "0.1.0"
+    }
+  },
+  "platform": "0.1.0"
+}

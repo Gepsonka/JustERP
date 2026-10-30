@@ -53,7 +53,12 @@ tests = "apps/mcp/tests"
 
 [scopes.erp-cli]
 kind = "python"
-paths = ["tools/erp-cli/**"]
+paths = [
+  "tools/erp-cli/**",
+  "schemas/justerp.deploy.schema.json",
+  "schemas/module.schema.json",
+  "examples/notes-distribution/**",
+]
 deps = ["erp-core"]
 src = "tools/erp-cli"
 tests = "tools/erp-cli/tests"

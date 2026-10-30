@@ -1,0 +1,20 @@
+# Example distribution with one custom module (issue #85).
+# yaml-language-server: $schema=../../schemas/justerp.deploy.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: notes-demo
+version: 0.1.0
+platform: ">=0.1,<0.2"
+modules:
+  - name: core
+    source: builtin
+  - name: crm
+    source: builtin
+  - name: notes
+    source: { path: modules/notes }
+defaults:
+  enabled_for_new_tenants: [core, crm, notes]
+image:
+  registry: local
+  name: notes-demo
+  platforms: [linux/amd64, linux/arm64]
