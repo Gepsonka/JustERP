@@ -32,7 +32,12 @@
       },
       "additionalProperties": false
     },
-    "trust": { "type": "string", "enum": ["first_party", "remote"] }
+    "trust": { "type": "string", "enum": ["first_party", "remote"] },
+    "platform": {
+      "type": "string",
+      "minLength": 1,
+      "description": "PEP 440 range for the platform (installed erp-core); checked by `erp build`."
+    }
   },
   "required": ["name", "version"],
   "additionalProperties": true
