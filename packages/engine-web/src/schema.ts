@@ -14,46 +14,69 @@ import type { EntityMeta } from "./types.js";
  * computed fields are optional: the form never submits them, but saved
  * documents carry them back.
  */
+function isRequiredField(f: EntityMeta["fields"][number]): boolean {
+  return f.required === true && f.read_only !== true && f.type !== "computed";
+}
+
+function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodTypeAny {
+  const required = isRequiredField(f);
+  // `{ error }` makes null/undefined (untouched widgets report cleared as
+  // null) fail with "… is required" instead of a type error.
+  const message = `${f.label ?? f.name} is required`;
+  let field: z.ZodTypeAny;
+  switch (f.type) {
+    case "int":
+      field = required ? z.number({ error: message }).int() : z.number().int();
+      break;
+    case "decimal":
+    case "currency":
+    case "percent":
+    case "quantity":
+      field = required ? z.number({ error: message }) : z.number();
+      break;
+    case "check":
+      field = required ? z.boolean({ error: message }) : z.boolean();
+      break;
+    case "multi_select":
+      field = required ? z.array(z.string(), { error: message }) : z.array(z.string());
+      break;
+    case "table": {
+      // Child-table columns ride along in `options.fields` (§7.2); rows
+      // validate per column while engine keys (`id`, `parent_id`,
+      // `parent_field`, `idx`) pass through the catchall.
+      const columns = f.options?.fields;
+      if (columns === undefined || columns.length === 0) {
+        field = z.array(z.unknown());
+        break;
+      }
+      const rowShape: Record<string, z.ZodTypeAny> = {};
+      for (const column of columns) {
+        const columnField = buildFieldSchema(column);
+        rowShape[column.name] = isRequiredField(column) ? columnField : columnField.nullish();
+      }
+      field = z.array(z.object(rowShape).catchall(z.unknown()));
+      break;
+    }
+    case "attachment":
+    case "image":
+      field = z.array(z.unknown());
+      break;
+    case "json":
+    case "computed":
+      field = z.unknown();
+      break;
+    default:
+      field = required ? z.string({ error: message }).min(1, message) : z.string();
+      break;
+  }
+  return field;
+}
+
 export function buildZodSchema(meta: EntityMeta): z.ZodObject<Record<string, z.ZodTypeAny>> {
   const shape: Record<string, z.ZodTypeAny> = {};
   for (const f of meta.fields) {
-    const required = f.required === true && f.read_only !== true && f.type !== "computed";
-    // `{ error }` makes null/undefined (untouched widgets report cleared as
-    // null) fail with "… is required" instead of a type error.
-    const message = `${f.label ?? f.name} is required`;
-    let field: z.ZodTypeAny;
-    switch (f.type) {
-      case "int":
-        field = required ? z.number({ error: message }).int() : z.number().int();
-        break;
-      case "decimal":
-      case "currency":
-      case "percent":
-      case "quantity":
-        field = required ? z.number({ error: message }) : z.number();
-        break;
-      case "check":
-        field = required ? z.boolean({ error: message }) : z.boolean();
-        break;
-      case "multi_select":
-        field = required ? z.array(z.string(), { error: message }) : z.array(z.string());
-        break;
-      case "table":
-        field = z.array(z.unknown());
-        break;
-      case "attachment":
-      case "image":
-        field = z.array(z.unknown());
-        break;
-      case "json":
-      case "computed":
-        field = z.unknown();
-        break;
-      default:
-        field = required ? z.string({ error: message }).min(1, message) : z.string();
-        break;
-    }
-    if (required) {
+    const field = buildFieldSchema(f);
+    if (isRequiredField(f)) {
       shape[f.name] = field;
     } else {
       shape[f.name] = field.nullish();

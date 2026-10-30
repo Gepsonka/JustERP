@@ -461,3 +461,97 @@ async def test_db_unknown_entity_is_not_found(
             await get_compiled_entity(
                 tx, tenant_id=meta_seed["tenant_a"], entity_key="test.NoSuchThing"
             )
+
+
+def _table_rows() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    parent = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Order",
+                "fields": [
+                    {"name": "title", "type": "data"},
+                    {"name": "lines", "type": "table", "target": "t24.OrderLine"},
+                ],
+            }
+        )
+    )
+    fields = [
+        _field_row("title"),
+        _field_row("lines", "table", storage="virtual"),
+    ]
+    return parent, fields
+
+
+def test_table_field_options_gain_child_columns() -> None:
+    """Child columns enrich the parent ``table`` field's options (§7.2)."""
+    parent, fields = _table_rows()
+    document = compile_entity_document(
+        entity=parent,
+        fields=fields,
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+        child_columns={
+            "t24.OrderLine": [
+                {
+                    "name": "item_code",
+                    "type": "data",
+                    "label": "Item",
+                    "required": True,
+                    "read_only": False,
+                },
+                {
+                    "name": "qty",
+                    "type": "int",
+                    "label": "Qty",
+                    "required": False,
+                    "read_only": False,
+                },
+            ]
+        },
+    )
+    lines = next(field for field in document.fields if field.name == "lines")
+    assert lines.type == "table"
+    assert lines.target == "t24.OrderLine"
+    assert lines.options is not None
+    assert lines.options["fields"] == [
+        {
+            "name": "item_code",
+            "type": "data",
+            "label": "Item",
+            "required": True,
+            "read_only": False,
+        },
+        {"name": "qty", "type": "int", "label": "Qty", "required": False, "read_only": False},
+    ]
+    # A table field with no known child keeps its options untouched.
+    assert document.fields[0].options is None
+
+
+def test_table_field_without_child_columns_has_no_row_schema() -> None:
+    parent, fields = _table_rows()
+    document = compile_entity_document(
+        entity=parent,
+        fields=fields,
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+    )
+    lines = next(field for field in document.fields if field.name == "lines")
+    assert lines.options is None
+
+
+def test_is_child_propagates_to_compiled_entity() -> None:
+    document = _compile()
+    assert document.is_child is False
+    child = compile_entity_document(
+        entity=_entity_row(is_child=True),
+        fields=_base_rows()[0],
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+    )
+    assert child.is_child is True

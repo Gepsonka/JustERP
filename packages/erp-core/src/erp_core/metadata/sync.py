@@ -224,6 +224,19 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                 raise MetadataValidationError(
                     f"{source}: fields[{index}].{required!r} must be a non-empty string"
                 )
+        if item.get("type") == "table":
+            target = item.get("target")
+            if not isinstance(target, str) or not target.strip():
+                raise MetadataValidationError(
+                    f"{source}: fields[{index}] type 'table' needs a 'target'"
+                    " child entity (e.g. 'sales.SalesOrderItem')"
+                )
+            storage = item.get("storage", "virtual")
+            if storage != "virtual":
+                raise MetadataValidationError(
+                    f"{source}: fields[{index}] type 'table' stores its rows in the"
+                    " child table, so 'storage' must be 'virtual'"
+                )
 
 
 def _normalize_entity(module: str, data: dict[str, Any]) -> EntityRow:
