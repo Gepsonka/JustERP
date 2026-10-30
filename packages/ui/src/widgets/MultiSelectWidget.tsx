@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { FieldShell, isLocked } from "./field.js";
 import { choiceList } from "./SelectWidget.js";
 
@@ -32,7 +33,7 @@ export function MultiSelectWidget(props: WidgetProps): JSX.Element {
           className="flex w-full flex-col gap-1 rounded-md border border-input bg-card px-2 py-1"
         >
           <span id={controlId} className="sr-only">
-            {def.label ?? def.name}
+            {fieldLabel(def)}
           </span>
           {choiceList(def).map((choice) => (
             <label key={choice.value} className="flex items-center gap-2 text-sm text-foreground">

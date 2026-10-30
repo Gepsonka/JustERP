@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
+import { fieldLabel } from "@justerp/engine";
 import { FieldShell, controlClasses, isLocked } from "./field.js";
 import type { LinkOption } from "./LinkWidget.js";
 import { LinkCombobox } from "./LinkWidget.js";
@@ -67,7 +68,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
       {(controlId, describedBy) => (
         <div className="flex w-full flex-col gap-1">
           <select
-            aria-label={`Entity for ${def.label ?? def.name}`}
+            aria-label={`Entity for ${fieldLabel(def)}`}
             className={controlClasses(error)}
             value={selectedTarget}
             aria-invalid={error !== undefined}
@@ -90,7 +91,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
             controlId={controlId}
             describedBy={describedBy}
             fieldName={def.name}
-            fieldLabel={def.label ?? def.name}
+            fieldLabel={fieldLabel(def)}
             required={def.required}
             locked={locked || selectedTarget === ""}
             readOnly={props.readOnly}
