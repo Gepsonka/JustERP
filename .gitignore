@@ -14,3 +14,5 @@ __pycache__/
 supabase/.branches/
 supabase/.temp/
 .pi/tasks/
+.orchestrator/
+.claude/launch.json

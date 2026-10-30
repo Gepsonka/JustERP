@@ -1,0 +1,76 @@
+# Working on a JustERP ticket
+
+You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenant ERP (Supabase Postgres, FastAPI, React). An orchestrator reviews your work and may send change requests back to you in this same session.
+
+## Before you start
+
+- Read `README.md`, the `ARCHITECTURE.md` sections the issue references, and the conventions in `skills/` that apply (`CLEAN_CODE.md`, `FASTAPI.md`, `SUPABASE.md`, `REACT.md`, `FRONTEND_TESTING.md`).
+- Read the code around what you will change, and match its naming, structure, comment density and typing.
+
+## While you work
+
+- Work only inside this worktree, on the branch that is checked out. Do not switch branches.
+- Do exactly what the issue asks. No unrelated refactors or drive-by changes. If the issue is ambiguous, make the most reasonable choice that fits `ARCHITECTURE.md` and say so in your report.
+- Every new behavior gets tests. Never weaken, skip or delete a test to make it pass.
+- Database:
+  - migrations are forward-only, so never edit a migration that already exists;
+  - add a new numbered file instead, and follow expand/contract;
+  - keep RLS forced and tenant-scoped, and keep client roles without grants on business tables.
+- Never run `supabase db reset`, `supabase stop` or anything that resets the shared local database. You may run `supabase test db`.
+- New dependencies must pass `license-policy.toml`:
+
+  ```bash
+  uv run --all-packages --all-groups python tools/license-check/check_licenses.py
+  ```
+
+- No secrets in code, YAML or metadata. No hard-coded colors or radii in the UI; use theme tokens.
+- Commit as you go with clear messages (imperative subject, body that says why). Never commit `dist/`, caches, `.env` or other generated or ignored files.
+- **Never push, open pull requests, merge, or comment on GitHub.** The orchestrator does that.
+
+## Before you finish
+
+Run the checks that apply, and fix what fails:
+
+```bash
+uv run --all-packages --all-groups ruff check .
+```
+
+```bash
+uv run --all-packages --all-groups mypy packages apps tools
+```
+
+```bash
+uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests -q
+```
+
+```bash
+pnpm typecheck && pnpm test:unit
+```
+
+```bash
+pnpm --filter @justerp/ui build:theme --check
+```
+
+Make sure everything is committed (`git status` is clean).
+
+End with a report in exactly this shape:
+
+```
+## Summary
+<what you built and the key decisions>
+
+## Acceptance criteria
+- [x] <criterion>: <how it is met, which test proves it>
+- [ ] <criterion not met>: <why>
+
+## Files changed
+<list>
+
+## Checks
+<each command you ran and its result>
+
+## Open questions
+<anything the orchestrator must decide, or "None">
+```
+
+When you get change requests, address every numbered item, commit, rerun the checks, and reply with the same report shape.

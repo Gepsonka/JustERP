@@ -1,0 +1,180 @@
+---
+name: orchestrate
+description: Orchestrate JustERP implementation. Delegate GitHub issues to pi coding agents running headless in separate git worktrees, review their work, send change requests back to the same agent, then open a PR and merge it once CI is green. Use when the user asks to implement, delegate, dispatch or work through tickets/issues/the roadmap with pi agents, or says "orchestrate".
+---
+
+# Orchestrate tickets with pi agents
+
+You are the orchestrator. You do not write the feature code yourself. You pick tickets, brief a pi agent per ticket, review what it produces, send it back until it is right, then ship it: PR, green CI, merge.
+
+Scripts live in `.claude/skills/orchestrate/scripts/`. State for each ticket lives in `.orchestrator/issue-<n>/` (gitignored). Worktrees live next to the repo in `../JustERP-worktrees/issue-<n>` on branch `pi/issue-<n>`.
+
+## GitHub access on this machine
+
+The `GITHUB_TOKEN` environment variable holds a fine-grained token that can read issues but cannot create PRs, comment or merge. Prefix every `gh` command that writes with `env -u GITHUB_TOKEN` so the keyring login is used.
+
+## 1. Pick tickets
+
+1. Read the roadmap issue (#82) and the current phase epic. Work in phase order; inside a phase, follow the order in the epic's checklist unless an issue says it depends on another.
+2. Skip issues that are closed, labeled `decision` or `epic`, already have an open PR, or already have a `.orchestrator/issue-<n>/` folder that is not archived.
+3. Confirm the batch with the user before dispatching, unless they already named the tickets.
+
+**Parallelism**
+- Run at most 3 agents at once.
+- Never run two agents in parallel that are likely to touch the same files: same package, same module, or both adding migrations.
+- Tickets that need the database (migrations, pgTAP, anything under `supabase/`) run one at a time. All worktrees share one local Supabase database.
+
+## 2. Dispatch
+
+For each ticket, run the dispatch script **in the background** (`run_in_background: true`). It returns when the agent finishes, and you are notified then.
+
+```bash
+.claude/skills/orchestrate/scripts/dispatch.sh <issue-number>
+```
+
+The script:
+- creates the worktree from `origin/master`;
+- installs dependencies offline;
+- writes the brief (issue title, body and acceptance criteria, plus the rules in `agent-brief.md`);
+- runs `pi -p` with a fixed session id, so feedback later reaches the same agent with its context.
+
+Every agent run uses the model `opencode-go/muse-spark-1.3-contributor` (OpenCode Muse Spark 1.3), set in `scripts/common.sh`. Do not switch models per ticket. If the model is unavailable, stop and tell the user rather than falling back to another one.
+
+Options are environment variables: `ORCH_THINKING` (pi `--thinking` level), `ORCH_BASE` (base branch, default `master`).
+
+Add extra guidance for one ticket by writing it to `.orchestrator/issue-<n>/notes.md` before dispatching; the brief includes it. Use this for decisions the issue leaves open, or for files to stay out of.
+
+Check on agents at any time with:
+
+```bash
+.claude/skills/orchestrate/scripts/status.sh
+```
+
+Never poll in a loop. Wait for the background-task notification.
+
+## 3. Review
+
+When an agent finishes, read its final report at the end of `.orchestrator/issue-<n>/round-<k>.log`, then run the checks:
+
+```bash
+.claude/skills/orchestrate/scripts/review.sh <issue-number>
+```
+
+Add `--db` for tickets that touch the database. This resets the local Supabase database, so only use it when no other database ticket is running.
+
+`review.sh` prints the commits, the diff stat and the result of every check (ruff, mypy, pytest, typecheck, unit tests, theme check, license check, and pgTAP with `--db`). Then read the full diff yourself:
+
+```bash
+git -C ../JustERP-worktrees/issue-<n> diff origin/master...HEAD
+```
+
+Judge the work against all of these:
+
+- **Acceptance criteria**: every item in the issue's Acceptance criteria is met and demonstrated by a test where it can be.
+- **Scope**: only what the issue asks for. No unrelated refactors, no dead code, no TODOs standing in for required work.
+- **Architecture**: follows `ARCHITECTURE.md`. In particular:
+  - the engine is the only path to business tables;
+  - RLS stays forced and tenant-scoped;
+  - migrations are forward-only and follow expand/contract (never edit an applied migration);
+  - expressions are parsed, never `eval`'d;
+  - no secrets in metadata, YAML or code;
+  - colors and radii come from theme tokens.
+- **Conventions**: matches `skills/*.md` and the surrounding code (naming, comment density, error handling, typing: mypy strict, TS strict).
+- **Tests**: new behavior has tests; all checks pass; no test was weakened or skipped to make it pass.
+- **Dependencies**: any new dependency passes `license-policy.toml` and is actually needed.
+- **Commits**: clean messages; nothing generated or ignored is committed (`dist/`, caches, `.env`).
+
+### Manual test in the built-in browser
+
+Once `review.sh` passes, test the feature by hand as a user would, in the built-in browser (the `mcp__Claude_Browser__*` tools). Do this after every agent round, before you decide.
+
+1. Start the ticket's servers. `serve.sh` serves the worktree's web app on port `5200 + n % 700` and its API on `8100 + n % 700`, so tickets do not collide. Run it in the background (`run_in_background: true`):
+
+   ```bash
+   .claude/skills/orchestrate/scripts/serve.sh <issue-number>
+   ```
+
+   Then call `preview_start` with `url: "http://127.0.0.1:<web port>"`. The API docs are at `http://127.0.0.1:<api port>/docs`.
+
+   The repo is under `~/Documents`, and macOS does not let the browser pane's own launcher read that folder, so starting by launch-config name fails with "Operation not permitted". Starting from the shell avoids that. If the user grants the Claude app access to the Documents folder (System Settings → Privacy & Security → Files and Folders), `launch-config.sh <n>` followed by `preview_start` with `name: "issue-<n>"` also works.
+2. If the feature needs a signed-in user, create the local test user once:
+
+   ```bash
+   .claude/skills/orchestrate/scripts/test-user.sh
+   ```
+
+   It writes the credentials to `.orchestrator/test-user.env`. Read them from there and type them into the local sign-in page. They are local test values only; never repeat them in chat or put them in a PR.
+3. Walk through every acceptance criterion in the UI: the happy path, then empty, invalid and edge inputs, permission-denied cases, and a reload to check that data persisted. For API-only tickets, exercise the endpoints from the API's `/docs` page.
+4. For every UI change, also check:
+   - light and dark mode (`resize_window` with `colorScheme`);
+   - phone width (`resize_window` preset `mobile`), then `preset: "desktop"` to reset;
+   - keyboard focus;
+   - console errors (`read_console_messages` with `onlyErrors`);
+   - failed requests (`read_network_requests`).
+5. Prefer `read_page` and `get_page_text` for checking text and structure; take screenshots for visual checks.
+6. Write what you tested and what you saw in `.orchestrator/issue-<n>/manual-test.md` (steps, result, screenshot notes). Anything broken goes into the change request. Summarize the passing manual tests in the PR's testing section.
+7. When done, close the browser with `preview_stop`, passing the `serverId` that `preview_list` shows for it (not the `previewId`), and stop the `serve.sh` background task.
+
+### Not satisfactory: send it back
+
+Write specific, numbered change requests. Each one names the file, what is wrong, and what done looks like. Then send them to the same agent in the background:
+
+```bash
+.claude/skills/orchestrate/scripts/feedback.sh <issue-number> <<'EOF'
+1. packages/erp-core/src/erp_core/naming.py: counters are read without a row lock, so two concurrent inserts can get the same name. Use SELECT ... FOR UPDATE on the counter row, and add a test that runs two inserts concurrently.
+2. ...
+EOF
+```
+
+Review again when it finishes. After **3 rounds** that still are not satisfactory, stop and report to the user: what is still wrong, and whether to take it over, re-scope the ticket, or drop it.
+
+### Satisfactory: ship it
+
+1. Push and open the PR (the agent never pushes):
+
+   ```bash
+   git -C ../JustERP-worktrees/issue-<n> push -u origin pi/issue-<n>
+   ```
+
+   ```bash
+   env -u GITHUB_TOKEN gh pr create -R Gepsonka/JustERP --base master --head pi/issue-<n> --title "<issue title>" --body-file .orchestrator/issue-<n>/pr.md
+   ```
+
+   Write `pr.md` yourself:
+   - a summary of what changed and why;
+   - how it was tested (the review.sh results);
+   - anything the reviewer should look at;
+   - `Closes #<n>`;
+   - the attribution line, as the last line.
+2. Wait for CI.
+   - In the Claude desktop app, bind the PR with the `ccd_pr` tools and read checks with `get_status`. The app wakes you on CI results; do not poll.
+   - Elsewhere, run this once in the background:
+
+     ```bash
+     env -u GITHUB_TOKEN gh pr checks <pr> --watch --fail-fast
+     ```
+3. If CI fails, read the failing log, then send the agent a change request with the failure and the log excerpt. When it is fixed, push again and wait for CI again. This counts toward the 3 rounds.
+4. **Merge only when every check has passed.** Never merge with no checks reported (the repo has no CI yet until #1 lands; then tell the user and stop at the open PR). Never use `--admin`, and never bypass branch protection or failing checks.
+
+   ```bash
+   env -u GITHUB_TOKEN gh pr merge <pr> --squash --delete-branch
+   ```
+5. Clean up:
+
+   ```bash
+   .claude/skills/orchestrate/scripts/cleanup.sh <issue-number>
+   ```
+
+   This removes the worktree and local branch, and archives the ticket's state and logs.
+6. Tick the ticket in its phase epic if GitHub did not already. Then dispatch the next ticket.
+
+## Rules
+
+- You review and ship; the agents write code. Small fixes during review also go through the agent, so its session stays consistent. The one exception is a typo-level fix that the user tells you to make.
+- One ticket, one worktree, one branch, one PR.
+- Never force-push to `master`, never push to `master` directly, never merge a PR that is not green.
+- Ask the user before:
+  - dispatching tickets they did not name;
+  - closing or re-scoping an issue;
+  - any action outside this repository.
+- Report progress in short lines: which tickets are running, which are in review, which PRs are open or merged, and what is blocked and why.
