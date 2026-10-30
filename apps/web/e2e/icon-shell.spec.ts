@@ -28,6 +28,13 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
  * one unknown name to prove the neutral fallback renders in the shell.
  */
 async function installBackend(page: Page): Promise<void> {
+  // The hermetic backend has no Supabase stack: stub the realtime channel
+  // so the client never attempts a real connection (a refused connection
+  // logs a browser-level console error, which this spec asserts stays
+  // absent). Closing immediately is enough — the shell needs no live data.
+  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
+    ws.close();
+  });
   await page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   await page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   await page.route("**/auth/v1/logout**", async (route) =>
@@ -70,7 +77,12 @@ async function expectShellIcons(page: Page, width: number): Promise<void> {
   await page.setViewportSize({ width, height: 800 });
   const errors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error") errors.push(message.text());
+    // Fallback for the realtime stub above: ignore exactly a refused
+    // realtime-channel connection (runner without a Supabase stack), and
+    // keep failing on every other console error.
+    if (message.type() === "error" && !message.text().includes("/realtime/v1/websocket")) {
+      errors.push(message.text());
+    }
   });
   await installBackend(page);
   await signIn(page);
