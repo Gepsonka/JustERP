@@ -167,6 +167,7 @@ export function AppShell(): JSX.Element {
       error={navigation.error instanceof Error ? navigation.error.message : null}
       sections={navigation.data?.sections ?? []}
       currentPath={location.pathname}
+      onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
       header={<TenantSwitcher />}
       footer={
@@ -436,6 +437,7 @@ interface RailBodyProps {
   error: string | null;
   sections: { name: string; items: { path: string; label: string }[] }[];
   currentPath: string;
+  onNavigate: () => void;
   onRetry: () => void;
   header: JSX.Element;
   footer: JSX.Element;
@@ -447,6 +449,7 @@ function RailBody({
   error,
   sections,
   currentPath,
+  onNavigate,
   onRetry,
   header,
   footer,
@@ -508,6 +511,7 @@ function RailBody({
       <NavLink
         to="/"
         end
+        onClick={onNavigate}
         className={({ isActive }) =>
           `mt-2 flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
             isActive
@@ -530,6 +534,7 @@ function RailBody({
               <NavLink
                 to={section.items[0]?.path ?? "/"}
                 aria-expanded={expanded}
+                onClick={onNavigate}
                 className={({ isActive }) =>
                   `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
                     isActive || expanded
@@ -551,6 +556,7 @@ function RailBody({
                     <li key={item.path}>
                       <NavLink
                         to={item.path}
+                        onClick={onNavigate}
                         className={({ isActive }) =>
                           `block min-h-[44px] content-center rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
                             isActive
