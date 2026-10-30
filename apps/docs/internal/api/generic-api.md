@@ -128,19 +128,26 @@ ever reach a bucket key: forged, expired, or missing tokens fail with
 naming a victim tenant cannot burn the victim's budget. A service
 principal never shares a user's bucket even inside the same tenant. A
 separate best-effort bucket keyed on the connected peer
-(`request.client.host` — never `X-Forwarded-For`, no trusted-proxy
-configuration exists) resists floods of invalid tokens before auth
-rejects them:
+(`request.client.host`) can resist floods of invalid tokens before auth
+rejects them, but it is OFF by default (`0` = disabled) and only
+installed when set to a positive value: behind a reverse proxy or
+ingress (the `ARCHITECTURE.md` §21 deployment, and the `web` nginx
+proxying `/api/`) every client appears as the proxy address and would
+share one bucket, 429ing the whole installation under normal load — so
+only enable it when clients reach the API directly. Trusting
+`X-Forwarded-For` is deliberately not implemented (no trusted-proxy
+configuration exists); the per-user and per-tenant limits after
+authentication are the supported protection:
 
-| Variable                           | Default | Meaning                       |
-| ---------------------------------- | ------- | ----------------------------- |
-| `RATE_LIMIT_ENABLED`               | `true`  | Kill switch                   |
-| `RATE_LIMIT_MAX_REQUESTS`          | `1000`  | Per-principal hits per window |
-| `RATE_LIMIT_WINDOW_SECONDS`        | `60`    | Per-principal window          |
-| `RATE_LIMIT_TENANT_MAX_REQUESTS`   | `5000`  | Per-tenant hits per window    |
-| `RATE_LIMIT_TENANT_WINDOW_SECONDS` | `60`    | Per-tenant window             |
-| `RATE_LIMIT_IP_MAX_REQUESTS`       | `2000`  | Per-client-address hits       |
-| `RATE_LIMIT_IP_WINDOW_SECONDS`     | `60`    | Per-client-address window     |
+| Variable                           | Default | Meaning                                        |
+| ---------------------------------- | ------- | ---------------------------------------------- |
+| `RATE_LIMIT_ENABLED`               | `true`  | Kill switch                                    |
+| `RATE_LIMIT_MAX_REQUESTS`          | `1000`  | Per-principal hits per window                  |
+| `RATE_LIMIT_WINDOW_SECONDS`        | `60`    | Per-principal window                           |
+| `RATE_LIMIT_TENANT_MAX_REQUESTS`   | `5000`  | Per-tenant hits per window                     |
+| `RATE_LIMIT_TENANT_WINDOW_SECONDS` | `60`    | Per-tenant window                              |
+| `RATE_LIMIT_IP_MAX_REQUESTS`       | `0`     | Per-client-address hits (`0` = guard disabled) |
+| `RATE_LIMIT_IP_WINDOW_SECONDS`     | `60`    | Per-client-address window (only when enabled)  |
 
 Over the limit answers `429` with a `Retry-After` header. `GET /health`,
 `/docs`, `/redoc`, `/openapi.json` and `GET /api/v1/openapi.json` are

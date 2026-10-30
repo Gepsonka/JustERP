@@ -69,6 +69,11 @@ def _stub_app(**overrides: Any) -> FastAPI:
         "rate_limit_tenant_max_requests", 1_000_000
     )
     settings.rate_limit_tenant_window_seconds = 60.0
+    # The IP guard default (off) applies unless a test enables it: the
+    # setting is only ever overridden here, never given a new default.
+    if "rate_limit_ip_max_requests" in overrides:
+        settings.rate_limit_ip_max_requests = overrides["rate_limit_ip_max_requests"]
+    settings.rate_limit_ip_window_seconds = overrides.get("rate_limit_ip_window_seconds", 60.0)
     app = create_app(settings)
 
     def _override() -> RequestContext:
@@ -109,6 +114,42 @@ async def test_exempt_routes_never_count() -> None:
     for _ in range(5):
         assert (await _get(app, "/health")).status_code == 200
         assert (await _get(app, "/openapi.json")).status_code == 200
+
+
+def test_ip_guard_is_disabled_by_default() -> None:
+    assert ApiSettings().rate_limit_ip_max_requests == 0
+
+
+async def test_many_requests_are_never_ip_limited_by_default() -> None:
+    app = _stub_app(rate_limit_max_requests=1_000_000, rate_limit_tenant_max_requests=1_000_000)
+    for _ in range(60):
+        assert (await _get(app, "/api/v1/me")).status_code == 200
+
+
+async def test_ip_guard_limits_when_enabled() -> None:
+    app = _stub_app(
+        rate_limit_max_requests=1_000_000,
+        rate_limit_tenant_max_requests=1_000_000,
+        rate_limit_ip_max_requests=3,
+    )
+    for _ in range(3):
+        assert (await _get(app, "/api/v1/me")).status_code == 200
+    limited = await _get(app, "/api/v1/me")
+    assert limited.status_code == 429
+    assert limited.headers["retry-after"].isdigit()
+    assert limited.json()["type"] == "rate_limited"
+
+
+async def test_tenant_limit_applies_with_ip_guard_installed() -> None:
+    app = _stub_app(
+        rate_limit_max_requests=1_000_000,
+        rate_limit_tenant_max_requests=2,
+        rate_limit_ip_max_requests=1000,
+    )
+    assert (await _get(app, "/api/v1/me")).status_code == 200
+    assert (await _get(app, "/api/v1/me")).status_code == 200
+    # The tenant bucket trips long before the generous IP bucket would.
+    assert (await _get(app, "/api/v1/me")).status_code == 429
 
 
 async def test_limiting_can_be_disabled() -> None:

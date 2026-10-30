@@ -14,11 +14,14 @@ Buckets, in order:
   verified claims, so a service principal never shares a budget with a
   user even when both belong to the same tenant;
 * per tenant: one shared bucket that caps the whole tenant;
-* per client address (best effort): a generous bucket keyed on the
-  directly connected peer (``request.client.host`` — never
-  ``X-Forwarded-For``, there is no trusted-proxy configuration), enforced
-  in middleware so floods of invalid tokens still meet *some* resistance
-  before authentication rejects them.
+* per client address (best effort, OFF by default): a bucket keyed on
+  the directly connected peer (``request.client.host`` — never
+  ``X-Forwarded-For``, there is no trusted-proxy configuration),
+  enforced in middleware so floods of invalid tokens still meet *some*
+  resistance before authentication rejects them. Enable it
+  (``RATE_LIMIT_IP_MAX_REQUESTS > 0``) only when clients reach the API
+  directly: behind a reverse proxy/ingress every client appears as the
+  proxy address and would share one bucket (``ARCHITECTURE.md`` §21).
 
 Health, docs and OpenAPI routes are exempt from every bucket. Limits
 come from environment settings with generous defaults that never

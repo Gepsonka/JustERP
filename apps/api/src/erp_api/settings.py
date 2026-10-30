@@ -29,8 +29,15 @@ class ApiSettings(BaseSettings):
     rate_limit_tenant_window_seconds: float = Field(
         default=60.0, validation_alias="RATE_LIMIT_TENANT_WINDOW_SECONDS"
     )
+    # Best-effort flood guard for deployments where clients reach the API
+    # directly. OFF by default (0 = disabled): behind a reverse
+    # proxy/ingress every client appears as the proxy address and would
+    # share one bucket, so only enable it with no proxy in front. Trusting
+    # X-Forwarded-For is deliberately not implemented (no trusted-proxy
+    # configuration exists); per-user and per-tenant limits after
+    # authentication are the supported protection.
     rate_limit_ip_max_requests: int = Field(
-        default=2000, validation_alias="RATE_LIMIT_IP_MAX_REQUESTS"
+        default=0, validation_alias="RATE_LIMIT_IP_MAX_REQUESTS"
     )
     rate_limit_ip_window_seconds: float = Field(
         default=60.0, validation_alias="RATE_LIMIT_IP_WINDOW_SECONDS"

@@ -50,33 +50,36 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
 
-    @app.middleware("http")
-    async def ip_flood_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
-        """Best-effort flood guard keyed on the connected peer (§12, §23).
+    # Best-effort flood guard, installed only when explicitly enabled with
+    # a positive limit: behind a reverse proxy/ingress every client shares
+    # the proxy's address (ARCHITECTURE.md §21), so a shared bucket there
+    # would 429 the whole installation under normal load. This is the only
+    # limiter that runs before authentication, so it keys on
+    # ``request.client.host`` alone — never on tokens (verified or not)
+    # and never on ``X-Forwarded-For`` (no trusted-proxy configuration
+    # exists). Forged or missing tokens still fail with ``401`` downstream
+    # without touching any tenant or user bucket.
+    if resolved.rate_limit_enabled and resolved.rate_limit_ip_max_requests > 0:
 
-        This is the only limiter that runs before authentication, so it
-        keys on ``request.client.host`` alone — never on tokens (verified
-        or not) and never on ``X-Forwarded-For`` (no trusted-proxy
-        configuration exists). Forged or missing tokens still fail with
-        ``401`` downstream without touching any tenant or user bucket.
-        """
-        limiter: RateLimiter = request.app.state.rate_limiter
-        if resolved.rate_limit_enabled and request.url.path not in EXEMPT_PATHS:
-            host = request.client.host if request.client is not None else None
-            if host is not None:
-                retry_after = limiter.check(
-                    f"ip:{host}",
-                    limit=resolved.rate_limit_ip_max_requests,
-                    window=resolved.rate_limit_ip_window_seconds,
-                )
-                if retry_after is not None:
-                    wait = retry_wait(retry_after)
-                    return JSONResponse(
-                        status_code=429,
-                        content=rate_limited_response(retry_after),
-                        headers={"Retry-After": str(wait)},
+        @app.middleware("http")
+        async def ip_flood_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+            limiter: RateLimiter = request.app.state.rate_limiter
+            if request.url.path not in EXEMPT_PATHS:
+                host = request.client.host if request.client is not None else None
+                if host is not None:
+                    retry_after = limiter.check(
+                        f"ip:{host}",
+                        limit=resolved.rate_limit_ip_max_requests,
+                        window=resolved.rate_limit_ip_window_seconds,
                     )
-        return await call_next(request)
+                    if retry_after is not None:
+                        wait = retry_wait(retry_after)
+                        return JSONResponse(
+                            status_code=429,
+                            content=rate_limited_response(retry_after),
+                            headers={"Retry-After": str(wait)},
+                        )
+            return await call_next(request)
 
     origins = resolved.cors_origins()
     if origins:
