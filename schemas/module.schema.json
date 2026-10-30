@@ -3,12 +3,37 @@
   "title": "JustERP module manifest",
   "type": "object",
   "properties": {
-    "name": { "type": "string" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
     "title": { "type": "string" },
     "version": { "type": "string" },
+    "license": { "type": "string" },
     "python_package": { "type": "string" },
     "frontend_package": { "type": "string" },
-    "depends": { "type": "array", "items": { "type": "string" } }
+    "depends": { "type": "array", "items": { "type": "string" } },
+    "optional_depends": { "type": "array", "items": { "type": "string" } },
+    "application": { "type": "boolean" },
+    "category": { "type": "string" },
+    "summary": { "type": "string" },
+    "description": { "type": "string" },
+    "icon": { "type": "string" },
+    "author": { "type": "string" },
+    "website": { "type": "string" },
+    "auto_install": {
+      "type": ["boolean", "array"],
+      "items": { "type": "string" },
+      "description": "false (default), true (install when all depends are enabled), or a list of trigger modules"
+    },
+    "demo": { "type": "array", "items": { "type": "string" } },
+    "provides": {
+      "type": "object",
+      "properties": {
+        "entities": { "type": "array", "items": { "type": "string" } },
+        "roles": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "trust": { "type": "string", "enum": ["first_party", "remote"] }
   },
+  "required": ["name", "version"],
   "additionalProperties": true
 }
