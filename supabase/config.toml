@@ -20,6 +20,10 @@ jwt_expiry = 3600
 [auth.email]
 enable_signup = true
 
+[auth.hook.custom_access_token]
+enabled = true
+uri = "pg-functions://postgres/auth_hooks/custom_access_token_hook"
+
 [storage]
 enabled = true
 
