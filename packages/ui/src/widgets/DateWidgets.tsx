@@ -1,6 +1,14 @@
 import type { JSX } from "react";
+import { useState } from "react";
+import { CalendarIcon } from "lucide-react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { fieldLabel } from "@justerp/engine";
+import { cn } from "../cn.js";
+import { Button } from "../components/ui/button.js";
+import { Calendar } from "../components/ui/calendar.js";
+import { Input } from "../components/ui/input.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 function asText(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -30,17 +38,94 @@ export function formatDateTime(value: string, locale?: string): string {
   }).format(parsed);
 }
 
-interface DateParts {
-  type: "date" | "datetime-local" | "time";
+interface DateTimeParts {
+  type: "datetime-local" | "time";
   format: (value: string, locale?: string) => string;
 }
 
+/** Parse an ISO date (`YYYY-MM-DD`) into a local Date, or null when invalid. */
+function parseIsoDate(text: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
+  if (match === null) return null;
+  const parsed = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** Format a Date back to ISO (`YYYY-MM-DD`) in local time. */
+function toIsoDate(day: Date): string {
+  const month = String(day.getMonth() + 1).padStart(2, "0");
+  const date = String(day.getDate()).padStart(2, "0");
+  return `${day.getFullYear()}-${month}-${date}`;
+}
+
 /**
- * Shared editor for `date`, `datetime` and `time`: native pickers for editing
+ * `date` field default: a button trigger shows the locale-formatted date and
+ * a popover holds a Calendar. The stored value stays ISO (`YYYY-MM-DD`).
+ */
+export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Element {
+  const { def, value, onChange, error } = props;
+  const readonly = props.readOnly === true || def.read_only === true;
+  const locked = isLocked(def, props);
+  const text = asText(value);
+  const selected = parseIsoDate(text);
+  const [open, setOpen] = useState(false);
+  return (
+    <FieldShell def={def} error={error}>
+      {(controlId, describedBy) =>
+        locked && readonly ? (
+          <output
+            id={controlId}
+            aria-describedby={describedBy}
+            className="block min-h-9 text-sm text-foreground tabular-nums"
+          >
+            {text.length > 0 ? formatDate(text, props.locale) : "—"}
+          </output>
+        ) : (
+          <Popover open={open && !locked} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button
+                id={controlId}
+                type="button"
+                variant="outline"
+                aria-required={def.required}
+                aria-invalid={error !== undefined}
+                aria-describedby={describedBy}
+                disabled={locked || props.disabled}
+                className={cn(
+                  "h-9 flex-1 justify-start px-3 font-normal",
+                  text.length === 0 && "text-muted-foreground",
+                  errorClass(error),
+                )}
+              >
+                <CalendarIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+                {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-0" align="start">
+              <Calendar
+                mode="single"
+                month={selected ?? undefined}
+                selected={selected ?? undefined}
+                defaultMonth={selected ?? undefined}
+                onSelect={(day) => {
+                  onChange(day === undefined ? null : toIsoDate(day));
+                  setOpen(false);
+                }}
+              />
+            </PopoverContent>
+          </Popover>
+        )
+      }
+    </FieldShell>
+  );
+}
+
+/**
+ * Shared editor for `datetime` and `time`: native pickers for editing
  * (full keyboard support built in), locale-formatted text when locked.
  */
 export function DateTimeBase(
-  props: WidgetProps & { locale?: string; parts: DateParts },
+  props: WidgetProps & { locale?: string; parts: DateTimeParts },
 ): JSX.Element {
   const { def, value, onChange, error } = props;
   // Read-only fields show locale-formatted text; a merely disabled picker
@@ -60,16 +145,16 @@ export function DateTimeBase(
             {text.length > 0 ? props.parts.format(text, props.locale) : "—"}
           </output>
         ) : (
-          <input
+          <Input
             id={controlId}
             type={props.parts.type}
-            className={controlClasses(error)}
             value={text}
             required={def.required}
             aria-required={def.required}
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}
             disabled={props.disabled}
+            className={errorClass(error)}
             onChange={(event) =>
               onChange(event.target.value.length > 0 ? event.target.value : null)
             }
@@ -78,11 +163,6 @@ export function DateTimeBase(
       }
     </FieldShell>
   );
-}
-
-/** `date` field default (ISO `YYYY-MM-DD`). */
-export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Element {
-  return <DateTimeBase {...props} parts={{ type: "date", format: formatDate }} />;
 }
 
 /** `datetime` field default (ISO timestamp). */

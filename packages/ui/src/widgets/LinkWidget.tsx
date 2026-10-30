@@ -1,9 +1,19 @@
 import type { JSX } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Check, ChevronsUpDown, X } from "lucide-react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
 import { cn } from "../cn.js";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { Button } from "../components/ui/button.js";
+import {
+  Command,
+  CommandEmpty,
+  CommandInput,
+  CommandItem,
+  CommandList,
+} from "../components/ui/command.js";
+import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** One searchable target of a `link` field. */
 export interface LinkOption {
@@ -21,10 +31,6 @@ export interface LinkWidgetExtra {
   searchDelay?: number;
   /** Placeholder for the search input. */
   searchPlaceholder?: string;
-}
-
-function labelFor(id: string, options: LinkOption[]): string {
-  return options.find((option) => option.id === id)?.label ?? id;
 }
 
 /** Props for the shell-free combobox, shared by `link` and `dynamic_link`. */
@@ -45,38 +51,33 @@ export interface LinkComboboxProps {
 }
 
 /**
- * Shell-free async combobox: text input filters the target entity through
- * `onSearch`, arrow keys move, Enter picks, Escape closes. Without
- * `onSearch` it filters `initialOptions` locally, so the widget works before
- * the API callback is wired.
+ * Shell-free async combobox: a button trigger shows the selection and a
+ * popover holds a Command list that searches the target entity through
+ * `onSearch` (debounced). Arrow keys move, Enter picks, Escape closes.
+ * Without `onSearch` the Command input filters `initialOptions` locally, so
+ * the widget works before the API callback is wired.
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra } = props;
-  const listId = useId();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<LinkOption[]>(extra.initialOptions ?? []);
-  const [active, setActive] = useState(0);
   const [pending, setPending] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const selectedId = typeof value === "string" ? value : null;
+  const selectedLabel =
+    selectedId === null
+      ? null
+      : (options.find((option) => option.id === selectedId)?.label ?? selectedId);
 
   useEffect(() => {
     setOptions(extra.initialOptions ?? []);
   }, [extra.initialOptions]);
 
   useEffect(() => {
-    const delay = extra.searchDelay ?? 250;
     const onSearch = extra.onSearch;
-    if (onSearch === undefined) {
-      const base = extra.initialOptions ?? [];
-      const needle = query.trim().toLowerCase();
-      setOptions(
-        needle.length === 0 ? base : base.filter((o) => o.label.toLowerCase().includes(needle)),
-      );
-      setActive(0);
-      return;
-    }
+    if (onSearch === undefined) return;
+    const delay = extra.searchDelay ?? 250;
     const timer = setTimeout(() => {
       abortRef.current?.abort();
       const controller = new AbortController();
@@ -84,10 +85,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       setPending(true);
       onSearch(query, controller.signal)
         .then((found) => {
-          if (!controller.signal.aborted) {
-            setOptions(found);
-            setActive(0);
-          }
+          if (!controller.signal.aborted) setOptions(found);
         })
         .catch(() => {
           // Aborted or failed searches keep the previous options.
@@ -114,103 +112,77 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   };
 
   return (
-    <div className="relative w-full">
-      <div className="flex w-full items-center gap-1">
-        <input
-          id={props.controlId}
-          type="text"
-          role="combobox"
-          aria-expanded={open}
-          aria-controls={listId}
-          aria-autocomplete="list"
-          aria-label={props.fieldLabel}
-          aria-invalid={props.error !== undefined}
-          aria-describedby={props.describedBy}
-          className={controlClasses(props.error)}
-          value={open ? query : selectedId === null ? "" : labelFor(selectedId, options)}
-          placeholder={props.placeholder}
-          required={props.required}
-          aria-required={props.required}
-          disabled={props.locked || props.disabled}
-          readOnly={props.readOnly}
-          onFocus={() => setOpen(true)}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setOpen(true);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "ArrowDown") {
-              event.preventDefault();
-              setOpen(true);
-              setActive((index) => Math.min(index + 1, Math.max(options.length - 1, 0)));
-            } else if (event.key === "ArrowUp") {
-              event.preventDefault();
-              setActive((index) => Math.max(index - 1, 0));
-            } else if (event.key === "Enter") {
-              const option = options[active];
-              if (open && option !== undefined) {
-                event.preventDefault();
-                pick(option);
-              }
-            } else if (event.key === "Escape") {
-              setOpen(false);
-            }
-          }}
-          onBlur={() => {
-            // Close after the click on an option lands.
-            setTimeout(() => setOpen(false), 100);
-          }}
-        />
-        {selectedId !== null && !props.locked ? (
-          <button
+    <div className="flex w-full items-center gap-1">
+      <Popover open={open && !props.locked} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button
+            id={props.controlId}
             type="button"
-            aria-label={`Clear ${props.fieldLabel}`}
-            className="h-8 shrink-0 rounded-md border border-input bg-card px-2 text-sm text-muted-foreground"
-            onClick={() => {
-              onChange(null);
-              setQuery("");
-            }}
+            variant="outline"
+            role="combobox"
+            aria-expanded={open}
+            aria-required={props.required}
+            aria-invalid={props.error !== undefined}
+            aria-describedby={props.describedBy}
+            disabled={props.locked || props.disabled}
+            className={cn(
+              "h-9 flex-1 justify-between px-3 font-normal",
+              selectedLabel === null && "text-muted-foreground",
+              errorClass(props.error),
+            )}
           >
-            ✕
-          </button>
-        ) : null}
-      </div>
-      {pending ? (
-        <p className="mt-1 text-sm text-muted-foreground" role="status">
-          Searching…
-        </p>
-      ) : null}
-      {open && !props.locked ? (
-        <ul
-          id={listId}
-          role="listbox"
-          aria-label={props.fieldLabel}
-          className="absolute z-10 mt-1 max-h-48 w-full overflow-auto rounded-md border border-border bg-popover text-popover-foreground shadow-md"
+            <span className="truncate">{selectedLabel ?? props.placeholder}</span>
+            <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
+          <Command shouldFilter={extra.onSearch === undefined} label={`Search ${props.fieldLabel}`}>
+            <CommandInput
+              value={query}
+              placeholder={extra.searchPlaceholder ?? props.placeholder}
+              onValueChange={setQuery}
+            />
+            <CommandList aria-label={props.fieldLabel}>
+              <CommandEmpty>No matches</CommandEmpty>
+              {options.map((option) => (
+                <CommandItem
+                  key={option.id}
+                  value={`${option.label} ${option.id}`}
+                  keywords={[option.label, option.id]}
+                  onSelect={() => pick(option)}
+                >
+                  <Check
+                    className={cn(
+                      "size-4 shrink-0",
+                      option.id === selectedId ? "opacity-100" : "opacity-0",
+                    )}
+                    aria-hidden="true"
+                  />
+                  {option.label}
+                </CommandItem>
+              ))}
+            </CommandList>
+          </Command>
+          {pending ? (
+            <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
+              Searching…
+            </p>
+          ) : null}
+        </PopoverContent>
+      </Popover>
+      {selectedId !== null && !props.locked ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={`Clear ${props.fieldLabel}`}
+          onClick={() => {
+            onChange(null);
+            setQuery("");
+          }}
         >
-          {options.length === 0 ? (
-            <li className="px-2 py-1 text-sm text-muted-foreground">No matches</li>
-          ) : (
-            options.map((option, index) => (
-              <li
-                key={option.id}
-                id={`${listId}-${index}`}
-                role="option"
-                aria-selected={option.id === selectedId || index === active}
-                className={cn(
-                  "cursor-pointer px-2 py-1 text-sm",
-                  index === active ? "bg-accent text-accent-foreground" : null,
-                )}
-                onMouseDown={(event) => {
-                  event.preventDefault();
-                  pick(option);
-                }}
-                onMouseEnter={() => setActive(index)}
-              >
-                {option.label}
-              </li>
-            ))
-          )}
-        </ul>
+          <X className="size-4" aria-hidden="true" />
+        </Button>
       ) : null}
     </div>
   );
@@ -224,8 +196,7 @@ export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
   const placeholder =
-    props.searchPlaceholder ??
-    (def.options?.placeholder !== undefined ? String(def.options.placeholder) : "Search…");
+    def.options?.placeholder !== undefined ? String(def.options.placeholder) : "Search…";
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (

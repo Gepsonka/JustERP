@@ -248,7 +248,8 @@ describe("<FormView>", () => {
 
     await screen.findByLabelText(/Status/);
     expect(screen.queryByLabelText(/VIP code/)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText(/Status/), "Active");
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    await user.click(await screen.findByRole("option", { name: "Active" }));
     expect(await screen.findByLabelText(/VIP code/)).toBeInTheDocument();
   });
 

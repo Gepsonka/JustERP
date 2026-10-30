@@ -1,7 +1,8 @@
 import type { JSX } from "react";
 import { useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import { Input } from "../components/ui/input.js";
 
 export type NumberKind = "decimal" | "currency" | "percent" | "quantity";
 
@@ -75,11 +76,10 @@ export function NumberWidget(
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <input
+        <Input
           id={controlId}
           type="text"
           inputMode="decimal"
-          className={controlClasses(error)}
           value={
             editing || draft !== null
               ? (draft ?? "")
@@ -96,6 +96,7 @@ export function NumberWidget(
           aria-describedby={describedBy}
           disabled={locked}
           readOnly={props.readOnly}
+          className={errorClass(error)}
           onFocus={() => {
             setEditing(true);
             setDraft(current === null ? "" : String(current));

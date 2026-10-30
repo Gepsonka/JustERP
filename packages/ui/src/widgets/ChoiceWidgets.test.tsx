@@ -21,9 +21,10 @@ describe("SelectWidget", () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(<SelectWidget def={def()} value="open" onChange={onChange} />);
-    const select = screen.getByLabelText("Status");
-    expect(select).toHaveValue("open");
-    await user.selectOptions(select, "closed");
+    const trigger = screen.getByRole("combobox", { name: "Status" });
+    expect(trigger).toHaveTextContent("Open");
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Closed" }));
     expect(onChange).toHaveBeenLastCalledWith("closed");
   });
 

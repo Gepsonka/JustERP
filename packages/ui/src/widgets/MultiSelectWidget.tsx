@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import type { WidgetProps } from "@justerp/engine";
 import { fieldLabel } from "@justerp/engine";
 import { FieldShell, isLocked } from "./field.js";
+import { Checkbox } from "../components/ui/checkbox.js";
 import { choiceList } from "./SelectWidget.js";
 
 function asStringList(value: unknown): string[] {
@@ -37,12 +38,10 @@ export function MultiSelectWidget(props: WidgetProps): JSX.Element {
           </span>
           {choiceList(def).map((choice) => (
             <label key={choice.value} className="flex items-center gap-2 text-sm text-foreground">
-              <input
-                type="checkbox"
-                className="h-4 w-4 rounded-sm border-input accent-primary"
+              <Checkbox
                 checked={selected.includes(choice.value)}
                 disabled={locked}
-                onChange={(event) => toggle(choice.value, event.target.checked)}
+                onCheckedChange={(next) => toggle(choice.value, next === true)}
               />
               {choice.label}
             </label>

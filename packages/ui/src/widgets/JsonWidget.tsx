@@ -1,7 +1,8 @@
 import type { JSX } from "react";
 import { useEffect, useState } from "react";
 import type { WidgetProps } from "@justerp/engine";
-import { FieldShell, controlClasses, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked } from "./field.js";
+import { Textarea } from "../components/ui/textarea.js";
 
 function stringify(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -58,9 +59,9 @@ export function JsonWidget(props: WidgetProps): JSX.Element {
             {text.length > 0 ? text : "—"}
           </output>
         ) : (
-          <textarea
+          <Textarea
             id={controlId}
-            className={`${controlClasses(shownError)} min-h-24 font-mono`}
+            className={errorClass(shownError)}
             value={text}
             rows={6}
             spellCheck={false}

@@ -29,9 +29,8 @@ describe("LinkWidget", () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(<LinkWidget def={def()} value={null} onChange={onChange} initialOptions={customers} />);
-    const box = screen.getByRole("combobox", { name: "Customer" });
-    await user.click(box);
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    const box = screen.getByRole("combobox", { name: "Search Customer" });
     await user.type(box, "glob");
     expect(screen.getByRole("option", { name: "Globex" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Acme Corp" })).not.toBeInTheDocument();
@@ -56,11 +55,11 @@ describe("LinkWidget", () => {
         searchDelay={0}
       />,
     );
-    expect(screen.getByRole("combobox", { name: "Customer" })).toHaveValue("Acme Corp");
+    expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Acme Corp");
     await user.click(screen.getByRole("button", { name: "Clear Customer" }));
     expect(onChange).toHaveBeenLastCalledWith(null);
-    const box = screen.getByRole("combobox", { name: "Customer" });
-    await user.click(box);
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    const box = screen.getByRole("combobox", { name: "Search Customer" });
     await user.type(box, "acme");
     await waitFor(() => expect(onSearch).toHaveBeenCalled());
     expect(await screen.findByRole("option", { name: "Acme Corp" })).toBeInTheDocument();
@@ -104,10 +103,11 @@ describe("DynamicLinkWidget", () => {
       );
     }
     render(<Harness />);
-    await user.selectOptions(screen.getByLabelText("Entity for Party"), "crm.Supplier");
+    await user.click(screen.getByRole("combobox", { name: "Entity for Party" }));
+    await user.click(await screen.findByRole("option", { name: "Supplier" }));
     expect(onChange).toHaveBeenLastCalledWith({ target: "crm.Supplier", id: "" });
-    const box = screen.getByRole("combobox", { name: "Party" });
-    await user.click(box);
+    await user.click(screen.getByRole("combobox", { name: "Party" }));
+    const box = screen.getByRole("combobox", { name: "Search Party" });
     await user.type(box, "ini");
     await waitFor(() =>
       expect(onSearchTarget).toHaveBeenCalledWith(
