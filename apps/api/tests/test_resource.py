@@ -23,13 +23,24 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.models import WriteSpec
 from erp_api.registries import EngineRegistries
+from erp_api.resource import (
+    _parse_order_by,
+    data_violation_error,
+    reraise_db_error,
+    unique_conflict_error,
+)
 from erp_core.controllers import Controller, ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.errors import ValidationError
+from erp_core.errors import ConflictError, IntegrationError, ValidationError
 from erp_core.hooks import HookRegistry
-from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.metadata.compiler import (
+    CompiledEntity,
+    CompiledField,
+    invalidate_all_cached,
+)
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -39,6 +50,7 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 ENTITY = "core.Company"
+CUSTOMER = "crm.Customer"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
@@ -95,6 +107,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
@@ -168,10 +183,11 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
         return await client.request(method, path, **kwargs)
 
 
-async def _create(app: FastAPI, body: dict[str, Any] | None = None) -> httpx.Response:
-    return await _request(
-        app, "POST", f"/api/v1/resource/{ENTITY}", json=body or {"company_name": "Acme"}
-    )
+async def _create(
+    app: FastAPI, body: dict[str, Any] | None = None, entity: str = ENTITY
+) -> httpx.Response:
+    default_body = {"company_name": "Acme"} if entity == ENTITY else {}
+    return await _request(app, "POST", f"/api/v1/resource/{entity}", json=body or default_body)
 
 
 async def _admin() -> asyncpg.Connection:
@@ -566,3 +582,135 @@ async def test_controller_validate_runs_in_lifecycle(seed: dict[str, Any]) -> No
 
     assert created.status_code == 201, created.text
     assert created.json()["company_name"] == "LOWER"
+
+
+def _customer_body(name: str, email: str | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"customer_name": name, "status": "Lead"}
+    if email is not None:
+        body["email"] = email
+    return body
+
+
+async def test_duplicate_email_returns_409_without_series_gap(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    first = await _create(app, _customer_body("A Corp", "dup@example.com"), entity=CUSTOMER)
+    assert first.status_code == 201, first.text
+    assert first.json()["name"] == "CUST-00001"
+
+    duplicate = await _create(app, _customer_body("B Corp", "dup@example.com"), entity=CUSTOMER)
+    assert duplicate.status_code == 409, duplicate.text
+    body = duplicate.json()
+    assert body["type"] == "conflict"
+    assert body["details"]["constraint"] == "uq_customer_tenant_id_email"
+    assert "email" in body["title"]
+    assert CUSTOMER in body["title"]
+
+    admin = await _admin()
+    try:
+        count = await admin.fetchval(
+            "SELECT count(*) FROM crm.customer WHERE tenant_id = $1", seed["tenant_a"]["tenant_id"]
+        )
+        assert count == 1
+    finally:
+        await admin.close()
+
+    # The rolled-back allocation leaves no gap: the next name is CUST-00002.
+    retry = await _create(app, _customer_body("C Corp", "other@example.com"), entity=CUSTOMER)
+    assert retry.status_code == 201, retry.text
+    assert retry.json()["name"] == "CUST-00002"
+
+
+async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    alpha = (
+        await _create(app, _customer_body("Alpha", "alpha@example.com"), entity=CUSTOMER)
+    ).json()
+    beta = (await _create(app, _customer_body("Beta", "beta@example.com"), entity=CUSTOMER)).json()
+
+    conflicted = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{CUSTOMER}/{beta['id']}",
+        json={"version": beta["version"], "email": "alpha@example.com"},
+    )
+    assert conflicted.status_code == 409
+    assert conflicted.json()["details"]["constraint"] == "uq_customer_tenant_id_email"
+
+    reread = await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{beta['id']}")
+    assert reread.status_code == 200
+    assert reread.json()["email"] == "beta@example.com"
+    assert reread.json()["version"] == beta["version"]
+    assert alpha["version"] == 1
+
+
+def test_unique_conflict_names_single_field() -> None:
+    conflict = unique_conflict_error(
+        "crm.Customer",
+        "customer_tenant_id_name_key",
+        ["tenant_id", "name"],
+        {"customer_name", "name", "email", "status"},
+    )
+    assert conflict.details["constraint"] == "customer_tenant_id_name_key"
+    assert "name" in str(conflict)
+
+
+def test_unique_conflict_derives_expression_field_from_name() -> None:
+    conflict = unique_conflict_error(
+        "crm.Customer",
+        "uq_customer_tenant_id_email",
+        ["tenant_id", None],
+        {"customer_name", "email", "status"},
+    )
+    assert "email" in str(conflict)
+    assert conflict.details["constraint"] == "uq_customer_tenant_id_email"
+
+
+def test_unique_conflict_generic_when_untellable() -> None:
+    conflict = unique_conflict_error(
+        "core.Company", "mystery_idx", ["tenant_id", None], {"company_name"}
+    )
+    assert "duplicate" in str(conflict).lower()
+    assert conflict.details["constraint"] == "mystery_idx"
+
+
+def test_data_violation_error_with_and_without_column() -> None:
+    with_column = data_violation_error("crm.Customer", column="status")
+    assert with_column.field_errors == [{"field": "status", "message": "rejected by the database"}]
+    generic = data_violation_error("crm.Customer", column=None)
+    assert generic.field_errors == [{"field": "body", "message": "rejected by the database"}]
+
+
+def test_reraise_db_error_maps_and_passes_through() -> None:
+    with pytest.raises(ConflictError):
+        reraise_db_error(
+            "crm.Customer",
+            asyncpg.UniqueViolationError("duplicate key value violates unique constraint"),
+            unique_columns={},
+            field_names={"email"},
+        )
+    with pytest.raises(ValidationError):
+        reraise_db_error(
+            "crm.Customer",
+            asyncpg.CheckViolationError("failing row contains bad status"),
+            unique_columns={},
+            field_names=set(),
+        )
+    with pytest.raises(RuntimeError, match="boom"):
+        reraise_db_error("crm.Customer", RuntimeError("boom"), unique_columns={}, field_names=set())
+
+
+def test_parse_order_by_rejects_hostile_column() -> None:
+    entity = CompiledEntity(
+        key="t.T",
+        module="t",
+        table="t.t",
+        label="T",
+        metadata_version=1,
+        fields=[CompiledField(name="ok", type="data", label="Ok", storage="column", module="t")],
+    )
+    spec = WriteSpec(entity)
+    for hostile in ('a"b', "a b", "a;drop"):
+        spec.column_fields.append(hostile)
+        spec.field_types[hostile] = "text"
+        with pytest.raises(IntegrationError):
+            _parse_order_by(spec, hostile)

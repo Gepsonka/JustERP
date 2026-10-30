@@ -25,14 +25,16 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, NoReturn, cast
 from uuid import UUID
 
+import asyncpg
 from erp_core import errors, naming
 from erp_core.controllers import Controller
 from erp_core.deps import CurrentContext, TransactionContext
@@ -53,6 +55,8 @@ from erp_api.models import (
 from erp_api.registries import EngineRegistries, get_engine_registries
 
 router = APIRouter(prefix="/api/v1/resource", tags=["resource"])
+
+logger = logging.getLogger(__name__)
 
 _IDENTIFIER: re.Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _ENTITY_KEY: re.Pattern[str] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\.[A-Za-z_][A-Za-z0-9_]*$")
@@ -157,6 +161,132 @@ def _field_errors_from_pydantic(exc: PydanticValidationError) -> list[dict[str, 
         loc = ".".join(str(part) for part in item["loc"]) or "body"
         problems.append({"field": loc, "message": item["msg"]})
     return problems
+
+
+# ---------------------------------------------------------------------------
+# Database-error mapping: client-caused SQL failures are 400/409, never 500
+# ---------------------------------------------------------------------------
+
+
+async def _unique_index_columns(
+    connection: Any, schema: str, table: str
+) -> dict[str, list[str | None]]:
+    """Map unique index name → indexed columns for one table (``pg_index``).
+
+    ``pg_index`` (not ``pg_constraint``) covers bare unique indexes such as
+    the partial ``lower(email)`` index, whose expression columns surface as
+    ``None``. Queried before the write: after a violation the transaction
+    is aborted and no further SQL is possible.
+    """
+    rows = await connection.fetch(
+        "SELECT i.relname AS index_name,"
+        " array_agg(a.attname ORDER BY u.ord) AS columns"
+        " FROM pg_index x"
+        " JOIN pg_class i ON i.oid = x.indexrelid"
+        " JOIN pg_class t ON t.oid = x.indrelid"
+        " JOIN pg_namespace n ON n.oid = t.relnamespace"
+        " LEFT JOIN LATERAL unnest(x.indkey) WITH ORDINALITY AS u(attnum, ord) ON true"
+        " LEFT JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = u.attnum"
+        " WHERE n.nspname = $1 AND t.relname = $2 AND x.indisunique"
+        " GROUP BY i.relname",
+        schema,
+        table,
+    )
+    return {str(row["index_name"]): list(row["columns"]) for row in rows}
+
+
+def _duplicate_field(
+    constraint: str, columns: list[str | None], field_names: set[str]
+) -> str | None:
+    """Name the single field behind a unique violation, if it is tellable.
+
+    Prefers the catalog columns (minus the tenant discriminator); for
+    expression indexes (``lower(email)``) whose columns are opaque, falls
+    back to the trailing ``..._<field>`` token of conventional index names
+    such as ``uq_customer_tenant_id_email``. Anything else is generic.
+    """
+    known = [name for name in columns if name in field_names and name != "tenant_id"]
+    if len(known) == 1:
+        return known[0]
+    stem = constraint
+    for prefix in ("uq_", "unique_", "uidx_"):
+        if stem.startswith(prefix):
+            stem = stem[len(prefix) :]
+            break
+    for suffix in ("_key", "_idx", "_index"):
+        if stem.endswith(suffix):
+            stem = stem[: -len(suffix)]
+            break
+    parts = [part for part in stem.split("_") if part and part not in {"tenant", "id"}]
+    for width in range(len(parts), 0, -1):
+        candidate = "_".join(parts[-width:])
+        if candidate in field_names:
+            return candidate
+    return None
+
+
+def unique_conflict_error(
+    entity_key: str,
+    constraint: str,
+    columns: list[str | None],
+    field_names: set[str],
+) -> errors.ConflictError:
+    """Build the 409 for a unique violation (pure: unit-testable)."""
+    field = _duplicate_field(constraint, columns, field_names)
+    if field is None:
+        title = f"Duplicate {entity_key}: a record with these values already exists"
+    else:
+        title = f"Duplicate {entity_key}: {field} already exists"
+    conflict = errors.ConflictError(title)
+    conflict.details["constraint"] = constraint
+    return conflict
+
+
+def data_violation_error(entity_key: str, *, column: str | None) -> errors.ValidationError:
+    """Build the 400 for a database data-rule violation (pure: unit-testable)."""
+    if column is not None:
+        message = f"Invalid {entity_key} value for {column!r}: rejected by the database"
+        problems = [{"field": column, "message": "rejected by the database"}]
+    else:
+        message = f"Invalid {entity_key} values: rejected by the database"
+        problems = [{"field": "body", "message": "rejected by the database"}]
+    return errors.ValidationError(message, field_errors=problems)
+
+
+def reraise_db_error(
+    entity_key: str,
+    exc: BaseException,
+    *,
+    unique_columns: dict[str, list[str | None]],
+    field_names: set[str],
+) -> NoReturn:
+    """Map a client-caused database error to 409/400; re-raise the rest.
+
+    The full error is logged server-side; responses carry only the safe
+    summary (no SQL, table internals, or parameter values).
+    """
+    constraint = getattr(exc, "constraint_name", None) or "unknown"
+    if isinstance(exc, asyncpg.UniqueViolationError):
+        logger.warning("Unique violation on %s (%s): %s", entity_key, constraint, exc)
+        raise unique_conflict_error(
+            entity_key, str(constraint), unique_columns.get(str(constraint), []), field_names
+        ) from exc
+    if isinstance(
+        exc,
+        (
+            asyncpg.CheckViolationError,
+            asyncpg.NotNullViolationError,
+            asyncpg.StringDataRightTruncationError,
+            asyncpg.NumericValueOutOfRangeError,
+            asyncpg.ForeignKeyViolationError,
+        ),
+    ):
+        logger.warning("Data violation on %s (%s): %s", entity_key, constraint, exc)
+        column = getattr(exc, "column_name", None)
+        raise data_violation_error(
+            entity_key, column=str(column) if column is not None else None
+        ) from exc
+    raise exc
 
 
 def validate_write_values(
@@ -507,11 +637,16 @@ async def create_document(
     insert_values.append(json.dumps(stored_custom, default=_json_default))
     placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
     quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
-    row = await engine.tx.connection.fetchrow(
-        f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
-        " RETURNING id, version",
-        *insert_values,
-    )
+    field_names = set(spec.writable) | set(spec.read_only)
+    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    try:
+        row = await engine.tx.connection.fetchrow(
+            f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
+            " RETURNING id, version",
+            *insert_values,
+        )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     assert row is not None
     document_id = UUID(str(row["id"]))
 
@@ -605,13 +740,18 @@ async def patch_document(
     assignments.append('"version" = "version" + 1')
     params.extend([document_id, engine.tenant_id, expected])
     id_pos, tenant_pos, version_pos = len(params) - 2, len(params) - 1, len(params)
-    updated = await engine.tx.connection.fetchrow(
-        f"UPDATE {_qualified(bundle)} SET {', '.join(assignments)}"
-        f" WHERE id = ${id_pos} AND tenant_id = ${tenant_pos}"
-        f" AND version = ${version_pos} AND deleted_at IS NULL"
-        " RETURNING version",
-        *params,
-    )
+    field_names = set(spec.writable) | set(spec.read_only)
+    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    try:
+        updated = await engine.tx.connection.fetchrow(
+            f"UPDATE {_qualified(bundle)} SET {', '.join(assignments)}"
+            f" WHERE id = ${id_pos} AND tenant_id = ${tenant_pos}"
+            f" AND version = ${version_pos} AND deleted_at IS NULL"
+            " RETURNING version",
+            *params,
+        )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     if updated is None:
         reread = await engine.tx.connection.fetchrow(
             f"SELECT version FROM {_qualified(bundle)} WHERE id = $1 AND tenant_id = $2"
@@ -678,6 +818,9 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
     Accepts one field with an optional ``-`` prefix for descending; the
     default is ``modified_at`` descending. Only real columns sort in v0
     (custom JSONB keyset ordering arrives later); unknown fields are 400.
+    The returned column always passes through :func:`_check_identifier`:
+    sort names originate from metadata, but every identifier that reaches
+    SQL text goes through that one function.
     """
     raw = (order_by or "").strip()
     if not raw:
@@ -693,7 +836,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         direction = "desc"
         name = raw[1:]
     if name in _SORTABLE_STANDARD:
-        return name, direction, _SORTABLE_STANDARD[name]
+        return _check_identifier("column", name), direction, _SORTABLE_STANDARD[name]
     if name in spec.custom_fields:
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0",
@@ -701,7 +844,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         )
     mapped = _FILTERABLE_TYPES.get(spec.field_types.get(name, ""))
     if name and name in spec.column_fields and mapped is not None:
-        return name, direction, mapped
+        return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}",
         field_errors=[{"field": "order_by", "message": f"unknown or unsortable field {name!r}"}],
