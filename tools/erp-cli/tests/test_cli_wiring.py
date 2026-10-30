@@ -145,6 +145,9 @@ def test_dev_web_binds_loopback_ipv4(
     assert len(web) == 1
     host_index = web[0].index("--host")
     assert web[0][host_index + 1] == "127.0.0.1"
+    # No `--` separator: vite treats everything after it as positional and
+    # would silently ignore --host/--port (binding ::1 only).
+    assert "--" not in web[0]
     assert "http://127.0.0.1:5173" in clean(result.output)
 
 

@@ -113,6 +113,9 @@ def dev(
             )
         )
     if web:
+        # No `--` separator: pnpm forwards the flags straight into `vite`,
+        # and vite treats everything after `--` as positional (the flags
+        # would be silently ignored, binding ::1:5173 by default).
         services.append(
             (
                 "web",
@@ -121,7 +124,6 @@ def dev(
                     "--filter",
                     "@justerp/web",
                     "dev",
-                    "--",
                     "--host",
                     WEB_HOST,
                     "--port",
