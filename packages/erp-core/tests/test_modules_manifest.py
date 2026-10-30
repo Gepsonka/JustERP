@@ -1,0 +1,194 @@
+"""Manifest loading and validation (module.yaml against schemas/module.schema.json)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from erp_core.modules.errors import ManifestError
+from erp_core.modules.manifest import (
+    ModuleManifest,
+    find_repo_schema,
+    load_manifest,
+    validate_against_schema,
+)
+
+
+def repo_root() -> Path:
+    """Repository root: first ancestor holding schemas/module.schema.json."""
+    for parent in Path(__file__).resolve().parents:
+        if (parent / "schemas" / "module.schema.json").is_file():
+            return parent
+    raise AssertionError("schemas/module.schema.json not found above the test file")
+
+
+def write_manifest(tmp_path: Path, name: str, body: str) -> Path:
+    module_dir = tmp_path / name
+    module_dir.mkdir()
+    path = module_dir / "module.yaml"
+    path.write_text(f"name: {name}\n{body}", encoding="utf-8")
+    return path
+
+
+def test_loads_core_manifest_from_repo() -> None:
+    manifest = load_manifest(repo_root() / "modules" / "core" / "module.yaml")
+
+    assert manifest.name == "core"
+    assert manifest.version == "0.1.0"
+    assert manifest.depends == ()
+    assert manifest.optional_depends == ()
+    assert manifest.auto_install is False
+    assert manifest.application is False
+
+
+def test_loads_odoo_style_fields(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "sales_inventory",
+        """title: Sales Inventory Bridge
+version: 1.2.0
+application: false
+category: Technical
+summary: Delivery notes from sales orders
+description: README.md
+icon: static/icon.svg
+author: JustERP
+website: https://justerp.example/apps/sales-inventory
+license: Proprietary
+python_package: erp_sales_inventory
+frontend_package: "@justerp/module-sales-inventory"
+depends: [sales >=1.0, inventory >=1.0]
+optional_depends: [accounting >=1.0]
+auto_install: true
+demo: [demo/items.yaml]
+provides:
+  entities: [DeliveryNote]
+  roles: [Stock User]
+trust: first_party
+""",
+    )
+
+    manifest = load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+
+    assert manifest.title == "Sales Inventory Bridge"
+    assert manifest.application is False
+    assert manifest.category == "Technical"
+    assert manifest.auto_install is True
+    assert manifest.auto_install_triggers() == ("sales", "inventory")
+    assert manifest.required_names == ("sales", "inventory")
+    assert manifest.provides_entities == ("DeliveryNote",)
+    assert manifest.provides_roles == ("Stock User",)
+    assert manifest.trust == "first_party"
+    assert [str(req) for req in manifest.requirements] == ["sales>=1.0", "inventory>=1.0"]
+
+
+def test_auto_install_trigger_list(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path, "bridge", "version: 0.1.0\ndepends: [sales]\nauto_install: [sales, crm]\n"
+    )
+
+    manifest = load_manifest(path)
+
+    assert manifest.auto_install == ("sales", "crm")
+    assert manifest.auto_install_triggers() == ("sales", "crm")
+
+
+def test_missing_name_fails(tmp_path: Path) -> None:
+    path = tmp_path / "module.yaml"
+    path.write_text("version: 1.0.0\n", encoding="utf-8")
+
+    with pytest.raises(ManifestError, match=r"name.*required"):
+        load_manifest(path)
+
+
+def test_invalid_version_fails(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "broken", "version: not-a-version\n")
+
+    with pytest.raises(ManifestError, match="invalid version"):
+        load_manifest(path)
+
+
+def test_unparsable_depends_fails_fast(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "broken", "version: 1.0.0\ndepends: ['???']\n")
+
+    with pytest.raises(ManifestError, match="unparsable depends"):
+        load_manifest(path)
+
+
+def test_schema_rejects_uppercase_name(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "Broken", "version: 1.0.0\n")
+
+    with pytest.raises(ManifestError, match="schema validation"):
+        load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+
+
+def test_schema_rejects_string_auto_install(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "broken", "version: 1.0.0\nauto_install: sales\n")
+
+    with pytest.raises(ManifestError, match="schema validation"):
+        load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+
+
+def test_structural_checks_apply_without_schema(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "broken", "version: 1.0.0\ntrust: side_party\n")
+
+    with pytest.raises(ManifestError, match="'trust' must be"):
+        load_manifest(path)
+
+
+def test_missing_file_fails(tmp_path: Path) -> None:
+    with pytest.raises(ManifestError, match="Cannot read manifest"):
+        load_manifest(tmp_path / "nope" / "module.yaml")
+
+
+def test_invalid_yaml_fails(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "broken", "version: 1.0.0\ndepends: [unclosed\n")
+
+    with pytest.raises(ManifestError, match="not valid YAML"):
+        load_manifest(path)
+
+
+def test_non_mapping_document_fails(tmp_path: Path) -> None:
+    path = tmp_path / "module.yaml"
+    path.write_text("- just\n- a\n- list\n", encoding="utf-8")
+
+    with pytest.raises(ManifestError, match="must be a mapping"):
+        load_manifest(path)
+
+
+def test_explicit_missing_schema_fails(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "plain", "version: 1.0.0\n")
+
+    with pytest.raises(ManifestError, match="does not exist"):
+        load_manifest(path, schema_path=tmp_path / "no-schema.json")
+
+
+def test_find_repo_schema_returns_none_outside_checkout(tmp_path: Path) -> None:
+    assert find_repo_schema(tmp_path / "module.yaml") is None
+
+
+def test_find_repo_schema_finds_checkout_schema() -> None:
+    found = find_repo_schema(repo_root() / "modules" / "core" / "module.yaml")
+
+    assert found == repo_root() / "schemas" / "module.schema.json"
+
+
+def test_validate_against_schema_reports_all_violations() -> None:
+    schema: dict[str, object] = {
+        "type": "object",
+        "properties": {"name": {"type": "string"}},
+        "required": ["name", "version"],
+    }
+
+    with pytest.raises(ManifestError, match="version"):
+        validate_against_schema({"name": "x"}, schema)
+
+
+def test_manifest_defaults() -> None:
+    manifest = ModuleManifest(name="solo", version="1.0.0")
+
+    assert manifest.depends == ()
+    assert manifest.optional_depends == ()
+    assert manifest.auto_install is False
+    assert manifest.auto_install_triggers() == ()
+    assert manifest.required_names == ()

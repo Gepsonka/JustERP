@@ -1,0 +1,281 @@
+"""Module manifests: ``module.yaml`` loaded and validated.
+
+A manifest is the validated form of ``modules/<name>/module.yaml``
+(``ARCHITECTURE.md`` sections 9.2 and 9.7): the module name, semver
+version, ``depends`` / ``optional_depends`` requirement strings (parsed
+with :mod:`packaging`, e.g. ``"inventory >=1.4,<2.0"``), and the Odoo-style
+catalog fields (``application``, ``category``, ``summary``,
+``auto_install``).
+
+Validation is two layers: the manifest data is checked against
+``schemas/module.schema.json`` when the schema file can be found (it lives
+next to the manifests in a checkout, not inside the installed package, so
+:func:`load_manifest` locates it by walking up from the manifest path),
+and the structural conversion below always enforces required fields, field
+types, and parsable versions and requirements. Both layers raise
+:class:`ManifestError` with the file path and the offending value.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Literal
+
+import jsonschema  # pyright: ignore[reportMissingTypeStubs]  # no py.typed; see mypy override
+import yaml  # pyright: ignore[reportMissingTypeStubs]  # no stubs; see mypy override
+from packaging.requirements import InvalidRequirement, Requirement  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+from packaging.version import InvalidVersion, Version  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+
+from erp_core.modules.errors import ManifestError
+
+__all__ = [
+    "ModuleManifest",
+    "find_repo_schema",
+    "load_manifest",
+    "validate_against_schema",
+]
+
+Trust = Literal["first_party", "remote"]
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleManifest:
+    """Validated ``module.yaml`` manifest for one module.
+
+    ``depends`` and ``optional_depends`` keep the raw requirement strings
+    from the YAML; use :attr:`requirements` / :attr:`optional_requirements`
+    for the parsed form. ``auto_install`` is ``False`` by default, ``True``
+    when the module installs as soon as all its ``depends`` are enabled, or
+    a tuple of trigger module names (``ARCHITECTURE.md`` section 9.7).
+    """
+
+    name: str
+    version: str
+    title: str | None = None
+    license: str | None = None
+    python_package: str | None = None
+    frontend_package: str | None = None
+    depends: tuple[str, ...] = ()
+    optional_depends: tuple[str, ...] = ()
+    application: bool = False
+    category: str | None = None
+    summary: str | None = None
+    description: str | None = None
+    icon: str | None = None
+    author: str | None = None
+    website: str | None = None
+    auto_install: bool | tuple[str, ...] = False
+    demo: tuple[str, ...] = ()
+    provides_entities: tuple[str, ...] = ()
+    provides_roles: tuple[str, ...] = ()
+    trust: Trust | None = None
+
+    @property
+    def requirements(self) -> tuple[Requirement, ...]:
+        """Parsed ``depends`` entries (``packaging.requirements.Requirement``)."""
+        return tuple(_parse_requirement(raw, self.name, "depends") for raw in self.depends)
+
+    @property
+    def optional_requirements(self) -> tuple[Requirement, ...]:
+        """Parsed ``optional_depends`` entries."""
+        return tuple(
+            _parse_requirement(raw, self.name, "optional_depends") for raw in self.optional_depends
+        )
+
+    @property
+    def required_names(self) -> tuple[str, ...]:
+        """Names of unconditionally required modules."""
+        return tuple(req.name for req in self.requirements)
+
+    def auto_install_triggers(self) -> tuple[str, ...]:
+        """Module names whose enablement auto-enables this module.
+
+        ``False`` never auto-installs; ``True`` triggers on every required
+        dependency; a tuple triggers on exactly those modules.
+        """
+        if self.auto_install is True:
+            return self.required_names
+        if self.auto_install is False:
+            return ()
+        return self.auto_install
+
+
+def _parse_requirement(raw: str, module: str, field: str) -> Requirement:
+    try:
+        return Requirement(raw)
+    except InvalidRequirement as exc:
+        raise ManifestError(
+            f"Module '{module}' declares an unparsable {field} entry {raw!r}: {exc} "
+            f"(expected '<name>' or '<name> <specifier>', e.g. 'inventory >=1.4,<2.0')."
+        ) from exc
+
+
+def find_repo_schema(manifest_path: Path) -> Path | None:
+    """Locate ``schemas/module.schema.json`` above ``manifest_path``, if any.
+
+    Returns ``None`` for manifests that do not live in a checkout (for
+    example package data of an installed third-party module); callers then
+    rely on the structural checks in :func:`load_manifest` alone.
+    """
+    for parent in manifest_path.resolve().parents:
+        candidate = parent / "schemas" / "module.schema.json"
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def validate_against_schema(data: dict[str, Any], schema: dict[str, Any]) -> None:
+    """Validate raw manifest data against the JSON schema (raises ManifestError)."""
+    validator = jsonschema.Draft7Validator(schema)
+    errors = sorted(validator.iter_errors(data), key=lambda e: list(e.path))
+    if errors:
+        details = "; ".join(
+            f"{'/'.join(str(p) for p in error.path) or '<root>'}: {error.message}"
+            for error in errors
+        )
+        raise ManifestError(f"Manifest fails schema validation: {details}")
+
+
+def load_manifest(path: str | Path, *, schema_path: str | Path | None = None) -> ModuleManifest:
+    """Read and validate ``module.yaml`` at ``path``.
+
+    :param schema_path: Explicit schema file. When ``None`` (the default),
+        the schema is located with :func:`find_repo_schema` and applied when
+        found; manifests outside a checkout skip schema validation but keep
+        every structural check.
+    :raises ManifestError: On unreadable files, YAML errors, non-mapping
+        documents, schema violations, or unparsable versions/requirements.
+    """
+    manifest_path = Path(path)
+    try:
+        text = manifest_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ManifestError(f"Cannot read manifest {manifest_path}: {exc}") from exc
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ManifestError(f"Manifest {manifest_path} is not valid YAML: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ManifestError(
+            f"Manifest {manifest_path} must be a mapping, got "
+            f"{type(data).__name__} (every module.yaml starts with 'name:' and 'version:')."
+        )
+    schema_file: Path | None = (
+        Path(schema_path) if schema_path is not None else find_repo_schema(manifest_path)
+    )
+    if schema_path is not None and schema_file is not None and not schema_file.is_file():
+        raise ManifestError(f"Schema file {schema_file} does not exist.")
+    if schema_file is not None and schema_file.is_file():
+        try:
+            schema = json.loads(schema_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ManifestError(f"Cannot read schema {schema_file}: {exc}") from exc
+        if not isinstance(schema, dict):
+            raise ManifestError(f"Schema {schema_file} must be a JSON object.")
+        validate_against_schema(data, schema)
+    manifest = _manifest_from_dict(data, manifest_path)
+    # Fail fast: an unparsable version or requirement is a packaging bug,
+    # not something resolution should trip over later.
+    try:
+        Version(manifest.version)
+    except InvalidVersion as exc:
+        raise ManifestError(
+            f"Module '{manifest.name}' declares an invalid version "
+            f"{manifest.version!r}: {exc} (use semantic versioning, e.g. '1.4.0')."
+        ) from exc
+    _requirements = manifest.requirements
+    _optional_requirements = manifest.optional_requirements
+    return manifest
+
+
+def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest:
+    name = _require_string(data, "name", source)
+    version = _require_string(data, "version", source)
+    provides = data.get("provides", {})
+    if provides is None:
+        provides = {}
+    if not isinstance(provides, dict):
+        raise ManifestError(f"Manifest {source}: 'provides' must be a mapping.")
+    return ModuleManifest(
+        name=name,
+        version=version,
+        title=_optional_string(data, "title", source),
+        license=_optional_string(data, "license", source),
+        python_package=_optional_string(data, "python_package", source),
+        frontend_package=_optional_string(data, "frontend_package", source),
+        depends=_string_tuple(data, "depends", source),
+        optional_depends=_string_tuple(data, "optional_depends", source),
+        application=_boolean(data, "application", source),
+        category=_optional_string(data, "category", source),
+        summary=_optional_string(data, "summary", source),
+        description=_optional_string(data, "description", source),
+        icon=_optional_string(data, "icon", source),
+        author=_optional_string(data, "author", source),
+        website=_optional_string(data, "website", source),
+        auto_install=_auto_install(data.get("auto_install"), source),
+        demo=_string_tuple(data, "demo", source),
+        provides_entities=_string_tuple(provides, "entities", source),
+        provides_roles=_string_tuple(provides, "roles", source),
+        trust=_trust(data.get("trust"), source),
+    )
+
+
+def _require_string(data: dict[str, object], field_name: str, source: Path) -> str:
+    value = data.get(field_name)
+    if not isinstance(value, str) or not value:
+        raise ManifestError(
+            f"Manifest {source}: '{field_name}' is required and must be a non-empty string."
+        )
+    return value
+
+
+def _optional_string(data: dict[str, object], field_name: str, source: Path) -> str | None:
+    value = data.get(field_name)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ManifestError(f"Manifest {source}: '{field_name}' must be a string.")
+    return value
+
+
+def _string_tuple(data: dict[str, object], field_name: str, source: Path) -> tuple[str, ...]:
+    value = data.get(field_name)
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ManifestError(f"Manifest {source}: '{field_name}' must be a list of strings.")
+    return tuple(value)
+
+
+def _boolean(data: dict[str, object], field_name: str, source: Path) -> bool:
+    value = data.get(field_name, False)
+    if not isinstance(value, bool):
+        raise ManifestError(f"Manifest {source}: '{field_name}' must be a boolean.")
+    return value
+
+
+def _auto_install(value: object, source: Path) -> bool | tuple[str, ...]:
+    if value is None or value is False:
+        return False
+    if value is True:
+        return True
+    if isinstance(value, list) and all(isinstance(item, str) for item in value):
+        return tuple(value)
+    raise ManifestError(
+        f"Manifest {source}: 'auto_install' must be a boolean or a list of "
+        "trigger module names (ARCHITECTURE.md section 9.7)."
+    )
+
+
+def _trust(value: object, source: Path) -> Trust | None:
+    if value is None:
+        return None
+    if value == "first_party":
+        return "first_party"
+    if value == "remote":
+        return "remote"
+    raise ManifestError(
+        f"Manifest {source}: 'trust' must be 'first_party' or 'remote', got {value!r}."
+    )
