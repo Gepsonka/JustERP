@@ -67,6 +67,14 @@ async def _run_services(services: list[tuple[str, list[str], Path]]) -> int:
         await asyncio.gather(*pumps, return_exceptions=True)
 
 
+# Vite's default `localhost` binding listens on ::1 only, which leaves
+# http://127.0.0.1:5173 unreachable. Binding the loopback IPv4 address keeps
+# both working (browsers fall back from ::1 to 127.0.0.1 for `localhost`).
+# 0.0.0.0 stays off the table: dev must never listen on a LAN interface.
+WEB_HOST = "127.0.0.1"
+WEB_PORT = 5173
+
+
 def dev(
     api: bool = typer.Option(True, "--api/--no-api", help="Start the API with uvicorn reload"),
     worker: bool = typer.Option(True, "--worker/--no-worker", help="Start the worker"),
@@ -105,8 +113,28 @@ def dev(
             )
         )
     if web:
-        services.append(("web", ["pnpm", "--filter", "@justerp/web", "dev"], root))
+        services.append(
+            (
+                "web",
+                [
+                    "pnpm",
+                    "--filter",
+                    "@justerp/web",
+                    "dev",
+                    "--",
+                    "--host",
+                    WEB_HOST,
+                    "--port",
+                    str(WEB_PORT),
+                ],
+                root,
+            )
+        )
     if not services:
         raise typer.BadParameter("nothing to run: all of --no-api --no-worker --no-web given")
+    print(
+        f"[erp] web: http://{WEB_HOST}:{WEB_PORT} (also http://localhost:{WEB_PORT})",
+        flush=True,
+    )
     code = asyncio.run(_run_services(services))
     raise typer.Exit(code=code)
