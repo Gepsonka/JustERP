@@ -1,0 +1,702 @@
+"""Tenant provisioning: create tenants with a login, enable modules, inspect.
+
+``erp tenant create`` is the fastest path to a working tenant: it creates
+the ``core.tenant`` row, a ``Tenant Admin`` role, an admin user as a
+**Supabase Auth user through the Auth Admin API** plus the ``core."user"``
+row and membership, enables the requested modules (dependencies and
+auto-install bridges first), and optionally loads demo data. The initial
+password is generated and printed ONCE (never stored, never logged);
+``--password-stdin`` accepts one for scripted use. Creating the same slug
+twice reports the existing tenant and changes nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import secrets
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import asyncpg
+import typer
+import yaml
+from erp_core import naming
+from erp_core.db import EngineTransaction
+from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.modules.manifest import ModuleManifest
+from erp_core.modules.resolver import resolve_auto_install
+
+from erp_cli.common import (
+    closure,
+    manifests_or_error,
+    ordered_for,
+    repo_root,
+    resolve_database_url,
+    validate_module_name,
+)
+
+tenant_app = typer.Typer(
+    name="tenant",
+    help="Provision tenants with a login, enable modules, inspect tenants.",
+)
+
+_ADMIN_ROLE = "Tenant Admin"
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+_LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def _validate_slug(slug: str) -> str:
+    if not _SLUG_RE.match(slug) or not 2 <= len(slug) <= 63:
+        raise typer.BadParameter(
+            f"invalid tenant slug: {slug!r} (2-63 chars, lowercase, digits, dashes)"
+        )
+    return slug
+
+
+def _supabase_settings(
+    supabase_url: str, service_role_key: str, allow_remote: bool
+) -> tuple[str, str]:
+    """Auth Admin API base URL and key; refuse non-local stacks unless allowed."""
+    url = supabase_url or os.environ.get("SUPABASE_URL", "")
+    key = service_role_key or os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url:
+        raise typer.BadParameter("set SUPABASE_URL or pass --supabase-url")
+    if not key:
+        raise typer.BadParameter("set SUPABASE_SERVICE_ROLE_KEY or pass --service-role-key")
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host not in _LOCAL_HOSTS and not allow_remote:
+        raise typer.BadParameter(
+            f"refusing to create an auth user against non-local {url!r};"
+            " pass --allow-remote if you really mean it"
+        )
+    return url.rstrip("/"), key
+
+
+def _auth_request(
+    base_url: str, key: str, method: str, path: str, payload: dict[str, object] | None = None
+) -> dict[str, object]:
+    """One Supabase Auth Admin API call (stdlib only: no new dependencies)."""
+    data = json.dumps(payload or {}).encode() if payload is not None else None
+    request = urllib.request.Request(
+        f"{base_url}/auth/v1/admin{path}",
+        data=data,
+        method=method,
+        headers={
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = response.read().decode()
+    except urllib.error.HTTPError as exc:
+        detail = exc.read().decode()[:300]
+        raise typer.BadParameter(f"auth admin API {method} {path}: {exc.code} {detail}") from exc
+    except OSError as exc:
+        raise typer.BadParameter(f"cannot reach auth admin API at {base_url}: {exc}") from exc
+    parsed = json.loads(body) if body else {}
+    if not isinstance(parsed, dict):
+        raise typer.BadParameter(f"auth admin API {method} {path}: unexpected response")
+    return parsed
+
+
+def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str:
+    response = _auth_request(
+        base_url,
+        key,
+        "POST",
+        "/users",
+        {"email": email, "password": password, "email_confirm": True},
+    )
+    user_id = response.get("id")
+    if not isinstance(user_id, str) or not user_id:
+        raise typer.BadParameter(f"auth admin API did not return a user id: {response!r}")
+    return user_id
+
+
+def _delete_auth_user(base_url: str, key: str, user_id: str) -> None:
+    try:
+        _auth_request(base_url, key, "DELETE", f"/users/{user_id}")
+    except typer.BadParameter as exc:
+        typer.echo(f"warning: could not clean up auth user {user_id}: {exc}")
+
+
+def _read_password(password_stdin: bool) -> tuple[str, bool]:
+    """Return (password, generated): read piped input or generate a secret."""
+    if password_stdin:
+        password = sys.stdin.readline().strip()
+        if not password:
+            raise typer.BadParameter("--password-stdin was given but stdin is empty")
+        return password, False
+    return secrets.token_urlsafe(18), True
+
+
+async def _fetch_tenant_id(conn: asyncpg.Connection, slug: str) -> UUID | None:
+    row = await conn.fetchrow("select id from core.tenant where slug = $1", slug)
+    return UUID(str(row["id"])) if row else None
+
+
+async def _existing_summary(conn: asyncpg.Connection, tenant_id: UUID) -> str:
+    modules = await conn.fetch(
+        "select module from meta.tenant_module"
+        " where tenant_id = $1 and state = 'enabled' order by module",
+        tenant_id,
+    )
+    users = await conn.fetchval(
+        "select count(distinct user_id) from core.user_role where tenant_id = $1", tenant_id
+    )
+    names = ", ".join(r["module"] for r in modules) or "(none)"
+    return f"modules: {names}; users: {int(users or 0)}"
+
+
+def _enable_plan(
+    requested: list[str],
+    manifests: dict[str, ModuleManifest],
+    installed: set[str],
+) -> list[str]:
+    """Dependency-ordered enable list: deps first, then auto-install bridges."""
+    for name in requested:
+        validate_module_name(name)
+        if name not in manifests:
+            raise typer.BadParameter(f"unknown module: {name!r}")
+    ordered = ordered_for(requested, manifests)
+    bridges = resolve_auto_install(set(ordered), manifests)
+    full = ordered_for(sorted(set(ordered) | bridges), manifests)
+    missing = [name for name in full if name not in installed]
+    if missing:
+        raise typer.BadParameter(
+            f"module(s) not installed (run `erp modules install` first): {', '.join(missing)}"
+        )
+    return full
+
+
+async def _installed_names(conn: asyncpg.Connection) -> set[str]:
+    try:
+        rows = await conn.fetch("select name from meta.installed_module where state = 'installed'")
+    except asyncpg.UndefinedTableError:
+        return set()
+    return {str(r["name"]) for r in rows}
+
+
+async def _enable_modules(
+    conn: asyncpg.Connection, tenant_id: UUID, modules: list[str]
+) -> list[str]:
+    """Mark modules enabled (idempotent); returns the newly enabled ones."""
+    newly: list[str] = []
+    for name in modules:
+        applied = await conn.fetchval(
+            "insert into meta.tenant_module (tenant_id, module, state)"
+            " values ($1, $2, 'enabled')"
+            " on conflict (tenant_id, module) do update set state = 'enabled',"
+            " updated_at = now() returning (xmax = 0)",
+            tenant_id,
+            name,
+        )
+        if bool(applied):
+            newly.append(name)
+    return newly
+
+
+def _quote_ident(name: str, what: str) -> str:
+    if not _IDENT_RE.match(name):
+        raise typer.BadParameter(f"demo data: invalid {what} name: {name!r}")
+    return f'"{name}"'
+
+
+async def _naming_series(
+    engine_conn: asyncpg.Connection,
+    tenant_id: UUID,
+    entity_key: str,
+    file_name: str,
+) -> str | None:
+    """Naming series for ``entity_key`` from its compiled document (as the API reads it).
+
+    Returns None for entities without a naming series (the loader then falls
+    back to a generated unique name). Wraps compiler lookup failures as
+    ``BadParameter`` so stale demo files fail with a usable message.
+    """
+    try:
+        compiled, _ = await get_compiled_entity(
+            EngineTransaction(engine_conn), tenant_id=tenant_id, entity_key=entity_key
+        )
+    except Exception as exc:
+        raise typer.BadParameter(
+            f"demo {file_name}: cannot compile entity {entity_key!r} ({exc})"
+        ) from exc
+    naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
+    if not isinstance(naming_rule, str) or not naming_rule:
+        return None
+    return naming_rule
+
+
+async def _load_sample_data(
+    engine_conn: asyncpg.Connection,
+    tenant_id: UUID,
+    user_id: UUID,
+    modules: list[str],
+    root: Path,
+) -> tuple[int, list[str]]:
+    """Load every enabled module's ``demo/*.yaml`` rows (engine role, tenant-scoped).
+
+    Names come from the same allocator the API uses: each row's name is
+    allocated with :func:`erp_core.naming.allocate_name` from the entity's
+    naming series inside this transaction, so the tenant counter advances
+    and the next API-created document continues the sequence. Entities
+    without a naming series fall back to a generated unique name. Demo rows
+    must not carry an explicit ``name``.
+
+    Returns (rows loaded, files loaded). Guarded by
+    ``meta.tenant_sample_seed``: each tenant loads sample data at most once.
+    """
+    async with engine_conn.transaction():
+        await engine_conn.execute(
+            "select set_config('app.tenant_id', $1, true), set_config('app.user_id', $2, true)",
+            str(tenant_id),
+            str(user_id),
+        )
+        seeded = await engine_conn.fetchval(
+            "select 1 from meta.tenant_sample_seed where tenant_id = $1", tenant_id
+        )
+        if seeded:
+            return 0, []
+        total = 0
+        files: list[str] = []
+        for module in modules:
+            demo_dir = root / "modules" / module / "demo"
+            if not demo_dir.is_dir():
+                continue
+            for path in sorted(demo_dir.glob("*.yaml")):
+                try:
+                    data = yaml.safe_load(path.read_text())
+                except yaml.YAMLError as exc:
+                    raise typer.BadParameter(f"demo {path.name}: invalid YAML ({exc})") from exc
+                if not isinstance(data, dict):
+                    raise typer.BadParameter(f"demo {path.name}: expected a mapping")
+                entity_key = data.get("entity")
+                rows = data.get("rows", [])
+                if not isinstance(entity_key, str) or not entity_key:
+                    raise typer.BadParameter(f"demo {path.name}: 'entity' must be a string")
+                if not isinstance(rows, list):
+                    raise typer.BadParameter(f"demo {path.name}: 'rows' must be a list")
+                entity = await engine_conn.fetchrow(
+                    "select table_name, is_active from meta.entity where key = $1",
+                    entity_key,
+                )
+                if entity is None or not bool(entity["is_active"]):
+                    raise typer.BadParameter(f"demo {path.name}: unknown entity {entity_key!r}")
+                table = str(entity["table_name"])
+                if "." not in table:
+                    raise typer.BadParameter(
+                        f"demo {path.name}: entity {entity_key!r} has no schema-qualified table"
+                    )
+                schema, table_name = table.split(".", 1)
+                prefix = f"{_quote_ident(schema, 'schema')}.{_quote_ident(table_name, 'table')}"
+                series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
+                for index, row in enumerate(rows):
+                    if not isinstance(row, dict):
+                        raise typer.BadParameter(
+                            f"demo {path.name}: rows[{index}] must be a mapping"
+                        )
+                    if "name" in row:
+                        raise typer.BadParameter(
+                            f"demo {path.name}: rows[{index}] must not carry an explicit"
+                            " 'name' (allocated from the entity naming series)"
+                        )
+                    if series is not None:
+                        allocated = await naming.allocate_name(
+                            engine_conn, tenant_id=tenant_id, series=series
+                        )
+                    else:
+                        allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
+                    columns = ["tenant_id", "name", *row.keys(), "owner_id", "created_by"]
+                    for column in row:
+                        _quote_ident(str(column), "column")
+                    values = [
+                        str(tenant_id),
+                        allocated,
+                        *[row[c] for c in row],
+                        str(user_id),
+                        str(user_id),
+                    ]
+                    placeholders = ", ".join(f"${i + 1}" for i in range(len(values)))
+                    cols = ", ".join(_quote_ident(c, "column") for c in columns)
+                    await engine_conn.execute(
+                        f"insert into {prefix} ({cols}) values ({placeholders})",
+                        *values,
+                    )
+                    total += 1
+                files.append(f"{module}/{path.name}")
+        await engine_conn.execute(
+            "insert into meta.tenant_sample_seed (tenant_id, loaded_modules) values ($1, $2)",
+            tenant_id,
+            modules,
+        )
+    return total, files
+
+
+@tenant_app.command("create")
+def create(
+    slug: str = typer.Argument(..., help="Tenant slug, e.g. demo"),
+    name: str = typer.Option("", "--name", help="Display name (defaults to the slug)"),
+    admin_email: str = typer.Option(
+        ..., "--admin-email", help="Admin user email (Supabase Auth user)"
+    ),
+    with_sample_data: bool = typer.Option(
+        False, "--with-sample-data", help="Load each enabled module's demo/*.yaml rows once"
+    ),
+    modules: str = typer.Option(
+        "",
+        "--modules",
+        help="Comma-separated modules to enable (default: every installed module)",
+    ),
+    password_stdin: bool = typer.Option(
+        False,
+        "--password-stdin",
+        help="Read the admin password from stdin instead of generating one",
+    ),
+    allow_remote: bool = typer.Option(
+        False, "--allow-remote", help="Allow auth user creation against a non-local Supabase URL"
+    ),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+    engine_database_url: str = typer.Option(
+        "",
+        "--engine-database-url",
+        envvar="ENGINE_DATABASE_URL",
+        help="Engine-role URL for sample data (defaults to $ENGINE_DATABASE_URL)",
+    ),
+    supabase_url: str = typer.Option(
+        "", "--supabase-url", envvar="SUPABASE_URL", help="Supabase URL (Auth Admin API)"
+    ),
+    service_role_key: str = typer.Option(
+        "",
+        "--service-role-key",
+        envvar="SUPABASE_SERVICE_ROLE_KEY",
+        help="Service-role key (Auth Admin API; never printed)",
+    ),
+) -> None:
+    """Create a tenant with a Tenant Admin login (idempotent per slug)."""
+    _validate_slug(slug)
+    url = resolve_database_url(database_url)
+    api_url, api_key = _supabase_settings(supabase_url, service_role_key, allow_remote)
+    root = repo_root()
+    manifests = manifests_or_error(root)
+
+    existing, summary, installed = asyncio.run(_create_preflight(url, slug))
+    if existing is not None:
+        typer.echo(f"tenant {slug!r} already exists (id {existing}); {summary}")
+        return
+
+    requested = [m.strip() for m in modules.split(",") if m.strip()]
+    if not requested:
+        requested = sorted(installed)
+        if not requested:
+            raise typer.BadParameter("no modules installed; run `erp modules install --all` first")
+    plan = _enable_plan(requested, manifests, installed)
+    password, generated = _read_password(password_stdin)
+
+    auth_user_id = _create_auth_user(api_url, api_key, admin_email, password)
+    try:
+        user_uuid = UUID(auth_user_id)
+    except ValueError as exc:
+        _delete_auth_user(api_url, api_key, auth_user_id)
+        raise typer.BadParameter(
+            f"auth admin API returned an invalid user id: {auth_user_id!r}"
+        ) from exc
+    try:
+        tenant_id = asyncio.run(
+            _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan)
+        )
+    except Exception:
+        _delete_auth_user(api_url, api_key, auth_user_id)
+        raise
+
+    sample_note = ""
+    if with_sample_data:
+        engine_url = engine_database_url or os.environ.get("ENGINE_DATABASE_URL", "")
+        if not engine_url:
+            raise typer.BadParameter(
+                "set ENGINE_DATABASE_URL or pass --engine-database-url for --with-sample-data"
+            )
+        rows_loaded, files = asyncio.run(_load_sample(engine_url, tenant_id, user_uuid, plan, root))
+        if files:
+            sample_note = f"; sample data: {rows_loaded} row(s) from {', '.join(files)}"
+        else:
+            sample_note = "; sample data already loaded, skipped"
+
+    typer.echo(f"tenant {slug!r} created (id {tenant_id})")
+    typer.echo(f"modules enabled: {', '.join(plan)}{sample_note}")
+    typer.echo(f"admin: {admin_email}")
+    if generated:
+        typer.echo(f"admin password (shown once, never stored): {password}")
+
+
+async def _create_preflight(url: str, slug: str) -> tuple[UUID | None, str, set[str]]:
+    """Idempotency check plus installed-module set in one connection."""
+    conn = await asyncpg.connect(url)
+    try:
+        tenant_id = await _fetch_tenant_id(conn, slug)
+        if tenant_id is None:
+            return None, "", await _installed_names(conn)
+        return tenant_id, await _existing_summary(conn, tenant_id), set()
+    finally:
+        await conn.close()
+
+
+async def _create_tenant_rows(
+    url: str,
+    slug: str,
+    display_name: str,
+    admin_email: str,
+    user_id: UUID,
+    plan: list[str],
+) -> UUID:
+    """Insert tenant, Tenant Admin role, user row, membership and modules atomically."""
+    conn = await asyncpg.connect(url)
+    try:
+        async with conn.transaction():
+            tenant_id = UUID(
+                str(
+                    await conn.fetchval(
+                        "insert into core.tenant (name, slug) values ($1, $2) returning id",
+                        display_name,
+                        slug,
+                    )
+                )
+            )
+            role_id = await conn.fetchval(
+                "insert into core.role (tenant_id, name, description)"
+                " values ($1, 'Tenant Admin', 'Full tenant administration')"
+                " returning id",
+                tenant_id,
+            )
+            await conn.execute(
+                'insert into core."user" (id, active_tenant_id, display_name) values ($1, $2, $3)',
+                user_id,
+                tenant_id,
+                admin_email,
+            )
+            await conn.execute(
+                "insert into core.user_role (tenant_id, user_id, role_id) values ($1, $2, $3)",
+                tenant_id,
+                user_id,
+                role_id,
+            )
+            await _enable_modules(conn, tenant_id, plan)
+            return tenant_id
+    finally:
+        await conn.close()
+
+
+async def _load_sample(
+    engine_url: str,
+    tenant_id: UUID,
+    user_id: UUID,
+    plan: list[str],
+    root: Path,
+) -> tuple[int, list[str]]:
+    conn = await asyncpg.connect(engine_url)
+    try:
+        return await _load_sample_data(conn, tenant_id, user_id, plan, root)
+    finally:
+        await conn.close()
+
+
+@tenant_app.command("enable")
+def enable(
+    tenant: str = typer.Argument(..., help="Tenant slug"),
+    module: str = typer.Argument(..., help="Module name, e.g. crm"),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """Enable a module for a tenant (dependencies and auto-install bridges first)."""
+    _validate_slug(tenant)
+    validate_module_name(module)
+    url = resolve_database_url(database_url)
+    plan, newly = asyncio.run(_enable_flow(url, tenant, [module]))
+    for name in plan:
+        state = "enabled" if name in newly else "already enabled"
+        typer.echo(f"tenant {tenant!r}: module {name} {state}")
+
+
+async def _enable_flow(url: str, slug: str, requested: list[str]) -> tuple[list[str], list[str]]:
+    conn = await asyncpg.connect(url)
+    try:
+        tenant_id = await _fetch_tenant_id(conn, slug)
+        if tenant_id is None:
+            raise typer.BadParameter(f"unknown tenant: {slug!r}")
+        installed = await _installed_names(conn)
+        plan = _enable_plan(requested, manifests_or_error(repo_root()), installed)
+        newly = await _enable_modules(conn, tenant_id, plan)
+        return plan, newly
+    finally:
+        await conn.close()
+
+
+@tenant_app.command("disable")
+def disable(
+    tenant: str = typer.Argument(..., help="Tenant slug"),
+    module: str = typer.Argument(..., help="Module name, e.g. crm"),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """Disable a module for a tenant (data is kept, the module can be re-enabled)."""
+    _validate_slug(tenant)
+    validate_module_name(module)
+    url = resolve_database_url(database_url)
+    asyncio.run(_disable_flow(url, tenant, module))
+
+
+async def _disable_flow(url: str, slug: str, module: str) -> None:
+    conn = await asyncpg.connect(url)
+    try:
+        tenant_id = await _fetch_tenant_id(conn, slug)
+        if tenant_id is None:
+            raise typer.BadParameter(f"unknown tenant: {slug!r}")
+        row = await conn.fetchrow(
+            "select state from meta.tenant_module where tenant_id = $1 and module = $2",
+            tenant_id,
+            module,
+        )
+        if row is None or str(row["state"]) != "enabled":
+            typer.echo(f"tenant {slug!r}: module {module} already disabled")
+            return
+        dependents = await _dependents(conn, tenant_id, module)
+        if dependents:
+            typer.echo(
+                f"warning: still-enabled module(s) depend on {module}: {', '.join(dependents)}"
+            )
+        await conn.execute(
+            "update meta.tenant_module set state = 'disabled', updated_at = now()"
+            " where tenant_id = $1 and module = $2",
+            tenant_id,
+            module,
+        )
+        typer.echo(f"tenant {slug!r}: module {module} disabled (data kept)")
+    finally:
+        await conn.close()
+
+
+async def _dependents(conn: asyncpg.Connection, tenant_id: UUID, module: str) -> list[str]:
+    """Enabled modules whose dependency closure contains ``module``."""
+    rows = await conn.fetch(
+        "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
+        tenant_id,
+    )
+    manifests = manifests_or_error(repo_root())
+    found: list[str] = []
+    for record in rows:
+        other = str(record["module"])
+        if other == module or other not in manifests:
+            continue
+        try:
+            needs = closure(other, manifests)
+        except typer.BadParameter:
+            continue
+        if module in needs:
+            found.append(other)
+    return sorted(found)
+
+
+@tenant_app.command("list")
+def list_tenants(
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """List tenants with enabled-module and user counts."""
+    url = resolve_database_url(database_url)
+    rows = asyncio.run(_list_flow(url))
+    typer.echo("slug\tname\tstatus\tmodules\tusers")
+    for record in rows:
+        typer.echo(
+            f"{record['slug']}\t{record['name']}\t{record['status']}"
+            f"\t{record['modules']}\t{record['users']}"
+        )
+
+
+async def _list_flow(url: str) -> list[asyncpg.Record]:
+    conn = await asyncpg.connect(url)
+    try:
+        rows = await conn.fetch(
+            "select t.slug, t.name, t.status,"
+            " (select count(*) from meta.tenant_module m"
+            " where m.tenant_id = t.id and m.state = 'enabled') as modules,"
+            " (select count(distinct user_id) from core.user_role r"
+            " where r.tenant_id = t.id) as users"
+            " from core.tenant t order by t.slug"
+        )
+        return list(rows)
+    finally:
+        await conn.close()
+
+
+@tenant_app.command("show")
+def show(
+    slug: str = typer.Argument(..., help="Tenant slug"),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """Show one tenant: modules, users and roles."""
+    _validate_slug(slug)
+    url = resolve_database_url(database_url)
+    asyncio.run(_show_flow(url, slug))
+
+
+async def _show_flow(url: str, slug: str) -> None:
+    conn = await asyncpg.connect(url)
+    try:
+        tenant = await conn.fetchrow(
+            "select id, name, status from core.tenant where slug = $1", slug
+        )
+        if tenant is None:
+            raise typer.BadParameter(f"unknown tenant: {slug!r}")
+        tenant_id = UUID(str(tenant["id"]))
+        typer.echo(f"slug: {slug}")
+        typer.echo(f"name: {tenant['name']}")
+        typer.echo(f"status: {tenant['status']}")
+        modules = await conn.fetch(
+            "select module, state from meta.tenant_module where tenant_id = $1 order by module",
+            tenant_id,
+        )
+        typer.echo("modules:")
+        if not modules:
+            typer.echo("  (none)")
+        for record in modules:
+            typer.echo(f"  {record['module']}: {record['state']}")
+        users = await conn.fetch(
+            "select u.display_name, au.email from core.user_role m"
+            ' join core."user" u on u.id = m.user_id'
+            " join auth.users au on au.id = m.user_id"
+            " where m.tenant_id = $1"
+            " group by u.display_name, au.email order by au.email",
+            tenant_id,
+        )
+        typer.echo("users:")
+        if not users:
+            typer.echo("  (none)")
+        for record in users:
+            typer.echo(f"  {record['email']} ({record['display_name']})")
+        roles = await conn.fetch(
+            "select name from core.role where tenant_id = $1 order by name", tenant_id
+        )
+        typer.echo("roles:")
+        if not roles:
+            typer.echo("  (none)")
+        for record in roles:
+            typer.echo(f"  {record['name']}")
+    finally:
+        await conn.close()

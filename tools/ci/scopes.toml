@@ -56,6 +56,7 @@ kind = "python"
 paths = ["tools/erp-cli/**"]
 deps = ["erp-core"]
 src = "tools/erp-cli"
+tests = "tools/erp-cli/tests"
 
 [scopes.license-check]
 kind = "python"
