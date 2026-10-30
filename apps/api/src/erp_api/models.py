@@ -109,7 +109,10 @@ def python_type_for(field: CompiledField) -> Any:
         if choices is not None:
             return Literal[tuple(choices)]
         return str
-    if field.type == "link":
+    if field.type in ("link", "dynamic_link"):
+        # ``dynamic_link`` holds a UUID too (issue #25): the target entity key
+        # lives in a sibling column named by the field's ``entity_field``
+        # option, and the sibling value resolves which entity to validate.
         return UUID
     if field.type == "table":
         # Rows are validated per row against the child entity's write model
