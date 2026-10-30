@@ -77,6 +77,26 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** One row of the link autocomplete (`GET /api/v1/resource/{entity}/search`). */
+export interface LinkSearchItem {
+  id: string;
+  name?: string | null;
+  [field: string]: unknown;
+}
+
+/** Autocomplete payload: only `id`, `name` and readable title/search fields. */
+export interface LinkSearchResult {
+  items: LinkSearchItem[];
+}
+
+export interface SearchLinksOptions {
+  /** Search text (`q`). Empty or blank returns no rows. */
+  query?: string;
+  /** Page size (server clamps to 1–50). */
+  limit?: number;
+  signal?: AbortSignal;
+}
+
 function errorMessage(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null) {
     const record = body as Record<string, unknown>;
@@ -319,6 +339,27 @@ export function createApiClient(opts: ApiClientOptions) {
       request<ListResponse>(`/api/v1/resource/${entity}${searchParams(params ?? {})}`, {
         signal: params?.signal,
       }),
+
+    /**
+     * Link autocomplete (`ARCHITECTURE.md` §12): returns only `id`, `name`
+     * and the entity's readable title/search fields within the caller's
+     * tenant, record rules and field permissions. Blank queries return no
+     * rows; stale requests should pass an `AbortSignal` (the link widgets
+     * abort the previous keystroke's request). Unknown entities 404, which
+     * surfaces as `ApiError` like any other missing document.
+     */
+    searchLinks: (
+      entity: string,
+      query: string,
+      options?: { limit?: number; signal?: AbortSignal },
+    ): Promise<LinkSearchResult> => {
+      const params = new URLSearchParams();
+      params.set("q", query);
+      if (options?.limit !== undefined) params.set("limit", String(options.limit));
+      return request<LinkSearchResult>(`/api/v1/resource/${entity}/search?${params.toString()}`, {
+        signal: options?.signal,
+      });
+    },
 
     getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
