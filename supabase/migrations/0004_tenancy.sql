@@ -40,7 +40,7 @@ create table core.role (
 
 -- Membership: which roles a user holds in which tenant. The primary key is
 -- (tenant_id, user_id, role_id) so a user may hold several roles per tenant
--- and belong o several tenants.
+-- and belong to several tenants.
 create table core.user_role (
   tenant_id uuid not null constraint fk_user_role_tenant_id references core.tenant (id) on delete cascade,
   user_id uuid not null constraint fk_user_role_user_id references core."user" (id) on delete cascade,
@@ -154,15 +154,6 @@ grant select, insert, update, delete on core.user_role to erp_engine;
 grant select on core.platform_admin to erp_engine;
 revoke all on core.tenant, core."user", core.role, core.user_role, core.platform_admin
   from public, anon, authenticated;
-
--- The token hook (§15.1) reads membership from server-controlled tables.
-do $$ begin
-  if exists (select 1 from pg_roles where rolname = 'supabase_auth_admin') then
-    grant select on core."user" to supabase_auth_admin;
-    grant select on core.user_role to supabase_auth_admin;
-    grant select on core.platform_admin to supabase_auth_admin;
-  end if;
-end $$;
 
 revoke all on function core.check_user_role_tenant() from public, anon, authenticated;
 grant execute on function core.check_user_role_tenant() to erp_engine;
