@@ -45,6 +45,11 @@ ignore_missing_imports = true  # asyncpg ships no stubs/py.typed; calls are full
 module = "yaml.*"
 ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are fully annotated
 
+[[tool.mypy.overrides]]
+module = "jsonschema.*"
+ignore_missing_imports = true  # no stubs; schema validation boundary is fully annotated
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]
 testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests"]
