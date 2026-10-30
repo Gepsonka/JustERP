@@ -1,0 +1,496 @@
+{
+  "$schema": "../../../schemas/theme.schema.json",
+  "id": "justerp",
+  "name": "JustERP",
+  "description": "Default JustERP theme: black and neutral gray surfaces, petrol primary, amber attention accent.",
+  "colors": {
+    "background": {
+      "light": "#f4f4f4",
+      "dark": "#000000",
+      "usage": "Page background behind lists and forms."
+    },
+    "foreground": {
+      "light": "#111111",
+      "dark": "#ededed",
+      "usage": "Body text and headings on `background`, `card`, `popover`, `muted`, `secondary`, `accent`."
+    },
+    "card": {
+      "light": "#ffffff",
+      "dark": "#111111",
+      "usage": "Cards, form sections, table bodies."
+    },
+    "card-foreground": {
+      "light": "{foreground}",
+      "dark": "{foreground}",
+      "usage": "Text on `card`."
+    },
+    "popover": {
+      "light": "#ffffff",
+      "dark": "#181818",
+      "usage": "Menus, dropdowns, link-field search results, tooltips."
+    },
+    "popover-foreground": {
+      "light": "{foreground}",
+      "dark": "{foreground}",
+      "usage": "Text on `popover`."
+    },
+    "muted": {
+      "light": "#ededed",
+      "dark": "#1a1a1a",
+      "usage": "Table headers, read-only fields, empty states."
+    },
+    "muted-foreground": {
+      "light": "#5c5c5c",
+      "dark": "#a3a3a3",
+      "usage": "Secondary text: labels, help text, timestamps, placeholders. On `background`, `card`, `popover`, `muted`."
+    },
+    "secondary": {
+      "light": "#e6e6e6",
+      "dark": "#222222",
+      "usage": "Secondary buttons and neutral chips."
+    },
+    "secondary-foreground": {
+      "light": "#1a1a1a",
+      "dark": "#e4e4e4",
+      "usage": "Text on `secondary`."
+    },
+    "accent": {
+      "light": "#ebebeb",
+      "dark": "#262626",
+      "usage": "Hover and selected rows, active menu items (the shadcn `accent`: a quiet gray surface, not the brand colour)."
+    },
+    "accent-foreground": {
+      "light": "#111111",
+      "dark": "#f0f0f0",
+      "usage": "Text on `accent`."
+    },
+    "primary": {
+      "light": "#0b6168",
+      "dark": "#45b8b1",
+      "usage": "Brand petrol. Primary buttons, links, selected tabs, checked controls, progress."
+    },
+    "primary-foreground": {
+      "light": "#ffffff",
+      "dark": "#04201f",
+      "usage": "Text and icons on `primary`."
+    },
+    "primary-soft": {
+      "light": "#dcefef",
+      "dark": "#123336",
+      "usage": "Selected-state fill for chips, the current nav item, and highlighted totals."
+    },
+    "primary-soft-foreground": {
+      "light": "#0a4e54",
+      "dark": "#8fdcd5",
+      "usage": "Text on `primary-soft`."
+    },
+    "highlight": {
+      "light": "#e9a325",
+      "dark": "#e9ae45",
+      "usage": "Amber attention accent: unsaved changes, starred records, the 'needs you' dot. Fill only, never text on light surfaces."
+    },
+    "highlight-foreground": {
+      "light": "#2b1a00",
+      "dark": "#2b1a00",
+      "usage": "Text on `highlight`."
+    },
+    "border": {
+      "light": "#dedede",
+      "dark": "#262626",
+      "usage": "Hairlines: card edges, dividers, table row lines. Decorative only."
+    },
+    "border-strong": {
+      "light": "#bdbdbd",
+      "dark": "#3a3a3a",
+      "usage": "Section dividers and table header underline."
+    },
+    "input": {
+      "light": "#828282",
+      "dark": "#6e6e6e",
+      "usage": "Borders of inputs, selects, checkboxes and outline buttons (3:1 on `card` and `background`)."
+    },
+    "ring": {
+      "light": "{primary}",
+      "dark": "#5fd0c8",
+      "usage": "Keyboard focus ring: 2px solid with a 2px gap in the surface colour."
+    },
+    "destructive": {
+      "light": "#b8321f",
+      "dark": "#f08068",
+      "usage": "Delete and cancel-document actions; error fills."
+    },
+    "destructive-foreground": {
+      "light": "#ffffff",
+      "dark": "#2a0700",
+      "usage": "Text on `destructive`."
+    },
+    "success": {
+      "light": "#18703f",
+      "dark": "#4fc489",
+      "usage": "Success fills: completed, paid, in stock."
+    },
+    "success-foreground": {
+      "light": "#ffffff",
+      "dark": "#03200f",
+      "usage": "Text on `success`."
+    },
+    "warning": {
+      "light": "#e9a325",
+      "dark": "#e9ae45",
+      "usage": "Warning fills: overdue soon, low stock, pending approval."
+    },
+    "warning-foreground": {
+      "light": "#2b1a00",
+      "dark": "#2b1a00",
+      "usage": "Text on `warning`."
+    },
+    "info": {
+      "light": "#1f5bb8",
+      "dark": "#7ea9f0",
+      "usage": "Info fills: submitted, scheduled, informational notices."
+    },
+    "info-foreground": {
+      "light": "#ffffff",
+      "dark": "#061a3b",
+      "usage": "Text on `info`."
+    },
+    "success-soft": {
+      "light": "#e1f2e7",
+      "dark": "#0f2c1b",
+      "usage": "Badge and alert background for success."
+    },
+    "success-soft-foreground": {
+      "light": "#125a32",
+      "dark": "#8fdfb4",
+      "usage": "Text and icons on `success-soft`."
+    },
+    "warning-soft": {
+      "light": "#fcf0d6",
+      "dark": "#2f2410",
+      "usage": "Badge and alert background for warnings."
+    },
+    "warning-soft-foreground": {
+      "light": "#7a4600",
+      "dark": "#f0c77a",
+      "usage": "Text and icons on `warning-soft`."
+    },
+    "danger-soft": {
+      "light": "#fbe6e2",
+      "dark": "#36160f",
+      "usage": "Badge and alert background for errors and cancelled documents."
+    },
+    "danger-soft-foreground": {
+      "light": "#97261a",
+      "dark": "#f5a796",
+      "usage": "Text and icons on `danger-soft`."
+    },
+    "info-soft": {
+      "light": "#e3ecfa",
+      "dark": "#122440",
+      "usage": "Badge and alert background for info and submitted documents."
+    },
+    "info-soft-foreground": {
+      "light": "#184b9a",
+      "dark": "#a9c6f5",
+      "usage": "Text and icons on `info-soft`."
+    },
+    "sidebar": {
+      "light": "#0a0a0a",
+      "dark": "#000000",
+      "usage": "App navigation rail: near-black in light mode, black in dark mode."
+    },
+    "sidebar-foreground": {
+      "light": "#d0d0d0",
+      "dark": "#c4c4c4",
+      "usage": "Nav labels and icons on `sidebar`."
+    },
+    "sidebar-accent": {
+      "light": "#262626",
+      "dark": "#1f1f1f",
+      "usage": "Hovered and current nav item on `sidebar`."
+    },
+    "sidebar-accent-foreground": {
+      "light": "#ffffff",
+      "dark": "#f5f5f5",
+      "usage": "Text on `sidebar-accent`."
+    },
+    "sidebar-border": {
+      "light": "#1f1f1f",
+      "dark": "#1a1a1a",
+      "usage": "Dividers inside the sidebar."
+    },
+    "chart-1": {
+      "light": "{primary}",
+      "dark": "{primary}",
+      "usage": "Charts, first series (petrol)."
+    },
+    "chart-2": {
+      "light": "#b97a12",
+      "dark": "#e9ae45",
+      "usage": "Charts, second series (amber)."
+    },
+    "chart-3": {
+      "light": "#3d6fd1",
+      "dark": "#7ea9f0",
+      "usage": "Charts, third series (blue)."
+    },
+    "chart-4": {
+      "light": "#c8553b",
+      "dark": "#f08068",
+      "usage": "Charts, fourth series (brick)."
+    },
+    "chart-5": {
+      "light": "#6b8a35",
+      "dark": "#a5c46a",
+      "usage": "Charts, fifth series (olive)."
+    },
+    "chart-6": {
+      "light": "#7e5a96",
+      "dark": "#bb9ad0",
+      "usage": "Charts, sixth series (heather)."
+    }
+  },
+  "radius": {
+    "radius-xs": {
+      "value": "2px",
+      "usage": "Checkboxes, progress bars, keyboard shortcuts."
+    },
+    "radius-sm": {
+      "value": "4px",
+      "usage": "Badges, tags, table cell editors, tooltips."
+    },
+    "radius-md": {
+      "value": "6px",
+      "usage": "Buttons, inputs, selects, menu items."
+    },
+    "radius-lg": {
+      "value": "8px",
+      "usage": "Cards, form sections, popovers, alerts."
+    },
+    "radius-xl": {
+      "value": "12px",
+      "usage": "Dialogs, sheets, the command palette."
+    },
+    "radius-full": {
+      "value": "9999px",
+      "usage": "Pills, switches, avatars, count bubbles."
+    }
+  },
+  "borderWidth": {
+    "border-width": {
+      "value": "1px",
+      "usage": "Every hairline, card edge and control border."
+    },
+    "border-width-strong": {
+      "value": "2px",
+      "usage": "Selected cards, active tab underline, drop targets."
+    },
+    "ring-width": {
+      "value": "2px",
+      "usage": "Focus ring thickness."
+    },
+    "ring-offset": {
+      "value": "2px",
+      "usage": "Gap between a focused element and its ring, filled with the surface colour."
+    }
+  },
+  "shadow": {
+    "shadow-xs": {
+      "light": "0 1px 1px #0000000d",
+      "dark": "0 1px 1px #00000066",
+      "usage": "Inputs and buttons at rest."
+    },
+    "shadow-sm": {
+      "light": "0 1px 2px #0000000f, 0 1px 3px #0000001a",
+      "dark": "0 1px 3px #00000099",
+      "usage": "Cards and table containers."
+    },
+    "shadow-md": {
+      "light": "0 4px 8px -2px #00000014, 0 2px 4px -2px #0000000f",
+      "dark": "0 6px 12px -2px #000000b3",
+      "usage": "Popovers, dropdowns, link-field results."
+    },
+    "shadow-lg": {
+      "light": "0 12px 24px -4px #0000001f, 0 4px 8px -4px #0000000f",
+      "dark": "0 16px 32px -4px #000000cc",
+      "usage": "Dialogs, sheets, the command palette."
+    }
+  },
+  "spacing": {
+    "space-1": {
+      "value": "4px",
+      "usage": "Icon-to-label gap, badge padding."
+    },
+    "space-2": {
+      "value": "8px",
+      "usage": "Control padding, gaps between buttons."
+    },
+    "space-3": {
+      "value": "12px",
+      "usage": "Table cell padding, between form rows."
+    },
+    "space-4": {
+      "value": "16px",
+      "usage": "Card padding, page gutter on phones."
+    },
+    "space-6": {
+      "value": "24px",
+      "usage": "Between form sections."
+    },
+    "space-8": {
+      "value": "32px",
+      "usage": "Page gutter on desktop."
+    }
+  },
+  "opacity": {
+    "opacity-disabled": {
+      "value": "0.5",
+      "usage": "Disabled controls."
+    }
+  },
+  "fonts": {
+    "sans": "system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif",
+    "mono": "ui-monospace, \"SF Mono\", \"Cascadia Mono\", Menlo, Consolas, monospace"
+  },
+  "contrast": [
+    {
+      "text": "foreground",
+      "on": ["background", "card", "popover", "muted", "secondary", "accent"],
+      "min": 4.5
+    },
+    {
+      "text": "muted-foreground",
+      "on": ["background", "card", "popover", "muted"],
+      "min": 4.5
+    },
+    {
+      "text": "primary",
+      "on": ["background", "card"],
+      "min": 4.5,
+      "why": "Links."
+    },
+    {
+      "text": "destructive",
+      "on": ["card"],
+      "min": 4.5,
+      "why": "Field error messages."
+    },
+    {
+      "text": "secondary-foreground",
+      "on": ["secondary"],
+      "min": 4.5
+    },
+    {
+      "text": "accent-foreground",
+      "on": ["accent"],
+      "min": 4.5
+    },
+    {
+      "text": "primary-foreground",
+      "on": ["primary"],
+      "min": 4.5
+    },
+    {
+      "text": "primary-soft-foreground",
+      "on": ["primary-soft"],
+      "min": 4.5
+    },
+    {
+      "text": "highlight-foreground",
+      "on": ["highlight"],
+      "min": 4.5
+    },
+    {
+      "text": "destructive-foreground",
+      "on": ["destructive"],
+      "min": 4.5
+    },
+    {
+      "text": "success-foreground",
+      "on": ["success"],
+      "min": 4.5
+    },
+    {
+      "text": "warning-foreground",
+      "on": ["warning"],
+      "min": 4.5
+    },
+    {
+      "text": "info-foreground",
+      "on": ["info"],
+      "min": 4.5
+    },
+    {
+      "text": "sidebar-foreground",
+      "on": ["sidebar"],
+      "min": 4.5
+    },
+    {
+      "text": "sidebar-accent-foreground",
+      "on": ["sidebar-accent"],
+      "min": 4.5
+    },
+    {
+      "text": "success-soft-foreground",
+      "on": ["success-soft"],
+      "min": 4.5
+    },
+    {
+      "text": "warning-soft-foreground",
+      "on": ["warning-soft"],
+      "min": 4.5
+    },
+    {
+      "text": "danger-soft-foreground",
+      "on": ["danger-soft"],
+      "min": 4.5
+    },
+    {
+      "text": "info-soft-foreground",
+      "on": ["info-soft"],
+      "min": 4.5
+    },
+    {
+      "text": "input",
+      "on": ["background", "card"],
+      "min": 3,
+      "why": "Control borders."
+    },
+    {
+      "text": "ring",
+      "on": ["background", "card", "popover", "muted"],
+      "min": 3,
+      "why": "Focus ring."
+    },
+    {
+      "text": "chart-1",
+      "on": ["card"],
+      "min": 3
+    },
+    {
+      "text": "chart-2",
+      "on": ["card"],
+      "min": 3
+    },
+    {
+      "text": "chart-3",
+      "on": ["card"],
+      "min": 3
+    },
+    {
+      "text": "chart-4",
+      "on": ["card"],
+      "min": 3
+    },
+    {
+      "text": "chart-5",
+      "on": ["card"],
+      "min": 3
+    },
+    {
+      "text": "chart-6",
+      "on": ["card"],
+      "min": 3
+    }
+  ]
+}

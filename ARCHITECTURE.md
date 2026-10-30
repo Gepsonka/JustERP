@@ -487,6 +487,7 @@ This is the mechanism that makes upgrades safe. Each layer only stores **its own
 | `print_format`      | Custom invoice or document templates                                                                         |
 | `report`            | Saved report definitions                                                                                     |
 | `automation`        | No-code rules (when X, do Y). Server scripts come later (Section 10.8)                                       |
+| `theme`             | Tenant or company theme: overrides of design tokens (colors, radius, shadows) on the base theme (17.7)       |
 
 ### Safety rules
 
@@ -1446,6 +1447,22 @@ Modules **disabled for a tenant** are filtered out at runtime using `GET /api/v1
 - **Permission manager:** role × entity matrix, record rules.
 - **Report builder:** see Section 18.
 - **Print format editor:** HTML/Jinja template with live preview.
+- **Theme editor:** override design tokens with live preview and a contrast check (17.7).
+
+### 17.7 Theming and design tokens
+
+Every color, radius, border width, shadow, spacing step and font stack is a **design token** defined in one config file, `packages/ui/themes/justerp.theme.json` (schema: `schemas/theme.schema.json`). The `@justerp/ui` theme engine compiles it to CSS custom properties with shadcn/ui names (`--background`, `--primary`, `--radius-md`, ...). Components only use tokens; no literal colors.
+
+```
+justerp.theme.json  ->  resolveTheme()  ->  checkContrast()  ->  themeToCss()  ->  theme.css (:root, both modes)
+tenant theme JSON   ->  resolveTheme(base, override)  ->  same checks  ->  CSS scoped to :root[data-brand="<id>"]
+```
+
+- **Modes:** light and dark for every theme. Mode follows `prefers-color-scheme` unless `<html data-theme="light|dark">` is set (user preference).
+- **User themes** are small override files (`"extends": "justerp"`) that list only the tokens they change. A recolored fill without its `*-foreground` gets white or ink, whichever reads better. Aliases (`"ring": "{primary}"`) follow the override.
+- **Validation:** only known tokens; colors are hex only, lengths plain units, shadows plain lengths and hex colors, font stacks names only. No `var()`, `url()` or other functions, so a tenant theme can never inject CSS. Every theme must pass the base config's **contrast rules** (WCAG 2: 4.5:1 for text, 3:1 for control borders, focus ring and chart marks) in both modes, or it is rejected with the failing pairs.
+- **Tenant themes** are `theme` customizations (Section 8), edited in the theme editor (17.6) and served by `GET /api/v1/meta/theme` with an ETag. The frontend compiles them with the same engine at runtime and sets `data-brand` on `<html>`. A company in a multi-company tenant may have its own theme (letterhead colors in print formats use the same tokens).
+- **The design system reference** is generated from the same config (`build:theme --tokens`), so docs and code cannot drift.
 
 ---
 
