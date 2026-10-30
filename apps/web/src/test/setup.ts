@@ -1,8 +1,11 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterAll, afterEach, beforeAll } from "vitest";
+import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { useSessionStore, useUiStore } from "@justerp/engine";
+import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
+
+expect.extend(axeMatchers);
 
 afterEach(() => {
   cleanup();

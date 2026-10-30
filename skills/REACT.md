@@ -249,7 +249,13 @@ function useRealtimeInvalidation(entity: string, documentId: DocumentId | undefi
 
 # shadcn/ui and Styling
 
-- **`packages/ui` owns the primitives.** Add new ones with the shadcn CLI into that package. Keep edits to generated primitives minimal and documented, so upgrades stay possible.
+- **`packages/ui` owns the primitives.** Add new ones with the shadcn CLI into that package. Keep edits to generated primitives minimal and documented, so upgrades stay possible. Tailwind stays at 3.4, so run a 2.x CLI that still supports v3 and point it at the package:
+  ```bash
+  cd packages/ui && pnpm dlx shadcn@2.3.0 add button
+  ```
+  The CLI reads `packages/ui/components.json` (style `new-york`, `src/styles/base.css`, aliases `@/components/ui`, icon library `lucide`) and drops the component into `src/components/ui/`; export it from the package index. Prefer the Tailwind-3 sources (https://v3.shadcn.com/docs/components) if the CLI tries to pull v4 code.
+- **Import Radix from the unified `radix-ui` package** (`import { Dialog } from "radix-ui"`), never add `@radix-ui/react-*` packages. New runtime dependencies must pass `tools/license-check` (`license-policy.toml` allows MIT/ISC/Apache-2.0) — `cva`, `tailwind-merge`, `cmdk`, `sonner`, `react-day-picker` are already approved.
+- **Document every post-generation edit** with a comment at the top of the primitive (why it diverges from stock shadcn) so upgrades can re-apply it.
 - **Compose, don't fork.** Build ERP components (`DocumentHeader`, `LinkCombobox`, `StatusBadge`) on top of primitives.
 - **Variants with `cva`**, class merging with `cn()`. No string concatenation of class names.
 - **Design tokens only:** use theme CSS variables and Tailwind token classes (`bg-background`, `text-muted-foreground`, `border-border`). No hard-coded hex colors, so light and dark mode both work.

@@ -37,6 +37,7 @@ import {
   TableHeader,
   TableRow,
   Tabs,
+  TabsContent,
   TabsList,
   TabsTrigger,
   type StatusTone,
@@ -483,7 +484,7 @@ function ListTable({
             </Badge>
           </TabsTrigger>
         </TabsList>
-      </Tabs>
+        <TabsContent value="all">
       {isMobile ? (
         <ul className="mt-3 flex flex-col gap-3" aria-label={`${entityLabel} records`}>
           {rows.map((row) => {
@@ -536,7 +537,7 @@ function ListTable({
                         aria-label="Select all rows"
                       />
                     </TableHead>
-                    {group.headers.map((header, index) => {
+                    {group.headers.map((header) => {
                       const sorted = header.column.getIsSorted();
                       return (
                         <TableHead
@@ -713,6 +714,8 @@ function ListTable({
           </Button>
         </div>
       </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
