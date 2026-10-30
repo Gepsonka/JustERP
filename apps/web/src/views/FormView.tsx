@@ -7,6 +7,7 @@ import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
   ApiError,
   buildZodSchema,
+  fieldLabel,
   recordTitle,
   shouldShowField,
   useUiStore,
@@ -30,6 +31,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  HideFieldLabels,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -184,6 +186,9 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     documentId === null || doc === undefined ? blankValues(meta) : documentValues(meta, doc);
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
   const title = documentId === null || doc === undefined ? null : recordTitle(meta, doc);
+  const rawName = doc?.["name"];
+  const docName =
+    documentId === null || typeof rawName !== "string" || rawName === "" ? null : rawName;
   const statusValue = doc !== undefined && typeof doc["status"] === "string" ? doc["status"] : null;
 
   return (
@@ -194,6 +199,7 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       layout={layout}
       initial={initial}
       title={title}
+      docName={docName}
       version={version}
       documentId={documentId}
       statusValue={statusValue}
@@ -209,6 +215,11 @@ interface FormBodyProps {
   initial: Record<string, unknown>;
   /** Record title for an existing document, null for a new one. */
   title: string | null;
+  /**
+   * Naming-series `name` (e.g. `CUST-00001`) for the header chip; falls
+   * back to the UUID when `name` is absent. Null for a new document.
+   */
+  docName: string | null;
   version: number | null;
   documentId: string | null;
   /** Raw `status` value for the header badge, null when absent. */
@@ -242,6 +253,7 @@ function FormBody({
   layout,
   initial,
   title,
+  docName,
   version,
   documentId,
   statusValue,
@@ -334,67 +346,79 @@ function FormBody({
 
   return (
     <section aria-label={meta.label} className="mx-auto w-full max-w-7xl">
-      <div className="mb-1 flex flex-wrap items-center gap-2">
-        <Link
-          to={`/app/${entity}`}
-          aria-label={`Back to ${meta.label}`}
-          className={buttonVariants({ variant: "ghost", size: "icon" })}
-        >
-          <ArrowLeft className="size-4" aria-hidden="true" />
-        </Link>
-        <h1 className="min-w-0 flex-1 text-2xl font-semibold tracking-tight">
-          {documentId === null ? `New ${meta.label}` : (title ?? meta.label)}
-        </h1>
-        {documentId !== null && (
-          <code className="rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
-            {documentId}
-          </code>
-        )}
-        {statusValue !== null && (
-          <StatusBadge tone={toneForStatus(statusValue)} title={`Status: ${statusValue}`}>
-            {statusValue}
-          </StatusBadge>
-        )}
-        {isDirty && (
-          <span
-            aria-label="Unsaved changes"
-            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
+      {/* No fixed height anywhere here: the title row wraps onto multiple
+          lines and the actions row wraps underneath when space runs short,
+          so a long title can never overlap the first card (320–1920px). */}
+      <div className="mb-1 flex flex-col gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Link
+            to={`/app/${entity}`}
+            aria-label={`Back to ${meta.label}`}
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
           >
-            <span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
-            Unsaved changes
-          </span>
-        )}
-        <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" disabled={!isDirty} onClick={() => reset(initial)}>
-            Discard
-          </Button>
-          <Button
-            type="button"
-            disabled={isSubmitting}
-            onClick={() => void handleSubmit((values) => onSubmit(values))()}
-          >
-            {isSubmitting ? "Saving…" : "Save"}
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button type="button" variant="ghost" size="icon" aria-label="More actions">
-                <MoreHorizontal className="size-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={activityOpen ? "Hide activity" : "Show activity"}
-            aria-expanded={activityOpen}
-            onClick={() => setActivityOpen((open) => !open)}
-          >
-            <PanelRight className="size-4" aria-hidden="true" />
-          </Button>
+            <ArrowLeft className="size-4" aria-hidden="true" />
+          </Link>
+          <h1 className="min-w-0 flex-1 basis-48 break-words text-2xl font-semibold tracking-tight">
+            {documentId === null ? `New ${meta.label}` : (title ?? meta.label)}
+          </h1>
+          {documentId !== null && (
+            <code className="shrink-0 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">
+              {docName ?? documentId}
+            </code>
+          )}
+          {statusValue !== null && (
+            <StatusBadge tone={toneForStatus(statusValue)} title={`Status: ${statusValue}`}>
+              {statusValue}
+            </StatusBadge>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          {isDirty && (
+            <span
+              aria-label="Unsaved changes"
+              className="inline-flex items-center gap-1.5 text-sm text-muted-foreground"
+            >
+              <span aria-hidden="true" className="size-2 rounded-full bg-highlight" />
+              Unsaved changes
+            </span>
+          )}
+          <div className="ms-auto flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={!isDirty}
+              onClick={() => reset(initial)}
+            >
+              Discard
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleSubmit((values) => onSubmit(values))()}
+            >
+              {isSubmitting ? "Saving…" : "Save"}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button type="button" variant="ghost" size="icon" aria-label="More actions">
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label={activityOpen ? "Hide activity" : "Show activity"}
+              aria-expanded={activityOpen}
+              onClick={() => setActivityOpen((open) => !open)}
+            >
+              <PanelRight className="size-4" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       </div>
       {conflict && (
@@ -582,7 +606,33 @@ interface SectionViewProps {
   form: FormHandle;
 }
 
+/**
+ * True when the section holds exactly one field whose label repeats the
+ * section title ("Notes" / "Notes"): the field label is then redundant
+ * for sighted users and renders visually hidden (still announced).
+ */
+function isRedundantLabel(meta: EntityMeta, node: SectionViewProps["node"]): boolean {
+  const title = node.section.label?.trim().toLowerCase();
+  if (title === undefined || title === "") return false;
+  const children = node.children ?? [];
+  const only = children.length === 1 ? children[0] : undefined;
+  if (only === undefined || !("field" in only)) return false;
+  const def = meta.fields.find((field) => field.name === only.field.field);
+  if (def === undefined) return false;
+  return fieldLabel(def).trim().toLowerCase() === title;
+}
+
 function SectionView({ entity, meta, node, saving, form }: SectionViewProps): JSX.Element {
+  const hideLabel = isRedundantLabel(meta, node);
+  const fields = (
+    <FormNodes
+      entity={entity}
+      meta={meta}
+      nodes={node.children ?? []}
+      saving={saving}
+      form={form}
+    />
+  );
   return (
     <Card aria-label={node.section.label ?? node.section.id}>
       {node.section.label !== undefined && (
@@ -592,13 +642,7 @@ function SectionView({ entity, meta, node, saving, form }: SectionViewProps): JS
       )}
       <CardContent className="pt-4">
         <div className="grid gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
-          <FormNodes
-            entity={entity}
-            meta={meta}
-            nodes={node.children ?? []}
-            saving={saving}
-            form={form}
-          />
+          {hideLabel ? <HideFieldLabels>{fields}</HideFieldLabels> : fields}
         </div>
       </CardContent>
     </Card>

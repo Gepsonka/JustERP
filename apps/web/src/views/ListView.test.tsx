@@ -38,6 +38,17 @@ describe("<ListView>", () => {
     expect(screen.getByRole("heading", { name: "Customer" })).toBeInTheDocument();
   });
 
+  it("captions rows with the naming-series name, never the UUID", async () => {
+    useBackend();
+    renderWithProviders(<ListView entity={ENTITY} />);
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.getByText("CUST-00001")).toBeInTheDocument();
+    expect(screen.getByText("CUST-00002")).toBeInTheDocument();
+    expect(screen.queryByText("rec-1")).toBeNull();
+    expect(screen.queryByText("rec-2")).toBeNull();
+  });
+
   it("shows an empty state with a New action when no records exist", async () => {
     useBackend([]);
     renderWithProviders(<ListView entity={ENTITY} />);

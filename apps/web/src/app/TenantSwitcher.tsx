@@ -206,7 +206,7 @@ function initials(name: string | null): string {
  * The raw tenant id stays in the accessible label so automation and tests
  * can assert the switch result.
  */
-export function TenantSwitcher(): JSX.Element {
+export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const [open, setOpen] = useState(false);
   const tenantsQuery = useQuery({
@@ -227,7 +227,10 @@ export function TenantSwitcher(): JSX.Element {
         type="button"
         aria-haspopup="dialog"
         aria-label="Switch tenant"
-        onClick={() => setOpen(true)}
+        onClick={() => {
+          setOpen(true);
+          onOpen?.();
+        }}
         className="flex min-h-[44px] items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         <span
@@ -240,11 +243,16 @@ export function TenantSwitcher(): JSX.Element {
           <span className="block truncate text-sm font-medium text-sidebar-foreground">
             {current?.name ?? shortTenant(tenantId)}
           </span>
-          <span className="block truncate text-xs text-sidebar-foreground/70">
+          {/* NB: `/70` modifiers do not apply to var-based token colors in
+              Tailwind 3 (nothing is generated); `opacity-70` dims instead. */}
+          <span className="block truncate text-xs text-sidebar-foreground opacity-70">
             {current?.slug ?? shortTenant(tenantId)}
           </span>
         </span>
-        <ChevronsUpDown className="size-4 shrink-0 text-sidebar-foreground/70" aria-hidden="true" />
+        <ChevronsUpDown
+          className="size-4 shrink-0 text-sidebar-foreground opacity-70"
+          aria-hidden="true"
+        />
       </button>
       <TenantSwitcherDialog open={open} onOpenChange={setOpen} />
     </div>

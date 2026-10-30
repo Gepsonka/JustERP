@@ -15,7 +15,7 @@ import {
   Settings,
   Sun,
 } from "lucide-react";
-import { useUiStore } from "@justerp/engine";
+import { recordTitle, useUiStore } from "@justerp/engine";
 import {
   Button,
   DropdownMenu,
@@ -35,6 +35,7 @@ import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useNavigation } from "../engine/navigation.js";
+import { useDocument, useEntityMeta } from "../engine/metadata.js";
 
 type ThemeMode = "light" | "dark" | "system";
 
@@ -82,7 +83,12 @@ function initials(email: string | null): string {
   return local.slice(0, 2).toUpperCase();
 }
 
-/** Best-effort shell breadcrumb from the navigation entries. */
+/**
+ * Best-effort shell breadcrumb from the navigation entries. On a record
+ * page the last crumb is the record title (title field, falling back to the
+ * naming-series `name`), resolved through the same cached document query
+ * the form view uses, so no extra network request happens.
+ */
 function useCrumbs(): { label: string; path: string | null }[] {
   const location = useLocation();
   const navigation = useNavigation();
@@ -92,15 +98,26 @@ function useCrumbs(): { label: string; path: string | null }[] {
       (entry) => location.pathname === entry.path || location.pathname.startsWith(`${entry.path}/`),
     )
     .sort((a, b) => b.path.length - a.path.length)[0];
+  const rest = match === undefined ? "" : location.pathname.slice(match.path.length);
+  const docId = rest !== "" && rest !== "/new" && rest.startsWith("/") ? rest.slice(1) : null;
+  const docEntity = match !== undefined && docId !== null ? match.path.replace(/^\/app\//, "") : "";
+  // Unconditional: both queries stay disabled until a record page matches.
+  const metaQuery = useEntityMeta(docEntity);
+  const docQuery = useDocument(docEntity, docId);
   if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
   const crumbs = [
     { label: "Home", path: "/" },
     { label: match.section, path: null as string | null },
     { label: match.label, path: location.pathname === match.path ? null : match.path },
   ];
-  const rest = location.pathname.slice(match.path.length);
   if (rest === "/new") crumbs.push({ label: "New", path: null });
-  else if (rest !== "" && rest.startsWith("/")) crumbs.push({ label: "Record", path: null });
+  else if (docId !== null) {
+    const meta = metaQuery.data?.data;
+    const doc = docQuery.data;
+    const title =
+      meta !== undefined && doc !== undefined ? (recordTitle(meta, doc) ?? "Record") : "Record";
+    crumbs.push({ label: title, path: null });
+  }
   return crumbs;
 }
 
@@ -169,7 +186,7 @@ export function AppShell(): JSX.Element {
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
-      header={<TenantSwitcher />}
+      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} />}
       footer={
         <RailFooter
           email={email}
@@ -187,7 +204,10 @@ export function AppShell(): JSX.Element {
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       {/* Desktop top bar: breadcrumb, palette trigger, controls. */}
       <header className="hidden h-14 items-center justify-between gap-4 border-b border-border bg-card px-4 md:flex">
-        <nav aria-label="Breadcrumb" className="min-w-0">
+        {/* `overflow-hidden` is the backstop: the current page never
+            truncates, so an extreme title clips here instead of scrolling
+            the page. Middle crumbs (`max-w-32 truncate`) ellipsis first. */}
+        <nav aria-label="Breadcrumb" className="min-w-0 overflow-hidden">
           <ol className="flex min-w-0 items-center gap-1 text-sm">
             {crumbs.map((crumb, index) => (
               <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
@@ -200,7 +220,7 @@ export function AppShell(): JSX.Element {
                 {crumb.path !== null && index < crumbs.length - 1 ? (
                   <Link
                     to={crumb.path}
-                    className="truncate text-muted-foreground hover:text-foreground"
+                    className="max-w-32 truncate text-muted-foreground hover:text-foreground"
                   >
                     {crumb.label}
                   </Link>
@@ -208,9 +228,11 @@ export function AppShell(): JSX.Element {
                   <span
                     aria-current={index === crumbs.length - 1 ? "page" : undefined}
                     className={
+                      // The current page is never truncated; when space runs
+                      // short the middle crumbs ellipsis first.
                       index === crumbs.length - 1
-                        ? "truncate font-medium"
-                        : "truncate text-muted-foreground"
+                        ? "shrink-0 font-medium"
+                        : "max-w-32 truncate text-muted-foreground"
                     }
                   >
                     {crumb.label}
@@ -523,7 +545,10 @@ function RailBody({
         <House className="size-4 shrink-0" aria-hidden="true" />
         Home
       </NavLink>
-      <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground/70">
+      {/* NB: `text-sidebar-foreground/70` generates nothing: Tailwind 3 drops
+          opacity modifiers on var-based token colors, so the `opacity-70`
+          utility carries the dimming instead. */}
+      <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground opacity-70">
         Apps
       </p>
       <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">

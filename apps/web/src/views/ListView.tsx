@@ -160,6 +160,16 @@ function toneForStatus(value: string): StatusTone {
   return "neutral";
 }
 
+/**
+ * Display identifier for a row: the document's naming-series `name`
+ * (e.g. `CUST-00001`), falling back to the UUID only when `name` is
+ * absent (older fixtures, partial field selections).
+ */
+function recordName(row: Document, fallbackId: string): string {
+  const name: unknown = row["name"];
+  return typeof name === "string" && name !== "" ? name : fallbackId;
+}
+
 function initialsOf(name: string): string {
   const words = name.split(/\s+/).filter((word) => word !== "");
   if (words.length === 0) return "–";
@@ -261,16 +271,19 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
 
   return (
     <section aria-label={meta.label}>
-      <div className="mb-1 flex items-start justify-between gap-2">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{meta.label}</h1>
+      {/* Wrapping header: Import/Export stay on sm+ only (the top bar `+`
+          covers New on phones), so nothing overflows a 375px viewport. */}
+      <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="break-words text-2xl font-semibold tracking-tight">{meta.label}</h1>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
             disabled
             title="Import is not available in this build"
+            className="hidden sm:inline-flex"
           >
             <Upload className="size-4" aria-hidden="true" />
             Import
@@ -280,6 +293,7 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
             variant="outline"
             disabled
             title="Export is not available in this build"
+            className="hidden sm:inline-flex"
           >
             <Download className="size-4" aria-hidden="true" />
             Export
@@ -636,7 +650,7 @@ function ListTable({
                                   <span className="min-w-0">
                                     <span className="block truncate font-medium">{title}</span>
                                     <span className="block truncate text-xs text-muted-foreground">
-                                      {id}
+                                      {recordName(row.original, id)}
                                     </span>
                                   </span>
                                 </span>
@@ -681,7 +695,7 @@ function ListTable({
           {selectedCount > 0 && (
             <div
               role="status"
-              className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg"
+              className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg"
             >
               <span>{selectedCount} selected</span>
               <Button
@@ -695,7 +709,7 @@ function ListTable({
               </Button>
             </div>
           )}
-          <div className="mt-3 flex items-center justify-between gap-2">
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <p role="status" className="text-sm text-muted-foreground">
               Showing {items.length} records
             </p>
