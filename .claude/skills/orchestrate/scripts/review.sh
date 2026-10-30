@@ -10,6 +10,10 @@ DB="${2:-}"
 cd "$WT"
 git fetch --quiet origin "$BASE"
 
+# The branch may have merged master since its dependencies were installed.
+( pnpm install --frozen-lockfile --prefer-offline && uv sync --all-packages --all-groups --quiet ) > /dev/null 2>&1 \
+  || echo "warning: dependency install failed; results below may be stale"
+
 echo "== issue #$ISSUE, branch $BRANCH, round $(cat "$STATE/rounds" 2>/dev/null || echo '?')"
 echo
 echo "== commits"
@@ -22,6 +26,8 @@ echo "== uncommitted"
 git status --short || true
 echo
 
+# Mirror the CI environment (.github/workflows/tests.yml): forced color changes CLI help output.
+export FORCE_COLOR=1
 failed=0
 check() {
   local name="$1"; shift
@@ -47,7 +53,9 @@ check "unit tests" pnpm test:unit
 check "theme up to date" pnpm --filter @justerp/ui build:theme --check
 check "licenses" uv run --all-packages --all-groups python tools/license-check/check_licenses.py
 if [[ "$DB" == "--db" ]]; then
-  check "db reset" supabase db reset --local
+  # Never reset the shared local database: other agents work in it. CI's database job applies every
+  # migration to a fresh database on each PR, so a from-scratch run is covered there.
+  check "this branch's migrations are applied" bash -c "cd '$WT' && '$SKILL_DIR/scripts/check-migrations.sh'"
   check "core module install" env DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres" uv run --all-packages --all-groups erp modules install core
   check "pgTAP" supabase test db
 fi

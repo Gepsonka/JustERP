@@ -70,6 +70,9 @@ run_pi() {
     echo "$SESSION_ID" > "$STATE/session-id"
     pi_args
     local fresh="$STATE/resume-$round-$1.md"
+    if [[ "$prompt_file" == "$STATE/brief.md" ]]; then
+      cp "$prompt_file" "$fresh"
+    else
     {
       cat "$STATE/brief.md"
       echo
@@ -80,6 +83,7 @@ run_pi() {
       echo "--- Current request ---"
       cat "$prompt_file"
     } > "$fresh"
+    fi
     echo "issue #$ISSUE round $round: starting fresh session $SESSION_ID ($1)"
     echo "----- fresh session $SESSION_ID ($1) -----" >> "$log"
     code=0
@@ -94,7 +98,9 @@ run_pi() {
   # A hung run is retried once in a fresh session.
   if [[ "$code" == 124 ]]; then start_fresh stalled; fi
   # The provider can refuse to replay a long session (HTTP 400).
-  if [[ "$code" != 0 && "$round" -gt 1 ]] && grep -q "API error (400)" "$log"; then start_fresh unresumable; fi
+  # Any provider API error (a refused replay of a long session, or a transient 4xx/5xx) is retried
+  # once in a fresh session after a short pause.
+  if [[ "$code" != 0 ]] && grep -q "API error" "$log"; then sleep 20; start_fresh api-error; fi
   # Some models end a turn by writing a tool call as text, or stop before the report. Nudge the
   # same session to carry on, at most MAX_NUDGES times, until the final report appears.
   while [[ "$code" == 0 && "$nudges" -lt "$MAX_NUDGES" ]] && ! grep -q "^## Acceptance criteria" "$log"; do

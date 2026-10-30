@@ -9,6 +9,10 @@ if [[ -f "$STATE/rounds" ]]; then
   exit 1
 fi
 mkdir -p "$STATE"
+# A unique pi session id per dispatch: reusing an id after a failed or reset attempt has made the
+# provider reject the first request (HTTP 400), so never reuse one.
+SESSION_ID="issue-$ISSUE-$(date +%s)"
+echo "$SESSION_ID" > "$STATE/session-id"
 
 issue_json="$(gh issue view "$ISSUE" --json number,title,body,state,labels,milestone)"
 [[ "$(jq -r .state <<<"$issue_json")" == "OPEN" ]] || { echo "issue #$ISSUE is not open" >&2; exit 1; }
