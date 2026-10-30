@@ -1,0 +1,635 @@
+"""Tests for erp_worker.runner + scheduler (issue #30, ARCHITECTURE.md §13.3).
+
+Acceptance criteria: handler failures retry without duplicating side
+effects. Each test uses random tenant ids (``events`` tables have no
+foreign keys) and removes every row and queue message it creates, so the
+shared local database stays clean for other agents' suites.
+
+Queue visibility: requeued messages can carry a pgmq delay, so tests read
+the raw ``pgmq.q_*`` tables (like ``test_dispatcher`` does) instead of
+depending on ``pgmq.read`` visibility.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import uuid
+from collections.abc import AsyncIterator, Mapping
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
+from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
+from erp_worker.runner import (
+    HandlerContext,
+    enqueue_job,
+    process_message,
+    resolve_engine_dsn,
+    scheduled_tick_id,
+)
+from erp_worker.scheduler import run_tick
+
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+WORKER_DSN = os.environ.get(
+    "WORKER_DATABASE_URL",
+    "postgresql://erp_worker:postgres@127.0.0.1:54322/postgres",
+)
+ENGINE_DSN = resolve_engine_dsn(WORKER_DSN)
+
+pytestmark = pytest.mark.db
+
+MANAGED_QUEUES = ("events", "default", "long")
+
+#: Queue names are identifiers and cannot be bound parameters, so dynamic
+#: SQL is restricted to this map.
+QUEUE_TABLES = {
+    "events": "pgmq.q_events",
+    "default": "pgmq.q_default",
+    "long": "pgmq.q_long",
+}
+
+
+@pytest_asyncio.fixture
+async def admin() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+@pytest_asyncio.fixture
+async def worker() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(WORKER_DSN)
+    try:
+        yield connection
+    finally:
+        await connection.close()
+
+
+@pytest_asyncio.fixture
+async def engine_pool() -> AsyncIterator[asyncpg.Pool]:
+    pool = await asyncpg.create_pool(ENGINE_DSN, min_size=1, max_size=5, statement_cache_size=0)
+    try:
+        yield pool
+    finally:
+        await pool.close()
+
+
+class RunnerSeed:
+    """Tracks tenants, messages and runtime rows one test creates."""
+
+    def __init__(self, admin: asyncpg.Connection) -> None:
+        self._admin = admin
+        self.tenant_ids: list[UUID] = []
+        self.real_tenant_ids: list[UUID] = []
+
+    def new_tenant(self) -> UUID:
+        tenant_id = uuid.uuid4()
+        self.tenant_ids.append(tenant_id)
+        return tenant_id
+
+    async def make_real_tenant(self, slug_prefix: str = "runner") -> UUID:
+        """Insert a real ``core.tenant`` row (the scheduler reads the table)."""
+        tenant_id = uuid.uuid4()
+        await self._admin.execute(
+            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
+            tenant_id,
+            f"Runner {tenant_id.hex[:8]}",
+            f"{slug_prefix}-{tenant_id.hex[:12]}",
+        )
+        self.tenant_ids.append(tenant_id)
+        self.real_tenant_ids.append(tenant_id)
+        return tenant_id
+
+    async def table_msgs(self, queue: str) -> list[tuple[int, dict[str, Any]]]:
+        """My messages still on ``queue`` (never ``pgmq.read``: the shared
+        queues hold other suites' messages, and a global read would consume
+        their visibility budget or, worse, process their rows)."""
+        rows = await self._admin.fetch(
+            f"SELECT msg_id, message FROM {QUEUE_TABLES[queue]}"
+            " WHERE message->>'tenant_id' = ANY($1)",
+            [str(t) for t in self.tenant_ids],
+        )
+        return [(int(row["msg_id"]), json.loads(row["message"])) for row in rows]
+
+    async def table_bodies(self, queue: str) -> list[dict[str, Any]]:
+        return [body for _, body in await self.table_msgs(queue)]
+
+    async def delivery_rows(self, tenant_id: UUID, handler: str) -> list[asyncpg.Record]:
+        rows = await self._admin.fetch(
+            "SELECT tenant_id, handler, event_id, attempts, finished_at"
+            " FROM events.handler_deliveries WHERE tenant_id = $1 AND handler = $2",
+            tenant_id,
+            handler,
+        )
+        return list(rows)
+
+    async def dead_letters(self, tenant_id: UUID) -> list[asyncpg.Record]:
+        rows = await self._admin.fetch(
+            "SELECT tenant_id, queue, handler, event_id, attempts, last_error"
+            " FROM events.dead_letters WHERE tenant_id = $1",
+            tenant_id,
+        )
+        return list(rows)
+
+    async def send_event_body(
+        self, worker_conn: asyncpg.Connection, body: Mapping[str, Any]
+    ) -> int:
+        return int(
+            await worker_conn.fetchval(
+                "SELECT pgmq.send($1::text, $2::jsonb, 0::integer)",
+                "events",
+                json.dumps(dict(body)),
+            )
+        )
+
+    async def cleanup(self) -> None:
+        try:
+            for queue in MANAGED_QUEUES:
+                msg_ids = await self._admin.fetch(
+                    f"SELECT msg_id FROM {QUEUE_TABLES[queue]}"
+                    " WHERE message->>'tenant_id' = ANY($1)",
+                    [str(t) for t in self.tenant_ids],
+                )
+                if msg_ids:
+                    await self._admin.execute(
+                        "SELECT pgmq.archive($1, $2::bigint[])",
+                        queue,
+                        [row["msg_id"] for row in msg_ids],
+                    )
+        finally:
+            try:
+                if self.tenant_ids:
+                    for table in (
+                        "events.handler_deliveries",
+                        "events.dead_letters",
+                        "events.schedule_state",
+                    ):
+                        await self._admin.execute(
+                            f"DELETE FROM {table} WHERE tenant_id = ANY($1::uuid[])",
+                            self.tenant_ids,
+                        )
+            finally:
+                if self.real_tenant_ids:
+                    await self._admin.execute(
+                        "DELETE FROM core.tenant WHERE id = ANY($1::uuid[])",
+                        self.real_tenant_ids,
+                    )
+
+
+@pytest_asyncio.fixture
+async def seed(admin: asyncpg.Connection) -> AsyncIterator[RunnerSeed]:
+    state = RunnerSeed(admin)
+    try:
+        yield state
+    finally:
+        await state.cleanup()
+
+
+def _body(record: asyncpg.Record) -> dict[str, Any]:
+    message = record["message"]
+    return json.loads(message) if isinstance(message, str) else dict(message)
+
+
+def _register_flaky(
+    handlers: EventHandlerRegistry,
+    calls: list[str],
+    *,
+    event_type: str = "t.Order.submitted",
+    fail_times: int = 1,
+) -> str:
+    """Register a handler that fails ``fail_times`` then records one effect."""
+
+    async def flaky(event: WorkerEvent, ctx: HandlerContext) -> None:
+        if len([c for c in calls if c == "fail"]) < fail_times:
+            calls.append("fail")
+            raise RuntimeError("boom")
+        calls.append(f"ran:{event.event_id}")
+
+    spec = EventHandlerSpec(event_type=event_type, max_attempts=6, base_delay_seconds=0.0)
+    handlers.register(spec, flaky)
+    return f"{flaky.__module__}.{flaky.__qualname__}"
+
+
+def _event_body(tenant_id: UUID, event_id: UUID, event_type: str) -> dict[str, Any]:
+    return {
+        "event_id": str(event_id),
+        "tenant_id": str(tenant_id),
+        "event_type": event_type,
+        "payload": {"order": "1"},
+    }
+
+
+async def _process_msg(
+    worker_conn: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    queue: str,
+    pgmq_msg_id: int,
+    body: dict[str, Any],
+    handlers: EventHandlerRegistry,
+    jobs: JobRegistry,
+) -> None:
+    """Run one of my messages through the runner (by id, never by read)."""
+    await process_message(
+        worker_conn,
+        engine_pool,
+        queue=queue,
+        pgmq_msg_id=pgmq_msg_id,
+        body=body,
+        handlers=handlers,
+        jobs=jobs,
+    )
+
+
+async def _only_msg(seed: RunnerSeed, queue: str) -> tuple[int, dict[str, Any]]:
+    """The single message of mine expected on ``queue``."""
+    msgs = await seed.table_msgs(queue)
+    assert len(msgs) == 1, f"expected one message on {queue}, got {len(msgs)}"
+    return msgs[0]
+
+
+async def test_retry_then_succeed_runs_side_effect_once(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A failing handler retries and the side effect runs exactly once."""
+    tenant_id = seed.new_tenant()
+    event_id = uuid.uuid4()
+    calls: list[str] = []
+    handlers = EventHandlerRegistry()
+    handler_name = _register_flaky(handlers, calls, fail_times=1)
+    jobs = JobRegistry()
+
+    first_body = _event_body(tenant_id, event_id, "t.Order.submitted")
+    first_id = await seed.send_event_body(worker, first_body)
+
+    # First attempt fails: the message is requeued with attempts=1 and no
+    # delivery row survives the rolled-back transaction.
+    await _process_msg(worker, engine_pool, "events", first_id, first_body, handlers, jobs)
+    assert [c for c in calls if c == "fail"] == ["fail"]
+    assert [c for c in calls if c.startswith("ran:")] == []
+    assert await seed.delivery_rows(tenant_id, handler_name) == []
+    requeued = await seed.table_bodies("events")
+    assert len(requeued) == 1
+    assert requeued[0]["attempts"] == {handler_name: 1}
+    assert (
+        int(await worker.fetchval("SELECT count(*) FROM pgmq.q_events WHERE msg_id = $1", first_id))
+        == 0
+    )
+
+    # Retry succeeds: the side effect runs once and the delivery commits.
+    retry_id, retry_body = await _only_msg(seed, "events")
+    await _process_msg(worker, engine_pool, "events", retry_id, retry_body, handlers, jobs)
+    assert [c for c in calls if c.startswith("ran:")] == [f"ran:{event_id}"]
+    rows = await seed.delivery_rows(tenant_id, handler_name)
+    assert len(rows) == 1
+    assert rows[0]["event_id"] == event_id
+    assert rows[0]["finished_at"] is not None
+    assert await seed.table_bodies("events") == []
+
+    # Redelivery of the same event skips: the side effect never runs again.
+    redeliver_body = _event_body(tenant_id, event_id, "t.Order.submitted")
+    redeliver_id = await seed.send_event_body(worker, redeliver_body)
+    await _process_msg(worker, engine_pool, "events", redeliver_id, redeliver_body, handlers, jobs)
+    assert [c for c in calls if c.startswith("ran:")] == [f"ran:{event_id}"]
+    assert await seed.table_bodies("events") == []
+
+
+async def test_exhausted_handler_goes_to_dead_letter(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """Attempts stop after max_attempts; the error is kept for triage."""
+    tenant_id = seed.new_tenant()
+    event_id = uuid.uuid4()
+    calls: list[str] = []
+    handlers = EventHandlerRegistry()
+    handler_name = _register_flaky(handlers, calls, fail_times=99)
+    jobs = JobRegistry()
+    first_body = _event_body(tenant_id, event_id, "t.Order.submitted")
+    first_id = await seed.send_event_body(worker, first_body)
+
+    # Six attempts total (max_attempts=6): the first plus five retries.
+    await _process_msg(worker, engine_pool, "events", first_id, first_body, handlers, jobs)
+    for _ in range(5):
+        retry_id, retry_body = await _only_msg(seed, "events")
+        await _process_msg(worker, engine_pool, "events", retry_id, retry_body, handlers, jobs)
+
+    assert len([c for c in calls if c == "fail"]) == 6
+    assert [c for c in calls if c.startswith("ran:")] == []
+    assert await seed.table_bodies("events") == []
+    dead = await seed.dead_letters(tenant_id)
+    assert len(dead) == 1
+    assert dead[0]["handler"] == handler_name
+    assert dead[0]["event_id"] == event_id
+    assert dead[0]["attempts"] == 6
+    assert "RuntimeError: boom" in dead[0]["last_error"]
+
+
+async def test_tenant_context_is_restored_per_message(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """Handlers run under the engine role with the message's tenant set."""
+    seen: list[tuple[str, str]] = []
+    handlers = EventHandlerRegistry()
+
+    async def check(event: WorkerEvent, ctx: HandlerContext) -> None:
+        setting = await ctx.connection.fetchval("SELECT current_setting('app.tenant_id')")
+        seen.append((str(ctx.tenant_id), str(setting)))
+
+    handlers.register(
+        EventHandlerSpec(event_type="t.Ping", max_attempts=1, base_delay_seconds=0.0),
+        check,
+    )
+    jobs = JobRegistry()
+
+    tenants = [seed.new_tenant() for _ in range(2)]
+    sent: list[tuple[int, dict[str, Any]]] = []
+    for tenant_id in tenants:
+        body = _event_body(tenant_id, uuid.uuid4(), "t.Ping")
+        sent.append((await seed.send_event_body(worker, body), body))
+    for msg_id, body in sent:
+        await _process_msg(worker, engine_pool, "events", msg_id, body, handlers, jobs)
+
+    assert sorted(seen) == sorted((str(t), str(t)) for t in tenants)
+
+
+async def test_unknown_event_type_is_archived(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """An event nobody handles is archived, never dead-lettered."""
+    tenant_id = seed.new_tenant()
+    lonely_body = _event_body(tenant_id, uuid.uuid4(), "t.NobodyListens")
+    lonely_id = await seed.send_event_body(worker, lonely_body)
+
+    await _process_msg(
+        worker,
+        engine_pool,
+        "events",
+        lonely_id,
+        lonely_body,
+        EventHandlerRegistry(),
+        JobRegistry(),
+    )
+
+    assert await seed.table_bodies("events") == []
+    assert await seed.dead_letters(tenant_id) == []
+    assert await seed.delivery_rows(tenant_id, "anything") == []
+
+
+async def test_malformed_body_is_archived_not_retried(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A poison message without tenant/event keys cannot loop forever."""
+    tenant_id = seed.new_tenant()
+    bad_body: dict[str, Any] = {
+        "tenant_id": str(tenant_id),
+        "no_event_type": True,
+    }
+    bad_id = await worker.fetchval(
+        "SELECT pgmq.send($1::text, $2::jsonb, 0::integer)",
+        "events",
+        json.dumps(bad_body),
+    )
+    assert isinstance(bad_id, int)
+
+    await _process_msg(
+        worker,
+        engine_pool,
+        "events",
+        bad_id,
+        bad_body,
+        EventHandlerRegistry(),
+        JobRegistry(),
+    )
+
+    assert await seed.table_bodies("events") == []
+    assert await seed.dead_letters(tenant_id) == []
+
+
+async def test_job_success_claims_delivery_and_skips_redelivery(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A ``@job`` runs in the tenant context and dedupes on redelivery."""
+    tenant_id = seed.new_tenant()
+    event_id = uuid.uuid4()
+    calls: list[str] = []
+    jobs = JobRegistry()
+
+    @job(
+        name="t.reconcile",
+        queue="default",
+        retries=2,
+        base_delay_seconds=0.0,
+        registry=jobs,
+    )
+    async def reconcile(ctx: HandlerContext, warehouse_id: str) -> None:
+        setting = await ctx.connection.fetchval("SELECT current_setting('app.tenant_id')")
+        calls.append(f"{warehouse_id}:{ctx.tenant_id}:{setting}")
+
+    reconcile_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t.reconcile",
+        tenant_id=tenant_id,
+        payload={"args": [], "kwargs": {"warehouse_id": "w-1"}},
+        event_id=event_id,
+    )
+    reconcile_body = (await _only_msg(seed, "default"))[1]
+
+    await _process_msg(
+        worker,
+        engine_pool,
+        "default",
+        reconcile_id,
+        reconcile_body,
+        EventHandlerRegistry(),
+        jobs,
+    )
+    assert calls == [f"w-1:{tenant_id}:{tenant_id}"]
+    assert await seed.table_bodies("default") == []
+
+    # Same event_id redelivered: claim-skipped, no second side effect.
+    redeliver_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t.reconcile",
+        tenant_id=tenant_id,
+        payload={"args": [], "kwargs": {"warehouse_id": "w-1"}},
+        event_id=event_id,
+    )
+    redeliver_body = (await _only_msg(seed, "default"))[1]
+    await _process_msg(
+        worker,
+        engine_pool,
+        "default",
+        redeliver_id,
+        redeliver_body,
+        EventHandlerRegistry(),
+        jobs,
+    )
+    assert calls == [f"w-1:{tenant_id}:{tenant_id}"]
+
+
+async def test_job_exhaustion_files_dead_letter(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A ``@job`` with no retries left lands in the dead letter with context."""
+    tenant_id = seed.new_tenant()
+    event_id = uuid.uuid4()
+    jobs = JobRegistry()
+
+    @job(name="t.badjob", queue="default", retries=0, registry=jobs)
+    async def badjob(ctx: HandlerContext) -> None:
+        raise ValueError("bad input")
+
+    badjob_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t.badjob",
+        tenant_id=tenant_id,
+        payload={},
+        event_id=event_id,
+    )
+    badjob_body = (await _only_msg(seed, "default"))[1]
+
+    await _process_msg(
+        worker,
+        engine_pool,
+        "default",
+        badjob_id,
+        badjob_body,
+        EventHandlerRegistry(),
+        jobs,
+    )
+
+    assert await seed.table_bodies("default") == []
+    dead = await seed.dead_letters(tenant_id)
+    assert len(dead) == 1
+    assert dead[0]["handler"] == "t.badjob"
+    assert dead[0]["event_id"] == event_id
+    assert dead[0]["attempts"] == 1
+    assert "ValueError: bad input" in dead[0]["last_error"]
+
+
+async def test_unknown_job_is_archived(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A job name from an undeployed module is archived, never retried."""
+    tenant_id = seed.new_tenant()
+    ghost_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t.not_deployed",
+        tenant_id=tenant_id,
+        payload={},
+        event_id=uuid.uuid4(),
+    )
+    ghost_body = (await _only_msg(seed, "default"))[1]
+
+    await _process_msg(
+        worker,
+        engine_pool,
+        "default",
+        ghost_id,
+        ghost_body,
+        EventHandlerRegistry(),
+        JobRegistry(),
+    )
+
+    assert await seed.table_bodies("default") == []
+    assert await seed.dead_letters(tenant_id) == []
+
+
+async def test_handler_timeout_retries_with_timeout_error(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A hung handler is cancelled and requeued (attempts advance)."""
+    tenant_id = seed.new_tenant()
+    handlers = EventHandlerRegistry()
+
+    async def hung(event: WorkerEvent, ctx: HandlerContext) -> None:
+        await asyncio.sleep(30)
+
+    handlers.register(
+        EventHandlerSpec(
+            event_type="t.Hung", max_attempts=2, base_delay_seconds=0.0, timeout_seconds=1.0
+        ),
+        hung,
+    )
+    hung_body = _event_body(tenant_id, uuid.uuid4(), "t.Hung")
+    hung_id = await seed.send_event_body(worker, hung_body)
+
+    await _process_msg(worker, engine_pool, "events", hung_id, hung_body, handlers, JobRegistry())
+
+    handler_name = f"{hung.__module__}.{hung.__qualname__}"
+    requeued = await seed.table_bodies("events")
+    assert len(requeued) == 1
+    assert requeued[0]["attempts"] == {handler_name: 1}
+    assert await seed.delivery_rows(tenant_id, handler_name) == []
+
+
+async def test_scheduler_tick_enqueues_once_per_tenant(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    seed: RunnerSeed,
+) -> None:
+    """A due schedule fans out one deterministic job per tenant, then stops."""
+    tenant_id = await seed.make_real_tenant()
+    jobs = JobRegistry()
+    schedules = ScheduleRegistry()
+
+    @scheduled("* * * * *", name="t.every_minute", registry=jobs, schedule_registry=schedules)
+    async def every_minute(ctx: HandlerContext) -> None:
+        return None
+
+    now = datetime(2026, 10, 30, 12, 0, 0, tzinfo=UTC)
+
+    first = await run_tick(worker, schedules, now=now, tenant_ids=[tenant_id])
+    assert first.enqueued == 1
+    assert first.schedules == ("t.every_minute",)
+
+    bodies = await seed.table_bodies("default")
+    assert len(bodies) == 1
+    assert bodies[0]["handler"] == "t.every_minute"
+    assert bodies[0]["tenant_id"] == str(tenant_id)
+    state = await admin.fetchrow(
+        "SELECT last_enqueued_at FROM events.schedule_state"
+        " WHERE schedule = 't.every_minute' AND tenant_id = $1",
+        tenant_id,
+    )
+    assert state is not None
+    assert bodies[0]["event_id"] == str(
+        scheduled_tick_id("t.every_minute", tenant_id, state["last_enqueued_at"])
+    )
+
+    # Same tick again: state says this fire time already went out.
+    second = await run_tick(worker, schedules, now=now, tenant_ids=[tenant_id])
+    assert second.enqueued == 0
+    assert second.schedules == ()
+    assert len(await seed.table_bodies("default")) == 1

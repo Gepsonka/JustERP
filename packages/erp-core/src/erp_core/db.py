@@ -246,6 +246,46 @@ async def engine_transaction_for(
         await resolved_pool.release(connection)
 
 
+@asynccontextmanager
+async def engine_transaction_for_job(
+    *,
+    tenant_id: UUID | str,
+    user_id: str | None = None,
+    pool: asyncpg.Pool | None = None,
+) -> AsyncIterator[EngineTransaction]:
+    """Open one tenant-scoped transaction for a worker job or handler.
+
+    Like :func:`engine_transaction_for` it sets ``app.tenant_id``
+    transaction-locally on the ``erp_engine`` role, so forced RLS still
+    confines every query to the job's tenant. Unlike requests, jobs carry
+    no live user session, so there is **no membership check**: the message
+    was enqueued from an authorized context (request, schedule, or another
+    job) that already proved access. ``user_id`` records the actor for
+    audit columns when the message carries one; ``None`` leaves
+    ``app.user_id`` unset.
+    """
+    resolved_pool = pool if pool is not None else await get_pool()
+    connection = await resolved_pool.acquire()
+    try:
+        transaction = connection.transaction()
+        await transaction.start()
+        try:
+            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
+            await connection.execute(
+                "SELECT set_config('app.user_id', $1, true)", user_id if user_id is not None else ""
+            )
+            tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
+            yield tx
+        except BaseException:
+            await transaction.rollback()
+            raise
+        else:
+            await transaction.commit()
+            await tx._run_after_commit()
+    finally:
+        await resolved_pool.release(connection)
+
+
 async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_id: UUID) -> None:
     """Point ``core.user.active_tenant_id`` at ``tenant_id`` (§15.1).
 

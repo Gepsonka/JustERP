@@ -26,14 +26,16 @@ from __future__ import annotations
 
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
-from typing import ClassVar, ParamSpec, Protocol, runtime_checkable
+from dataclasses import dataclass, field
+from typing import ClassVar, ParamSpec, Protocol, cast, runtime_checkable
 from uuid import UUID
 
 from fastapi import APIRouter
 
 from erp_core.controllers import ControllerRegistry
+from erp_core.events import EventHandlerRegistry, EventHandlerSpec
 from erp_core.hooks import HookEvent, HookRegistry
+from erp_core.jobs import JobRegistry, JobSpec, ScheduleRegistry, ScheduleSpec
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.resolver import ResolvedModules, resolve
@@ -41,16 +43,20 @@ from erp_core.services import ServiceRegistry
 
 __all__ = [
     "BoundControllers",
+    "BoundEventHandlers",
     "BoundHooks",
     "BoundJobs",
     "BoundRouters",
+    "BoundSchedules",
     "BoundServices",
+    "EventHandlerRegistration",
     "JobRegistration",
     "Module",
     "ModuleEntry",
     "RegistrationContext",
     "RegistrationResult",
     "RouterRegistration",
+    "ScheduledRegistration",
     "TenantContext",
     "register_modules",
 ]
@@ -116,10 +122,29 @@ class RouterRegistration:
 
 @dataclass(frozen=True, slots=True)
 class JobRegistration:
-    """One collected background job (collection only until the job system lands)."""
+    """One collected background job: owning module, job name, function."""
 
     module: str
     name: str
+    fn: Callable[..., object]
+
+
+@dataclass(frozen=True, slots=True)
+class ScheduledRegistration:
+    """One collected schedule: owning module, schedule name, cron, function."""
+
+    module: str
+    name: str
+    cron: str
+    fn: Callable[..., object]
+
+
+@dataclass(frozen=True, slots=True)
+class EventHandlerRegistration:
+    """One collected event handler: owning module, event type, function."""
+
+    module: str
+    event_type: str
     fn: Callable[..., object]
 
 
@@ -188,23 +213,62 @@ class BoundRouters:
         )
 
 
-class BoundJobs:
-    """Per-module job collection (no job registry exists yet; stored for later)."""
+class BoundSchedules:
+    """Per-module schedule collection (mirrors ``BoundJobs``)."""
 
-    def __init__(self, module: str, sink: list[JobRegistration]) -> None:
+    def __init__(self, module: str, sink: list[ScheduledRegistration]) -> None:
         self._module = module
         self._sink = sink
 
-    def add(self, job: Callable[..., object], *, name: str) -> None:
+
+class BoundEventHandlers:
+    """Per-module event-handler collection (mirrors ``BoundJobs``)."""
+
+    def __init__(self, module: str, sink: list[EventHandlerRegistration]) -> None:
+        self._module = module
+        self._sink = sink
+
+
+class BoundJobs:
+    """Per-module job collection: registers on the shared registries.
+
+    ``add`` collects a bare function under an explicit name; ``load``
+    discovers ``@job`` / ``@scheduled`` / ``@on_event`` functions from a
+    module object (``ARCHITECTURE.md`` §9.4, ``jobs.py`` entry). Registries
+    get the module attached for deterministic cross-module handler order.
+    """
+
+    def __init__(
+        self,
+        module: str,
+        sink: list[JobRegistration],
+        scheduled_sink: list[ScheduledRegistration],
+        handlers_sink: list[EventHandlerRegistration],
+        jobs: JobRegistry,
+        schedules: ScheduleRegistry,
+        handlers: EventHandlerRegistry,
+    ) -> None:
+        self._module = module
+        self._sink = sink
+        self._scheduled_sink = scheduled_sink
+        self._handlers_sink = handlers_sink
+        self._jobs = jobs
+        self._schedules = schedules
+        self._handlers = handlers
+
+    def add(self, job: Callable[..., Awaitable[object]], *, name: str) -> None:
         """Collect ``job`` under ``name`` for this module, in registration order."""
+        spec = JobSpec(name=name)
+        self._jobs.register(spec, job, module=self._module)
         self._sink.append(JobRegistration(module=self._module, name=name, fn=job))
 
     def load(self, source: object) -> None:
-        """Collect jobs from a module object (reserved for the future job system).
+        """Discover jobs, schedules and handlers from a module object.
 
-        No ``@job`` decorator stamps ``__job_spec__`` yet, so this currently
-        finds nothing; it exists so ``ctx.jobs.load(jobs)`` in ``register``
-        keeps working when the decorator lands.
+        Every ``@job`` / ``@scheduled`` function lands on the shared job
+        (and schedule) registry; every ``@on_event`` function on the shared
+        handler registry. ``@scheduled`` functions appear in both the job
+        and the schedule collections under the same name.
         """
         try:
             namespace = vars(source)
@@ -214,10 +278,36 @@ class BoundJobs:
                 f"got {type(source).__name__}."
             ) from exc
         for member in namespace.values():
-            spec = getattr(member, "__job_spec__", None)
-            if spec is None or not callable(member):
+            if not callable(member):
                 continue
-            self._sink.append(JobRegistration(module=self._module, name=str(spec), fn=member))
+            job_spec = getattr(member, "__job_spec__", None)
+            if isinstance(job_spec, JobSpec):
+                fn = cast("Callable[..., Awaitable[object]]", member)
+                self._jobs.register(job_spec, fn, module=self._module)
+                self._sink.append(
+                    JobRegistration(module=self._module, name=str(job_spec), fn=member)
+                )
+            schedule_spec = getattr(member, "__schedule_spec__", None)
+            if isinstance(schedule_spec, ScheduleSpec):
+                fn = cast("Callable[..., Awaitable[object]]", member)
+                self._schedules.register(schedule_spec, fn, module=self._module)
+                self._scheduled_sink.append(
+                    ScheduledRegistration(
+                        module=self._module,
+                        name=str(schedule_spec),
+                        cron=schedule_spec.cron,
+                        fn=member,
+                    )
+                )
+            handler_spec = getattr(member, "__event_handler_spec__", None)
+            if isinstance(handler_spec, EventHandlerSpec):
+                fn = cast("Callable[..., Awaitable[object]]", member)
+                self._handlers.register(handler_spec, fn, module=self._module)
+                self._handlers_sink.append(
+                    EventHandlerRegistration(
+                        module=self._module, event_type=str(handler_spec), fn=member
+                    )
+                )
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,8 +336,13 @@ class RegistrationResult:
     controllers: ControllerRegistry
     services: ServiceRegistry
     hooks: HookRegistry
+    jobs_registry: JobRegistry = field(default_factory=JobRegistry)
+    schedules: ScheduleRegistry = field(default_factory=ScheduleRegistry)
+    event_handlers: EventHandlerRegistry = field(default_factory=EventHandlerRegistry)
     routers: tuple[RouterRegistration, ...] = ()
     jobs: tuple[JobRegistration, ...] = ()
+    scheduled: tuple[ScheduledRegistration, ...] = ()
+    handlers: tuple[EventHandlerRegistration, ...] = ()
 
 
 async def register_modules(
@@ -256,6 +351,9 @@ async def register_modules(
     controllers: ControllerRegistry | None = None,
     services: ServiceRegistry | None = None,
     hook_registry: HookRegistry | None = None,
+    job_registry: JobRegistry | None = None,
+    schedule_registry: ScheduleRegistry | None = None,
+    event_handler_registry: EventHandlerRegistry | None = None,
 ) -> RegistrationResult:
     """Resolve, register in dependency order, and freeze every registry.
 
@@ -265,6 +363,10 @@ async def register_modules(
     :param hook_registry: Registry to register hooks on (a fresh one by
         default, kept on the result). Frozen with the resolved order and
         declared dependencies together with the other registries.
+    :param job_registry: Registry to register jobs on (a fresh one by
+        default, kept on the result).
+    :param schedule_registry: Registry to register schedules on.
+    :param event_handler_registry: Registry to register event handlers on.
     :raises ModuleDefinitionError: A ``Module.name`` or manifest name does
         not match its entry key.
     :raises ModuleRegistrationError: A ``register`` method failed.
@@ -287,11 +389,18 @@ async def register_modules(
     controller_registry = controllers if controllers is not None else ControllerRegistry()
     service_registry = services if services is not None else ServiceRegistry()
     hooks = hook_registry if hook_registry is not None else HookRegistry()
+    jobs = job_registry if job_registry is not None else JobRegistry()
+    schedules = schedule_registry if schedule_registry is not None else ScheduleRegistry()
+    handlers = (
+        event_handler_registry if event_handler_registry is not None else EventHandlerRegistry()
+    )
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
 
     router_sink: list[RouterRegistration] = []
     job_sink: list[JobRegistration] = []
+    scheduled_sink: list[ScheduledRegistration] = []
+    handlers_sink: list[EventHandlerRegistration] = []
     for name in order:
         ctx = RegistrationContext(
             module=name,
@@ -299,7 +408,15 @@ async def register_modules(
             hooks=BoundHooks(name, hooks),
             services=BoundServices(name, service_registry),
             routers=BoundRouters(name, router_sink),
-            jobs=BoundJobs(name, job_sink),
+            jobs=BoundJobs(
+                name,
+                job_sink,
+                scheduled_sink,
+                handlers_sink,
+                jobs,
+                schedules,
+                handlers,
+            ),
         )
         try:
             outcome = entries[name].module.register(ctx)
@@ -311,6 +428,9 @@ async def register_modules(
     hooks.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     controller_registry.freeze(module_order=order, dependencies=resolved.dependencies)
     service_registry.freeze()
+    jobs.freeze()
+    schedules.freeze()
+    handlers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     return RegistrationResult(
         order=tuple(order),
         dependencies=dict(resolved.dependencies),
@@ -318,6 +438,11 @@ async def register_modules(
         controllers=controller_registry,
         services=service_registry,
         hooks=hooks,
+        jobs_registry=jobs,
+        schedules=schedules,
+        event_handlers=handlers,
         routers=tuple(router_sink),
         jobs=tuple(job_sink),
+        scheduled=tuple(scheduled_sink),
+        handlers=tuple(handlers_sink),
     )

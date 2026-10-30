@@ -1,8 +1,10 @@
 -- pgTAP: pgmq queues and the erp_worker role (ARCHITECTURE.md §13.1, §13.3).
 -- The dispatcher reads events.outbox across tenants but must not read any
--- business table, and clients must not touch queues directly.
+-- business table, and clients must not touch queues directly. The one
+-- exception is core.tenant (id, status): the @scheduled fan-out needs the
+-- tenant list (issue #30), so the worker reads exactly those two columns.
 begin;
-select plan(31);
+select plan(33);
 
 -- Queues: one per consumer type, logged tables that survive a crash.
 select has_extension('pgmq', 'pgmq extension is installed');
@@ -82,9 +84,15 @@ select throws_ok(
 select throws_ok(
   $$select 1 from crm.customer$$,
   '42501', null, 'worker cannot read crm.customer');
+select lives_ok(
+  $$select id, status from core.tenant$$,
+  'worker can list tenant ids and statuses for the schedule fan-out');
 select throws_ok(
-  $$select 1 from core.tenant$$,
-  '42501', null, 'worker cannot read core.tenant');
+  $$select name from core.tenant$$,
+  '42501', null, 'worker cannot read tenant names');
+select throws_ok(
+  $$select * from core.tenant$$,
+  '42501', null, 'worker cannot widen its tenant-column grant');
 
 reset role;
 
