@@ -14,6 +14,8 @@ if (typeof window !== "undefined") {
   // React unmounts the tree under test. user-event assigns the pointer
   // fields itself, so aliasing the constructor is enough.
   if (typeof window.PointerEvent === "undefined") {
+    // SAFETY: jsdom has no PointerEvent; user-event fills in the pointer
+    // fields itself, so aliasing the MouseEvent constructor is sufficient.
     window.PointerEvent = window.MouseEvent as unknown as typeof window.PointerEvent;
   }
   for (const method of [
@@ -21,6 +23,8 @@ if (typeof window !== "undefined") {
     "setPointerCapture",
     "releasePointerCapture",
   ] as const) {
+    // SAFETY: jsdom has no pointer-capture APIs; Radix only reads the
+    // boolean from hasPointerCapture and ignores the void returns.
     const proto = Element.prototype as unknown as Record<string, unknown>;
     if (typeof proto[method] === "undefined") {
       proto[method] = method === "hasPointerCapture" ? () => false : () => undefined;
@@ -28,6 +32,8 @@ if (typeof window !== "undefined") {
   }
   // cmdk observes listbox resizes; jsdom does not ship ResizeObserver.
   if (typeof globalThis.ResizeObserver === "undefined") {
+    // SAFETY: jsdom has no ResizeObserver; cmdk only calls
+    // observe/unobserve/disconnect, which are safe no-ops in tests.
     globalThis.ResizeObserver = class {
       observe(): void {}
       unobserve(): void {}
