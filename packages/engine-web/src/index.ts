@@ -11,6 +11,25 @@ export type {
   WidgetComponent,
   WidgetProps,
 } from "./define-module.js";
+export type {
+  ComparisonOp,
+  DecimalValue,
+  ExpressionContext,
+  ExpressionNode,
+  ExprValue,
+  TaggedValue,
+  Token,
+  TokenKind,
+} from "./expressions/index.js";
+export {
+  evaluateExpression,
+  ExpressionError,
+  ExpressionEvalError,
+  ExpressionSyntaxError,
+  isTruthy,
+  parseExpression,
+  toTagged,
+} from "./expressions/index.js";
 export { defineFrontendModule } from "./define-module.js";
 export type { SlotEntry } from "./registry.js";
 export {

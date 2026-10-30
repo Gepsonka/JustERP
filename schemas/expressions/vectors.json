@@ -1,0 +1,1946 @@
+{
+  "version": 1,
+  "conventions": "Each vector has id, description, expression, context {doc,user,today}, and exactly one of result or error. result uses tagged values: {\"type\":\"null\"} | {\"type\":\"boolean\",\"value\":bool} | {\"type\":\"decimal\",\"value\":\"...\"} (exact decimal text; loaders compare numerically, so 1.0 == 1.00) | {\"type\":\"string\",\"value\":str} | {\"type\":\"date\",\"value\":\"YYYY-MM-DD\"} | {\"type\":\"list\",\"value\":[tagged...]}. error is \"syntax\" (ExpressionSyntaxError) or \"eval\" (ExpressionEvalError). Context numbers are plain JSON numbers and MUST be exactly representable as IEEE-754 doubles (Python loads with parse_float=Decimal/parse_int=Decimal; TypeScript converts via String(n)); magnitudes beyond float64 are exercised through expression literals, which both lexers read exactly. Context strings are never coerced. Vectors that need a business date set context.today explicitly; vectors without today never touch it. __LONG_A_RUN__ is a build placeholder expanded to 1002 a-characters (see description).",
+  "vectors": [
+    {
+      "id": "lit-string-single",
+      "description": "single-quoted string literal",
+      "expression": "'hello'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "hello"
+      }
+    },
+    {
+      "id": "lit-string-double",
+      "description": "double-quoted string literal",
+      "expression": "\"hello\"",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "hello"
+      }
+    },
+    {
+      "id": "lit-string-empty",
+      "description": "empty string literal",
+      "expression": "''",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": ""
+      }
+    },
+    {
+      "id": "lit-string-escape-quote",
+      "description": "escaped quote inside string",
+      "expression": "'it\\'s'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "it's"
+      }
+    },
+    {
+      "id": "lit-string-escape-double",
+      "description": "escaped double quote inside double-quoted string",
+      "expression": "\"say \\\"hi\\\"\"",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "say \"hi\""
+      }
+    },
+    {
+      "id": "lit-string-escape-nl",
+      "description": "newline escape",
+      "expression": "'a\\nb'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "a\nb"
+      }
+    },
+    {
+      "id": "lit-string-escape-tab",
+      "description": "tab escape",
+      "expression": "'a\\tb'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "a\tb"
+      }
+    },
+    {
+      "id": "lit-string-escape-backslash",
+      "description": "backslash escape",
+      "expression": "'a\\\\b'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "a\\b"
+      }
+    },
+    {
+      "id": "lit-string-unicode",
+      "description": "non-ASCII passes through by code points",
+      "expression": "'café'",
+      "context": {},
+      "result": {
+        "type": "string",
+        "value": "café"
+      }
+    },
+    {
+      "id": "lit-int",
+      "description": "integer literal is an exact decimal",
+      "expression": "42",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "42"
+      }
+    },
+    {
+      "id": "lit-decimal",
+      "description": "decimal literal keeps its scale in the tag but compares numerically",
+      "expression": "1000.50",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "1000.50"
+      }
+    },
+    {
+      "id": "lit-decimal-exponent",
+      "description": "exponent literal equals the plain form",
+      "expression": "1e3",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "1000"
+      }
+    },
+    {
+      "id": "lit-decimal-neg-exponent",
+      "description": "negative exponent literal",
+      "expression": "2.5E-2",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "0.025"
+      }
+    },
+    {
+      "id": "lit-neg",
+      "description": "unary minus on a literal",
+      "expression": "-5",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "-5"
+      }
+    },
+    {
+      "id": "lit-double-neg",
+      "description": "double negation",
+      "expression": "--5",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "5"
+      }
+    },
+    {
+      "id": "lit-neg-decimal",
+      "description": "unary minus on a decimal",
+      "expression": "-0.5",
+      "context": {},
+      "result": {
+        "type": "decimal",
+        "value": "-0.5"
+      }
+    },
+    {
+      "id": "lit-true",
+      "description": "true literal",
+      "expression": "true",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "lit-false",
+      "description": "false literal",
+      "expression": "false",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "lit-null",
+      "description": "null literal",
+      "expression": "null",
+      "context": {},
+      "result": {
+        "type": "null"
+      }
+    },
+    {
+      "id": "lit-empty-list",
+      "description": "empty list literal",
+      "expression": "[]",
+      "context": {},
+      "result": {
+        "type": "list",
+        "value": []
+      }
+    },
+    {
+      "id": "lit-list-mixed",
+      "description": "mixed-type list literal",
+      "expression": "[1, 'a', true, null]",
+      "context": {},
+      "result": {
+        "type": "list",
+        "value": [
+          {
+            "type": "decimal",
+            "value": "1"
+          },
+          {
+            "type": "string",
+            "value": "a"
+          },
+          {
+            "type": "boolean",
+            "value": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "id": "lit-nested-list",
+      "description": "nested list literals",
+      "expression": "[[1, 2], []]",
+      "context": {},
+      "result": {
+        "type": "list",
+        "value": [
+          {
+            "type": "list",
+            "value": [
+              {
+                "type": "decimal",
+                "value": "1"
+              },
+              {
+                "type": "decimal",
+                "value": "2"
+              }
+            ]
+          },
+          {
+            "type": "list",
+            "value": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "cmp-dec-scale-eq",
+      "description": "decimals compare by value, not scale",
+      "expression": "1.0 == 1.00",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-scale-ne",
+      "description": "different decimal values are unequal",
+      "expression": "1.0 != 1.1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-big",
+      "description": "magnitudes beyond float64 compare exactly from literal text",
+      "expression": "12345678901234567890123456789.12345 > 12345678901234567890123456789.12344",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-big-eq",
+      "description": "big decimals equal across different scales",
+      "expression": "100000000000000000000.10 == 100000000000000000000.1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-exp-eq",
+      "description": "exponent and plain forms are equal",
+      "expression": "1e3 == 1000",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-neg-zero",
+      "description": "negative zero equals zero",
+      "expression": "-0.00 == 0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-order",
+      "description": "decimal ordering operators",
+      "expression": "3 <= 3.0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-order-2",
+      "description": "strict decimal ordering",
+      "expression": "0.3 > 0.29",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-dec-lt",
+      "description": "decimal less-than",
+      "expression": "-2.5 < -2.4",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-str-lt",
+      "description": "string ordering is by code points",
+      "expression": "'a' < 'b'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-str-case",
+      "description": "uppercase sorts before lowercase (code points, case-sensitive)",
+      "expression": "'B' < 'a'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-str-case-eq",
+      "description": "equality is case-sensitive",
+      "expression": "'To Bill' == 'to bill'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-str-prefix",
+      "description": "prefix string sorts first",
+      "expression": "'ab' < 'abc'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-str-empty",
+      "description": "empty string sorts before anything non-empty",
+      "expression": "'' < 'a'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-str-unicode",
+      "description": "non-ASCII equality by code points",
+      "expression": "'café' == 'café'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-bool-eq",
+      "description": "boolean equality",
+      "expression": "true == true",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-bool-strict",
+      "description": "booleans never equal numbers",
+      "expression": "true == 1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-bool-strict-ne",
+      "description": "boolean/number inequality is true",
+      "expression": "true != 1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-bool-order-false",
+      "description": "ordering on booleans is always false, never an error",
+      "expression": "false < true",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-str-num-no-coerce",
+      "description": "no string/number coercion",
+      "expression": "'1' == 1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-list-eq",
+      "description": "lists compare element-wise",
+      "expression": "[1, 'a'] == [1.0, 'a']",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-list-len",
+      "description": "different-length lists are unequal",
+      "expression": "[1] == [1, 2]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-list-empty-eq",
+      "description": "empty lists are equal",
+      "expression": "[] == []",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-list-order-false",
+      "description": "ordering on lists is always false",
+      "expression": "[1] < [2]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "cmp-date-order",
+      "description": "date ordering is chronological",
+      "expression": "date('2026-01-01') < date('2026-12-31')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-date-lte-eq",
+      "description": "equal dates satisfy <=",
+      "expression": "date('2026-05-01') <= date('2026-05-01')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-date-ne",
+      "description": "different dates are unequal",
+      "expression": "date('2026-01-01') != date('2026-01-02')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cmp-date-str-no-coerce",
+      "description": "dates never equal strings",
+      "expression": "date('2026-01-01') == '2026-01-01'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-eq",
+      "description": "null equals null",
+      "expression": "null == null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "null-ne-self",
+      "description": "null != null is false",
+      "expression": "null != null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-vs-zero",
+      "description": "null never equals a value",
+      "expression": "null == 0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-vs-zero-ne",
+      "description": "null != value is true",
+      "expression": "null != 0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "null-vs-string",
+      "description": "null never equals a string",
+      "expression": "null == ''",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-order",
+      "description": "ordering with null is false",
+      "expression": "null < 1",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-order-rhs",
+      "description": "ordering with null on the right is false",
+      "expression": "1 < null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "null-in-list",
+      "description": "null membership follows == semantics",
+      "expression": "null in [null]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "missing-eq-null",
+      "description": "missing field equals null",
+      "expression": "doc.missing == null",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "missing-ne-null",
+      "description": "missing field != null is false",
+      "expression": "doc.missing != null",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "missing-eq-value",
+      "description": "missing field never equals a value",
+      "expression": "doc.missing == 0",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "missing-order",
+      "description": "ordering on a missing field is false",
+      "expression": "doc.missing > 0",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "missing-deep",
+      "description": "deep traversal through missing keys is null",
+      "expression": "doc.a.b.c == null",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "missing-through-scalar",
+      "description": "traversal through a scalar is null, not an error",
+      "expression": "doc.status.deeper == null",
+      "context": {
+        "doc": {
+          "status": "Draft"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "present-not-null",
+      "description": "present field != null",
+      "expression": "doc.status != null",
+      "context": {
+        "doc": {
+          "status": "Draft"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "present-eq-null-false",
+      "description": "present field == null is false",
+      "expression": "doc.status == null",
+      "context": {
+        "doc": {
+          "status": "Draft"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "path-doc",
+      "description": "basic doc field access",
+      "expression": "doc.status == 'To Bill'",
+      "context": {
+        "doc": {
+          "status": "To Bill"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "path-nested",
+      "description": "nested record traversal",
+      "expression": "doc.customer.tier == 'Gold'",
+      "context": {
+        "doc": {
+          "customer": {
+            "tier": "Gold"
+          }
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "path-nested-missing-mid",
+      "description": "null mid-path short-circuits to null",
+      "expression": "doc.customer.tier == null",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "path-user",
+      "description": "user root access",
+      "expression": "user.id == 'u-1'",
+      "context": {
+        "user": {
+          "id": "u-1"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "path-user-list",
+      "description": "user list field with in",
+      "expression": "'Manager' in user.roles",
+      "context": {
+        "user": {
+          "id": "u-1",
+          "roles": ["Sales User", "Manager"]
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-and",
+      "description": "and of truthy values is true",
+      "expression": "1 == 1 and 2 == 2",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-and-false",
+      "description": "and with one false side",
+      "expression": "1 == 1 and 1 == 2",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-or",
+      "description": "or with one true side",
+      "expression": "1 == 2 or 2 == 2",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-or-false",
+      "description": "or of falses",
+      "expression": "1 == 2 or 2 == 3",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-not",
+      "description": "not negates",
+      "expression": "not false",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-not-not",
+      "description": "double negation",
+      "expression": "not not true",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-not-cmp",
+      "description": "not binds looser than comparison: not (true == false)",
+      "expression": "not true == false",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-not-in",
+      "description": "not (a in b) idiom",
+      "expression": "not 1 in [2, 3]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-prec",
+      "description": "and binds tighter than or",
+      "expression": "false or true and false",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-prec-2",
+      "description": "and binds tighter than or, second case",
+      "expression": "false or true and true",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-parens",
+      "description": "parentheses override precedence",
+      "expression": "(false or true) and false",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-truthy-vals",
+      "description": "non-empty values are truthy, result is boolean",
+      "expression": "'x' and [1]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-falsy-vals",
+      "description": "empty/zero values are falsy",
+      "expression": "0 or ''",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-not-zero-scale",
+      "description": "zero of any scale is falsy",
+      "expression": "not 0.00",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-not-null",
+      "description": "not null is true",
+      "expression": "not null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-not-empty-list",
+      "description": "empty list is falsy",
+      "expression": "not []",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "logic-nonempty-list-falsy-not",
+      "description": "non-empty list (even of null) is truthy",
+      "expression": "not [null]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-shortcircuit-and",
+      "description": "and short-circuits past an erroring rhs",
+      "expression": "false and contains(1, 2)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "logic-shortcircuit-or",
+      "description": "or short-circuits past an erroring rhs",
+      "expression": "true or contains(1, 2)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "in-basic",
+      "description": "string membership",
+      "expression": "'B' in ['A', 'B']",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "in-missing",
+      "description": "absent element is not a member",
+      "expression": "'C' in ['A', 'B']",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "in-num-scale",
+      "description": "membership uses decimal equality across scales",
+      "expression": "1.0 in [1.00, 2]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "in-empty",
+      "description": "nothing is in an empty list",
+      "expression": "1 in []",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "in-missing-field",
+      "description": "missing field is null, not a member",
+      "expression": "doc.x in [1, 2]",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "in-date",
+      "description": "date membership",
+      "expression": "date('2026-01-01') in [date('2026-01-01')]",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-str",
+      "description": "len of a string counts code points",
+      "expression": "len('hello') == 5",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-empty-str",
+      "description": "len of empty string is zero",
+      "expression": "len('') == 0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-list",
+      "description": "len of a list",
+      "expression": "len([1, 2, 3]) == 3",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-null",
+      "description": "len of null is zero",
+      "expression": "len(null) == 0",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-missing",
+      "description": "len of a missing field is zero",
+      "expression": "len(doc.items) == 0",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-items",
+      "description": "len of a document list field",
+      "expression": "len(doc.items) == 3",
+      "context": {
+        "doc": {
+          "items": [
+            {
+              "a": 1
+            },
+            {
+              "a": 2
+            },
+            {
+              "a": 3
+            }
+          ]
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "len-unicode",
+      "description": "len counts code points, not bytes or UTF-16 units",
+      "expression": "len('café') == 4",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "lower-basic",
+      "description": "lower maps case",
+      "expression": "lower('To Bill') == 'to bill'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "upper-basic",
+      "description": "upper maps case",
+      "expression": "upper('To Bill') == 'TO BILL'",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "lower-null",
+      "description": "lower(null) is null",
+      "expression": "lower(null) == null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "upper-null",
+      "description": "upper(null) is null",
+      "expression": "upper(null) == null",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "lower-doc",
+      "description": "lower on a document field (depends_on style)",
+      "expression": "lower(doc.status) == 'to bill'",
+      "context": {
+        "doc": {
+          "status": "To Bill"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "today-bare",
+      "description": "bare today equals the injected business date",
+      "expression": "today == date('2026-10-30')",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "today-fn",
+      "description": "today() equals bare today",
+      "expression": "today() == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "today-attr-null",
+      "description": "traversal through the today scalar is null",
+      "expression": "today.foo == null",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "date-identity",
+      "description": "date() passes a date through",
+      "expression": "date(today()) == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "date-leap",
+      "description": "leap days are valid dates",
+      "expression": "date('2024-02-29') == date('2024-02-29')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "date-doc-field",
+      "description": "parse a document date field and compare (SLA style)",
+      "expression": "date(doc.due_date) < today()",
+      "context": {
+        "doc": {
+          "due_date": "2026-10-01"
+        },
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-str",
+      "description": "substring hit",
+      "expression": "contains('hello world', 'world')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-str-miss",
+      "description": "substring miss",
+      "expression": "contains('hello world', 'mars')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "contains-str-empty",
+      "description": "empty needle is always contained",
+      "expression": "contains('abc', '')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-null-hay",
+      "description": "null haystack is false",
+      "expression": "contains(null, 'a')",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "contains-null-needle",
+      "description": "null needle against a string is false",
+      "expression": "contains('abc', null)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "contains-list",
+      "description": "list membership via contains",
+      "expression": "contains([1, 2, 3], 2)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-list-miss",
+      "description": "list non-membership via contains",
+      "expression": "contains([1, 2, 3], 9)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "contains-list-null",
+      "description": "null needle follows membership rules for lists",
+      "expression": "contains([null], null)",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-user-roles",
+      "description": "role check against the user context",
+      "expression": "contains(user.roles, 'Manager')",
+      "context": {
+        "user": {
+          "id": "u-1",
+          "roles": ["Sales User", "Manager"]
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "contains-doc-field",
+      "description": "substring on a document field",
+      "expression": "contains(doc.status, 'Bill')",
+      "context": {
+        "doc": {
+          "status": "To Bill"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "wf-approve-small",
+      "description": "workflow condition: small order auto-path",
+      "expression": "doc.grand_total <= 100000",
+      "context": {
+        "doc": {
+          "grand_total": 50000
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "wf-approve-big",
+      "description": "workflow condition: big order needs director",
+      "expression": "doc.grand_total <= 100000",
+      "context": {
+        "doc": {
+          "grand_total": 250000
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "wf-approve-big-director",
+      "description": "workflow condition: director path",
+      "expression": "doc.grand_total > 100000",
+      "context": {
+        "doc": {
+          "grand_total": 250000
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "dep-visible",
+      "description": "depends_on: show field when status matches",
+      "expression": "doc.status == 'To Bill'",
+      "context": {
+        "doc": {
+          "status": "To Bill"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "dep-multi",
+      "description": "depends_on with and/in/decimal",
+      "expression": "doc.status in ['To Bill', 'To Deliver'] and doc.grand_total > 0",
+      "context": {
+        "doc": {
+          "status": "To Deliver",
+          "grand_total": 1200.5
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "dep-items",
+      "description": "depends_on: items present",
+      "expression": "len(doc.items) > 0",
+      "context": {
+        "doc": {
+          "items": [
+            {
+              "item": "ITM-1"
+            }
+          ]
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "dep-items-empty",
+      "description": "depends_on: no items yet",
+      "expression": "len(doc.items) > 0",
+      "context": {
+        "doc": {}
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "dep-tier-discount",
+      "description": "nested doc path with and",
+      "expression": "doc.customer.tier == 'Gold' and doc.grand_total >= 1000",
+      "context": {
+        "doc": {
+          "customer": {
+            "tier": "Gold"
+          },
+          "grand_total": 1500
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "dep-tier-discount-false",
+      "description": "nested condition fails on the amount",
+      "expression": "doc.customer.tier == 'Gold' and doc.grand_total >= 1000",
+      "context": {
+        "doc": {
+          "customer": {
+            "tier": "Gold"
+          },
+          "grand_total": 999.99
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "auto-overdue",
+      "description": "automation rule: overdue invoice",
+      "expression": "doc.due_date != null and date(doc.due_date) < today()",
+      "context": {
+        "doc": {
+          "due_date": "2026-09-01"
+        },
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "auto-not-overdue",
+      "description": "automation rule: not overdue",
+      "expression": "doc.due_date != null and date(doc.due_date) < today()",
+      "context": {
+        "doc": {
+          "due_date": "2026-12-01"
+        },
+        "today": "2026-10-30"
+      },
+      "result": {
+        "type": "boolean",
+        "value": false
+      }
+    },
+    {
+      "id": "unary-on-path",
+      "description": "unary minus on a document field",
+      "expression": "-doc.balance > 100",
+      "context": {
+        "doc": {
+          "balance": -250
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "nested-calls",
+      "description": "nested whitelisted calls",
+      "expression": "len(lower('ABC')) == 3",
+      "context": {},
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "not-group",
+      "description": "not over a parenthesized condition",
+      "expression": "not (doc.status == 'Cancelled')",
+      "context": {
+        "doc": {
+          "status": "Draft"
+        }
+      },
+      "result": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "err-empty",
+      "description": "empty expression is a syntax error",
+      "expression": "",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-blank",
+      "description": "whitespace-only expression is a syntax error",
+      "expression": "   ",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-unclosed-paren",
+      "description": "unclosed parenthesis",
+      "expression": "(1 == 1",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-unclosed-list",
+      "description": "unclosed list literal",
+      "expression": "[1, 2",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-trailing-op",
+      "description": "dangling comparison operator",
+      "expression": "1 ==",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-leading-op",
+      "description": "leading boolean operator",
+      "expression": "and true",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-bad-char",
+      "description": "unsupported character is rejected at its offset",
+      "expression": "1 @ 2",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-unterm-string",
+      "description": "unterminated string literal",
+      "expression": "'abc",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-bad-escape",
+      "description": "unknown escape is a syntax error",
+      "expression": "'a\\qb'",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-bad-number-dots",
+      "description": "two decimal points is a syntax error",
+      "expression": "1.2.3",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-bad-number-exp",
+      "description": "exponent without digits is a syntax error",
+      "expression": "1e",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-leading-dot",
+      "description": "leading-dot numbers are not literals",
+      "expression": ".5 == 0.5",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-chain-cmp",
+      "description": "comparisons do not chain",
+      "expression": "1 < 2 < 3",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-chain-eq",
+      "description": "equality does not chain",
+      "expression": "doc.status == 'A' == 'A'",
+      "context": {
+        "doc": {
+          "status": "A"
+        }
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-in-chain",
+      "description": "in does not chain with ==",
+      "expression": "1 in [1] == true",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-empty-parens",
+      "description": "empty parentheses are a syntax error",
+      "expression": "()",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-double-comma",
+      "description": "missing list element",
+      "expression": "[1,, 2]",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-trailing-comma",
+      "description": "trailing comma is a syntax error",
+      "expression": "[1,]",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-call-attr",
+      "description": "method calls on paths are not calls",
+      "expression": "doc.status.upper()",
+      "context": {
+        "doc": {
+          "status": "x"
+        }
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-call-doc-root",
+      "description": "calls must use a bare whitelisted name",
+      "expression": "doc.len('a') == 1",
+      "context": {
+        "doc": {}
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-keyword-path",
+      "description": "keywords cannot be path segments",
+      "expression": "doc.and == 1",
+      "context": {
+        "doc": {}
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-trailing-dot",
+      "description": "trailing dot is a syntax error",
+      "expression": "doc.",
+      "context": {
+        "doc": {}
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-underscore",
+      "description": "underscore-prefixed segments are rejected",
+      "expression": "doc._secret == 1",
+      "context": {
+        "doc": {}
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-dunder",
+      "description": "dunder segments are rejected",
+      "expression": "doc.__proto__ == 1",
+      "context": {
+        "doc": {}
+      },
+      "error": "syntax"
+    },
+    {
+      "id": "err-too-long",
+      "description": "over-length expressions are rejected (1002-char string literal; placeholder expanded before running)",
+      "expression": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-too-deep-parens",
+      "description": "paren nesting beyond MAX_DEPTH is rejected",
+      "expression": "(((((((((((((((((((((((((1)))))))))))))))))))))))))",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-too-deep-not",
+      "description": "not nesting beyond MAX_DEPTH is rejected",
+      "expression": "not not not not not not not not not not not not not not not not not not not not not not not not not true",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-too-many-items",
+      "description": "list literals beyond MAX_LIST_ITEMS are rejected (101 items)",
+      "expression": "[1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]",
+      "context": {},
+      "error": "syntax"
+    },
+    {
+      "id": "err-unknown-root",
+      "description": "unknown root name is an eval error",
+      "expression": "foo == 1",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-unknown-fn",
+      "description": "non-whitelisted function is an eval error",
+      "expression": "frobnicate(1) == 1",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-len-num",
+      "description": "len of a number is an eval error",
+      "expression": "len(1) == 1",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-len-bool",
+      "description": "len of a boolean is an eval error",
+      "expression": "len(true) == 1",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-len-record",
+      "description": "len of a record is an eval error",
+      "expression": "len(doc) == 1",
+      "context": {
+        "doc": {}
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-len-arity-0",
+      "description": "len needs exactly one argument",
+      "expression": "len() == 0",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-len-arity-2",
+      "description": "len rejects a second argument",
+      "expression": "len('a', 'b') == 1",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-lower-num",
+      "description": "lower of a number is an eval error",
+      "expression": "lower(1) == '1'",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-upper-list",
+      "description": "upper of a list is an eval error",
+      "expression": "upper(['A']) == ['A']",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-date-format",
+      "description": "non-strict date text is an eval error",
+      "expression": "date('2026-1-1') == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-date-month",
+      "description": "month 13 is an eval error",
+      "expression": "date('2026-13-01') == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-date-nonleap",
+      "description": "Feb 29 on a non-leap year is an eval error",
+      "expression": "date('2026-02-29') == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-date-garbage",
+      "description": "garbage date text is an eval error",
+      "expression": "date('not-a-date') == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-date-null",
+      "description": "date(null) is an eval error",
+      "expression": "date(null) == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-date-num",
+      "description": "date() of a number is an eval error",
+      "expression": "date(20260101) == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-today-arity",
+      "description": "today() takes no arguments",
+      "expression": "today(1) == today",
+      "context": {
+        "today": "2026-10-30"
+      },
+      "error": "eval"
+    },
+    {
+      "id": "err-contains-num",
+      "description": "contains on numbers is an eval error",
+      "expression": "contains(1, 2)",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-contains-arity",
+      "description": "contains needs two arguments",
+      "expression": "contains('a')",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-in-nonlist",
+      "description": "in against a non-list is an eval error",
+      "expression": "1 in 2",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-in-string",
+      "description": "in against a string is an eval error (use contains)",
+      "expression": "'a' in 'abc'",
+      "context": {},
+      "error": "eval"
+    },
+    {
+      "id": "err-in-null",
+      "description": "in against null is an eval error",
+      "expression": "1 in null",
+      "context": {},
+      "error": "eval"
+    }
+  ]
+}
