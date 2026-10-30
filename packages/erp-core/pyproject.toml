@@ -45,3 +45,7 @@ warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
 mypy_path = ["src"]
+
+[[tool.mypy.overrides]]
+module = "asyncpg.*"
+ignore_missing_imports = true  # asyncpg ships no stubs/py.typed; calls are fully annotated at our boundary

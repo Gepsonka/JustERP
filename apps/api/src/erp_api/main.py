@@ -3,20 +3,31 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
-from erp_core import errors
+from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from erp_api.session import router as session_router
 
+
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # TODO: init engine, JWKS cache, module discovery
-    yield
+    """Warm up the ``erp_engine`` pool on startup, close it on shutdown."""
+    del app  # the pool is process-wide (see ``erp_core.db``).
+    await db.get_pool()
+    try:
+        yield
+    finally:
+        await db.close_pool()
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="JustERP API", lifespan=lifespan)  # type: ignore[arg-type]  # FastAPI expects AbstractAsyncContextManager; asynccontextmanager generator is runtime-compatible
+    app = FastAPI(title="JustERP API", lifespan=lifespan)
+
+    app.include_router(session_router)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
