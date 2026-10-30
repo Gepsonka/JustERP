@@ -39,6 +39,10 @@ SOURCE_KINDS = ("builtin", "path", "git", "package")
 
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "erp" / "build"
 
+#: Local-dev demo anon key from `.env.example` (public by design). Baked as
+#: the default `VITE_SUPABASE_ANON_KEY` build arg; deployments override it.
+_DEMO_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6ImFub24iLCJleHAiOjE5ODM4MTI5OTZ9.CRXP1A7WOeoJeXxjNni43kdQwgnWNReilDMblYTn_I0"  # noqa: E501
+
 
 class BuildError(Exception):
     """A distribution build failure with a message safe to show the user."""
@@ -882,6 +886,13 @@ def render_web_dockerfile(
     return f"""# {_header(dist)}
 # Context: repo root. Run `docker build -f {_ctx_path(out_prefix, "Dockerfile.web")} `.
 ARG NODE_VERSION=22
+# Browser settings baked into the SPA at build time (Vite only exposes
+# VITE_*). Defaults are the local-dev values from `.env.example` (the anon
+# key is public by design); deployments override with --build-arg. The API
+# base URL needs no setting: the app uses a relative baseUrl and the
+# bundled nginx proxies /api/ to the compose `api` service.
+ARG VITE_SUPABASE_URL=http://127.0.0.1:54321
+ARG VITE_SUPABASE_ANON_KEY={_DEMO_ANON_KEY}
 FROM node:${{NODE_VERSION}}-bookworm-slim AS builder
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 RUN corepack enable
@@ -902,23 +913,66 @@ EXPOSE 80
 """
 
 
-def render_compose(dist: Distribution, order: list[str], fetched: dict[str, FetchedModule]) -> str:
-    """Compose stack running the distribution against local Supabase."""
+def render_compose(
+    dist: Distribution,
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    out_prefix: str,
+    build_context: str | None,
+) -> str:
+    """Compose stack running the distribution against local Supabase.
+
+    Environment variables match the settings classes exactly: the api reads
+    ``ENGINE_DATABASE_URL`` (``erp_core.db.EngineSettings``) plus the
+    ``JWT_*`` JWKS settings (``erp_core.auth.JwtSettings``); the worker
+    reads ``WORKER_*`` (``erp_worker.dispatcher.DispatcherSettings``) plus
+    the engine DB its job handlers use; ``migrate`` takes the admin
+    ``DATABASE_URL`` (``erp modules upgrade --database-url``). Every name is
+    covered by ``test_generated_compose_uses_known_variables``.
+    """
     _ = fetched
+    engine_default = "postgresql://erp_engine:postgres@host.docker.internal:54322/postgres"
+    worker_default = "postgresql://erp_worker:postgres@host.docker.internal:54322/postgres"
+    admin_default = "postgresql://postgres:postgres@host.docker.internal:54322/postgres"
+    supabase_default = "http://host.docker.internal:54321"
+    jwks_default = "http://host.docker.internal:54321/auth/v1/.well-known/jwks.json"
+    backend_dockerfile = _ctx_path(out_prefix, "Dockerfile.backend")
+    web_dockerfile = _ctx_path(out_prefix, "Dockerfile.web")
+    # `docker compose up --build` works out of the box when the out dir is
+    # inside the build context; otherwise the compose file is deploy-only
+    # (images come from the registry after `erp build --push`).
+    api_build = (
+        f"    build:\n      context: {build_context}\n      dockerfile: {backend_dockerfile}\n"
+        if build_context is not None
+        else ""
+    )
+    web_build = (
+        f"    build:\n      context: {build_context}\n      dockerfile: {web_dockerfile}\n"
+        if build_context is not None
+        else ""
+    )
     modules_comment = ", ".join(order)
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
-# Starts a working stack against a local `supabase start`. Run the database
-# upgrade once with `docker compose run --rm migrate`.
+# Starts a working stack against a local `supabase start` (Postgres 54322,
+# API 54321 on the host, reached from containers via host.docker.internal).
+# JWT_ISS must equal the `iss` claim the local stack mints
+# (GOTRUE_JWT_ISSUER=http://127.0.0.1:54321/auth/v1); JWT_JWKS_URL only needs
+# to be reachable from inside the container. Passwords below are the
+# `.env.example` local-dev defaults; deployments override every variable
+# from their secrets manager. Run the database upgrade once with
+# `docker compose run --rm migrate` (never against a shared database).
 name: {dist.name}
 services:
   api:
     image: {backend_tag(dist)}
-    environment:
+{api_build}    environment:
       ERP_ROLE: api
-      DATABASE_URL: ${{DATABASE_URL:-postgresql+asyncpg://postgres:postgres@host.docker.internal:54322/postgres}}
-      SUPABASE_URL: ${{SUPABASE_URL:-http://host.docker.internal:54321}}
-      SUPABASE_JWT_SECRET: ${{SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET from `supabase status`}}
+      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
+      SUPABASE_URL: ${{SUPABASE_URL:-{supabase_default}}}
+      JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
+      JWT_AUD: ${{JWT_AUD:-authenticated}}
+      JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
     ports:
       - "8000:8000"
     depends_on:
@@ -927,14 +981,13 @@ services:
     image: {backend_tag(dist)}
     environment:
       ERP_ROLE: worker
-      DATABASE_URL: ${{DATABASE_URL:-postgresql+asyncpg://postgres:postgres@host.docker.internal:54322/postgres}}
-      SUPABASE_URL: ${{SUPABASE_URL:-http://host.docker.internal:54321}}
-      SUPABASE_JWT_SECRET: ${{SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET from `supabase status`}}
+      WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
+      ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
     depends_on:
       - api
   web:
     image: {web_tag(dist)}
-    ports:
+{web_build}    ports:
       - "8080:80"
     depends_on:
       - api
@@ -942,12 +995,10 @@ services:
     image: {backend_tag(dist)}
     environment:
       ERP_ROLE: migrate
-      DATABASE_URL: ${{DATABASE_URL:-postgresql+asyncpg://postgres:postgres@host.docker.internal:54322/postgres}}
-      SUPABASE_URL: ${{SUPABASE_URL:-http://host.docker.internal:54321}}
-      SUPABASE_JWT_SECRET: ${{SUPABASE_JWT_SECRET:?set SUPABASE_JWT_SECRET from `supabase status`}}
+      DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
     restart: "no"
   rustfs:
-    image: ghcr.io/rustfs/rustfs:latest
+    image: rustfs/rustfs:1.0.4
     command: ["--console-address", ":9001"]
     ports:
       - "9000:9000"
@@ -1101,12 +1152,16 @@ def run_build(
     try:
         out_rel = out.resolve().relative_to(repo_root.resolve())
         out_prefix = "" if out_rel == Path(".") else out_rel.as_posix()
+        build_context: str | None = (
+            "." if out_rel == Path(".") else "/".join([".."] * len(out_rel.parts))
+        )
     except ValueError:
         typer.echo(
             "warning: --out is outside the repository, so the generated Dockerfiles "
             "assume `<repo>/build` layout; build with the out directory inside the context."
         )
         out_prefix = "build"
+        build_context = None
     staging_prefix = _ctx_path(out_prefix, "staging")
     staging = out / "staging"
     _stage_sources(order, fetched, staging=staging)
@@ -1125,7 +1180,7 @@ def run_build(
         "web_dockerfile": render_web_dockerfile(dist, order, fetched, out_prefix, staging_prefix),
         "entrypoint": render_entrypoint_sh(dist, order),
         "frontend_index": render_frontend_index(dist, order, fetched),
-        "compose": render_compose(dist, order, fetched),
+        "compose": render_compose(dist, order, fetched, out_prefix, build_context),
         "helm_values": render_helm_values(dist, order, fetched, lock),
     }
     requirements = render_backend_requirements(order, fetched, staging_prefix)

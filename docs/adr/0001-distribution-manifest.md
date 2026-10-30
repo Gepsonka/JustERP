@@ -47,20 +47,27 @@ why, and what stays for later tickets.
   Phase 1: build-time module list). Image build details, verified by
   building the example distribution in this ticket:
   - Backend images install the workspace with `uv sync --locked --no-dev
-    --no-editable` into `/app/.venv` (`UV_PROJECT_ENVIRONMENT`, so console
+--no-editable` into `/app/.venv` (`UV_PROJECT_ENVIRONMENT`, so console
     script shebangs match the runtime path), with `uv` itself pinned via a
     `ghcr.io/astral-sh/uv` builder stage (`UV_VERSION`). `uv` floats broke
     a build here (stale `0.9.30` could not read the lockfile), hence the pin.
   - Web images wire non-builtin module frontends with `pnpm add
-    <spec> --lockfile-only` (path/git modules resolve `<pkg>@workspace:*`
+<spec> --lockfile-only` (path/git modules resolve `<pkg>@workspace:*`
     from the staged sources; package modules use the locked version), then
     install with `--frozen-lockfile` and build. A module that declares
     `frontend_package` but ships no `frontend/` directory fails the build
     instead of producing a dangling import in the generated index.
+- Environment variables match the settings classes exactly: the api reads
+  `ENGINE_DATABASE_URL` plus the `JWT_*` JWKS settings, the worker reads
+  `WORKER_*` plus the engine DB its job handlers use, and `migrate` takes
+  the admin `DATABASE_URL`. `JWT_ISS` must equal the `iss` claim the local
+  stack mints (`http://127.0.0.1:54321/auth/v1`); only `JWT_JWKS_URL` uses
+  the container-reachable `host.docker.internal` host. A test fails the
+  build if a generated variable is unknown to `.env.example`/settings.
 - Default output directory is `<manifest-dir>/build`; generated Dockerfiles
-  assume the repository root as build context. `--out` outside the
-  repository still generates, with a warning that the COPY paths assume
-  the `<repo>/build` layout.
+  assume the repository root as build context, and the generated compose
+  carries matching `build:` sections (context + dockerfile relative to the
+  compose file) so `docker compose up --build` works out of the box.
 - Secrets never appear in the manifest, lockfile, Dockerfiles, compose
   file, or Helm values; they come from the environment or a secrets manager.
 

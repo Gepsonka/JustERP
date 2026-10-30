@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import zipfile
@@ -450,6 +451,8 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     compose = yaml.safe_load((out / "docker-compose.yml").read_text(encoding="utf-8"))
     assert set(compose["services"]) == {"api", "worker", "web", "migrate", "rustfs"}
     assert compose["services"]["api"]["environment"]["ERP_ROLE"] == "api"
+    # The demo out dir is outside its repo: compose is deploy-only, no build.
+    assert "build" not in compose["services"]["api"]
     backend = (out / "Dockerfile.backend").read_text(encoding="utf-8")
     assert "uv sync" in backend and "ERP_ROLE" not in backend
     entrypoint = (out / "entrypoint.sh").read_text(encoding="utf-8")
@@ -517,6 +520,80 @@ def test_extra_frontends(tmp_path: Path) -> None:
             ["dangling"],
             {"dangling": fetched("dangling", "path", dangling, "@example/dangling")},
         )
+
+
+def _known_env_vars() -> set[str]:
+    """Variable names the backend reads: `.env.example` plus settings aliases.
+
+    `.env.example` is the documented source of truth; the settings classes
+    (`EngineSettings`, `JwtSettings`, `ApiSettings`, `DispatcherSettings`)
+    bind a subset of those names via `validation_alias`/`env_prefix`.
+    `ERP_ROLE`/`PORT` are consumed by the image entrypoint, not Python.
+    """
+    root = repo_root()
+    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    known = {
+        line.split("=", 1)[0]
+        for line in env_example.splitlines()
+        if line and not line.startswith("#") and "=" in line
+    }
+    settings_files = [
+        root / "packages/erp-core/src/erp_core/db.py",
+        root / "packages/erp-core/src/erp_core/auth.py",
+        root / "apps/api/src/erp_api/settings.py",
+        root / "apps/worker/src/erp_worker/dispatcher.py",
+    ]
+    for settings_file in settings_files:
+        text = settings_file.read_text(encoding="utf-8")
+        known.update(re.findall(r'validation_alias="([A-Z][A-Z0-9_]*)"', text))
+        if 'env_prefix="WORKER_"' in text:
+            known.update(
+                f"WORKER_{name.upper()}"
+                for name in re.findall(r"^    ([a-z][a-z0-9_]*):", text, flags=re.MULTILINE)
+            )
+    known.update({"ERP_ROLE", "PORT"})
+    return known
+
+
+def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
+    """Every generated service variable must be read by the backend.
+
+    Catches drift like `DATABASE_URL`/`SUPABASE_JWT_SECRET`, which no
+    settings class reads (the api needs `ENGINE_DATABASE_URL` + `JWT_*`).
+    """
+    run_demo_build(tmp_path)
+    compose = yaml.safe_load(
+        (tmp_path / "build" / "docker-compose.yml").read_text(encoding="utf-8")
+    )
+    known = _known_env_vars()
+    assert "ENGINE_DATABASE_URL" in known and "JWT_JWKS_URL" in known
+    for service in ("api", "worker", "migrate"):
+        variables = set(compose["services"][service]["environment"])
+        assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
+
+
+def test_render_compose_build_sections() -> None:
+    """In-repo out dirs get `build:` so `compose up --build` works."""
+    dist = build_module.Distribution(
+        name="demo",
+        version="0.1.0",
+        platform=">=0.1,<0.2",
+        modules=(),
+        remote_modules=(),
+        enabled_for_new_tenants=(),
+        registry="local",
+        image_name="demo",
+        platforms=("linux/amd64",),
+    )
+    rendered = yaml.safe_load(build_module.render_compose(dist, [], {}, "build", ".."))
+    assert rendered["services"]["api"]["build"] == {
+        "context": "..",
+        "dockerfile": "build/Dockerfile.backend",
+    }
+    assert rendered["services"]["web"]["build"]["dockerfile"] == "build/Dockerfile.web"
+    assert "build" not in rendered["services"]["worker"]
+    outside = yaml.safe_load(build_module.render_compose(dist, [], {}, "build", None))
+    assert "build" not in outside["services"]["api"]
 
 
 def test_frozen_build(tmp_path: Path) -> None:

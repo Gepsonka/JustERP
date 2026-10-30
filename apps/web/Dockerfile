@@ -10,6 +10,6 @@ COPY packages ./packages
 COPY apps/web ./apps/web
 COPY modules ./modules
 COPY tools ./tools
-RUN pnpm install --no-frozen-lockfile --filter @justerp/web...
+RUN pnpm install --frozen-lockfile --filter @justerp/web...
 EXPOSE 5173
 CMD ["pnpm", "--filter", "@justerp/web", "dev", "--host"]
