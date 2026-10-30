@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from erp_core.controllers import Controller, ControllerRegistry, ControllerRegistryError
-from erp_core.hooks import hook
+from erp_core.hooks import HookDependencyError, HookRegistry, HookRegistryError
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import (
@@ -199,7 +198,15 @@ async def test_explicit_registries_are_used_and_frozen() -> None:
     assert result.services is services
 
 
-async def sample_hook(doc: object) -> None:
+async def sample_hook(doc: object, ctx: object) -> None:
+    return None
+
+
+async def sales_hook(doc: object, ctx: object) -> None:
+    return None
+
+
+async def discounts_hook(doc: object, ctx: object) -> None:
     return None
 
 
@@ -207,89 +214,74 @@ async def sample_job() -> None:
     return None
 
 
-async def test_hooks_collect_with_module_attribution() -> None:
+async def test_hooks_register_on_registry_with_module_attribution() -> None:
     def register(ctx: RegistrationContext) -> None:
         ctx.hooks.register("sales.Order", "validate", sample_hook)
 
     result = await register_modules({"sales": stub_entry("sales", register=register)})
 
-    assert [(item.module, item.entity, item.event) for item in result.hooks] == [
-        ("sales", "sales.Order", "validate")
-    ]
+    assert isinstance(result.hooks, HookRegistry)
+    assert result.hooks.hooks_for("sales.Order", "validate") == [sample_hook]
 
 
-class SalesHooks:
-    @hook("sales.Order", "validate", priority=5)
-    async def on_validate(doc: object) -> None:
-        return None
+async def test_hooks_end_up_in_dependency_order() -> None:
+    def register_sales(ctx: RegistrationContext) -> None:
+        ctx.hooks.register("sales.Order", "validate", sales_hook)
 
-
-async def test_hooks_load_decorated_module_functions() -> None:
-    def register(ctx: RegistrationContext) -> None:
-        ctx.hooks.load(SalesHooks)
-
-    result = await register_modules({"sales": stub_entry("sales", register=register)})
-
-    assert [(item.module, item.priority) for item in result.hooks] == [("sales", 5)]
-
-
-async def test_hooks_order_by_priority_then_module_order() -> None:
-    def register_a(ctx: RegistrationContext) -> None:
-        ctx.hooks.register("doc", "save", sample_hook, priority=200)
-
-    def register_b(ctx: RegistrationContext) -> None:
-        ctx.hooks.register("doc", "save", sample_hook, priority=5)
+    def register_discounts(ctx: RegistrationContext) -> None:
+        ctx.hooks.register("sales.Order", "validate", discounts_hook)
 
     result = await register_modules(
         {
-            "aaa": stub_entry("aaa", register=register_a),
-            "bbb": stub_entry("bbb", ("aaa",), register=register_b),
+            # Entry insertion is discounts-first: module order still wins.
+            "discounts": stub_entry("discounts", ("sales",), register_discounts),
+            "sales": stub_entry("sales", register=register_sales),
         }
     )
 
-    assert [(item.module, item.priority) for item in result.hooks] == [
-        ("bbb", 5),
-        ("aaa", 200),
-    ]
+    assert result.order == ("sales", "discounts")
+    assert result.hooks.hooks_for("sales.Order", "validate") == [sales_hook, discounts_hook]
 
 
-class FakeHookRegistry:
-    """Section-10.3-shaped hook registry: records register calls and freezes."""
+async def test_hooks_priority_beats_module_order() -> None:
+    def register_sales(ctx: RegistrationContext) -> None:
+        ctx.hooks.register("sales.Order", "validate", sales_hook, priority=100)
 
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, Any, str, int]] = []
-        self.frozen_with: tuple[tuple[str, ...], dict[str, tuple[str, ...]]] | None = None
+    def register_discounts(ctx: RegistrationContext) -> None:
+        ctx.hooks.register("sales.Order", "validate", discounts_hook, priority=5)
 
-    def register(
-        self,
-        entity: str,
-        event: str,
-        fn: Any,
-        *,
-        module: str,
-        priority: int = 100,
-    ) -> None:
-        self.calls.append((entity, event, fn, module, priority))
+    result = await register_modules(
+        {
+            "discounts": stub_entry("discounts", ("sales",), register_discounts),
+            "sales": stub_entry("sales", register=register_sales),
+        }
+    )
 
-    def freeze(
-        self, module_order: tuple[str, ...], dependencies: dict[str, tuple[str, ...]]
-    ) -> None:
-        self.frozen_with = (module_order, dependencies)
+    assert result.hooks.hooks_for("sales.Order", "validate") == [discounts_hook, sales_hook]
 
 
-async def test_hooks_forward_to_section_10_3_registry() -> None:
+async def test_explicit_hook_registry_is_used_and_frozen() -> None:
     def register(ctx: RegistrationContext) -> None:
-        ctx.hooks.register("sales.Order", "validate", sample_hook, priority=5)
+        ctx.hooks.register("sales.Order", "validate", sample_hook)
 
-    hooks = FakeHookRegistry()
+    hooks = HookRegistry()
     result = await register_modules(
         {"sales": stub_entry("sales", register=register)}, hook_registry=hooks
     )
 
-    assert hooks.calls == [("sales.Order", "validate", sample_hook, "sales", 5)]
-    assert hooks.frozen_with is not None
-    assert tuple(hooks.frozen_with[0]) == result.order
-    assert list(result.hooks) != []
+    assert result.hooks is hooks
+    assert hooks.hooks_for("sales.Order", "validate") == [sample_hook]
+    with pytest.raises(HookRegistryError, match="frozen"):
+        hooks.register("sales.Order", "validate", sample_hook, module="sales")
+
+
+async def test_hook_without_owner_dependency_fails_at_freeze() -> None:
+    def register(ctx: RegistrationContext) -> None:
+        ctx.hooks.register("sales.Order", "validate", sample_hook)
+
+    # Freeze errors propagate unwrapped; the registry error names the module.
+    with pytest.raises(HookDependencyError, match="rogue"):
+        await register_modules({"rogue": stub_entry("rogue", register=register)})
 
 
 async def test_routers_and_jobs_collect_in_module_order() -> None:

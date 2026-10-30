@@ -1,13 +1,15 @@
-"""Module installer: applies modules/<name>/migrations/*.sql forward-only."""
+"""Module installer: applies module migrations forward-only, then syncs YAML metadata."""
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 from pathlib import Path
 
 import asyncpg
 import typer
+from erp_core.metadata.sync import MetadataError, SyncResult, sync_module_metadata
 
 modules_app = typer.Typer(name="modules", help="Install/upgrade ERP modules.")
 
@@ -27,7 +29,7 @@ def install(
         help="Postgres URL (defaults to $DATABASE_URL)",
     ),
 ) -> None:
-    """Apply pending migrations for a module (idempotent, forward-only)."""
+    """Apply pending migrations for a module, then sync its YAML metadata (both idempotent)."""
     if not database_url:
         raise typer.BadParameter("set DATABASE_URL or pass --database-url")
     if not _VALID_MODULE.match(name):
@@ -39,13 +41,22 @@ def install(
     if not files:
         typer.echo(f"nothing to install for module {name}")
         return
-    import asyncio
-
-    asyncio.run(_apply(name, database_url, files))
+    try:
+        result = asyncio.run(_install(name, database_url, files, _repo_root()))
+    except MetadataError as exc:
+        raise typer.BadParameter(f"metadata sync failed: {exc}") from exc
     typer.echo(f"module {name}: {len(files)} migration file(s) considered")
+    if result.changed:
+        typer.echo(
+            f"module {name}: metadata synced"
+            f" ({result.entities} entities, {result.fields} fields,"
+            f" {result.views} views, version {result.version})"
+        )
+    else:
+        typer.echo(f"module {name}: metadata already up to date (version {result.version})")
 
 
-async def _apply(name: str, database_url: str, files: list[Path]) -> None:
+async def _install(name: str, database_url: str, files: list[Path], repo_root: Path) -> SyncResult:
     conn = await asyncpg.connect(database_url)
     try:
         await conn.execute(
@@ -74,5 +85,6 @@ async def _apply(name: str, database_url: str, files: list[Path]) -> None:
                     name,
                     path.name,
                 )
+        return await sync_module_metadata(name, conn=conn, repo_root=repo_root)
     finally:
         await conn.close()

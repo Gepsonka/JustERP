@@ -9,18 +9,12 @@ registration to the calling module, so call sites stay clean
 registries keep the module information they need for ordering and
 dependency checks (``ARCHITECTURE.md`` sections 9.4, 10.4, 10.7).
 
-After every module registered, the loader freezes the controller and
-service registries with the resolved order and combined dependencies, and
-forwards collected hooks to the hook registry when one is supplied:
-
-- a registry with a ``register(entity, event, fn, *, module, priority)``
-  method (the ``HookRegistry`` interface from ``ARCHITECTURE.md`` section
-  10.3) receives each hook with its module and is frozen in the same order;
-- otherwise the hooks are forwarded to the legacy ``erp_core.hooks``
-  decorator registry, which orders by priority only;
-- when no hook registry is supplied (the default), hooks are only
-  collected on the result, ordered by priority, module order and
-  registration sequence.
+After every module registered, the loader freezes the controller, hook
+and service registries with the resolved order and declared dependencies.
+Hooks register directly on the shared :class:`HookRegistry` with the
+calling module attached, so priority / module-dependency ordering and
+freeze validation are the registry's job (``ARCHITECTURE.md`` section
+10.3).
 
 Per-tenant enablement (``meta.tenant_module``) is intentionally out of
 scope here: it needs the database tables from issue #7. ``on_install`` /
@@ -33,13 +27,13 @@ from __future__ import annotations
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import ClassVar, ParamSpec, Protocol, cast, runtime_checkable
+from typing import ClassVar, ParamSpec, Protocol, runtime_checkable
 from uuid import UUID
 
 from fastapi import APIRouter
 
-from erp_core import hooks as legacy_hooks
 from erp_core.controllers import ControllerRegistry
+from erp_core.hooks import HookEvent, HookRegistry
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.resolver import ResolvedModules, resolve
@@ -51,7 +45,6 @@ __all__ = [
     "BoundJobs",
     "BoundRouters",
     "BoundServices",
-    "HookRegistration",
     "JobRegistration",
     "Module",
     "ModuleEntry",
@@ -112,17 +105,6 @@ class ModuleEntry:
 
 
 @dataclass(frozen=True, slots=True)
-class HookRegistration:
-    """One collected hook, attributed to its module for ordering."""
-
-    module: str
-    entity: str
-    event: str
-    fn: Callable[..., Awaitable[None]]
-    priority: int = 100
-
-
-@dataclass(frozen=True, slots=True)
 class RouterRegistration:
     """One module router to mount (mounting itself happens in the API app)."""
 
@@ -174,80 +156,22 @@ class BoundServices:
 
 
 class BoundHooks:
-    """Per-module hook collection; forwarded to the hook registry at freeze."""
+    """Per-module view of the shared :class:`HookRegistry`."""
 
-    def __init__(self, module: str, sink: list[HookRegistration]) -> None:
+    def __init__(self, module: str, registry: HookRegistry) -> None:
         self._module = module
-        self._sink = sink
+        self._registry = registry
 
     def register(
         self,
         entity: str,
-        event: str,
+        event: HookEvent,
         fn: Callable[P, Awaitable[None]],
         *,
         priority: int = 100,
     ) -> Callable[P, Awaitable[None]]:
-        """Collect ``fn`` as a hook for ``entity``/``event`` (usable as decorator)."""
-        self._sink.append(
-            HookRegistration(
-                module=self._module,
-                entity=entity,
-                event=event,
-                fn=fn,
-                priority=priority,
-            )
-        )
-        return fn
-
-    def load(self, source: object) -> None:
-        """Collect hooks from a module object whose functions use ``@hook``.
-
-        ``erp_core.hooks.hook`` stamps each decorated function with its
-        ``(entity, event, priority)`` spec; ``load`` picks those up and
-        attributes them to this module. Prefer this over importing hook
-        modules for side effects when a hook registry is forwarded at
-        freeze: importing registers into the legacy global registry too,
-        which would fire the hook twice.
-        """
-        try:
-            namespace = vars(source)
-        except TypeError as exc:
-            raise ModuleRegistrationError(
-                f"Module '{self._module}': ctx.hooks.load() expects a module object "
-                f"with @hook-decorated functions, got {type(source).__name__}."
-            ) from exc
-        for member in namespace.values():
-            spec = getattr(member, "__hook_spec__", None)
-            if spec is None or not callable(member):
-                continue
-            try:
-                entity, event, priority = spec
-            except (TypeError, ValueError) as exc:
-                raise ModuleRegistrationError(
-                    f"Module '{self._module}': invalid hook spec {spec!r} on "
-                    f"{getattr(member, '__name__', member)!r}."
-                ) from exc
-            if not isinstance(entity, str) or not isinstance(event, str):
-                raise ModuleRegistrationError(
-                    f"Module '{self._module}': invalid hook spec {spec!r} on "
-                    f"{getattr(member, '__name__', member)!r} "
-                    "(entity and event must be strings)."
-                )
-            if not isinstance(priority, int):
-                raise ModuleRegistrationError(
-                    f"Module '{self._module}': invalid hook spec {spec!r} on "
-                    f"{getattr(member, '__name__', member)!r} (priority must be an int)."
-                )
-            self._sink.append(
-                HookRegistration(
-                    module=self._module,
-                    entity=entity,
-                    event=event,
-                    fn=cast("Callable[..., Awaitable[None]]", member),
-                    priority=priority,
-                )
-            )
+        """Register ``fn`` as a hook for ``entity``/``event`` (usable as decorator)."""
+        return self._registry.register(entity, event, fn, module=self._module, priority=priority)
 
 
 class BoundRouters:
@@ -321,9 +245,9 @@ class RegistrationResult:
     manifests: dict[str, ModuleManifest]
     controllers: ControllerRegistry
     services: ServiceRegistry
+    hooks: HookRegistry
     routers: tuple[RouterRegistration, ...] = ()
     jobs: tuple[JobRegistration, ...] = ()
-    hooks: tuple[HookRegistration, ...] = ()
 
 
 async def register_modules(
@@ -331,17 +255,16 @@ async def register_modules(
     *,
     controllers: ControllerRegistry | None = None,
     services: ServiceRegistry | None = None,
-    hook_registry: object | None = None,
+    hook_registry: HookRegistry | None = None,
 ) -> RegistrationResult:
     """Resolve, register in dependency order, and freeze every registry.
 
     :param entries: Installed modules by name (manifest + instance).
     :param controllers: Registry to compose into (a fresh one by default).
     :param services: Registry to provide into (a fresh one by default).
-    :param hook_registry: Hook registry to forward collected hooks to; when
-        it exposes ``register(..., *, module, priority)`` and ``freeze`` the
-        section-10.3 interface is used, otherwise the legacy global registry.
-        ``None`` (default) only collects hooks on the result.
+    :param hook_registry: Registry to register hooks on (a fresh one by
+        default, kept on the result). Frozen with the resolved order and
+        declared dependencies together with the other registries.
     :raises ModuleDefinitionError: A ``Module.name`` or manifest name does
         not match its entry key.
     :raises ModuleRegistrationError: A ``register`` method failed.
@@ -363,17 +286,17 @@ async def register_modules(
 
     controller_registry = controllers if controllers is not None else ControllerRegistry()
     service_registry = services if services is not None else ServiceRegistry()
+    hooks = hook_registry if hook_registry is not None else HookRegistry()
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
 
-    hook_sink: list[HookRegistration] = []
     router_sink: list[RouterRegistration] = []
     job_sink: list[JobRegistration] = []
     for name in order:
         ctx = RegistrationContext(
             module=name,
             controllers=BoundControllers(name, controller_registry),
-            hooks=BoundHooks(name, hook_sink),
+            hooks=BoundHooks(name, hooks),
             services=BoundServices(name, service_registry),
             routers=BoundRouters(name, router_sink),
             jobs=BoundJobs(name, job_sink),
@@ -385,8 +308,7 @@ async def register_modules(
         except Exception as exc:
             raise ModuleRegistrationError(f"Module '{name}' failed to register: {exc}") from exc
 
-    ordered_hooks = _order_hooks(hook_sink, order)
-    _forward_hooks(ordered_hooks, hook_registry, resolved)
+    hooks.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     controller_registry.freeze(module_order=order, dependencies=resolved.dependencies)
     service_registry.freeze()
     return RegistrationResult(
@@ -395,37 +317,7 @@ async def register_modules(
         manifests=dict(manifests),
         controllers=controller_registry,
         services=service_registry,
+        hooks=hooks,
         routers=tuple(router_sink),
         jobs=tuple(job_sink),
-        hooks=tuple(ordered_hooks),
     )
-
-
-def _order_hooks(sink: Sequence[HookRegistration], order: Sequence[str]) -> list[HookRegistration]:
-    """Priority first, then module dependency order, then registration sequence."""
-    position = {name: index for index, name in enumerate(order)}
-    indexed = sorted(
-        enumerate(sink),
-        key=lambda pair: (pair[1].priority, position.get(pair[1].module, 0), pair[0]),
-    )
-    return [item for _, item in indexed]
-
-
-def _forward_hooks(
-    ordered_hooks: Sequence[HookRegistration],
-    hook_registry: object | None,
-    resolved: ResolvedModules,
-) -> None:
-    """Forward collected hooks to the hook registry, if one was supplied."""
-    if hook_registry is None:
-        return
-    register = getattr(hook_registry, "register", None)
-    if callable(register):
-        for item in ordered_hooks:
-            register(item.entity, item.event, item.fn, module=item.module, priority=item.priority)
-    else:
-        for item in ordered_hooks:
-            legacy_hooks.hook(item.entity, item.event, item.priority)(item.fn)
-    freeze = getattr(hook_registry, "freeze", None)
-    if callable(freeze):
-        freeze(module_order=list(resolved.order), dependencies=dict(resolved.dependencies))

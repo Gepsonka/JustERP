@@ -14,8 +14,8 @@ dependencies = [
   "anyio>=4.6",
   "boto3>=1.34",
   "packaging>=24",
-  "pyyaml>=6.0",
-  "jsonschema>=4",
+  "pyyaml>=6",
+  "jsonschema>=4.26.0",
 ]
 
 [project.entry-points."erp.modules"]
@@ -23,6 +23,7 @@ core = "erp_core.modules.core:module"
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]
 
 [build-system]
 requires = ["hatchling"]
@@ -32,7 +33,14 @@ build-backend = "hatchling.build"
 packages = ["src/erp_core"]
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-asyncio>=0.23", "hypothesis>=6.0", "mypy>=1.11", "ruff>=0.6", "boto3-stubs>=1.34"]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.23",
+    "hypothesis>=6.0",
+    "mypy>=1.11",
+    "ruff>=0.6",
+    "boto3-stubs>=1.34",
+]
 
 [tool.pyright]
 venvPath = "/Users/macbook/Documents/GitHub/JustERP"
@@ -51,3 +59,7 @@ warn_return_any = true
 warn_unused_ignores = true
 show_error_codes = true
 mypy_path = ["src"]
+
+[[tool.mypy.overrides]]
+module = "asyncpg.*"
+ignore_missing_imports = true  # asyncpg ships no stubs/py.typed; calls are fully annotated at our boundary

@@ -2,7 +2,13 @@
 
 A metadata-driven, modular ERP that aims to be as customizable and extensible as Odoo or ERPNext, built on Supabase, FastAPI and React (shadcn/ui).
 
-> **Status:** early development (Phase 0, proof of concept). The repository currently holds the platform scaffold: database schemas and helpers, engine stubs, the first `core` module, an MCP server and the frontend packages. Most features below are designed in [`ARCHITECTURE.md`](ARCHITECTURE.md) and tracked on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82), but not built yet.
+## Goal
+
+The first aim is **feature parity with Odoo**: everything its free (Community) and paid (Enterprise) modules do, delivered on JustERP's metadata-driven, extensible core. That covers the full range of Odoo's apps, for example sales, CRM, subscriptions, purchasing, inventory, manufacturing, quality and maintenance, accounting and finance, documents and signatures, HR and payroll, projects and timesheets, helpdesk and field service, point of sale, e-commerce and website, marketing, and the country localizations.
+
+Parity is measured by what the software can do, not by its code. JustERP is designed from scratch around its own architecture, and no Odoo source code is copied (Odoo Enterprise is proprietary). The roadmap builds the platform first, then the core business modules, then the breadth.
+
+> **Status:** early development (Phase 0, proof of concept). Built so far: tenancy and Supabase Auth integration (access token hook, JWT verification, tenant-scoped transactions), the engine's extension registries (controllers, lifecycle hooks, services), the filter DSL and the safe expression language, metadata tables with YAML sync and the patch engine, the theme tokens, and the frontend module registries. There is no usable UI yet; the first screens (sign-in, Customer list and form) are next. The full design is in [`ARCHITECTURE.md`](ARCHITECTURE.md) and the plan is on the [roadmap](https://github.com/Gepsonka/JustERP/issues/82).
 
 ## Why JustERP
 

@@ -1,0 +1,303 @@
+import type {
+  FrontendAction,
+  FrontendModule,
+  FrontendNavigationEntry,
+  FrontendRoute,
+  SlotComponent,
+  WidgetComponent,
+} from "./define-module.js";
+
+/**
+ * Standard slot names every module may target (ARCHITECTURE.md §17.4).
+ * `{entity}` is an entity key such as `crm.Customer`; `{tabId}` is the id of
+ * a `tab` layout element.
+ */
+export const STANDARD_SLOT_NAMES: readonly string[] = [
+  "{entity}.form.header",
+  "{entity}.form.sidebar",
+  "{entity}.form.footer",
+  "{entity}.form.tab:{tabId}",
+  "{entity}.list.toolbar",
+  "{entity}.list.row_actions",
+  "app.dashboard.widgets",
+  "app.navbar.right",
+];
+
+const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
+const ENTITY_SLOT_PATTERN = new RegExp(
+  `^${ENTITY_KEY_PATTERN}\\.(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)$`,
+);
+
+/** True for `app.dashboard.widgets`, `app.navbar.right` and `{entity}.*` slots. */
+export function isStandardSlotName(name: string): boolean {
+  return (
+    name === "app.dashboard.widgets" ||
+    name === "app.navbar.right" ||
+    ENTITY_SLOT_PATTERN.test(name)
+  );
+}
+
+/** A slot contribution with the module that registered it (stable render key). */
+export interface SlotEntry {
+  module: string;
+  component: SlotComponent;
+}
+
+/**
+ * Registries for frontend extensions: widgets, slots, routes, actions and
+ * navigation (ARCHITECTURE.md §17.4).
+ *
+ * Modules register in dependency order. Registration validates standard slot
+ * names and duplicate keys with errors that name both modules, so a conflict
+ * can be fixed without guessing.
+ *
+ * Modules disabled for the tenant are filtered out at read time via
+ * {@link setEnabledModules}. The navigation endpoint does not exist yet, so
+ * the shell passes the enabled list explicitly (ARCHITECTURE.md §17.5).
+ */
+export class FrontendRegistry {
+  private modules: FrontendModule[] = [];
+  private moduleNames = new Set<string>();
+  private widgetOwners = new Map<string, string>();
+  private routeOwners = new Map<string, string>();
+  private actionOwners = new Map<string, string>();
+  private navigationOwners = new Map<string, string>();
+  private typeDefaults = new Map<string, WidgetComponent>();
+  private enabled: Set<string> | null = null;
+  private version = 0;
+  private listeners = new Set<() => void>();
+
+  /**
+   * Subscribe to registry changes (module registered, enabled list changed).
+   * The returned function unsubscribes. Bound per instance for
+   * `useSyncExternalStore`.
+   */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Monotonic version bumped on every change. Bound per instance. */
+  getVersion = (): number => this.version;
+
+  private bump(): void {
+    this.version += 1;
+    for (const listener of this.listeners) listener();
+  }
+
+  /** Register one module definition. Throws on invalid or duplicate keys. */
+  registerModule(mod: FrontendModule): void {
+    if (typeof mod.name !== "string" || mod.name.length === 0) {
+      throw new Error('Frontend module must have a non-empty string "name".');
+    }
+    if (this.moduleNames.has(mod.name)) {
+      throw new Error(
+        `Duplicate frontend module "${mod.name}". Each module may register only once.`,
+      );
+    }
+    this.checkWidgets(mod);
+    this.checkSlots(mod);
+    this.checkRoutes(mod);
+    this.checkActions(mod);
+    this.checkNavigation(mod);
+    this.moduleNames.add(mod.name);
+    this.modules.push(mod);
+    this.bump();
+  }
+
+  private checkWidgets(mod: FrontendModule): void {
+    for (const key of Object.keys(mod.widgets ?? {})) {
+      if (key.length === 0) {
+        throw new Error(
+          `Empty widget key in frontend module "${mod.name}". Widget keys are "entity.field", e.g. "crm.Customer.loyalty_tier".`,
+        );
+      }
+      const owner = this.widgetOwners.get(key);
+      if (owner !== undefined) {
+        throw new Error(
+          `Duplicate widget "${key}" registered by frontend modules "${owner}" and "${mod.name}". Each widget key may be registered only once.`,
+        );
+      }
+      this.widgetOwners.set(key, mod.name);
+    }
+  }
+
+  private checkSlots(mod: FrontendModule): void {
+    for (const name of Object.keys(mod.slots ?? {})) {
+      if (!isStandardSlotName(name)) {
+        throw new Error(
+          `Unknown slot "${name}" in frontend module "${mod.name}". ` +
+            `Standard slot names: ${STANDARD_SLOT_NAMES.join(", ")}.`,
+        );
+      }
+    }
+  }
+
+  private checkRoutes(mod: FrontendModule): void {
+    for (const route of mod.routes ?? []) {
+      if (!route.path.startsWith("/")) {
+        throw new Error(
+          `Route path "${route.path}" in frontend module "${mod.name}" must start with "/".`,
+        );
+      }
+      const owner = this.routeOwners.get(route.path);
+      if (owner !== undefined) {
+        throw new Error(
+          `Duplicate route path "${route.path}" registered by frontend modules "${owner}" and "${mod.name}". Each route path may be registered only once.`,
+        );
+      }
+      this.routeOwners.set(route.path, mod.name);
+    }
+  }
+
+  private actionKey(action: FrontendAction): string {
+    return `${action.entity} ${action.placement} "${action.label}"`;
+  }
+
+  private checkActions(mod: FrontendModule): void {
+    for (const action of mod.actions ?? []) {
+      if (
+        action.entity.length === 0 ||
+        action.placement.length === 0 ||
+        action.label.length === 0
+      ) {
+        throw new Error(
+          `Action in frontend module "${mod.name}" needs a non-empty "entity", "placement" and "label".`,
+        );
+      }
+      const key = this.actionKey(action);
+      const owner = this.actionOwners.get(key);
+      if (owner !== undefined) {
+        throw new Error(
+          `Duplicate action ${key} registered by frontend modules "${owner}" and "${mod.name}". Each entity + placement + label may be registered only once.`,
+        );
+      }
+      this.actionOwners.set(key, mod.name);
+    }
+  }
+
+  private checkNavigation(mod: FrontendModule): void {
+    for (const entry of mod.navigation ?? []) {
+      if (entry.section.length === 0 || entry.label.length === 0) {
+        throw new Error(
+          `Navigation entry in frontend module "${mod.name}" needs a non-empty "section" and "label".`,
+        );
+      }
+      if (!entry.path.startsWith("/")) {
+        throw new Error(
+          `Navigation path "${entry.path}" in frontend module "${mod.name}" must start with "/".`,
+        );
+      }
+      const owner = this.navigationOwners.get(entry.path);
+      if (owner !== undefined) {
+        throw new Error(
+          `Duplicate navigation path "${entry.path}" registered by frontend modules "${owner}" and "${mod.name}". Each navigation path may be registered only once.`,
+        );
+      }
+      this.navigationOwners.set(entry.path, mod.name);
+    }
+  }
+
+  /**
+   * Register the default widget for a field type (e.g. `data` -> `Input`).
+   * Type defaults are never filtered by {@link setEnabledModules}.
+   */
+  registerTypeDefault(fieldType: string, component: WidgetComponent): void {
+    this.typeDefaults.set(fieldType, component);
+    this.bump();
+  }
+
+  /**
+   * Limit reads to the given module names. Pass `null` (the default) to
+   * enable every registered module. Unknown names match nothing.
+   */
+  setEnabledModules(names: readonly string[] | null): void {
+    const next = names === null ? null : new Set(names);
+    if (next === null && this.enabled === null) return;
+    if (
+      next !== null &&
+      this.enabled !== null &&
+      next.size === this.enabled.size &&
+      [...next].every((name) => (this.enabled as Set<string>).has(name))
+    ) {
+      return;
+    }
+    this.enabled = next;
+    this.bump();
+  }
+
+  /** Enabled module names, or `null` when every module is enabled. */
+  getEnabledModules(): string[] | null {
+    return this.enabled === null ? null : [...this.enabled];
+  }
+
+  isEnabled(name: string): boolean {
+    return this.enabled === null || this.enabled.has(name);
+  }
+
+  /** Names of all registered modules, in registration (dependency) order. */
+  getModuleNames(): string[] {
+    return this.modules.map((mod) => mod.name);
+  }
+
+  /**
+   * Resolve the widget for a field: the `entity.field` override first, then
+   * the field type default. Returns `undefined` when neither is registered
+   * or the owning module is disabled.
+   */
+  resolveWidget(entity: string, field: string, fieldType: string): WidgetComponent | undefined {
+    const key = `${entity}.${field}`;
+    const owner = this.widgetOwners.get(key);
+    if (owner !== undefined && this.isEnabled(owner)) {
+      return this.modules.find((mod) => mod.name === owner)?.widgets?.[key];
+    }
+    return this.typeDefaults.get(fieldType);
+  }
+
+  /** Slot contributions for `name`, in module registration order. */
+  getSlot(name: string): SlotEntry[] {
+    const entries: SlotEntry[] = [];
+    for (const mod of this.modules) {
+      if (!this.isEnabled(mod.name)) continue;
+      const found = mod.slots?.[name];
+      if (found === undefined) continue;
+      const components = Array.isArray(found) ? found : [found];
+      for (const component of components) entries.push({ module: mod.name, component });
+    }
+    return entries;
+  }
+
+  /** Routes of all enabled modules, in module registration order. */
+  getRoutes(): FrontendRoute[] {
+    return this.modules
+      .filter((mod) => this.isEnabled(mod.name))
+      .flatMap((mod) => mod.routes ?? []);
+  }
+
+  /**
+   * Actions of all enabled modules, in module registration order.
+   * Pass `entity` (and optionally `placement`) to narrow to one surface.
+   */
+  getActions(entity?: string, placement?: string): FrontendAction[] {
+    return this.modules
+      .filter((mod) => this.isEnabled(mod.name))
+      .flatMap((mod) => mod.actions ?? [])
+      .filter(
+        (action) =>
+          (entity === undefined || action.entity === entity) &&
+          (placement === undefined || action.placement === placement),
+      );
+  }
+
+  /** Navigation entries of all enabled modules, in module order. */
+  getNavigation(): FrontendNavigationEntry[] {
+    return this.modules
+      .filter((mod) => this.isEnabled(mod.name))
+      .flatMap((mod) => mod.navigation ?? []);
+  }
+}
+
+/** Process-wide registry used by `<Slot>` and `useWidget` by default. */
+export const frontendRegistry = new FrontendRegistry();

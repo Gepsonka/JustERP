@@ -17,6 +17,7 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
   - add a new numbered file instead, and follow expand/contract;
   - keep RLS forced and tenant-scoped, and keep client roles without grants on business tables.
 - Never run `supabase db reset`, `supabase stop` or anything that resets the shared local database. You may run `supabase test db`.
+- Never stop, remove, recreate or reconfigure Docker containers (the Supabase stack is shared by every agent). If your change needs a stack restart (for example a `supabase/config.toml` change), do not do it: say so under Open questions, and the orchestrator restarts the stack.
 - New dependencies must pass `license-policy.toml`:
 
   ```bash
@@ -32,7 +33,7 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
 Run the checks that apply, and fix what fails:
 
 ```bash
-uv run --all-packages --all-groups ruff format . && uv run --all-packages --all-groups ruff check .
+uv run --all-packages --all-groups ruff format packages apps tools modules && uv run --all-packages --all-groups ruff check .
 ```
 
 ```bash
