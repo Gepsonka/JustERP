@@ -78,6 +78,12 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "PATCH /api/v1/resource/{entity}/{document_id}": (
         "test_resource_get_and_patch_cross_tenant_are_404_and_unchanged",
     ),
+    "POST /api/v1/resource/{entity}/{document_id}/actions/{action}": (
+        "test_lifecycle_actions_cross_tenant_are_404_and_unchanged",
+    ),
+    "DELETE /api/v1/resource/{entity}/{document_id}": (
+        "test_resource_delete_cross_tenant_is_404_and_unchanged",
+    ),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
         "test_metadata_etag_is_tenant_scoped",
@@ -292,6 +298,67 @@ async def test_resource_get_and_patch_cross_tenant_are_404_and_unchanged(
         json={"version": document["version"], **_fresh_body(entity)},
     )
     assert patched.status_code == 404
+
+    reread = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}")
+    assert reread.status_code == 200
+    assert reread.json() == document
+
+    admin = await _admin()
+    try:
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_lifecycle_actions_cross_tenant_are_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Lifecycle transitions on a foreign document are 404, never 403-leaking."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+    actions = f"/api/v1/resource/{entity}/{document['id']}/actions"
+
+    for action in ("submit", "cancel", "amend"):
+        foreign = await _request(
+            app_b, "POST", f"{actions}/{action}", json={"version": document["version"]}
+        )
+        assert foreign.status_code == 404
+
+    reread = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}")
+    assert reread.status_code == 200
+    assert reread.json() == document
+
+    admin = await _admin()
+    try:
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_resource_delete_cross_tenant_is_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's delete of tenant A's document is 404 and removes nothing."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+
+    foreign = await _request(
+        app_b,
+        "DELETE",
+        f"/api/v1/resource/{entity}/{document['id']}",
+        json={"version": document["version"]},
+    )
+    assert foreign.status_code == 404
 
     reread = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document['id']}")
     assert reread.status_code == 200
