@@ -164,9 +164,20 @@ begin
   end if;
 end $$;
 
--- Guard the tables the helper has already created.
-select core.apply_entity_standards('core', 'company', false);
-select core.apply_entity_standards('crm', 'customer', false);
+-- Backfill the trigger onto tables created before this migration
+-- (e.g. production). Fresh databases get it through
+-- `core.create_entity_table` at module install, which calls the updated
+-- helper above. Guarded: platform migrations apply before module tables
+-- exist, so only touch tables that are already there.
+do $$
+begin
+  if to_regclass('core.company') is not null then
+    perform core.apply_entity_standards('core', 'company', false);
+  end if;
+  if to_regclass('crm.customer') is not null then
+    perform core.apply_entity_standards('crm', 'customer', false);
+  end if;
+end $$;
 
 -- The trigger helper must stay out of client hands.
 revoke all on function core.enforce_lifecycle_immutable() from public, anon, authenticated;
