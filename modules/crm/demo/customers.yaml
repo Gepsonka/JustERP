@@ -1,0 +1,53 @@
+# Demo customers loaded by `erp tenant create --with-sample-data` (issue #20).
+# Format: `entity` is the metadata key, `rows` are inserted as-is with an
+# explicit `name` per row (the DB requires name; naming series are app-level).
+entity: crm.Customer
+rows:
+  - name: CUST-00001
+    customer_name: Acme Manufacturing
+    email: ops@acme-manufacturing.example
+    phone: +1-415-555-0101
+    status: Active
+    notes: High-volume buyer, quarterly review in March.
+  - name: CUST-00002
+    customer_name: Globex Retail
+    email: purchasing@globex-retail.example
+    phone: +1-212-555-0142
+    status: Active
+    notes: Prefers consolidated monthly invoicing.
+  - name: CUST-00003
+    customer_name: Initech Supply
+    email: hello@initech-supply.example
+    phone: +1-312-555-0177
+    status: Lead
+    notes: Met at trade fair; send starter catalog.
+  - name: CUST-00004
+    customer_name: Umbrella Foods
+    email: orders@umbrella-foods.example
+    phone: +1-713-555-0119
+    status: Active
+    notes: Cold-chain delivery required.
+  - name: CUST-00005
+    customer_name: Hooli Components
+    email: sales@hooli-components.example
+    phone: +1-650-555-0188
+    status: Inactive
+    notes: Paused orders during warehouse move.
+  - name: CUST-00006
+    customer_name: Stark Industries
+    email: procurement@stark-industries.example
+    phone: +1-212-555-0163
+    status: Lead
+    notes: Requested quote for 500 units.
+  - name: CUST-00007
+    customer_name: Wayne Logistics
+    email: dispatch@wayne-logistics.example
+    phone: +1-312-555-0126
+    status: Active
+    notes: Uses own freight forwarder.
+  - name: CUST-00008
+    customer_name: Gekko Trading
+    email: trade@gekko-trading.example
+    phone: +1-415-555-0194
+    status: Lead
+    notes: Follow up after pricing approval.
