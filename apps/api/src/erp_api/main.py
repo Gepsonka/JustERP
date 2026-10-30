@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 
 from erp_core import errors
+from erp_core.deps import CurrentContext
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
@@ -20,6 +21,17 @@ def create_app() -> FastAPI:
     @app.get("/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/api/v1/me")
+    async def me(ctx: CurrentContext) -> dict[str, object]:
+        return {
+            "user_id": ctx.user_id,
+            "tenant_id": ctx.tenant_id,
+            "roles": list(ctx.roles),
+            "platform_admin": ctx.platform_admin,
+            "principal_type": ctx.principal_type,
+            "scopes": list(ctx.scopes),
+        }
 
     @app.exception_handler(errors.NotFound)
     async def not_found_handler(_req: Request, exc: errors.NotFound) -> JSONResponse:
