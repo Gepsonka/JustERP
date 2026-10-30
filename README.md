@@ -117,6 +117,19 @@ pnpm lint && pnpm typecheck
 
 Database rules: migrations are **forward-only** (never edit an applied file) and must follow the expand/contract rule so the previous release keeps working during upgrades (`ARCHITECTURE.md` §9.6).
 
+## CI
+
+- **Pull requests** (`.github/workflows/ci.yml`) test only what a PR affects. [`tools/ci/scopes.py`](tools/ci/scopes.py) maps the changed files to scopes in [`tools/ci/scopes.toml`](tools/ci/scopes.toml): Python packages, frontend packages, business modules, database, end-to-end and licenses. Everything that depends on a changed scope is retested too; for example, a change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the database tests. Business modules in `modules/` are picked up automatically, with the dependencies from their `module.yaml`.
+- **Releases** (`.github/workflows/release.yml`) run every scope on a `v*` tag, or on demand.
+- The **CI result** job is the one to require in branch protection. It passes when every selected job passed or was skipped.
+- Changes to the workflows or to `tools/ci/` run everything. A new package needs an entry in `scopes.toml`.
+
+See which scopes a change would run:
+
+```bash
+python3 tools/ci/scopes.py --base origin/master
+```
+
 ## Building a module
 
 A module is a folder in `modules/` with a `module.yaml` manifest, entity and view YAML in `metadata/`, SQL `migrations/`, optional Python (controllers, hooks, routes, jobs) and an optional frontend package. `ARCHITECTURE.md` §9 covers the module system, §10 the extension mechanisms, and §25 walks through building a module end to end.

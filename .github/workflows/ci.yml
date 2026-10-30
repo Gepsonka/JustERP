@@ -1,0 +1,75 @@
+# PR CI: test only the scopes a PR affects (and everything that depends on them).
+# The "CI result" job is the one to require in branch protection: it passes when every selected
+# job passed or was skipped, and fails otherwise.
+name: CI
+
+on:
+  pull_request:
+  merge_group:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    name: select scopes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      python: ${{ steps.scopes.outputs.python }}
+      node: ${{ steps.scopes.outputs.node }}
+      modules: ${{ steps.scopes.outputs.modules }}
+      db: ${{ steps.scopes.outputs.db }}
+      e2e: ${{ steps.scopes.outputs.e2e }}
+      licenses: ${{ steps.scopes.outputs.licenses }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - id: scopes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [ -n "$BASE" ]; then
+            python3 tools/ci/scopes.py --base "$BASE" --head "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          else
+            python3 tools/ci/scopes.py --all | tee -a "$GITHUB_OUTPUT"
+          fi
+      - name: summary
+        env:
+          SUMMARY: ${{ steps.scopes.outputs.summary }}
+        run: |
+          echo "Testing: $SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+
+  tests:
+    needs: scope
+    uses: ./.github/workflows/tests.yml
+    with:
+      python: ${{ needs.scope.outputs.python }}
+      node: ${{ needs.scope.outputs.node }}
+      modules: ${{ needs.scope.outputs.modules }}
+      db: ${{ needs.scope.outputs.db == 'true' }}
+      e2e: ${{ needs.scope.outputs.e2e == 'true' }}
+      licenses: ${{ needs.scope.outputs.licenses == 'true' }}
+
+  result:
+    name: CI result
+    if: always()
+    needs: [scope, tests]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: every selected job passed
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for r in $RESULTS; do
+            case "$r" in success|skipped) ;; *) echo "::error::a CI job ended with '$r'"; exit 1 ;; esac
+          done

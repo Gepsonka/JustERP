@@ -1,0 +1,207 @@
+# Reusable test jobs. Called by ci.yml (only the scopes a PR affects) and release.yml (everything).
+# Inputs come from tools/ci/scopes.py.
+name: Tests
+
+on:
+  workflow_call:
+    inputs:
+      python:
+        description: JSON list of Python scopes ({name, src, tests})
+        type: string
+        default: "[]"
+      node:
+        description: JSON list of frontend scopes ({name, package, extra})
+        type: string
+        default: "[]"
+      modules:
+        description: JSON list of business modules ({name, path, tests, package})
+        type: string
+        default: "[]"
+      db:
+        type: boolean
+        default: false
+      e2e:
+        type: boolean
+        default: false
+      licenses:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  UV_FROZEN: "1"
+  # uv run must use the environment uv sync built (all workspace packages), not re-sync it.
+  UV_NO_SYNC: "1"
+  FORCE_COLOR: "1"
+
+jobs:
+  python:
+    if: inputs.python != '[]'
+    name: python (${{ matrix.scope.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON(inputs.python) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: ruff
+        run: uv run ruff check "${{ matrix.scope.src }}" && uv run ruff format --check "${{ matrix.scope.src }}"
+      - name: mypy
+        run: uv run mypy "${{ matrix.scope.src }}"
+      - name: pytest
+        if: matrix.scope.tests != ''
+        run: |
+          if find "${{ matrix.scope.tests }}" -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
+            uv run pytest "${{ matrix.scope.tests }}" -q
+          else
+            echo "No tests in ${{ matrix.scope.tests }} yet."
+          fi
+
+  node:
+    if: inputs.node != '[]'
+    name: node (${{ matrix.scope.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: ${{ fromJSON(inputs.node) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: typecheck
+        run: pnpm --filter "${{ matrix.scope.package }}" typecheck
+      - name: unit tests
+        run: pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit
+      - name: extra checks
+        if: toJSON(matrix.scope.extra) != '[]'
+        env:
+          EXTRA: ${{ toJSON(matrix.scope.extra) }}
+        run: |
+          echo "$EXTRA" | jq -r '.[]' | while read -r cmd; do
+            echo "::group::$cmd"
+            bash -euo pipefail -c "$cmd"
+            echo "::endgroup::"
+          done
+
+  modules:
+    if: inputs.modules != '[]'
+    name: module (${{ matrix.module.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: ${{ fromJSON(inputs.modules) }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: manifest and metadata
+        run: uv run python -c "import sys, yaml, pathlib; [yaml.safe_load(p.read_text()) for p in pathlib.Path(sys.argv[1]).rglob('*.yaml')]" "${{ matrix.module.path }}"
+      - name: backend tests
+        if: matrix.module.tests != ''
+        run: uv run pytest "${{ matrix.module.tests }}" -q
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: matrix.module.package != ''
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        if: matrix.module.package != ''
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: frontend tests
+        if: matrix.module.package != ''
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm --filter "${{ matrix.module.package }}" typecheck
+          pnpm --filter "${{ matrix.module.package }}" run --if-present test:unit
+
+  db:
+    if: inputs.db
+    name: database (migrations + pgTAP)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb # v1.7.3
+        with:
+          version: 2.98.2
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: start Postgres and apply platform migrations
+        run: |
+          supabase db start
+          supabase migration up --local
+      - name: install every module (core first)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          uv run erp modules install core
+          for dir in modules/*/; do
+            name="$(basename "$dir")"
+            [ "$name" = core ] || uv run erp modules install "$name"
+          done
+      - name: pgTAP
+        run: supabase test db
+
+  e2e:
+    if: inputs.e2e
+    name: e2e (Playwright)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @justerp/web exec playwright install --with-deps chromium
+      - run: pnpm e2e
+        env:
+          CI: "true"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
+
+  licenses:
+    if: inputs.licenses
+    name: dependency licenses
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          enable-cache: true
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: uv sync --all-packages --all-groups
+      - run: pnpm install --frozen-lockfile
+      - run: uv run python tools/license-check/check_licenses.py

@@ -154,7 +154,7 @@ Review again when it finishes. After **3 rounds** that still are not satisfactor
      env -u GITHUB_TOKEN gh pr checks <pr> --watch --fail-fast
      ```
 3. If CI fails, read the failing log, then send the agent a change request with the failure and the log excerpt. When it is fixed, push again and wait for CI again. This counts toward the 3 rounds.
-4. **Merge only when every check has passed.** Never merge with no checks reported (the repo has no CI yet until #1 lands; then tell the user and stop at the open PR). Never use `--admin`, and never bypass branch protection or failing checks.
+4. **Merge only when every check has passed**, including the **CI result** job, which sums up the scoped PR checks. Never merge with no checks reported, or while any check is pending. Never use `--admin`, and never bypass branch protection or failing checks.
 
    ```bash
    env -u GITHUB_TOKEN gh pr merge <pr> --squash --delete-branch
