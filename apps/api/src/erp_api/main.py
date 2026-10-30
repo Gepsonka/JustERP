@@ -10,11 +10,13 @@ from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from erp_api.meta import router as meta_router
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
+from erp_api.settings import ApiSettings
 
 
 @asynccontextmanager
@@ -33,8 +35,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await db.close_pool()
 
 
-def create_app() -> FastAPI:
+def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app = FastAPI(title="JustERP API", lifespan=lifespan)
+
+    origins = (settings or ApiSettings()).cors_origins()
+    if origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=origins,
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
 
     app.include_router(meta_router)
     app.include_router(resource_router)
