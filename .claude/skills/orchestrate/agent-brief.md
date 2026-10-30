@@ -32,7 +32,11 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
 Run the checks that apply, and fix what fails:
 
 ```bash
-uv run --all-packages --all-groups ruff check .
+uv run --all-packages --all-groups ruff format . && uv run --all-packages --all-groups ruff check .
+```
+
+```bash
+pnpm exec prettier --write <files you changed>
 ```
 
 ```bash
