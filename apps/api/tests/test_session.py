@@ -15,6 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import httpx
+import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.db import close_pool
@@ -29,6 +30,8 @@ from fastapi import FastAPI
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 )
+
+pytestmark = pytest.mark.db
 
 
 async def _seed_member(admin: asyncpg.Connection, tenant_id: UUID, user_id: UUID) -> None:

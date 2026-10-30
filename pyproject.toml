@@ -48,3 +48,6 @@ ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are ful
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests"]
+markers = [
+    "db: needs the local Supabase database (deselected in CI python jobs, run in the db job)",
+]
