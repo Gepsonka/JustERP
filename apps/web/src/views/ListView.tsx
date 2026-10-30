@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { fieldLabel } from "@justerp/engine";
 import {
   flexRender,
@@ -378,8 +379,12 @@ function ListTable({
                             className="inline-flex items-center gap-1"
                           >
                             {flexRender(header.column.columnDef.header, header.getContext())}
-                            <span aria-hidden="true">
-                              {sorted === "asc" ? " ▲" : sorted === "desc" ? " ▼" : ""}
+                            <span aria-hidden="true" className="inline-flex">
+                              {sorted === "asc" ? (
+                                <ArrowUp className="size-4" aria-hidden="true" />
+                              ) : sorted === "desc" ? (
+                                <ArrowDown className="size-4" aria-hidden="true" />
+                              ) : null}
                             </span>
                           </button>
                         ) : (

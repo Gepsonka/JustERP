@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Menu, X } from "lucide-react";
 import { useUiStore } from "@justerp/engine";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
@@ -91,8 +92,9 @@ export function AppShell(): JSX.Element {
           aria-expanded={menuOpen}
           aria-label="Open header menu"
           onClick={() => setMenuOpen((open) => !open)}
-          className="rounded-md border border-input px-3 py-1 text-sm md:hidden"
+          className="inline-flex items-center gap-1 rounded-md border border-input px-3 py-1 text-sm md:hidden"
         >
+          <Menu className="size-4" aria-hidden="true" />
           Menu
         </button>
         {menuOpen && (
@@ -162,7 +164,7 @@ export function AppShell(): JSX.Element {
               onClick={() => dismissToast(toast.id)}
               className="rounded-sm px-1 text-muted-foreground"
             >
-              ×
+              <X className="size-4" aria-hidden="true" />
             </button>
           </div>
         ))}
