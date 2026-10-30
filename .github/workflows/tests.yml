@@ -67,7 +67,14 @@ jobs:
         run: |
           if find "${{ matrix.scope.tests }}" \
             -name 'test_*.py' -o -name '*_test.py' | grep -q .; then
-            uv run pytest "${{ matrix.scope.tests }}" -m "not db" -q
+            uv run pytest "${{ matrix.scope.tests }}" -m "not db" -q || {
+              rc=$?
+              if [ "$rc" -eq 5 ]; then
+                echo "Only database tests here; they run in the db job."
+              else
+                exit "$rc"
+              fi
+            }
           else
             echo "No tests in ${{ matrix.scope.tests }} yet."
           fi
