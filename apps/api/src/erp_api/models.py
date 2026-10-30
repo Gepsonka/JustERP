@@ -1,0 +1,214 @@
+"""Request models generated from compiled metadata (issue #10, §12).
+
+Every write goes through a Pydantic model built from the entity's compiled
+fields (`pydantic.create_model` with ``extra="forbid"``): unknown fields are
+rejected, read-only standard columns and ``read_only`` metadata fields are
+never writable, and types/defaults come from the metadata. Models are cached
+per ``(tenant_id, entity_key, etag)`` — the ETag already folds the metadata
+version and the tenant's customization fingerprint together, so a metadata
+change transparently builds a new model.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+from collections.abc import Mapping
+from datetime import date, datetime, time
+from decimal import Decimal
+from threading import Lock
+from typing import Any, Literal
+from uuid import UUID
+
+from erp_core.metadata.compiler import CompiledEntity, CompiledField
+from pydantic import ConfigDict, Field, create_model
+
+__all__ = [
+    "READABLE_STANDARD_FIELDS",
+    "STANDARD_COLUMNS",
+    "WriteSpec",
+    "get_write_spec",
+    "python_type_for",
+    "serialize_document",
+]
+
+#: Physical columns every entity table owns (§6.2). None is writable in v0:
+#: identity and lifecycle state are engine-managed (naming allocates `name`,
+#: submit/cancel arrive later and own `docstatus`).
+STANDARD_COLUMNS: frozenset[str] = frozenset(
+    {
+        "id",
+        "tenant_id",
+        "name",
+        "docstatus",
+        "workflow_state",
+        "owner_id",
+        "created_at",
+        "created_by",
+        "modified_at",
+        "modified_by",
+        "version",
+        "custom",
+        "deleted_at",
+    }
+)
+
+#: Standard columns exposed when reading, with their response types.
+READABLE_STANDARD_FIELDS: dict[str, Any] = {
+    "id": UUID,
+    "tenant_id": UUID,
+    "name": str,
+    "docstatus": int,
+    "workflow_state": str | None,
+    "owner_id": UUID | None,
+    "created_at": datetime,
+    "created_by": UUID | None,
+    "modified_at": datetime,
+    "modified_by": UUID | None,
+    "version": int,
+    "deleted_at": datetime | None,
+}
+
+_TEXT_TYPES: frozenset[str] = frozenset(
+    {"data", "text", "long_text", "rich_text", "attachment", "image"}
+)
+_DECIMAL_TYPES: frozenset[str] = frozenset({"decimal", "currency", "percent", "quantity"})
+
+_MODEL_CACHE_MAX_SIZE = 256
+_model_cache: OrderedDict[tuple[str, str, str], WriteSpec] = OrderedDict()
+_model_cache_lock = Lock()
+
+
+def _select_choices(field: CompiledField) -> list[str] | None:
+    options = field.options
+    if not isinstance(options, dict):
+        return None
+    choices = options.get("choices", options.get("options"))
+    if isinstance(choices, list) and choices and all(isinstance(item, str) for item in choices):
+        return [item for item in choices if isinstance(item, str)]
+    return None
+
+
+def python_type_for(field: CompiledField) -> Any:
+    """Map a metadata field type onto a Pydantic field annotation (§7.2)."""
+    if field.type in _TEXT_TYPES:
+        return str
+    if field.type == "int":
+        return int
+    if field.type in _DECIMAL_TYPES:
+        return Decimal
+    if field.type == "check":
+        return bool
+    if field.type == "date":
+        return date
+    if field.type == "datetime":
+        return datetime
+    if field.type == "time":
+        return time
+    if field.type == "select":
+        choices = _select_choices(field)
+        if choices is not None:
+            return Literal[tuple(choices)]
+        return str
+    if field.type == "link":
+        return UUID
+    # dynamic_link, multi_select, table, json and future types: accepted as
+    # JSON and stored as-is; per-type deep validation arrives with the
+    # field-type hardening tickets.
+    return Any
+
+
+class WriteSpec:
+    """Everything the resource routes need to accept and store one entity."""
+
+    def __init__(self, entity: CompiledEntity) -> None:
+        definitions: dict[str, Any] = {}
+        self.read_only: set[str] = set(STANDARD_COLUMNS)
+        self.column_fields: list[str] = []
+        self.custom_fields: list[str] = []
+        self.required: set[str] = set()
+        for item in entity.fields:
+            if item.read_only or item.type == "computed":
+                self.read_only.add(item.name)
+                continue
+            annotation = python_type_for(item)
+            if item.required:
+                self.required.add(item.name)
+            default = item.default if item.default is not None else None
+            if item.required and default is None:
+                definitions[item.name] = (annotation, Field())
+            else:
+                definitions[item.name] = (annotation, Field(default=default))
+            if item.storage == "custom":
+                self.custom_fields.append(item.name)
+            else:
+                self.column_fields.append(item.name)
+        self.model = create_model(
+            f"{entity.key.replace('.', '_')}Write",
+            __config__=ConfigDict(extra="forbid"),
+            **definitions,
+        )
+        # PATCH validates only the fields the caller sends, so the partial
+        # model keeps the same types but nothing is required.
+        partial_definitions: dict[str, Any] = {
+            name: (annotation, Field(default=None)) for name, (annotation, _) in definitions.items()
+        }
+        self.partial_model = create_model(
+            f"{entity.key.replace('.', '_')}Patch",
+            __config__=ConfigDict(extra="forbid"),
+            **partial_definitions,
+        )
+        self.writable: set[str] = set(definitions)
+        self.field_types: dict[str, str] = {
+            item.name: item.type for item in entity.fields if item.name in self.writable
+        }
+
+    def split_storage(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Split validated values into ``(column_values, custom_values)``."""
+        custom_names = set(self.custom_fields)
+        columns = {k: v for k, v in values.items() if k not in custom_names}
+        custom = {k: v for k, v in values.items() if k in custom_names}
+        return columns, custom
+
+
+def get_write_spec(tenant_id: str, entity_key: str, entity: CompiledEntity, etag: str) -> WriteSpec:
+    """Return the cached write spec for one tenant, entity and metadata state."""
+    cache_key = (tenant_id, entity_key, etag)
+    with _model_cache_lock:
+        cached = _model_cache.get(cache_key)
+        if cached is not None:
+            _model_cache.move_to_end(cache_key)
+            return cached
+    spec = WriteSpec(entity)
+    with _model_cache_lock:
+        _model_cache[cache_key] = spec
+        _model_cache.move_to_end(cache_key)
+        while len(_model_cache) > _MODEL_CACHE_MAX_SIZE:
+            _model_cache.popitem(last=False)
+    return spec
+
+
+def serialize_document(row: Mapping[str, Any], custom: Mapping[str, Any]) -> dict[str, Any]:
+    """Render one stored row as a flat JSON document (custom fields merged)."""
+
+    document: dict[str, Any] = {}
+    for key, value in row.items():
+        if key == "custom":
+            continue
+        document[key] = _serialize_scalar(value)
+    for key, value in custom.items():
+        document[key] = _serialize_scalar(value)
+    return document
+
+
+def _serialize_scalar(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    if isinstance(value, datetime | date | time):
+        return value.isoformat()
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, dict):
+        return {key: _serialize_scalar(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_serialize_scalar(item) for item in value]
+    return value
