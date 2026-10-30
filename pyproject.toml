@@ -47,7 +47,7 @@ ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are ful
 
 [[tool.mypy.overrides]]
 module = "jsonschema.*"
-ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema validation in tests is fully annotated
+ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema validation is fully annotated at our boundary
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
