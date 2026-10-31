@@ -61,6 +61,14 @@ old code keeps serving while the new schema rolls out
    environment shares, you may reset that database — but never `supabase db
 reset` on the shared local database.
 
+## Upgrade tests in CI
+
+The `upgrade` CI job ([contributing guide](../contributing/upgrade-tests.md))
+installs scratch modules at v1, adds every customization kind, upgrades to
+v2, and compares compiled metadata before/after. A red upgrade diff after a
+migration change means the migration broke a customization path: read the
+diff per the guide before touching the migration.
+
 ## Never reset a shared database
 
 `supabase db reset`, `supabase stop`, and anything that wipes the local

@@ -4,6 +4,10 @@ name: Release
 on:
   push:
     tags: ["v*"]
+    # Release branches run the full release suite on every push, so the
+    # upgrade job (issue #42) proves the release upgrades cleanly.
+    # (PR CI only runs on master pushes, so this never double-runs.)
+    branches: ["release/**"]
   workflow_dispatch:
 
 permissions:
@@ -39,6 +43,7 @@ jobs:
       licenses: true
       docs: true
       minimal: true
+      upgrade: true
 
   result:
     name: Release result

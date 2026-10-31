@@ -44,6 +44,14 @@ uv run erp modules upgrade --all
 ([§9.6](/root/ARCHITECTURE#96-versioning-rules)) but not implemented —
 review drops, renames, and type changes by hand and follow expand/contract.
 
+### Custom field name collisions
+
+If an upgrade adds a base field with the same name as a tenant's custom
+field, compilation fails loud, naming the field — the base value never
+silently overwrites tenant data. Rename on one side via expand/contract
+(add the new name, migrate, drop the old one) and re-run the upgrade. The
+[upgrade tests](../contributing/upgrade-tests.md) pin this behaviour.
+
 ## Enable and disable for a tenant
 
 ```bash

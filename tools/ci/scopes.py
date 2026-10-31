@@ -5,7 +5,7 @@
     python3 tools/ci/scopes.py --files a.py b.ts           # scopes affected by these paths
 
 Prints `key=value` lines for $GITHUB_OUTPUT: JSON matrices `python`, `node`, `modules`, and
-`db`, `e2e`, `licenses`, `minimal` as true/false, plus a human-readable `summary`.
+`db`, `e2e`, `licenses`, `minimal`, `upgrade` as true/false, plus a human-readable `summary`.
 Standard library only, so it runs before any dependency is installed.
 """
 
@@ -96,6 +96,8 @@ def load(
     for module in discover_modules(root):
         scopes[module.name] = module
         scopes["db"].deps.append(module.name)  # module migrations are tested by the db scope
+        # Module metadata/migrations feed the upgrade suite (issue #42).
+        scopes["upgrade"].deps.append(module.name)
     kind_paths = {kind: spec.get("paths", []) for kind, spec in data.get("kinds", {}).items()}
     global_all = data.get("global", {}).get("all", [])
     unknown = {d for s in scopes.values() for d in s.deps if d not in scopes}
@@ -160,6 +162,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "licenses": flag("licenses"),
         "docs": flag("docs"),
         "minimal": flag("minimal"),
+        "upgrade": flag("upgrade"),
         "summary": ", ".join(s.name for s in chosen) or "nothing to test",
     }
 
