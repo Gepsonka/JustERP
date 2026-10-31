@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: masterdata
+title: Master Data
+version: 0.1.0
+python_package: erp_masterdata
+depends:
+  - core >=0.1
+application: false
+category: Master data
+summary: "Shared reference data every business module builds on: currencies with exchange rates and rounding rules, units of measure with conversions, and countries."
+icon: Database
+provides:
+  entities: [Currency, CurrencyRate, Uom, UomConversion, Country]
+navigation:
+  - label: Currencies
+    icon: Coins
+    entity: masterdata.Currency
+    section: Master data
+  - label: Currency Rates
+    icon: TrendingUp
+    entity: masterdata.CurrencyRate
+    section: Master data
+  - label: Units of Measure
+    icon: Scale
+    entity: masterdata.Uom
+    section: Master data
+  - label: UOM Conversions
+    icon: ArrowLeftRight
+    entity: masterdata.UomConversion
+    section: Master data
+  - label: Countries
+    icon: Globe
+    entity: masterdata.Country
+    section: Master data

@@ -1,0 +1,238 @@
+"""Currency services: rounding rules and exchange-rate conversion.
+
+Money is always :class:`~decimal.Decimal` — never float. Rounding follows
+the currency's own ``decimal_places`` and ``rounding`` rule (half-up by
+default); conversion looks up the append-only ``masterdata.CurrencyRate``
+history with a clear error when no quote exists (``ARCHITECTURE.md`` §20,
+issue #45).
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP
+from typing import TYPE_CHECKING, Any, Final, Mapping
+from uuid import UUID
+
+from erp_masterdata.errors import MasterdataError, MissingRateError, UnknownCurrencyError
+
+if TYPE_CHECKING:
+    import asyncpg
+
+__all__ = [
+    "CURRENCY_SERVICE",
+    "CurrencyService",
+    "convert_currency",
+    "get_rate",
+    "round_currency",
+]
+
+#: Service name other modules ask the registry for (``ARCHITECTURE.md`` §10.7).
+CURRENCY_SERVICE: Final = "masterdata.currency"
+
+#: Rounding rule names stored on ``masterdata.Currency.rounding``.
+ROUNDINGS: Final = {
+    "half_up": ROUND_HALF_UP,
+    "half_even": ROUND_HALF_EVEN,
+    "up": ROUND_UP,
+    "down": ROUND_DOWN,
+}
+
+
+def _coerce_amount(amount: Decimal | str | int) -> Decimal:
+    """Coerce ``amount`` to :class:`Decimal` without touching float."""
+    if isinstance(amount, Decimal):
+        return amount
+    if isinstance(amount, int):
+        return Decimal(amount)
+    if isinstance(amount, str):
+        try:
+            return Decimal(amount)
+        except InvalidOperation as exc:
+            raise MasterdataError(f"Invalid amount {amount!r}: not a decimal number.") from exc
+    raise MasterdataError(
+        f"Invalid amount {amount!r}: expected Decimal, str or int, never float."
+    )
+
+
+def round_currency(
+    amount: Decimal | str | int, *, decimal_places: int, rounding: str = "half_up"
+) -> Decimal:
+    """Round ``amount`` to ``decimal_places`` with the ``rounding`` rule.
+
+    ``rounding`` is one of ``half_up`` (default), ``half_even``, ``up``
+    (away from zero) or ``down`` (toward zero) — the values stored on
+    ``masterdata.Currency.rounding``. Amounts never pass through float:
+    a float argument is rejected instead of silently rounded.
+    """
+    if isinstance(amount, float):
+        raise MasterdataError(
+            f"Invalid amount {amount!r}: float arithmetic loses money, pass Decimal instead."
+        )
+    if not isinstance(decimal_places, int) or isinstance(decimal_places, bool):
+        raise MasterdataError(
+            f"Invalid decimal_places {decimal_places!r}: expected an int between 0 and 6."
+        )
+    if not 0 <= decimal_places <= 6:
+        raise MasterdataError(
+            f"Invalid decimal_places {decimal_places!r}: expected an int between 0 and 6."
+        )
+    try:
+        mode = ROUNDINGS[rounding]
+    except KeyError as exc:
+        raise MasterdataError(
+            f"Invalid rounding {rounding!r}: expected one of {sorted(ROUNDINGS)}."
+        ) from exc
+    quantum = Decimal(1).scaleb(-decimal_places)
+    return _coerce_amount(amount).quantize(quantum, rounding=mode)
+
+
+async def _currency_or_raise(
+    connection: asyncpg.Connection, *, tenant_id: UUID, currency_id: UUID
+) -> Mapping[str, Any]:
+    """Load one active currency row or raise :class:`UnknownCurrencyError`."""
+    row = await connection.fetchrow(
+        "select id, code, decimal_places, rounding from masterdata.currency"
+        " where tenant_id = $1 and id = $2 and deleted_at is null",
+        tenant_id,
+        currency_id,
+    )
+    if row is None:
+        raise UnknownCurrencyError(f"Unknown currency {currency_id} for this tenant.")
+    return row
+
+
+async def get_rate(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    from_currency: UUID,
+    to_currency: UUID,
+    on_date: date,
+) -> Decimal:
+    """Latest ``from_currency`` → ``to_currency`` quote on or before ``on_date``.
+
+    Quotes say how many ``to_currency`` units one ``from_currency`` unit
+    buys. The lookup prefers the stored direction, then the inverse pair
+    (``1 / rate``), then ``1`` for a currency against itself, and raises
+    :class:`MissingRateError` when the history holds neither direction.
+    Rates keep full stored precision — rounding applies to money amounts
+    in :func:`convert_currency`, never to the quote itself.
+    """
+    if from_currency == to_currency:
+        return Decimal(1)
+    row = await connection.fetchrow(
+        "select rate from masterdata.currency_rate"
+        " where tenant_id = $1 and from_currency = $2 and to_currency = $3"
+        " and rate_date <= $4 and deleted_at is null"
+        " order by rate_date desc limit 1",
+        tenant_id,
+        from_currency,
+        to_currency,
+        on_date,
+    )
+    if row is not None:
+        return Decimal(row["rate"])
+    inverse = await connection.fetchrow(
+        "select rate from masterdata.currency_rate"
+        " where tenant_id = $1 and from_currency = $2 and to_currency = $3"
+        " and rate_date <= $4 and deleted_at is null"
+        " order by rate_date desc limit 1",
+        tenant_id,
+        to_currency,
+        from_currency,
+        on_date,
+    )
+    if inverse is not None:
+        return Decimal(1) / Decimal(inverse["rate"])
+    raise MissingRateError(
+        f"No rate for this currency pair on or before {on_date.isoformat()}."
+    )
+
+
+async def convert_currency(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    amount: Decimal | str | int,
+    from_currency: UUID,
+    to_currency: UUID,
+    on_date: date,
+) -> Decimal:
+    """Convert ``amount`` between currencies at the ``on_date`` quote.
+
+    The result rounds with the *target* currency's own decimal places and
+    rounding rule, so ledgers in JPY stay whole yen while ledgers in BHD
+    keep three decimals.
+    """
+    rate = await get_rate(
+        connection,
+        tenant_id=tenant_id,
+        from_currency=from_currency,
+        to_currency=to_currency,
+        on_date=on_date,
+    )
+    target = await _currency_or_raise(connection, tenant_id=tenant_id, currency_id=to_currency)
+    await _currency_or_raise(connection, tenant_id=tenant_id, currency_id=from_currency)
+    return round_currency(
+        _coerce_amount(amount) * rate,
+        decimal_places=int(target["decimal_places"]),
+        rounding=str(target["rounding"]),
+    )
+
+
+class CurrencyService:
+    """Registry service behind ``masterdata.currency`` (``ARCHITECTURE.md`` §10.7).
+
+    Thin async facade over this module's functions so other modules call
+    one named service instead of importing queries. All money stays
+    :class:`~decimal.Decimal`.
+    """
+
+    async def rate(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        from_currency: UUID,
+        to_currency: UUID,
+        on_date: date,
+    ) -> Decimal:
+        """Latest pair quote on or before ``on_date`` (see :func:`get_rate`)."""
+        return await get_rate(
+            connection,
+            tenant_id=tenant_id,
+            from_currency=from_currency,
+            to_currency=to_currency,
+            on_date=on_date,
+        )
+
+    async def convert(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        amount: Decimal | str | int,
+        from_currency: UUID,
+        to_currency: UUID,
+        on_date: date,
+    ) -> Decimal:
+        """Convert ``amount`` at the ``on_date`` quote (see :func:`convert_currency`)."""
+        return await convert_currency(
+            connection,
+            tenant_id=tenant_id,
+            amount=amount,
+            from_currency=from_currency,
+            to_currency=to_currency,
+            on_date=on_date,
+        )
+
+    def round(
+        self,
+        amount: Decimal | str | int,
+        *,
+        decimal_places: int,
+        rounding: str = "half_up",
+    ) -> Decimal:
+        """Round ``amount`` with a currency's rule (see :func:`round_currency`)."""
+        return round_currency(amount, decimal_places=decimal_places, rounding=rounding)

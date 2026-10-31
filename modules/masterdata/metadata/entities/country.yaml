@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Country
+module: masterdata
+table: masterdata.country
+label: Country
+submittable: false
+naming:
+  series: CTRY-.#####
+title_field: alpha2
+search_fields: [alpha2, alpha3, country_name]
+fields:
+  - name: alpha2
+    type: data
+    label: Alpha-2 code
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: alpha3
+    type: data
+    label: Alpha-3 code
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: country_name
+    type: data
+    label: Country name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: numeric_code
+    type: data
+    label: Numeric code
+    in_list_view: true
+
+  - name: calling_code
+    type: data
+    label: Calling code
+    in_list_view: true
+
+  - name: currency
+    type: link
+    target: masterdata.Currency
+    label: Currency
+    in_list_view: true
+    in_filter: true
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true
+    in_filter: true

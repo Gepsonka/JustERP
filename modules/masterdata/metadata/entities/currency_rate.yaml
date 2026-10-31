@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: CurrencyRate
+module: masterdata
+table: masterdata.currency_rate
+label: Currency Rate
+submittable: false
+naming:
+  series: FX-.YYYY.-.#####
+fields:
+  - name: from_currency
+    type: link
+    target: masterdata.Currency
+    label: From currency
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: to_currency
+    type: link
+    target: masterdata.Currency
+    label: To currency
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: rate_date
+    type: date
+    label: Rate date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: rate
+    type: decimal
+    label: Rate
+    required: true
+    in_list_view: true
+
+  - name: source
+    type: data
+    label: Source
+    in_list_view: true
