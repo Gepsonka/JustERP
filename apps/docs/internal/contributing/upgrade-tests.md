@@ -43,10 +43,21 @@ touches `packages/erp-core/**`, `tools/erp-cli/**`, `modules/**`,
   against an explicit expected-diff list. It also runs
   `erp metadata compile --check`-style on a real database.
 - **Previous-release mode** (`tools/ci/upgrade_from_ref.py`, standard
-  library only): exports the module set from a previous git ref with
-  `git archive` into a temp directory — the working tree is never touched.
-  With no `v*` tag yet it prints `no previous release to upgrade from` and
-  succeeds, so the job stays green until the first release.
+  library plus `erp_core` on the database path): resolves the newest `v*`
+  tag (or an explicit `--from-ref`), exports it with `git archive` into
+  a temp directory — the working tree is never touched — then really
+  upgrades: a random-suffixed scratch database (dropped afterwards)
+  gets the old ref's own `supabase/migrations/*.sql`, the old ref's
+  modules installed at their old versions (`erp modules install
+--repo-root`, also new), the fixture customizations for two tenants,
+  and a snapshot of the compiled metadata; then the same database moves
+  to this checkout (new platform migrations plus the real module upgrade
+  path) and is snapshotted again. The before/after diff is gated by
+  `check_release_diff()`: only expected per-entity lines and orphaned
+  entities pass. With no `v*` tag yet it prints `no previous release to
+upgrade from` and succeeds, so the job stays green until the first
+  release. `test_previous_release_flow.py` covers the whole flow against
+  a two-commit temp git repo.
 
 ## How to add a customization kind
 
@@ -73,9 +84,21 @@ packages/erp-core/tests/test_upgrade_fixtures.py -q` — it fails until the
 supabase db start && supabase migration up --local
 uv run --project tools/ci pytest tools/ci/tests/ -q   # snapshot + from-ref + scopes
 uv run pytest -m db packages/erp-core/tests/test_module_upgrade.py -q
+uv run pytest -m db packages/erp-core/tests/test_previous_release_flow.py -q
 uv run python tools/ci/upgrade_snapshot.py --out /tmp/upgrade-snapshot.json
-python3 tools/ci/upgrade_from_ref.py --out-dir /tmp/prev-release
+uv run python tools/ci/upgrade_from_ref.py \
+  --database-url postgresql://postgres:postgres@127.0.0.1:54322/postgres \
+  --out-dir /tmp/prev-release
 ```
+
+Without a `v*` tag the last command prints `no previous release to upgrade
+from` and succeeds; otherwise it runs the full old-install -> customize ->
+upgrade -> compare flow on a scratch database named `uprel_<random>` (always
+dropped afterwards, never the shared dev database). Point it at history with
+`--from-ref <tag-or-sha>` and at release notes with `--expected-diff
+<file.json>` (a JSON object mapping entity keys to the exact expected diff
+lines; absent or `{}` means the snapshots must match exactly apart from
+reported orphans).
 
 ## How to read a failing diff
 
@@ -85,3 +108,17 @@ expected-diff violations. Volatile keys (ids, timestamps, etags, versions)
 are stripped before comparison, so a diff always means a real metadata
 change: either extend the expected-diff list (additive upgrade) or fix the
 upgrade (unexpected orphan, collision, or dropped customization).
+
+## Limits
+
+- Scratch databases carry a minimal shim (`extensions`/`pgmq` schemas plus
+  a bare `auth.users` FK target) because the supabase-managed auth schema is
+  not part of `supabase/migrations`. Platform files run unmodified.
+- The engine pool connects as `erp_engine`, never the admin superuser:
+  RLS policies target `erp_engine` and superusers bypass RLS, so compiling
+  as superuser would leak every tenant's customizations into one document.
+- The flow binds the fixture to the first active form+list entity it finds
+  and skips `naming_override` when that entity has no naming rule.
+- A new release that removes a view element the fixture patches fails loud
+  (by design, §8 — see the modules runbook), while removed fields and views
+  orphan and are reported.

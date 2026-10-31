@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import difflib
+import inspect
 import json
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -124,6 +125,45 @@ def expected_diff_allows(
     return (not problems, problems)
 
 
+def _entity_of_key(key: str) -> str:
+    """Snapshot keys are ``"<tenant>:<entity>"``; the gate works per entity."""
+    return key.split(":", 1)[1] if ":" in key else key
+
+
+def check_release_diff(
+    diffs: Mapping[str, Sequence[str]],
+    expected: Mapping[str, Sequence[str]] | None = None,
+    orphan_entities: Sequence[str] | set[str] = (),
+) -> tuple[bool, list[str]]:
+    """Gate a previous-release upgrade on its snapshot diffs.
+
+    A changed key passes when its entity is in ``orphan_entities`` (the
+    orphan report lists the change) or when ``expected`` maps its entity
+    to exactly these diff lines. Every expected entity must appear in the
+    diffs. Absent/empty ``expected`` with no orphans means exact match.
+    """
+    wanted: dict[str, list[str]] = {}
+    for entity, lines in (expected or {}).items():
+        wanted[entity] = list(lines)
+    orphans = set(orphan_entities)
+    problems: list[str] = []
+    seen: set[str] = set()
+    for key in sorted(diffs):
+        entity = _entity_of_key(key)
+        seen.add(entity)
+        if entity in orphans:
+            continue
+        want = wanted.get(entity)
+        if want is None:
+            problems.append(f"unexpected change: {key}")
+        elif list(diffs[key]) != want:
+            problems.append(f"changed lines differ: {key}")
+    for entity in sorted(wanted):
+        if entity not in seen:
+            problems.append(f"expected change missing: {entity}")
+    return (not problems, problems)
+
+
 async def snapshot_database(
     database_url: str,
     compile_fn: Callable[[Any, str, str], Any] | None = None,
@@ -131,7 +171,8 @@ async def snapshot_database(
     """Compile every entity for every tenant on a real database.
 
     The default path uses ``erp_core`` (engine transactions +
-    ``get_compiled_entity``); tests inject ``compile_fn(conn, tenant, key)``.
+    ``get_compiled_entity``); tests inject a sync ``compile_fn`` while the
+    previous-release flow injects an async one (both are awaited).
     Returns ``{"<tenant>:<entity>": document-dict}`` in canonical form.
     """
     import asyncpg  # repo dependency, not stdlib-only
@@ -163,6 +204,8 @@ async def snapshot_database(
         for entity_key in entities:
             if compile_fn is not None:
                 document = compile_fn(str(tenant_id), str(user_id), entity_key)
+                if inspect.isawaitable(document):
+                    document = await document
             else:
                 async with engine_transaction_for(
                     user_id=str(user_id), tenant_id=str(tenant_id)

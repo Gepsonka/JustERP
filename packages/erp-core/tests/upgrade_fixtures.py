@@ -42,8 +42,13 @@ __all__ = [
 UPGRADE_ENTITY_FIELDS: Final = ("title", "code", "priority")
 
 
-def upgrade_payload_for_kind(kind: str, entity_key: str) -> Any:
-    """Return a valid payload for ``kind`` targeting ``entity_key``."""
+def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title") -> Any:
+    """Return a valid payload for ``kind`` targeting ``entity_key``.
+
+    ``field`` binds the field-backed payloads (property override,
+    record filter) so the previous-release flow can target a real
+    entity; the scratch Widget default keeps the v1/v2 scenarios stable.
+    """
     if kind == "custom_field":
         # Select with a default: covers options and default in one row.
         return {
@@ -56,7 +61,7 @@ def upgrade_payload_for_kind(kind: str, entity_key: str) -> Any:
         }
     if kind == "property_override":
         # Tighten: optional -> required (always allowed by §8).
-        return {"field": "title", "property": "required", "value": True}
+        return {"field": field, "property": "required", "value": True}
     if kind == "view_patch":
         return {"operations": [{"op": "hide", "ref": "f_title"}]}
     if kind == "naming_override":
@@ -80,7 +85,7 @@ def upgrade_payload_for_kind(kind: str, entity_key: str) -> Any:
             "entity": entity_key,
             "roles": ["Tenant Admin"],
             "apply_to": ["read"],
-            "filter": {"field": "title", "op": "=", "value": "x"},
+            "filter": {"field": field, "op": "=", "value": "x"},
         }
     if kind == "workflow":
         return {"workflow": "approval", "steps": ["submit", "approve"]}
@@ -97,36 +102,48 @@ def upgrade_payload_for_kind(kind: str, entity_key: str) -> Any:
 
 
 def upgrade_customizations_for(
-    entity_key: str, *, form_key: str, list_key: str, kanban_key: str
+    entity_key: str,
+    *,
+    form_key: str,
+    list_key: str,
+    kanban_key: str | None = None,
+    field: str = "title",
+    form_element: str = "f_code",
+    list_element: str = "c_code",
+    kanban_element: str = "k_title",
+    custom_field_name: str = "x_topic",
 ) -> list[tuple[str, str, dict[str, Any]]]:
     """Return ``(kind, target, payload)`` rows covering every registry kind.
 
-    ``view_patch`` appears three times (form layout, list columns, kanban
-    board) so every layout shape is exercised; every other kind appears
-    once. Targets follow the longest-prefix rule (§8): entity key for
-    entity-scoped rows, view key for view patches.
+    ``view_patch`` appears once per given layout (form, list, and kanban
+    when ``kanban_key`` is set) so every layout shape is exercised; every
+    other kind appears once. Targets follow the longest-prefix rule (§8):
+    entity key for entity-scoped rows, view key for view patches. The
+    ``field``/element names bind the fixture to a real entity for the
+    previous-release flow (defaults target the scratch Widget).
     """
     rows: list[tuple[str, str, dict[str, Any]]] = []
     for kind in CUSTOMIZATION_KINDS:
-        payload = upgrade_payload_for_kind(kind, entity_key)
+        payload = upgrade_payload_for_kind(kind, entity_key, field=field)
         validated = validate_customization_payload(
             kind, payload, source=f"upgrade-fixture ({kind})"
         )
         assert isinstance(validated, dict)
+        if kind == "custom_field":
+            validated = dict(validated)
+            validated["name"] = custom_field_name
+            rows.append((kind, entity_key, validated))
+            continue
         if kind == "view_patch":
-            # One row per layout shape, each hiding an element of that
-            # view. The kanban row is the orphan scenario's target: v2
-            # drops kanban, so exactly this row orphans.
-            for target, ref in (
-                # Form/list rows hide `code` elements: scenario (b) drops
-                # `title`, and a patch whose view lives but whose element
-                # is gone is a compile error, not an orphan (§8). The
-                # kanban row hides `k_title`; v2 drops kanban so exactly
-                # that row orphans.
-                (form_key, "f_code"),
-                (list_key, "c_code"),
-                (kanban_key, "k_title"),
-            ):
+            # One row per layout shape. The kanban row is the orphan
+            # scenario's target: v2 drops kanban, so exactly this row
+            # orphans (a patch whose view lives but whose element is
+            # gone is a compile error, not an orphan — §8 — so the
+            # form/list rows hide elements that survive the upgrade).
+            layouts = [(form_key, form_element), (list_key, list_element)]
+            if kanban_key is not None:
+                layouts.append((kanban_key, kanban_element))
+            for target, ref in layouts:
                 payload = {"operations": [{"op": "hide", "ref": ref}]}
                 validated = validate_customization_payload(
                     kind, payload, source=f"upgrade-fixture ({kind})"

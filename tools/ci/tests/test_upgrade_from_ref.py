@@ -66,3 +66,37 @@ def test_explicit_ref_verified(repo: Path, tmp_path: Path) -> None:
         ufr.resolve_from_ref(repo, "v9.9.9")
     with pytest.raises(SystemExit, match="cannot archive"):
         ufr.export_ref_to_dir(repo, "nope", tmp_path / "x")
+
+
+def test_scratch_url_for_swaps_database() -> None:
+    url = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    assert ufr.scratch_url_for(url, "uprel_abc") == (
+        "postgresql://postgres:postgres@127.0.0.1:54322/uprel_abc"
+    )
+
+
+def test_scratch_engine_url_uses_engine_role() -> None:
+    url = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+    assert ufr.scratch_engine_url_for(url, "uprel_abc") == (
+        "postgresql://erp_engine:postgres@127.0.0.1:54322/uprel_abc"
+    )
+
+
+def test_load_expected_diff_absent_means_exact_match(tmp_path: Path) -> None:
+    assert ufr.load_expected_diff(None) == {}
+    assert ufr.load_expected_diff(tmp_path / "missing.json") == {}
+    path = tmp_path / "expected.json"
+    path.write_text('{"crm.Customer": ["- x", "+ y"]}')
+    assert ufr.load_expected_diff(path) == {"crm.Customer": ["- x", "+ y"]}
+    path.write_text('["not", "an object"]')
+    with pytest.raises(SystemExit, match="must be a JSON object"):
+        ufr.load_expected_diff(path)
+    path.write_text('{"e": "not-a-list"}')
+    with pytest.raises(SystemExit, match="must map to a list of lines"):
+        ufr.load_expected_diff(path)
+
+
+def test_check_release_verdict() -> None:
+    assert ufr.check_release_verdict({"ok": True}) == 0
+    assert ufr.check_release_verdict({"ok": False}) == 1
+    assert ufr.check_release_verdict({}) == 1

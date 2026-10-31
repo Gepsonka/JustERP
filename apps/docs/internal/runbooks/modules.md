@@ -23,7 +23,13 @@ uv run erp modules list --database-url <url>
 uv run erp modules install core            # core first: every module depends on it
 uv run erp modules install crm
 uv run erp modules install --all           # everything in dependency order
+uv run erp modules install --all --repo-root /tmp/old-release  # modules from another checkout/export
 ```
+
+`--repo-root` (or the `JUSTERP_REPO_ROOT` env var) points discovery at a
+different repository root instead of the current checkout. The
+previous-release upgrade flow uses it to install the exported old ref at
+its old versions; see the [upgrade tests](../contributing/upgrade-tests.md).
 
 Install applies the module's `migrations/*.sql` in filename order (recorded
 with SHA-256 checksums in `meta.module_migrations` — see the
@@ -51,6 +57,15 @@ field, compilation fails loud, naming the field — the base value never
 silently overwrites tenant data. Rename on one side via expand/contract
 (add the new name, migrate, drop the old one) and re-run the upgrade. The
 [upgrade tests](../contributing/upgrade-tests.md) pin this behaviour.
+
+The same fail-loud rule covers layout elements: if an upgrade removes a
+view element a tenant `view_patch` targets while the view itself lives on,
+compilation fails naming the element (element ids are stable public API,
+[§9.6](/root/ARCHITECTURE#96-versioning-rules)). Removing a whole view or
+entity field instead orphans the customization, which is reported and
+skipped — the tenant keeps working. A previous-release run that hits a
+removed element fails red with the element named: restore the element id
+or update the customization, then re-run.
 
 ## Enable and disable for a tenant
 

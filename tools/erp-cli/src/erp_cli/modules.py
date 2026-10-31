@@ -124,6 +124,21 @@ def _echo_outcome(verb: str, name: str, applied: int, total: int, result: SyncRe
         )
 
 
+def _repo_root(repo_root_opt: str) -> Path:
+    """Resolve the repo root holding ``modules/`` (issue #42).
+
+    ``--repo-root`` (or ``$JUSTERP_REPO_ROOT``) lets the previous-release
+    upgrade flow install the exported release's modules from a directory
+    outside this checkout; empty means the checked-out repo.
+    """
+    if repo_root_opt:
+        root = Path(repo_root_opt).expanduser().resolve()
+        if not (root / "modules").is_dir():
+            raise typer.BadParameter(f"no modules/ under --repo-root {root}")
+        return root
+    return repo_root()
+
+
 def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str], Path]:
     manifests = manifests_or_error(root)
     if all_modules and name:
@@ -209,10 +224,16 @@ def install(
         envvar="DATABASE_URL",
         help="Postgres URL (defaults to $DATABASE_URL)",
     ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        envvar="JUSTERP_REPO_ROOT",
+        help="Repo root holding modules/ (default: this checkout).",
+    ),
 ) -> None:
     """Apply pending migrations for a module, then sync its YAML metadata (idempotent)."""
     url = resolve_database_url(database_url)
-    root = repo_root()
+    root = _repo_root(repo_root_opt)
     ordered, _ = _targets(name, all_modules, root)
     _run_ensure("installed", ordered, url, root)
 
@@ -229,9 +250,15 @@ def upgrade(
         envvar="DATABASE_URL",
         help="Postgres URL (defaults to $DATABASE_URL)",
     ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        envvar="JUSTERP_REPO_ROOT",
+        help="Repo root holding modules/ (default: this checkout).",
+    ),
 ) -> None:
     """Apply new migrations and re-sync metadata (no-op when nothing changed)."""
     url = resolve_database_url(database_url)
-    root = repo_root()
+    root = _repo_root(repo_root_opt)
     ordered, _ = _targets(name, all_modules, root)
     _run_ensure("upgraded", ordered, url, root)

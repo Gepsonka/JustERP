@@ -44,6 +44,29 @@ def test_expected_diff_allows_exact_match_only() -> None:
     assert not ok and any("expected change missing: c" in p for p in problems)
 
 
+def test_check_release_diff_exact_match_by_default() -> None:
+    assert snap.check_release_diff({}, {}, ()) == (True, [])
+    ok, problems = snap.check_release_diff({"t1:e": ["- x"]}, {}, ())
+    assert not ok and problems == ["unexpected change: t1:e"]
+
+
+def test_check_release_diff_matches_expected_lines_per_entity() -> None:
+    lines = ["--- before/t:e", "+ x"]
+    diffs = {"t1:e": lines, "t2:e": list(lines)}
+    ok, problems = snap.check_release_diff(diffs, {"e": lines}, ())
+    assert (ok, problems) == (True, [])
+    ok, problems = snap.check_release_diff({"t1:e": ["- y"]}, {"e": lines}, ())
+    assert not ok and problems == ["changed lines differ: t1:e"]
+    ok, problems = snap.check_release_diff({}, {"e": lines}, ())
+    assert not ok and problems == ["expected change missing: e"]
+
+
+def test_check_release_diff_exempts_orphan_entities() -> None:
+    diffs = {"t1:e": ["- x"], "t2:e": ["- x"], "t1:other": ["- y"]}
+    ok, problems = snap.check_release_diff(diffs, {}, {"e"})
+    assert not ok and problems == ["unexpected change: t1:other"]
+
+
 def test_save_and_load_roundtrip(tmp_path: Path) -> None:
     snapshot = {"b:e": {"title": "b", "id": "9"}, "a:e": {"title": "a"}}
     path = tmp_path / "snap.json"

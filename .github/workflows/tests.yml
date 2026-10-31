@@ -42,7 +42,9 @@ on:
         description: >
           Run the metadata upgrade suite (issue #42): scratch modules
           at v1 plus every customization kind, upgraded to v2 with a
-          before/after compiled-metadata comparison, on a fresh database
+          before/after compiled-metadata comparison, plus the
+          previous-release upgrade (newest v* tag to this checkout),
+          on a fresh database
         type: boolean
         default: false
 
@@ -254,8 +256,13 @@ jobs:
             name="$(basename "$dir")"
             [ "$name" = core ] || uv run erp modules install "$name"
           done
-      - name: previous release export (no-op until the first v* tag)
-        run: python3 tools/ci/upgrade_from_ref.py --out-dir /tmp/prev-release
+      - name: previous-release upgrade (oldest v* tag -> this checkout)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: >
+          uv run python tools/ci/upgrade_from_ref.py
+          --database-url "$DATABASE_URL"
+          --out-dir /tmp/prev-release
       - name: metadata upgrade suite (v1 + all customization kinds -> v2)
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
