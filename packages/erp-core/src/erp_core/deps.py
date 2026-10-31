@@ -39,8 +39,8 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: Published as the OpenAPI security scheme so ``/docs`` gets an
-#: Authorize button. ``auto_error=False`` keeps our own 401 responses.
+#: Published as the OpenAPI security scheme so generated clients can
+#: authenticate. ``auto_error=False`` keeps our own 401 responses.
 bearer_scheme = HTTPBearer(auto_error=False)
 
 #: Detail returned for every verification failure. The specific reason is

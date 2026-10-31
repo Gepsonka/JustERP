@@ -121,3 +121,12 @@ the enabled modules' routers. It carries an `ETag` (version + metadata
 fingerprint) and answers `304` when nothing changed — cache it per
 session, not per request. Metadata, view and navigation endpoints behave
 the same way (`304` on match).
+
+## Interactive reference
+
+Browse the static document at `/docs`: self-hosted ReDoc, no sign-in,
+no network beyond this origin. The per-tenant document has its own page
+at `/docs/tenant` — paste a bearer token and it fetches
+`GET /api/v1/openapi.json` with that token, then renders it the same
+way. The token never leaves your browser except for that same-origin
+fetch.
