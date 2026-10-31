@@ -1421,8 +1421,7 @@ async def test_config_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
     roles_b = [item["data"]["name"] for item in export_b.json()["kinds"].get("roles", [])]
     assert "IsoSupport" not in roles_b
     targets_b = [
-        item["data"]["target"]
-        for item in export_b.json()["kinds"].get("customizations", [])
+        item["data"]["target"] for item in export_b.json()["kinds"].get("customizations", [])
     ]
     assert WIDGET not in targets_b
 
