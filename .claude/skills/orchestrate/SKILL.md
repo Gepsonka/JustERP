@@ -73,6 +73,15 @@ Every ticket gets its own local Supabase stack (database with the real auth sche
 - Ports: ten per issue from 56000 (`56000 + (issue % 300) * 10`: API first, database second). Tokens from one stack are rejected by every other one (different issuer), which is how isolation shows.
 - The shared dev stack (`supabase start` in the main checkout, ports 54321/54322) is for the orchestrator's own `erp dev` only.
 
+## Docker housekeeping (regular, to save disk space and load)
+
+Every ticket stack (Supabase containers, its RustFS, their volumes and network) costs disk and load, and a busy Docker daemon makes every command slow. So **clear unused JustERP Docker containers regularly, with their volumes**:
+
+- `cleanup.sh` already removes a ticket's stack, volumes and network after the merge.
+- `scripts/prune-docker.sh [--dry-run] [--df]` removes the stacks of tickets that no longer have an active state directory (finished, archived, dropped, crashed) and any exited JustERP container, together with their volumes and networks, in a few batched Docker calls. It never touches other projects' containers (the user's chapek-platform and anything not named `justerp-b<N>` / `supabase_*_justerp-b<N>`), never the main dev stack `justerp` (only with `--include-main`, on the user's say-so), and keeps the stack of every ticket that is running, in review, failed or held.
+- Run it as part of every 40-minute check (step 2 of `check-prompt.md`) and whenever a ticket is cleaned up or dropped. Stop a held ticket's stack only if the machine is struggling and say so.
+- Pi agents are told in their brief to leave nothing behind and never to prune, stop or remove anything that is not theirs.
+
 ## Repository skills
 
 The repo's conventions live in `skills/*.md` (clean code, FastAPI, Supabase, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Pi agents do not get pi's own skill catalogue (`--no-skills`: it is about 40 KB of every request); instead `dispatch.sh` writes an index of `skills/*.md` (name, when to use, path) into every brief and the agent reads the matching files on demand, in ranges. When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
