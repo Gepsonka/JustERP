@@ -1,0 +1,25 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: webhooks
+title: Outbound webhooks
+version: 0.1.0
+python_package: erp_webhooks
+frontend_package: "@justerp/module-webhooks"
+depends:
+  - core >=0.1
+summary: Signed outbound webhook deliveries with an SSRF guard and a retry log
+icon: Webhook
+# Stable top-level prefix for the admin API (ARCHITECTURE.md §9.11): the
+# module router mounts here (in addition to /api/v1/m/webhooks) so the
+# paths the web client and the public API reference use never change.
+# `api_prefix` is not a schema field yet (ticket #221 formalizes it with
+# collision checks and per-module snapshots); until then the API reads
+# this key as an unknown manifest field (allowed: additionalProperties).
+api_prefix: /api/v1/webhooks
+# Feature provision for ticket #217 (the feature registry does not exist
+# yet): this module provides `webhooks.deliver`. Consumers declare it via
+# `uses:` once #217 lands; until then this comment is the declaration.
+navigation:
+  - label: Webhooks
+    icon: Webhook
+    entity: webhooks.WebhookSubscription
+    section: Core
