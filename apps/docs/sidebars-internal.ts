@@ -41,6 +41,7 @@ const sidebars: SidebarsConfig = {
         "api/modules",
         "api/settings",
         "api/comments",
+        "api/webhooks",
         "custom-fields",
       ],
     },

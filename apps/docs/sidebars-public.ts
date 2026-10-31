@@ -14,6 +14,7 @@ const sidebars: SidebarsConfig = {
         "administration/permissions",
         "administration/modules",
         "administration/naming-and-audit",
+        "administration/webhooks",
       ],
     },
     {

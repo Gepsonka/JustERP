@@ -308,7 +308,7 @@ async def test_receiver_sample_verifies_worker_delivery(
         worker, engine_pool, queue="webhooks", pgmq_msg_id=deliver_id, body=deliver_body,
         handlers=webhooks.handlers, jobs=webhooks.jobs,
     )
-    # --- docs/public/pages/receiving-webhooks.md sample (Python) ---
+    # --- docs/public/administration/webhooks.md sample (Python) ---
     seen = RECEIVED[0]
     timestamp, signature = parse_signature_header(str(seen["signature"]))
     assert abs(time.time() - timestamp) <= 300, "replay window"
