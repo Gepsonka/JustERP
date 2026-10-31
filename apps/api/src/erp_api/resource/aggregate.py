@@ -295,7 +295,7 @@ async def _link_labels(
         return {}
     grants = await _bundle_for(engine, target_key)
     try:
-        _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
+        await _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
     except errors.PermissionDenied:
         return {}
     try:
@@ -331,7 +331,7 @@ async def _link_labels(
     else:
         column = _check_identifier("column", label_field)
         label_expr = f'"{column}"'
-    clause, extra = _record_clause(engine, grants, spec, target_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, spec, target_key, "read", offset=2)
     query = (
         f"SELECT id::text AS id, {label_expr} AS label FROM {_qualified(target_bundle)}"
         " WHERE tenant_id = $1 AND deleted_at IS NULL AND id = ANY($2)"
@@ -372,7 +372,7 @@ async def aggregate_documents(
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
 
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
@@ -394,7 +394,7 @@ async def aggregate_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:

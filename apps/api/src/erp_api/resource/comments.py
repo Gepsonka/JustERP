@@ -35,14 +35,10 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
-from erp_core.filters import compile_filter, compile_to_sql
 from erp_core.outbox import emit_event
-from erp_core.permissions import record_filter
 
 from erp_api.resource.common import (
     _check_entity_key,
-    _filter_fields,
-    _offset_placeholders,
 )
 from erp_api.resource.compiled import (
     CompiledRequest,
@@ -107,8 +103,8 @@ async def _assert_comment_target(
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     visibility = (
         f"SELECT 1 FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -139,22 +135,9 @@ async def _user_may_read(
     wanted = set(roles)
     if not any(row.role in wanted and "read" in row.rights for row in grants.permissions):
         return False
-    node = record_filter(
-        grants,
-        roles=roles,
-        user_id=str(user_id),
-        tenant_id=str(engine.tenant_id),
-        entity_key=entity_key,
-        right="read",
+    clause, extra = await _record_clause(
+        engine, grants, bundle.spec, entity_key, "read", offset=2, roles=roles, user_id=user_id
     )
-    clause: str | None = None
-    extra: list[Any] = []
-    if node is not None:
-        predicate = compile_filter(node, fields=_filter_fields(bundle.spec))
-        if predicate is not None:
-            sql, bound = compile_to_sql(predicate)
-            clause = f"({_offset_placeholders(sql, 2)})"
-            extra = list(bound.values())
     query = (
         f"SELECT 1 FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"

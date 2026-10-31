@@ -81,8 +81,14 @@ def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title"
             "delete": False,
             "submit": False,
             "cancel": False,
+            "amend": False,
+            "email": False,
+            "report": False,
+            "import": False,
             "export": False,
             "print": False,
+            "share": False,
+            "set_user_permissions": False,
         }
     if kind == "record_rule":
         return {

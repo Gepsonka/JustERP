@@ -39,11 +39,13 @@ from erp_core.deps import CurrentContext, TransactionContext
 
 __all__ = [
     "RIGHTS",
+    "DocumentShareRow",
     "PermissionBundle",
     "PermissionRow",
     "RecordRule",
     "TenantPermissionRule",
     "TenantRecordRule",
+    "UserPermissionRow",
     "apply_tenant_permission_rules",
     "can",
     "forbidden",
@@ -52,11 +54,29 @@ __all__ = [
     "record_filter",
     "require_permission",
     "resolve_user_variables",
+    "share_allows",
+    "user_permission_defaults",
+    "user_permission_filter",
     "writable_fields",
 ]
 
-#: Rights the engine checks, in canonical order (§15.2).
-RIGHTS: Final = ("read", "write", "create", "delete", "submit", "cancel", "export", "print")
+#: Rights the engine checks, in canonical order (§15.2, issue #92).
+RIGHTS: Final = (
+    "read",
+    "write",
+    "create",
+    "delete",
+    "submit",
+    "cancel",
+    "amend",
+    "email",
+    "report",
+    "import",
+    "export",
+    "print",
+    "share",
+    "set_user_permissions",
+)
 
 _VALID_RIGHTS: Final = frozenset(RIGHTS)
 
@@ -106,6 +126,38 @@ class TenantRecordRule:
     roles: tuple[str, ...]
     apply_to: frozenset[str]
     filter: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class UserPermissionRow:
+    """One link-value restriction for one user (``core.user_permission``).
+
+    ``entity_key`` is the restricted linked entity, ``value`` one allowed
+    document id of it. ``entities`` names the queried entities the
+    restriction applies to and is empty exactly when ``apply_to_all``.
+    """
+
+    entity_key: str
+    value: str
+    apply_to_all: bool = True
+    entities: tuple[str, ...] = ()
+    is_default: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentShareRow:
+    """One document shared with one user (``core.doc_share``).
+
+    ``document_id`` names the shared document of ``entity_key``. Read is
+    implied; the flags carry the extra rights. Everyone-shares (a null
+    recipient) load alongside user-specific ones.
+    """
+
+    entity_key: str
+    document_id: str
+    can_write: bool = False
+    can_submit: bool = False
+    can_share: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -299,6 +351,74 @@ def record_filter(
     return {"and": list(clauses)}
 
 
+def user_permission_filter(
+    rows: Sequence[UserPermissionRow],
+    *,
+    entity_key: str,
+    link_fields: Sequence[tuple[str, str, bool]],
+    right: str,
+) -> dict[str, Any] | None:
+    """Build the User Permission clause for one queried entity (or None).
+
+    ``link_fields`` is ``(fieldname, target entity key, ignore flag)`` for
+    the queried entity's static ``link`` fields. A restriction on entity
+    ``T`` compiles to ``field IN (allowed values)`` on every non-ignored
+    link field targeting ``T``, so restricted rows disappear from lists,
+    reads, link search, aggregates and exports alike. The restricted entity
+    itself is filtered the same way (``id IN ...``), so link-search
+    dropdowns and direct reads of ``T`` only show allowed records.
+    ``apply_to_all`` rows apply to every entity linking to ``T``; scoped
+    rows only when ``entity_key`` is one of their ``entities``. With no
+    applicable rows the user is unrestricted and the result is None. Only
+    ``read`` and ``write`` compile to row filters; creates validate link
+    values directly at the write path.
+    """
+    if right not in _ROW_RIGHTS:
+        return None
+    clauses: list[Any] = []
+    for fieldname, target, ignore in link_fields:
+        if ignore:
+            continue
+        values = [
+            row.value
+            for row in rows
+            if row.entity_key == target and (row.apply_to_all or entity_key in row.entities)
+        ]
+        if not values:
+            continue
+        clauses.append({"field": fieldname, "op": "in", "value": sorted(set(values))})
+    own_values = [
+        row.value
+        for row in rows
+        if row.entity_key == entity_key and (row.apply_to_all or entity_key in row.entities)
+    ]
+    if own_values:
+        clauses.append({"field": "id", "op": "in", "value": sorted(set(own_values))})
+    if not clauses:
+        return None
+    if len(clauses) == 1:
+        return dict(clauses[0])
+    return {"and": list(clauses)}
+
+
+def user_permission_defaults(
+    rows: Sequence[UserPermissionRow],
+) -> dict[str, str]:
+    """Default link values for new documents, keyed by restricted entity.
+
+    The ``is_default`` value wins per entity; without one the first listed
+    value applies, so a restricted create form never opens blank."""
+    defaults: dict[str, str] = {}
+    fallback: dict[str, str] = {}
+    for row in rows:
+        fallback.setdefault(row.entity_key, row.value)
+        if row.is_default:
+            defaults[row.entity_key] = row.value
+    for entity_key, value in fallback.items():
+        defaults.setdefault(entity_key, value)
+    return defaults
+
+
 def apply_tenant_permission_rules(
     module_rows: Sequence[PermissionRow],
     tenant_rules: Sequence[TenantPermissionRule],
@@ -443,6 +563,13 @@ class PermissionStore:
     """
 
     _cache: dict[tuple[str, str], PermissionBundle] = field(default_factory=dict)
+    _user_permissions: dict[tuple[str, str], tuple[UserPermissionRow, ...]] = field(
+        default_factory=dict
+    )
+    _blocked_modules: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
+    _document_shares: dict[tuple[str, str, str], tuple[DocumentShareRow, ...]] = field(
+        default_factory=dict
+    )
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -463,7 +590,9 @@ class PermissionStore:
             for record in await connection.fetch(
                 "SELECT entity_key, role, permlevel, if_owner,"
                 " can_read, can_write, can_create, can_delete,"
-                " can_submit, can_cancel, can_export, can_print"
+                " can_submit, can_cancel, can_amend, can_email,"
+                " can_report, can_import, can_export, can_print,"
+                " can_share, can_set_user_permissions"
                 " FROM meta.permission WHERE entity_key = $1 AND is_active",
                 entity_key,
             )
@@ -518,6 +647,82 @@ class PermissionStore:
         self._cache[cache_key] = bundle
         return bundle
 
+    async def for_user_permissions(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
+    ) -> tuple[UserPermissionRow, ...]:
+        """Load (and cache) one user's link-value restrictions (issue #92)."""
+        cache_key = (f"user-permissions:{tenant_id}", str(user_id))
+        cached = self._user_permissions.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = tuple(
+            UserPermissionRow(
+                entity_key=str(record["entity_key"]),
+                value=str(record["value"]),
+                apply_to_all=bool(record["apply_to_all"]),
+                entities=tuple(str(item) for item in (record["entities"] or [])),
+                is_default=bool(record["is_default"]),
+            )
+            for record in await connection.fetch(
+                "SELECT entity_key, value, apply_to_all, entities, is_default"
+                " FROM core.user_permission WHERE tenant_id = $1 AND user_id = $2",
+                tenant_id,
+                user_id,
+            )
+        )
+        self._user_permissions[cache_key] = rows
+        return rows
+
+    async def for_blocked_modules(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
+    ) -> frozenset[str]:
+        """Load (and cache) the module names blocked for one user (issue #92)."""
+        cache_key = (f"blocked-modules:{tenant_id}", str(user_id))
+        cached = self._blocked_modules.get(cache_key)
+        if cached is not None:
+            return cached
+        blocked = frozenset(
+            str(item)
+            for record in await connection.fetch(
+                "SELECT mp.blocked_modules FROM core.module_profile mp"
+                " JOIN core.user_module_profile ump ON ump.profile_id = mp.id"
+                " WHERE ump.tenant_id = $1 AND ump.user_id = $2",
+                tenant_id,
+                user_id,
+            )
+            for item in (record["blocked_modules"] or [])
+        )
+        self._blocked_modules[cache_key] = blocked
+        return blocked
+
+    async def for_document_shares(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID, entity_key: str
+    ) -> tuple[DocumentShareRow, ...]:
+        """Load (and cache) one user's shares of one entity (issue #92)."""
+        cache_key = (f"shares:{tenant_id}", str(user_id), entity_key)
+        cached = self._document_shares.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = tuple(
+            DocumentShareRow(
+                entity_key=entity_key,
+                document_id=str(record["document_id"]),
+                can_write=bool(record["can_write"]),
+                can_submit=bool(record["can_submit"]),
+                can_share=bool(record["can_share"]),
+            )
+            for record in await connection.fetch(
+                "SELECT document_id, can_write, can_submit, can_share"
+                " FROM core.doc_share WHERE tenant_id = $1 AND entity_key = $2"
+                " AND (shared_with_user_id = $3 OR shared_with_user_id IS NULL)",
+                tenant_id,
+                entity_key,
+                user_id,
+            )
+        )
+        self._document_shares[cache_key] = rows
+        return rows
+
 
 _RIGHT_COLUMNS: Final = (
     ("read", "can_read"),
@@ -526,8 +731,14 @@ _RIGHT_COLUMNS: Final = (
     ("delete", "can_delete"),
     ("submit", "can_submit"),
     ("cancel", "can_cancel"),
+    ("amend", "can_amend"),
+    ("email", "can_email"),
+    ("report", "can_report"),
+    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
+    ("share", "can_share"),
+    ("set_user_permissions", "can_set_user_permissions"),
 )
 
 
@@ -545,6 +756,71 @@ def _coerce_json(value: Any) -> Any:
     return value if value is not None else {}
 
 
+_SHARE_RIGHT_COLUMNS: Final = {
+    "write": "can_write",
+    "submit": "can_submit",
+    "share": "can_share",
+}
+
+
+async def share_allows(
+    store: PermissionStore,
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    entity_key: str,
+    right: str,
+    document_id: UUID | str | None = None,
+) -> bool:
+    """True when a document share grants ``right`` outside the caller's roles.
+
+    Read is implied by any share row; the other shareable rights map to
+    their flag columns. With ``document_id`` the check is per-document;
+    without it, any share of the entity with the right opens the gate
+    (the query layer still narrows rows to the shared documents).
+    """
+    if right == "read":
+        wanted_column: str | None = None
+    else:
+        wanted_column = _SHARE_RIGHT_COLUMNS.get(right)
+        if wanted_column is None:
+            return False
+    rows = await store.for_document_shares(
+        connection, tenant_id=tenant_id, user_id=user_id, entity_key=entity_key
+    )
+    wanted_document = None if document_id is None else str(document_id)
+    for row in rows:
+        if wanted_document is not None and row.document_id != wanted_document:
+            continue
+        if wanted_column is None or getattr(row, wanted_column):
+            return True
+    return False
+
+
+async def require_module_allowed(
+    tx: TransactionContext,
+    store: PermissionStore,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    entity_key: str,
+) -> None:
+    """Raise 403 when the caller's module profile blocks the entity's module.
+
+    The blocked set loads once per request; compiled metadata loads only
+    when the set is non-empty, so unrestricted tenants pay nothing.
+    """
+    blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
+    if not blocked:
+        return
+    from erp_core.metadata.compiler import get_compiled_entity
+
+    compiled, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity_key)
+    if compiled.module in blocked:
+        raise forbidden(entity_key, "access")
+
+
 def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[CurrentContext]]:
     """Build a FastAPI dependency enforcing ``right`` on ``entity_key``.
 
@@ -560,7 +836,15 @@ def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[C
     async def _dependency(ctx: CurrentContext, tx: TransactionContext) -> CurrentContext:
         from uuid import UUID as _UUID
 
-        bundle = await PermissionStore().for_entity(
+        store = PermissionStore()
+        await require_module_allowed(
+            tx,
+            store,
+            tenant_id=_UUID(ctx.tenant_id),
+            user_id=_UUID(ctx.user_id),
+            entity_key=entity_key,
+        )
+        bundle = await store.for_entity(
             tx.connection, tenant_id=_UUID(ctx.tenant_id), entity_key=entity_key
         )
         if not can(

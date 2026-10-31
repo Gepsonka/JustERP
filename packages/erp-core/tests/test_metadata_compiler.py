@@ -184,6 +184,33 @@ def test_applies_module_entity_patches() -> None:
     assert email.required is True
 
 
+def test_restores_ignore_user_permissions_from_definition() -> None:
+    fields = [_field_row("customer_name"), _field_row("account_manager", "link")]
+    entity = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Customer",
+                "fields": [
+                    {"name": "customer_name", "type": "data"},
+                    {
+                        "name": "account_manager",
+                        "type": "link",
+                        "target": "core.User",
+                        "ignore_user_permissions": True,
+                    },
+                ],
+            }
+        )
+    )
+    document = _compile(entity=entity, fields=fields)
+
+    manager = next(field for field in document.fields if field.name == "account_manager")
+    assert manager.target == "core.User"
+    assert manager.ignore_user_permissions is True
+    plain = next(field for field in document.fields if field.name == "customer_name")
+    assert plain.ignore_user_permissions is False
+
+
 def test_appends_custom_fields_with_custom_storage() -> None:
     document = _compile(
         customizations=[

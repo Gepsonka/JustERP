@@ -76,8 +76,14 @@ def _valid_payload(kind: str) -> Any:
             "delete": False,
             "submit": False,
             "cancel": False,
+            "amend": False,
+            "email": False,
+            "report": False,
+            "import": False,
             "export": False,
             "print": False,
+            "share": False,
+            "set_user_permissions": False,
         }
     if kind == "record_rule":
         return {
@@ -469,8 +475,14 @@ def _permission_payload(entity_key: str, *, write: bool) -> dict[str, Any]:
         "delete": False,
         "submit": False,
         "cancel": False,
+        "amend": False,
+        "email": False,
+        "report": False,
+        "import": False,
         "export": False,
         "print": False,
+        "share": False,
+        "set_user_permissions": False,
     }
 
 

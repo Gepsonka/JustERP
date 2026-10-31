@@ -157,6 +157,7 @@ _MODIFIABLE_FIELD_KEYS: Final[frozenset[str]] = frozenset(
         "options",
         "in_list_view",
         "in_filter",
+        "ignore_user_permissions",
         "type",
         "target",
         "storage",
@@ -355,7 +356,7 @@ def _apply_add_field(
             op_index=op_index,
             ref=name,
         )
-    for flag in ("required", "read_only", "in_list_view", "in_filter"):
+    for flag in ("required", "read_only", "in_list_view", "in_filter", "ignore_user_permissions"):
         _check_flag(item, flag, source=source, op_index=op_index, ref=name, where=where)
     if "label" in item and (not isinstance(item["label"], str) or not item["label"]):
         raise _fail(
@@ -528,7 +529,7 @@ def _apply_field_change(
             )
         target["label"] = value
         return
-    if key in ("in_list_view", "in_filter"):
+    if key in ("in_list_view", "in_filter", "ignore_user_permissions"):
         if type(value) is not bool:
             raise _fail(
                 source=source,
