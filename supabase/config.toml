@@ -23,7 +23,9 @@ enable_signup = false
 jwt_expiry = 3600
 
 [auth.email]
-enable_signup = false
+# Keep the email provider ON: in GoTrue this flag disables the whole provider (password sign-in
+# included), not only new sign-ups. New sign-ups are closed by `[auth] enable_signup = false` above.
+enable_signup = true
 enable_confirmations = true
 
 [auth.hook.custom_access_token]
