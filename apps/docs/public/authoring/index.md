@@ -237,6 +237,45 @@ layout:
       - column: { id: c_result, field: result }
 ```
 
+A `kanban` view boards records by a select or workflow-state field
+(`group_by`), with `title_field`, a few `card_fields`, `badge_fields`, an
+optional `column_order`, `show_empty` (columns with no cards stay visible
+so they accept drops), and `card_limit` per column (each column pages
+independently with `Load more`):
+
+```yaml
+view: Customer.kanban
+entity: crm.Customer
+type: kanban
+layout:
+  - kanban:
+      id: kb_customers
+      group_by: status
+      title_field: customer_name
+      card_fields: [email, phone]
+      badge_fields: [status]
+      column_order: [Lead, Active, Inactive]
+      show_empty: true
+      card_limit: 20
+```
+
+A `calendar` view places records with a `date` or `datetime` field on
+month, week, and day views. `end_field` marks multi-day spans,
+`title_field` labels events, and `color_by` tints the event dot from a
+select field. Entities without a date field get no calendar:
+
+```yaml
+view: Task.calendar
+entity: test.Task
+type: calendar
+layout:
+  - calendar:
+      id: cal_tasks
+      date_field: due_date
+      title_field: title
+      color_by: priority
+```
+
 The web app renders these views from metadata — no frontend code is needed
 for standard CRUD. Write a frontend package only when you need custom
 widgets, slots or actions (see [step 8](#8-the-frontend-optional-but-recommended)).

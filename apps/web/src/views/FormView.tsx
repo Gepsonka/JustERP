@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
@@ -105,6 +105,26 @@ function isEditable(field: FieldDef): boolean {
   return field.read_only !== true && field.type !== "computed";
 }
 
+/**
+ * Query-param prefill for new documents (issue #56): the calendar's
+ * empty-day click links to `/new?{date_field}=YYYY-MM-DD`. Only editable
+ * top-level fields apply, and explicit values win over defaults — never
+ * over a saved document.
+ */
+function applyPrefill(
+  meta: EntityMeta,
+  initial: Record<string, unknown>,
+  params: URLSearchParams,
+): Record<string, unknown> {
+  const next = { ...initial };
+  for (const field of meta.fields) {
+    if (!isEditable(field)) continue;
+    const raw = params.get(field.name);
+    if (raw !== null && raw !== "") next[field.name] = raw;
+  }
+  return next;
+}
+
 /** Blank values for a new document, honoring field defaults. */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
   const values: Record<string, unknown> = {};
@@ -164,6 +184,9 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
     entities: [entity],
     documentId: settings ? settingsDocId : documentId,
   });
+  // Unconditional (hook order): the calendar's empty-day link carries the
+  // date as a query param (`/new?{date_field}=YYYY-MM-DD`).
+  const [searchParams] = useSearchParams();
 
   const meta = metaQuery.data?.data;
   const doc = settings ? settingsQuery.data : documentId === null ? undefined : docQuery.data;
@@ -236,10 +259,11 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   }
 
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);
-  const initial =
+  const blank =
     doc === undefined || (!settings && documentId === null)
-      ? blankValues(meta)
+      ? applyPrefill(meta, blankValues(meta), searchParams)
       : documentValues(meta, doc);
+  const initial = blank;
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
   const title = settings || doc === undefined ? null : recordTitle(meta, doc);
   const rawName = doc?.["name"];
@@ -637,7 +661,9 @@ function nodeKey(node: LayoutNode, index: number): string {
   if ("section" in node) return `section:${node.section.id}`;
   if ("field" in node) return `field:${node.field.id}`;
   if ("table" in node) return `table:${node.table.id}`;
-  return `column:${node.column.id}:${index}`;
+  if ("column" in node) return `column:${node.column.id}:${index}`;
+  if ("kanban" in node) return `kanban:${node.kanban.id}`;
+  return `calendar:${node.calendar.id}`;
 }
 
 interface LayoutNodeViewProps {

@@ -8,7 +8,7 @@ import {
 import { useEntityMeta } from "../engine/metadata.js";
 import { useNavigation } from "../engine/navigation.js";
 import { FormView } from "./FormView.js";
-import { ListView } from "./ListView.js";
+import { EntityViews } from "./EntityViews.js";
 
 /**
  * Singleton evidence for one entity (issue 180): a settings entry in the
@@ -64,7 +64,7 @@ export function ListPage(): JSX.Element {
   }
   return (
     <SingletonGate entity={entity}>
-      <ListView key={entity} entity={entity} />
+      <EntityViews key={entity} entity={entity} />
     </SingletonGate>
   );
 }
