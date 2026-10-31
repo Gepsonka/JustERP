@@ -105,8 +105,12 @@ primitives in `packages/ui/src/components/chart.tsx`:
 - A `Show data` toggle rendering the values as a real table; the table is
   the keyboard path where recharts offers no point focus.
 - Direct value labels or distinct dash/marker encodings alongside colour.
-- Charts lazy-load behind a Suspense boundary so pages without charts do
-  not grow the main chunk (see "Bundle size" in the contributing guide).
+- Charts lazy-load behind a `React.Suspense` boundary so pages without charts do
+  not grow the main chunk. Measured `pnpm --filter @justerp/web build`:
+  main `index` chunk ~1275 kB (~362 kB gzip) with no recharts code inside
+  (lazy cards appear only as `__vite__mapDeps` references); the shared
+  chart chunk (`ChartCardShell`, the recharts runtime) is ~335 kB
+  (~101 kB gzip) plus ~13-22 kB per card, loaded only when a chart renders.
 
 ## Testing
 

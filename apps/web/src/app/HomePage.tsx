@@ -1,5 +1,5 @@
 /**
- * Home page (issue #178): the `/` landing and the rail's Home entry.
+ * Home page: the `/` landing and the rail's Home entry.
  *
  * A heading, "Your apps" tiles from the navigation response (icons via the
  * shared `Icon` component), and up to two chart cards for entities the
