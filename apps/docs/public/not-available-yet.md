@@ -32,7 +32,8 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 - **Reports** (#53), **print formats** (#51), and **import/export** (#52)
   — the Import/Export buttons in lists are disabled placeholders, and
   there is no report builder or print rendering yet.
-- **Attachments** — records have no file attachments yet (#34).
+- **Attachments** — records on opted-in record types accept file
+  attachments (#34).
 
 ## Modules
 
