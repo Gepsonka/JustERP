@@ -9,6 +9,7 @@ if [[ -f "$STATE/rounds" ]]; then
   exit 1
 fi
 mkdir -p "$STATE"
+echo "reminder: arm the 40-minute agent check (CronList; if none pending, CronCreate a one-shot from scripts/next-check.sh with check-prompt.md): see SKILL.md" >&2
 # A unique pi session id per dispatch: reusing an id after a failed or reset attempt has made the
 # provider reject the first request (HTTP 400), so never reuse one.
 SESSION_ID="issue-$ISSUE-$(date +%s)"
@@ -44,6 +45,21 @@ else
   stack_note="No private Supabase stack could be started (see $STATE/stack-up.log); create your own scratch database as described in your instructions and never use the shared dev database."
 fi
 
+# The repo's own skills (coding conventions, in skills/): an index, not their content, so the context stays small.
+# The orchestrate skill is for the main agent only and is deliberately not listed (workers never dispatch).
+skills_index="$(python3 - "$ROOT/skills" <<'PY'
+import re, sys, pathlib
+for path in sorted(pathlib.Path(sys.argv[1]).glob("*.md")):
+    text = path.read_text()
+    name = re.search(r"^name:\s*(.+)$", text, re.M)
+    desc = re.search(r"^description:\s*(.+)$", text, re.M)
+    if name and desc:
+        summary = desc.group(1).strip()
+        summary = summary[:170].rsplit(" ", 1)[0] + "..." if len(summary) > 170 else summary
+        print(f"- `skills/{path.name}` ({name.group(1).strip()}): {summary}")
+PY
+)"
+
 {
   echo "Implement GitHub issue #$ISSUE: $(jq -r .title <<<"$issue_json")"
   echo
@@ -52,6 +68,10 @@ fi
   echo "Branch: $BRANCH (already checked out in this worktree, based on origin/$BASE)"
   echo
   echo "$stack_note"
+  echo
+  echo "Repository skills (conventions you must follow; read the ones that match your work, in ranges, they are about 20 KB each):"
+  echo "$skills_index"
+  echo "Ignore the orchestrate skill under .claude/skills: it is for the main agent and you never dispatch, push, open PRs or merge."
   echo
   echo "--- Issue ---"
   jq -r .body <<<"$issue_json"

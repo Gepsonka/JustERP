@@ -156,9 +156,9 @@ See which scopes a change would run:
 python3 tools/ci/scopes.py --base origin/master
 ```
 
-## Optional modules
+## Kernel and modules
 
-Only `core` is required. Every other module (CRM, sales, inventory, accounting, ...) is chosen per distribution in `justerp.deploy.yaml`; modules that are not listed are not built into the images, not loaded by the API or the worker and not bundled into the web app (`ARCHITECTURE.md` §9.11).
+`core` is not a module: it is the registry, the platform itself (sign-in, tenancy, users and invitations, permissions, the metadata engine, themes, settings, audit, the module system). Everything else is an optional module (webhooks, notifications, import and export, CRM, sales, inventory, accounting, ...) chosen per distribution: a named one (`minimal`, `standard`, `crm`), an explicit list, or both, in `justerp.deploy.yaml` or on the command line. Modules that are not listed are not built into the images, not loaded by the API or the worker and not bundled into the web app. A module can use features of other modules without requiring them: when a provider is absent the feature degrades instead of failing (`ARCHITECTURE.md` §9.11 to §9.13).
 
 ## Building a module
 

@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   Search,
+  ShieldCheck,
   Store,
   Sun,
   User,
@@ -408,6 +409,12 @@ export function AppShell(): JSX.Element {
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/users")}>
                   <Users className="size-4" aria-hidden="true" />
                   Users
+                </DropdownMenuItem>
+              ) : null}
+              {isTenantAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate("/app/admin/access")}>
+                  <ShieldCheck className="size-4" aria-hidden="true" />
+                  Access control
                 </DropdownMenuItem>
               ) : null}
               {isTenantAdmin ? (
