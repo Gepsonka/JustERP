@@ -630,11 +630,7 @@ export function ThemeEditorPage(): JSX.Element {
                   onClick={() =>
                     setDraft((current) => {
                       if (current === null) return current;
-                      return applyShadowPreset(
-                        current,
-                        preset.values,
-                        baseShadowKeys(BASE_THEME),
-                      );
+                      return applyShadowPreset(current, preset.values, baseShadowKeys(BASE_THEME));
                     })
                   }
                 >
