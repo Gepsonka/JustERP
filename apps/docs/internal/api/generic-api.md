@@ -15,6 +15,7 @@ cross-tenant ids, and rows hidden by record rules all return `404` (never
 | ------------------------------------------------------------- | -------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/v1/resource/{entity}`                               | List with keyset pagination            | `200` `{items, next_cursor}` | `filters` (DSL below), `order_by`, `limit` (default 20, max 200), `cursor`                                         |
 | `GET /api/v1/resource/{entity}/search?q=`                     | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50                                                                                         |
+| `GET /api/v1/resource/{entity}/aggregate`                    | Grouped counts/sums for dashboards     | `200` `{groups, total}`      | `group_by`, `measure`, `field`, `bucket`, `limit` (default 10, max 50, rest as `other`); see [Aggregate](#aggregate) |
 | `GET /api/v1/resource/{entity}/{id}`                          | Read one document                      | `200`                        | Includes custom fields and `version`                                                                               |
 | `POST /api/v1/resource/{entity}`                              | Create                                 | `201`                        | Validated against the write spec (custom fields included)                                                          |
 | `PATCH /api/v1/resource/{entity}/{id}`                        | Update; body carries `version`         | `200`                        | Stale `version` returns `409`                                                                                      |
@@ -86,6 +87,34 @@ Hard cap is 200 items per request — above that the API answers `400` and
 points at the import/export jobs, which own the large-set path. Statuses:
 atomic create `201`, atomic update `200`, non-atomic `207` when any item
 fails (or `200`/`201` when all pass).
+
+## Aggregate
+
+Small dashboard counts without report definitions. `group_by` must be a
+readable `select`, `check`, `link`, or `date`/`datetime` (with `bucket`)
+field; `measure` is `count` (default), `sum`, `avg`, `min` or `max`, and
+every measure except `count` needs `field`, a readable numeric field.
+Date buckets are `day` (default), `week`, `month` or `year`. `limit`
+defaults to 10 and caps at 50 groups; the remainder collapses into one
+`other` group. `filters` accepts the same DSL as the list endpoint.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/v1/resource/crm.Customer/aggregate?group_by=status"
+```
+
+```json
+{"groups": [{"key": "Active", "label": "Active", "value": 2}], "total": 2}
+```
+
+The caller needs the `read` grant; tenant scope and record rules apply
+exactly as in the list endpoint. Unknown, unreadable, or `permlevel`-hidden
+fields return `400`, as do identifiers that fail validation (identifiers
+never reach SQL unquoted). `link` groups resolve to their display labels
+(`null` when the target is unreadable); empty groups come back as
+`{"key": null, "label": "(Empty)", ...}` and date buckets
+as `{key, label, value}` with the label already formatted. See
+[Adding a chart](../contributing/adding-a-chart.md) for the frontend cards.
 
 ## Navigation
 
