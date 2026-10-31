@@ -1,21 +1,49 @@
 ---
-title: JustERP user docs
+title: JustERP user and admin guides
 sidebar_position: 1
 ---
 
-This is the future home of the JustERP user and administrator
-documentation. The pages below are **planned** (tickets #88 and #89) and do
-not exist yet — no filler, no invented procedures:
+JustERP is a metadata-driven ERP: companies, customers, and every other
+record type are defined as metadata, and one generic web app renders them
+as lists and forms. If you can use one record type, you can use them all.
 
-- **User guides** — working with documents, lists, approvals and reports
-  (ticket #88).
-- **Tenant admin guides** — users, roles, customizations, managing modules
-  for your tenant (ticket #88).
-- **Module authoring** — building and distributing a module from its own
-  repository (ticket #89).
-- **API reference** — generated from the engine OpenAPI, never copied by
-  hand (ticket #89).
-- **Self-hosting** — installing from the distribution manifest with
-  `erp build`, Docker Compose and Helm (ticket #89).
+These guides describe what you can do in the app today — no planned
+features, no invented screens. Anything that is not built yet is listed on
+[What is not available yet](not-available-yet.md).
 
-If you build JustERP itself, start with the [internal docs](/internal/).
+## Start here
+
+- [Getting started](getting-started.md) — signing in, tenants, and the app
+  layout.
+- [Working with documents](working-with-documents.md) — lists, records,
+  saving, and the activity timeline.
+
+## For tenant admins
+
+- [Custom fields](administration/custom-fields.md) — add tenant-only fields
+  with Customize.
+- [Permissions](administration/permissions.md) — roles and what each role
+  can do today.
+- [Managing modules](administration/modules.md) — enable or disable modules
+  for your tenant.
+- [Record names and history](administration/naming-and-audit.md) —
+  automatic numbering and the audit trail.
+
+## Modules
+
+- [CRM](modules/crm.md) — the Customer record.
+
+## Self-hosting
+
+- [Choosing modules](deployment/choosing-modules.md) — what ships in a
+  deployment.
+- [Self-hosting](deployment/self-hosting.md) — `justerp.deploy.yaml`,
+  `erp build`, compose, and Helm.
+- [Upgrading](deployment/upgrading.md) — module upgrades and metadata
+  checks.
+
+## For developers
+
+Module authoring, the API reference, and contributor docs live in the
+[internal docs](/internal), starting with the
+[architecture index](/internal/architecture).

@@ -1,0 +1,50 @@
+---
+title: Upgrading
+sidebar_position: 4
+---
+
+Module code upgrades are platform-wide; every tenant on the deployment gets
+them. Enabling the upgraded (or newly added) module for a tenant is
+separate — see [Managing modules](../administration/modules.md).
+
+## Upgrade path
+
+Apply new migrations and re-sync metadata (a no-op when nothing changed):
+
+```bash
+erp modules install --all          # first install: every module in dependency order
+erp modules upgrade --all          # later: only what changed, same order
+erp modules upgrade crm            # one module
+```
+
+Both commands take `--database-url` (or `DATABASE_URL`, platform owner).
+In a compose deployment run the database upgrade with the generated
+`migrate` service — never against a shared database:
+
+```bash
+docker compose run --rm migrate
+```
+
+## Verify metadata after an upgrade
+
+Compile every installed entity for every tenant; the command exits non-zero
+on failure, so it fits in CI:
+
+```bash
+erp metadata compile --check
+```
+
+A tenant customization that targets something an upgrade removed does not
+fail the compile — it is skipped with a warning. List those orphans so an
+admin can fix or delete them:
+
+```bash
+erp metadata orphans
+```
+
+## Backups
+
+JustERP stores everything in Postgres (business tables, metadata, the
+`audit.change_log`), with auth in Supabase Auth. There is no built-in
+backup command: back up Postgres and your Supabase project with your
+provider's tools, and always verify you can restore before an upgrade.
