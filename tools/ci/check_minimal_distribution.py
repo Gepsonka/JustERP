@@ -49,14 +49,17 @@ def check_build(build_dir: Path) -> list[str]:
     index_text = _read(index)
     compose_text = _read(compose)
 
-    if "COPY modules ./modules" in backend_text:
-        failures.append("Dockerfile.backend copies every module (COPY modules ./modules)")
-    if "COPY modules ./modules" in web_text:
-        failures.append("Dockerfile.web copies every module (COPY modules ./modules)")
-    if "COPY modules/core ./modules/core" not in backend_text:
-        failures.append("Dockerfile.backend misses the core module COPY")
-    if "COPY modules/core ./modules/core" not in web_text:
-        failures.append("Dockerfile.web misses the core module COPY")
+    # Builder stages may COPY the whole workspace (lockfile resolution needs
+    # every module source; the builder is discarded). Runtime stages must
+    # carry exactly the selected modules, never a wholesale COPY.
+    for label, text in (("Dockerfile.backend", backend_text), ("Dockerfile.web", web_text)):
+        builder, _, runtime = text.partition("AS runtime")
+        if "COPY modules ./modules" not in builder:
+            failures.append(f"{label} builder misses the workspace COPY")
+        if "COPY modules ./modules" in runtime:
+            failures.append(f"{label} runtime copies every module (COPY modules ./modules)")
+    if "COPY --from=builder /src/modules/core ./modules/core" not in backend_text:
+        failures.append("Dockerfile.backend runtime misses the core module COPY")
     for label, text in (
         ("Dockerfile.backend", backend_text),
         ("Dockerfile.web", web_text),
@@ -66,7 +69,7 @@ def check_build(build_dir: Path) -> list[str]:
         match = FORBIDDEN_RE.search(text)
         if match:
             failures.append(f"{label} mentions a non-core module ({match.group(0)!r})")
-        for mod in re.findall(r"(?:COPY |\./)modules/([a-z0-9_]+)", text):
+        for mod in re.findall(r"(?:COPY |\./|/src/)modules/([a-z0-9_]+)(?=[\s/])", text):
             if mod != "core":
                 failures.append(f"{label} references non-core module dir ({mod!r})")
                 break

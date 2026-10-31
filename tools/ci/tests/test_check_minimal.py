@@ -21,11 +21,16 @@ def _clean_build(tmp_path: Path) -> Path:
     build = tmp_path / "build"
     (build / "frontend-modules").mkdir(parents=True)
     (build / "Dockerfile.backend").write_text(
-        "COPY modules/core ./modules/core\nCOPY --from=builder /src/modules/core ./modules/core\n",
+        "FROM python:slim AS builder\n"
+        "COPY modules ./modules\n"
+        "FROM python:slim AS runtime\n"
+        "COPY --from=builder /src/modules/core ./modules/core\n",
         encoding="utf-8",
     )
     (build / "Dockerfile.web").write_text(
-        "COPY modules/core ./modules/core\n"
+        "FROM node:slim AS builder\n"
+        "COPY modules ./modules\n"
+        "FROM nginx:alpine AS runtime\n"
         "COPY build/frontend-modules/index.ts ./apps/web/src/modules/index.ts\n",
         encoding="utf-8",
     )
@@ -55,6 +60,17 @@ def test_crm_copy_is_reported(tmp_path: Path) -> None:
     )
     failures = check.check_build(build)
     assert any("crm" in failure for failure in failures)
+
+
+def test_runtime_wholesale_copy_is_reported(tmp_path: Path) -> None:
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "COPY modules ./modules\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("runtime copies every module" in failure for failure in failures)
 
 
 def test_missing_file_is_reported(tmp_path: Path) -> None:

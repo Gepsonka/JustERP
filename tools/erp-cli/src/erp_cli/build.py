@@ -908,16 +908,21 @@ def render_backend_requirements(
     return "".join(f"{line}\n" for line in lines)
 
 
-def _builtin_copy_lines(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
-    """Docker COPY lines for builtin modules only (ARCH 9.11).
+def _builder_modules_copy() -> str:
+    """Wholesale modules COPY for the builder stage only (ARCH 9.11).
 
-    Generated distribution images contain exactly the selected modules:
-    builtin sources are copied per-module, never as ``COPY modules ./modules``.
-    Non-builtin sources arrive via :func:`_copy_lines` staging instead.
+    ``uv sync --locked`` and ``pnpm install --frozen-lockfile`` verify the
+    lockfile against the whole workspace, so the builder needs every module
+    source present for dependency resolution. The builder stage is discarded:
+    the runtime stage copies exactly the selected modules (see
+    ``runtime_modules``), so the shipped image contains no other module.
     """
-    return [
-        f"COPY modules/{name} ./modules/{name}" for name in order if fetched[name].kind == "builtin"
-    ]
+    return (
+        "# Builder-only: the full workspace is required for lockfile\n"
+        "# resolution (uv/pnpm verify the whole workspace). The runtime\n"
+        "# stage below copies exactly the selected modules.\n"
+        "COPY modules ./modules\n"
+    )
 
 
 def render_backend_dockerfile(
@@ -929,7 +934,7 @@ def render_backend_dockerfile(
 ) -> str:
     """Multi-stage Dockerfile: one image for api, worker, and migrate."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
-    builtins = "".join(f"{line}\n" for line in _builtin_copy_lines(order, fetched))
+    builtins = _builder_modules_copy()
     runtime_modules = "".join(
         f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
     )
@@ -1029,7 +1034,7 @@ def render_web_dockerfile(
 ) -> str:
     """Dockerfile building the React app with the generated module list."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
-    builtins = "".join(f"{line}\n" for line in _builtin_copy_lines(order, fetched))
+    builtins = _builder_modules_copy()
     specs = _extra_frontends(order, fetched)
     wire = (
         "RUN pnpm --filter @justerp/web add " + " ".join(specs) + " --lockfile-only\n"

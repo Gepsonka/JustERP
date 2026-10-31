@@ -982,10 +982,11 @@ def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:
     )
     backend = (written["backend_dockerfile"]).read_text(encoding="utf-8")
     web = (written["web_dockerfile"]).read_text(encoding="utf-8")
-    assert "COPY modules ./modules" not in backend
-    assert "COPY modules ./modules" not in web
+    builder, _, runtime = backend.partition("AS runtime")
+    assert "COPY modules ./modules" in builder
+    assert "COPY modules ./modules" not in runtime
     for name in ("core", "alpha", "beta"):
-        assert f"COPY modules/{name} ./modules/{name}" in backend
+        assert f"COPY --from=builder /src/modules/{name} ./modules/{name}" in runtime
     index = (written["frontend_index"]).read_text(encoding="utf-8")
     assert "crm" not in index
     compose = (written["compose"]).read_text(encoding="utf-8")
@@ -1010,9 +1011,10 @@ def test_selection_without_filters_generated_files(tmp_path: Path) -> None:
         without=["beta"],
     )
     backend = (written["backend_dockerfile"]).read_text(encoding="utf-8")
-    assert "modules/beta" not in backend
-    assert "COPY modules/core ./modules/core" in backend
-    assert "COPY modules/alpha ./modules/alpha" in backend
+    _, _, runtime = backend.partition("AS runtime")
+    assert "modules/beta" not in runtime
+    assert "COPY --from=builder /src/modules/core ./modules/core" in runtime
+    assert "COPY --from=builder /src/modules/alpha ./modules/alpha" in runtime
 
 
 def test_build_cli_modules_wiring(tmp_path: Path) -> None:
@@ -1040,8 +1042,8 @@ def test_build_cli_modules_wiring(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     backend = (tmp_path / "build-cli" / "Dockerfile.backend").read_text(encoding="utf-8")
-    assert "COPY modules/core ./modules/core" in backend
-    assert "COPY modules/alpha ./modules/alpha" in backend
+    assert "COPY --from=builder /src/modules/core ./modules/core" in backend
+    assert "COPY --from=builder /src/modules/alpha ./modules/alpha" in backend
     bad = runner.invoke(
         app,
         [
@@ -1079,9 +1081,10 @@ def test_core_only_example_build_has_no_other_module(tmp_path: Path) -> None:
     web = written["web_dockerfile"].read_text(encoding="utf-8")
     index = written["frontend_index"].read_text(encoding="utf-8")
     compose = written["compose"].read_text(encoding="utf-8")
-    assert "COPY modules ./modules" not in backend
-    assert "COPY modules ./modules" not in web
-    assert "COPY modules/core ./modules/core" in backend
+    builder, _, runtime = backend.partition("AS runtime")
+    assert "COPY modules ./modules" in builder
+    assert "COPY modules ./modules" not in runtime
+    assert "COPY --from=builder /src/modules/core ./modules/core" in runtime
     for text in (backend, web, index, compose):
         assert "crm" not in text.lower()
     assert "CoreModule" in index
@@ -1111,5 +1114,5 @@ def test_core_only_adding_crm_back_changes_build(tmp_path: Path) -> None:
         cache_dir=tmp_path / "cache-with-crm",
     )
     backend = written["backend_dockerfile"].read_text(encoding="utf-8")
-    assert "COPY modules/crm ./modules/crm" in backend
+    assert "COPY --from=builder /src/modules/crm ./modules/crm" in backend
     assert "CoreModule" in written["frontend_index"].read_text(encoding="utf-8")

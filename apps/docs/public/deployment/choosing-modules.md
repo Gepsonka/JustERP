@@ -5,9 +5,11 @@ sidebar_position: 2
 
 Every module except `core` is optional. A distribution lists the modules it
 wants in `justerp.deploy.yaml`; anything not listed is completely absent
-from the build — not fetched, not copied into the images, not migrated,
-not loaded by the API or the worker, not bundled into the web app, and
-absent from navigation, OpenAPI, and sample data.
+from the shipped runtime images — not migrated, not loaded by the API or
+the worker, not bundled into the web app, and absent from navigation,
+OpenAPI, and sample data. (Docker builder stages still see the full
+workspace so `uv`/`pnpm` can verify their lockfiles, but the builder is
+discarded: the runtime stage copies exactly the listed modules.)
 
 ## The manifest is the source of truth
 
