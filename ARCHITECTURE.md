@@ -856,14 +856,50 @@ The same commands work inside the monorepo (`cd modules/crm && erp dev`). Platfo
 
 ---
 
-### 9.11 Every module except `core` is optional
+### 9.11 The kernel (`core`) and optional modules
 
-Directive: only `core` is required. CRM, sales, inventory, accounting and every other module, first-party or not, are chosen per distribution; no module is special.
+Directive: `core` is **not a module**. It is the registry: the platform itself, always present, responsible for loading modules and for the few essential facilities every deployment needs. **Everything else is a module**, first-party or not, and no module is special.
 
-- **The build is the switch.** `justerp.deploy.yaml` (9.8) lists the modules a deployment wants. A module that is not listed is not fetched, not copied into the images, not installed or migrated, not loaded by the API or the worker, not bundled into the web app, and absent from navigation, the OpenAPI documents, the CLI and the sample data. Dependencies are added automatically; excluding a module that a listed module requires fails the build with the dependency chain.
-- **Configurable everywhere:** the manifest is the source of truth; `erp build --modules a,b` (and `--without x`) overrides it for one build, and `erp dev --modules a,b` selects what a development stack loads. Per-tenant enablement (9.7) stays a second, runtime switch within what the build contains.
-- **No back doors.** A module reaches another module only through its declared dependencies (entities, services, hooks, slots); the platform packages (`erp-core`, `apps/api`, `apps/worker`, `apps/web`) never import a business module, and platform tests do not require one (they use scratch entities). A bridge module (`auto_install`) connects two optional modules without coupling them.
-- **Proof:** CI builds and boots a core-only distribution and checks that no code, migration, entity or route of an excluded module is present.
+**What the kernel (`core`) is.** The platform packages (`erp-core`, `apps/api`, `apps/worker`, `apps/web`) plus the platform migrations. It owns:
+
+- identity and sign-in (Supabase Auth, SSO later), tenancy, users, invitations, sessions and per-user settings;
+- roles, role and module profiles, permissions, User Permissions, document sharing and the permission inspector;
+- the metadata engine, customization layers and the compiled-metadata cache; themes; singleton settings; audit; comments and the activity timeline;
+- attachments as a field type with a storage layer (the S3 endpoint is deployment configuration; without it the feature reports itself unavailable, 9.12);
+- the view renderers (list, form, kanban, calendar) and the web shell;
+- the module system itself: discovery, loading, dependency and feature resolution, the Apps catalog, the Platform API and module install, upgrade and uninstall jobs;
+- jobs, the outbox and events; the API conventions (problem+json, idempotency, rate limits, ETag, the OpenAPI contract).
+
+The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the `core` schema, are defined by the kernel, and have no manifest. They cannot be enabled, disabled or uninstalled, and `core` is never listed in `modules:` of a distribution or counted among the installed modules. Every module may rely on the kernel; the kernel never imports, mentions or requires a module.
+
+**What is a module.** Webhooks, notifications, import and export, configuration as code, reporting, printing, integrations and the business applications (CRM, sales, inventory, accounting, HR, ...) are modules, as is shared master data (Currency, UOM, Country in a `masterdata` module).
+
+- **The build is the switch.** A distribution (9.13) lists the modules a deployment wants. A module that is not listed is not fetched, not copied into the images, not installed or migrated, not loaded by the API or the worker, not bundled into the web app, and absent from navigation, the OpenAPI documents, the CLI and the sample data. Dependencies are added automatically; excluding a module excludes whatever hard-depends on it.
+- **Strict absence.** A module's tables, functions, policies and seed data live in its own migrations (schema `<module>`), never in the platform migrations. A build without the module contains none of its tables, routes, jobs, event handlers, entities, navigation entries, OpenAPI paths or UI code.
+- **API paths.** Module routes mount under `/api/v1/m/{module}/` by default. A manifest may declare a stable top-level prefix (`api_prefix: /api/v1/webhooks`); the build checks it against the kernel's routes and every other module's prefix and fails on a collision.
+- **OpenAPI contract.** The committed snapshot and the breaking-change gate cover the kernel API; each module with an `api_prefix` or routes has its own snapshot and version, so excluding a module cannot break the kernel contract.
+- **Configurable everywhere.** The manifest is the source of truth; `erp build --distribution NAME --modules a,b --without x` overrides it for one build, and `erp dev --modules a,b` selects what a development stack loads. Per-tenant enablement (9.7) stays a second, runtime switch within what the build contains.
+- **No back doors.** A module reaches another module only through its declared dependencies and features (entities, services, hooks, slots, 9.12). The kernel's code and tests never reference a module (they use scratch entities). A bridge module (`auto_install`) connects two optional modules without coupling them.
+- **Proof.** CI builds and boots the `minimal` distribution and checks that no code, migration, table, entity, route or UI of any module is present, and builds `standard` too.
+
+### 9.12 Feature dependencies and graceful degradation
+
+Modules depend on each other in two ways. A **hard dependency** (`depends`) means the module cannot work without the other module: the build adds it, or fails if it cannot. A **feature dependency** means the module works without it but some of its functionality does not: the system detects this and degrades instead of failing.
+
+- **Providing.** A module (or the kernel) declares the features it offers in its manifest: `provides.features: [notifications.send, import.csv]`. A feature id is `<owner>.<capability>`; the kernel provides its own (`attachments.upload`, `views.kanban`, ...).
+- **Using.** A module declares what it would like to use: `uses: [{ feature: notifications.send, fallback: skip }]`, where `fallback` is `skip`, `log` or `error` (what a call does when the feature is unavailable; `error` marks a hard requirement of that code path and fails the build report, not the process). `optional_depends` (modules) stays the loading-order hint.
+- **Availability** is computed, not assumed: a feature is available when its provider is in the build, enabled for the tenant, and its own `available_when` checks pass (for example a configured SMTP host or S3 endpoint). The result is cached per process and per tenant and refreshed when the module or configuration changes.
+- **Runtime API.** Backend: `ctx.features.available("id")`, `ctx.features.call("id", ..., fallback=...)` and `ctx.services.optional(name)`, which never raise for an absent provider. Frontend: `useFeature("id")` and `<IfFeature id="...">`, fed by `GET /api/v1/meta/features`. Slots only receive contributions from modules that are present; kernel pages render without them. A button, menu entry or route whose feature is unavailable is hidden, not shown broken.
+- **Reporting.** `erp modules check` and `erp build` print a degradation report: each module's unmet `uses`, what the fallback does, and which modules to add. `--strict-features` turns any unmet `uses` into an error; the default only reports.
+- **Testing.** A module with `uses` is tested twice in CI, with and without its optional providers; the platform tests use scratch providers.
+
+### 9.13 Distributions
+
+A distribution is the set of modules built into one deployment. **Named distributions** live in `distributions/<name>.yaml` and are selected with `--distribution`: `minimal` (kernel only), `standard` (the kernel plus the first-party optional facilities: notifications, webhooks, import and export, configuration as code) and `crm` (`standard` plus CRM). A deployment's `justerp.deploy.yaml` can `extends:` a named distribution and then add `modules:`, and every command also accepts an explicit list: `erp build --distribution standard --modules crm,quality --without webhooks`. Resolution order: the named distribution, then `modules:` of the deploy file, then `--modules`, then `--without`; dependencies are added last and a conflict is an error. The kernel is never listed.
+
+### 9.14 API reference UI
+
+The API serves **ReDoc**, not Swagger UI, at `/docs` (self-hosted bundle, no CDN, MIT license) for the deployment's static document and the per-tenant document; the Docusaurus API reference stays generated from the same OpenAPI document.
 
 ## 10. Extension Mechanisms
 
@@ -1660,7 +1696,7 @@ JustERP/
     engine-web/           # @justerp/engine: renderer, registries, defineFrontendModule
     ui/                   # shared shadcn/ui components and theme
   modules/
-    core/                 # base entities: Company, Currency, UOM, Country...
+    masterdata/           # optional: Currency, UOM, Country
     crm/
     sales/
     purchasing/
