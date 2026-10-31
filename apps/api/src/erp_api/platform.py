@@ -819,8 +819,8 @@ async def _pending_migrations(
 async def platform_install_module(
     ctx: PlatformContext,
     name: str,
+    response: Response,
     preview: Annotated[bool, Query()] = False,
-    response: Response | None = None,
 ) -> JobOut | ModulePlanOut:
     """Install a module at database level as a background job (202 + job id).
 
@@ -886,8 +886,8 @@ async def platform_install_module(
 async def platform_upgrade_module(
     ctx: PlatformContext,
     name: str,
+    response: Response,
     preview: Annotated[bool, Query()] = False,
-    response: Response | None = None,
 ) -> JobOut | ModulePlanOut:
     """Upgrade a module at database level as a background job (202 + job id).
 
@@ -963,9 +963,9 @@ def _uninstall_dependents(target: str, manifests: dict[str, ModuleManifest]) -> 
 async def platform_uninstall_module(
     ctx: PlatformContext,
     name: str,
-    body: UninstallRequest | None = None,
+    response: Response,
     preview: Annotated[bool, Query()] = False,
-    response: Response | None = None,
+    body: UninstallRequest | None = None,
 ) -> JobOut | UninstallPreviewOut:
     """Uninstall a module at database level as a background job (202 + job id).
 
