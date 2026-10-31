@@ -25,6 +25,12 @@ In a compose deployment run the database upgrade with the generated
 docker compose run --rm migrate
 ```
 
+The same operations are available as background jobs with progress over
+the [platform API](platform-api.md) (`POST
+/api/v1/platform/modules/{name}/install|upgrade`, then poll
+`GET /api/v1/platform/jobs/{id}`) — use the CLI when the API is down,
+the API when scripting.
+
 ## Verify metadata after an upgrade
 
 Compile every installed entity for every tenant; the command exits non-zero

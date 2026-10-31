@@ -26,6 +26,7 @@ from erp_api.module_routers import get_module_router_registrations, mount_module
 from erp_api.modules import router as modules_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
+from erp_api.platform import router as platform_router
 from erp_api.preferences import router as preferences_router
 from erp_api.problem import PROBLEM_MIME, problem_response
 from erp_api.ratelimit import (
@@ -165,6 +166,7 @@ def create_app(
     app.include_router(theme_router)
     app.include_router(meta_router)
     app.include_router(modules_router)
+    app.include_router(platform_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(transfer_router)
