@@ -59,9 +59,7 @@ export function DonutChartCard({
                 }
               />
               <Legend
-                content={
-                  <ChartLegendContent formatter={(key) => valuesByKey.get(key) ?? ""} />
-                }
+                content={<ChartLegendContent formatter={(key) => valuesByKey.get(key) ?? ""} />}
               />
               <Pie
                 data={data}

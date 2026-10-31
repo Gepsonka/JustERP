@@ -12,13 +12,7 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 import type { JSX } from "react";
 import { ChartColumn, LayoutGrid } from "lucide-react";
-import {
-  LazyBarChartCard,
-  LazyDonutChartCard,
-  Skeleton,
-  Icon,
-  type ChartDatum,
-} from "@justerp/ui";
+import { LazyBarChartCard, LazyDonutChartCard, Skeleton, Icon, type ChartDatum } from "@justerp/ui";
 import { useNavigation } from "../engine/navigation.js";
 import { useEntityMeta } from "../engine/metadata.js";
 import { useAggregate } from "../engine/aggregate.js";
@@ -94,7 +88,9 @@ export function HomePage(): JSX.Element {
   const candidates = entityCandidates(entries.map((entry) => entry.path)).slice(0, 4);
   const [chartable, setChartable] = React.useState<Record<string, boolean>>({});
   const onSettled = React.useCallback((entity: string, hasData: boolean) => {
-    setChartable((previous) => (previous[entity] === hasData ? previous : { ...previous, [entity]: hasData }));
+    setChartable((previous) =>
+      previous[entity] === hasData ? previous : { ...previous, [entity]: hasData },
+    );
   }, []);
   const visible = candidates.filter((entity) => chartable[entity] !== false).slice(0, 2);
   const allSettled =

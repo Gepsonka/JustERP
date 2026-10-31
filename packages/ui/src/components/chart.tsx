@@ -175,7 +175,9 @@ export function ChartTooltipContent({
       : String(label ?? payload[0]?.name ?? "");
   return (
     <div className="rounded-lg border border-border bg-popover px-3 py-1.5 text-xs shadow-lg">
-      {labelText !== "" && <div className="mb-1 font-medium text-popover-foreground">{labelText}</div>}
+      {labelText !== "" && (
+        <div className="mb-1 font-medium text-popover-foreground">{labelText}</div>
+      )}
       <div className="grid gap-1">
         {payload.map((entry, index) => {
           // Recharts repeats one dataKey across Pie legend entries, so the
@@ -194,7 +196,9 @@ export function ChartTooltipContent({
               {Icon === undefined ? null : <Icon aria-hidden="true" className="size-3 shrink-0" />}
               <span>{name}</span>
               <span className="ml-auto pl-4 font-medium tabular-nums">
-                {formatter === undefined ? String(entry.value ?? "") : formatter(entry.value ?? "", key)}
+                {formatter === undefined
+                  ? String(entry.value ?? "")
+                  : formatter(entry.value ?? "", key)}
               </span>
             </div>
           );
@@ -250,4 +254,3 @@ export function ChartLegendContent({
     </div>
   );
 }
-

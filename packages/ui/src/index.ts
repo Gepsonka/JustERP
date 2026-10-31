@@ -183,10 +183,7 @@ export {
   LazyDonutChartCard,
   LazyLineChartCard,
 } from "./components/charts/lazy.js";
-export {
-  formatChartValue,
-  summarizeChartData,
-} from "./components/charts/types.js";
+export { formatChartValue, summarizeChartData } from "./components/charts/types.js";
 export type {
   ChartCardProps,
   ChartDatum,

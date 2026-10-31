@@ -18,15 +18,15 @@ import { LazyBarChartCard } from "@justerp/ui";
   description="Live counts from your workspace."
   data={groups}
   format="number"
-/>
+/>;
 ```
 
-| Card | Best for |
-| ---- | -------- |
-| `LazyBarChartCard` | 7+ groups, or values worth comparing side by side |
-| `LazyDonutChartCard` | Up to 6 groups and a part-of-whole read |
-| `LazyLineChartCard` | Trends over a date bucket |
-| `LazyAreaChartCard` | Trends where the filled volume matters |
+| Card                 | Best for                                          |
+| -------------------- | ------------------------------------------------- |
+| `LazyBarChartCard`   | 7+ groups, or values worth comparing side by side |
+| `LazyDonutChartCard` | Up to 6 groups and a part-of-whole read           |
+| `LazyLineChartCard`  | Trends over a date bucket                         |
+| `LazyAreaChartCard`  | Trends where the filled volume matters            |
 
 The `Lazy*` entry points are `React.lazy` boundaries around the same cards
 (`BarChartCard`, `LineChartCard`, `AreaChartCard`, `DonutChartCard`): render
@@ -64,14 +64,14 @@ definitions, no per-module routes:
 GET /api/v1/resource/{entity}/aggregate?group_by={field}&measure={measure}
 ```
 
-| Parameter | Values |
-| --------- | ------ |
+| Parameter             | Values                                                                           |
+| --------------------- | -------------------------------------------------------------------------------- |
 | `group_by` (required) | A readable `select`, `check`, `link`, or `date`/`datetime` (with `bucket`) field |
-| `measure` | `count` (default), `sum`, `avg`, `min`, `max` |
-| `field` | Required for every measure except `count`; a readable numeric field |
-| `bucket` | `day` (default), `week`, `month`, `year` — only with date `group_by` |
-| `limit` | Default 10, max 50; the remainder collapses into an `other` group |
-| `filters` | The same filter DSL as the list endpoint |
+| `measure`             | `count` (default), `sum`, `avg`, `min`, `max`                                    |
+| `field`               | Required for every measure except `count`; a readable numeric field              |
+| `bucket`              | `day` (default), `week`, `month`, `year` — only with date `group_by`             |
+| `limit`               | Default 10, max 50; the remainder collapses into an `other` group                |
+| `filters`             | The same filter DSL as the list endpoint                                         |
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
@@ -79,7 +79,7 @@ curl -H "Authorization: Bearer $TOKEN" \
 ```
 
 ```json
-{"groups": [{"key": "Active", "label": "Active", "value": 2}], "total": 2}
+{ "groups": [{ "key": "Active", "label": "Active", "value": 2 }], "total": 2 }
 ```
 
 The endpoint enforces the same rules as the list endpoint: the caller

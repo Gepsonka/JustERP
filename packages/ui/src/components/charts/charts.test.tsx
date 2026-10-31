@@ -17,11 +17,7 @@ import { BarChartCard } from "./BarChartCard.js";
 import { DonutChartCard } from "./DonutChartCard.js";
 import { LineChartCard } from "./LineChartCard.js";
 import { chartDash, chartToken } from "../chart.js";
-import {
-  formatChartValue,
-  summarizeChartData,
-  type ChartDatum,
-} from "./types.js";
+import { formatChartValue, summarizeChartData, type ChartDatum } from "./types.js";
 
 const DATA: ChartDatum[] = [
   { key: "open", label: "Open", value: 2 },
@@ -62,9 +58,7 @@ describe("chart helpers", () => {
 
   it("formats numbers, currency and percent", () => {
     expect(formatChartValue(1234.5)).toBe("1,234.5");
-    expect(formatChartValue(10.5, "currency", { currency: "USD", locale: "en-US" })).toBe(
-      "$10.50",
-    );
+    expect(formatChartValue(10.5, "currency", { currency: "USD", locale: "en-US" })).toBe("$10.50");
     expect(formatChartValue(0.5, "percent", { locale: "en-US" })).toBe("50%");
   });
 
@@ -97,7 +91,9 @@ describe.each(Object.entries(CARDS))("%s card", (_name, Card) => {
   it("shows an error with retry", async () => {
     const onRetry = vi.fn();
     const user = userEvent.setup();
-    render(<Card title="Tickets by status" data={DATA} error="Could not load." onRetry={onRetry} />);
+    render(
+      <Card title="Tickets by status" data={DATA} error="Could not load." onRetry={onRetry} />,
+    );
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load.");
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);

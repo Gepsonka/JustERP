@@ -11,14 +11,7 @@ import { ChartColumn } from "lucide-react";
 import { Button } from "../ui/button.js";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui/card.js";
 import { Skeleton } from "../ui/skeleton.js";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "../ui/table.js";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table.js";
 import { cn } from "../../cn.js";
 import {
   formatChartValue,
@@ -48,8 +41,7 @@ export function ChartCardShell({
 }: ChartCardProps & ChartCardShellSlots): React.JSX.Element {
   const [showData, setShowData] = React.useState(false);
   const summaryId = React.useId();
-  const summaryText =
-    summary ?? summarizeChartData(title, data ?? [], format, formatOptions);
+  const summaryText = summary ?? summarizeChartData(title, data ?? [], format, formatOptions);
   const empty = data !== undefined && data.length === 0;
 
   return (
