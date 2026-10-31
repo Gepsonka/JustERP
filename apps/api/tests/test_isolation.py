@@ -1133,26 +1133,71 @@ async def test_bulk_cross_tenant_is_404_and_unchanged(seed: dict[str, Any], enti
         await admin.close()
 
 
-async def test_module_catalog_is_tenant_scoped(seed: dict[str, Any]) -> None:
-    """The module catalog reflects only the caller's own tenant flags."""
+@pytest_asyncio.fixture
+async def catalog_members() -> AsyncIterator[dict[str, Any]]:
+    """Two Tenant-Admin members with only the ``core`` flag; no business tables.
+
+    The module catalog tests need tenants plus ``meta`` flags, not the
+    ``t99.Widget`` table, so they skip ``ensure_widget`` and stay immune
+    to widget DDL contention from concurrently running suites.
+    """
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_a = await _make_member(admin, "mod-a")
+    tenant_b = await _make_member(admin, "mod-b")
+    for tenant in (tenant_a, tenant_b):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'core', 'enabled')",
+            tenant["tenant_id"],
+        )
+    try:
+        yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
+    finally:
+        try:
+            for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1",
+                    tenant["tenant_id"],
+                )
+                await admin.execute(
+                    "DELETE FROM core.user_role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
+            for tenant in (tenant_a, tenant_b):
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+        finally:
+            await admin.close()
+
+
+async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) -> None:
+    """The module catalog reflects only the caller's own tenant flags.
+
+    Uses :func:`catalog_members` instead of ``seed``: the catalog needs no
+    business tables, so these tests skip ``ensure_widget`` and stay immune
+    to ``t99.widget`` DDL contention from concurrently running suites.
+    """
     admin = await _admin()
     try:
         # Tenant B drops its core flag; tenant A keeps it.
         await admin.execute(
             "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
-            seed["tenant_b"]["tenant_id"],
+            catalog_members["tenant_b"]["tenant_id"],
         )
     finally:
         await admin.close()
-    app_a = _app_for(seed["tenant_a"])
-    app_b = _app_for(seed["tenant_b"])
+    app_a = _app_for(catalog_members["tenant_a"])
+    app_b = _app_for(catalog_members["tenant_b"])
 
     catalog_a = await _request(app_a, "GET", "/api/v1/modules")
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
     assert catalog_a.status_code == 200, catalog_a.text
     assert catalog_b.status_code == 200, catalog_b.text
-    core_a = next(m for m in catalog_a.json()["modules"] if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json()["modules"] if m["name"] == "core")
+    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
+    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
     assert core_a["enabled"] is True
     assert core_b["enabled"] is False
 
@@ -1164,33 +1209,35 @@ async def test_module_catalog_is_tenant_scoped(seed: dict[str, Any]) -> None:
     assert detail_b.json()["enabled"] is False
 
     dumped = catalog_a.text + catalog_b.text + detail_a.text + detail_b.text
-    assert str(seed["tenant_a"]["tenant_id"]) not in dumped
-    assert str(seed["tenant_b"]["tenant_id"]) not in dumped
+    assert str(catalog_members["tenant_a"]["tenant_id"]) not in dumped
+    assert str(catalog_members["tenant_b"]["tenant_id"]) not in dumped
 
 
-async def test_module_enable_disable_are_tenant_scoped(seed: dict[str, Any]) -> None:
+async def test_module_enable_disable_are_tenant_scoped(
+    catalog_members: dict[str, Any],
+) -> None:
     """Enable/disable write only the caller's tenant (no tenant parameter exists)."""
     admin = await _admin()
     try:
-        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+        for tenant in (catalog_members["tenant_a"], catalog_members["tenant_b"]):
             await admin.execute(
                 "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
                 tenant["tenant_id"],
             )
     finally:
         await admin.close()
-    app_a = _app_for(seed["tenant_a"])
-    app_b = _app_for(seed["tenant_b"])
+    app_a = _app_for(catalog_members["tenant_a"])
+    app_b = _app_for(catalog_members["tenant_b"])
 
     enabled = await _request(app_a, "POST", "/api/v1/modules/core/enable", json={})
     assert enabled.status_code == 200, enabled.text
-    assert enabled.json()["enabled"] == ["core"]
+    assert enabled.json()["to_enable"] == ["core"]
     assert enabled.json()["applied"] is True
 
     catalog_a = await _request(app_a, "GET", "/api/v1/modules")
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
-    core_a = next(m for m in catalog_a.json()["modules"] if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json()["modules"] if m["name"] == "core")
+    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
+    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
     assert core_a["enabled"] is True
     assert core_b["enabled"] is False
 
