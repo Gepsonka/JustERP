@@ -98,6 +98,34 @@ def _entity_yaml(module: str, fields: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+_SQL_TYPES = {"data": "text", "select": "text", "int": "integer"}
+
+
+def _create_table_sql(module: str) -> str:
+    columns = ",\n".join(f"  {f['name']} {_SQL_TYPES[f['type']]}" for f in V1_FIELDS)
+    return (
+        f"create schema if not exists {module};\n"
+        f"create table {module}.widget (\n"
+        "  id uuid primary key default gen_random_uuid(),\n"
+        "  tenant_id uuid not null,\n"
+        f"{columns}\n"
+        ");\n"
+    )
+
+
+def _add_columns_sql(module: str, fields: list[dict[str, Any]]) -> str:
+    known = {f["name"] for f in V1_FIELDS}
+    return (
+        "".join(
+            f"alter table {module}.widget add column if not exists {f['name']} "
+            f"{_SQL_TYPES[f['type']]};\n"
+            for f in fields
+            if f["name"] not in known
+        )
+        or "select 1;\n"
+    )
+
+
 def _write_module(
     root: Path,
     module: str,
@@ -169,9 +197,12 @@ def _write_module(
         "    export: true\n"
         "    print: true\n"
     )
-    (migrations / "0001_init.sql").write_text("select 1;\n")
+    # A real table: the sync creates the access-path indexes of list, filter and
+    # search fields, which needs the columns to exist. 0001 never changes between
+    # writes (its checksum is verified); later fields arrive through 0002.
+    (migrations / "0001_init.sql").write_text(_create_table_sql(module))
     if extra_migration:
-        (migrations / "0002_add.sql").write_text("select 1;\n")
+        (migrations / "0002_add.sql").write_text(_add_columns_sql(module, fields))
     return migrations
 
 
@@ -269,8 +300,10 @@ async def scratch_upgrade(
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
         await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", module)
-        # Left behind, it makes every later `erp tenant create` on this database fail with "unknown module".
+        # Left behind, a row makes every later `erp tenant create` fail with "unknown module".
         await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", module)
+        await admin.execute("DELETE FROM core.managed_index WHERE schema_name = $1", module)
+        await admin.execute(f"DROP SCHEMA IF EXISTS {module} CASCADE")
         await admin.execute("DELETE FROM meta.permission WHERE module = $1", module)
         await admin.execute("DELETE FROM meta.view WHERE module = $1", module)
         await admin.execute("DELETE FROM meta.field WHERE module = $1", module)
