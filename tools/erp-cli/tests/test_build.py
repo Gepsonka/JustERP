@@ -891,3 +891,171 @@ def test_package_source_download_and_lock_reuse(
         frozen=True,
     )
     assert relocked["pay"].pin["sha256"] == fetched["pay"].pin["sha256"]
+
+
+def make_selection_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo-sel"
+    write_module(repo / "modules", "core")
+    write_module(repo / "modules", "alpha", depends=("core >=0.1",))
+    write_module(repo / "modules", "beta", depends=("alpha >=0.1",))
+    (repo / "schemas").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REAL_DEPLOY_SCHEMA, repo / "schemas" / "justerp.deploy.schema.json")
+    shutil.copy2(REAL_PATCH_SCHEMA, repo / "schemas" / "patch.schema.json")
+    return repo
+
+
+def fetch_selection(
+    tmp_path: Path, repo: Path, names: tuple[str, ...] = ("core", "alpha", "beta")
+) -> tuple[object, dict[str, FetchedModule]]:
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": name, "source": "builtin"} for name in names],
+    )
+    dist = load_distribution(manifest)
+    fetched = fetch_modules(
+        dist,
+        manifest_dir=tmp_path,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache-sel",
+        lock=None,
+        frozen=False,
+    )
+    return dist, fetched
+
+
+def test_parse_module_csv() -> None:
+    assert build_module.parse_module_csv("") == []
+    assert build_module.parse_module_csv("core, crm ,, notes") == ["core", "crm", "notes"]
+
+
+def test_selection_core_always_included(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    dist, fetched = fetch_selection(tmp_path, repo)
+    filtered, order, filtered_fetched = build_module.apply_module_selection(
+        dist, fetched, modules=["alpha"], without=None
+    )
+    assert set(filtered_fetched) == {"core", "alpha"}
+    assert order == ["core", "alpha"]
+    assert set(filtered.modules and [s.name for s in filtered.modules]) == {"core", "alpha"}
+
+
+def test_selection_unknown_module_fails(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    dist, fetched = fetch_selection(tmp_path, repo)
+    with pytest.raises(BuildError, match="unknown module"):
+        build_module.apply_module_selection(dist, fetched, modules=["nope"], without=None)
+
+
+def test_selection_cannot_exclude_core(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    dist, fetched = fetch_selection(tmp_path, repo)
+    with pytest.raises(BuildError, match="cannot exclude 'core'"):
+        build_module.apply_module_selection(dist, fetched, modules=None, without=["core"])
+
+
+def test_selection_excluding_needed_dep_fails_with_chain(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    dist, fetched = fetch_selection(tmp_path, repo)
+    with pytest.raises(BuildError, match="cannot exclude"):
+        build_module.apply_module_selection(
+            dist, fetched, modules=["core", "beta"], without=["alpha"]
+        )
+
+
+def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": name, "source": "builtin"} for name in ("core", "alpha", "beta")],
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build-sel",
+        lock_path=tmp_path / "justerp-sel.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache-sel-build",
+        modules=["beta"],
+        without=None,
+    )
+    backend = (written["backend_dockerfile"]).read_text(encoding="utf-8")
+    web = (written["web_dockerfile"]).read_text(encoding="utf-8")
+    assert "COPY modules ./modules" not in backend
+    assert "COPY modules ./modules" not in web
+    for name in ("core", "alpha", "beta"):
+        assert f"COPY modules/{name} ./modules/{name}" in backend
+    index = (written["frontend_index"]).read_text(encoding="utf-8")
+    assert "crm" not in index
+    compose = (written["compose"]).read_text(encoding="utf-8")
+    assert "beta" in compose
+
+
+def test_selection_without_filters_generated_files(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": name, "source": "builtin"} for name in ("core", "alpha", "beta")],
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build-without",
+        lock_path=tmp_path / "justerp-without.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache-without-build",
+        modules=None,
+        without=["beta"],
+    )
+    backend = (written["backend_dockerfile"]).read_text(encoding="utf-8")
+    assert "modules/beta" not in backend
+    assert "COPY modules/core ./modules/core" in backend
+    assert "COPY modules/alpha ./modules/alpha" in backend
+
+
+def test_build_cli_modules_wiring(tmp_path: Path) -> None:
+    repo = make_selection_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": name, "source": "builtin"} for name in ("core", "alpha")],
+    )
+    runner = CliRunner()
+    result = runner.invoke(
+        app,
+        [
+            "build",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(tmp_path / "build-cli"),
+            "--repo-root",
+            str(repo),
+            "--cache-dir",
+            str(tmp_path / "cache-cli"),
+            "--modules",
+            "alpha",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    backend = (tmp_path / "build-cli" / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "COPY modules/core ./modules/core" in backend
+    assert "COPY modules/alpha ./modules/alpha" in backend
+    bad = runner.invoke(
+        app,
+        [
+            "build",
+            "--manifest",
+            str(manifest),
+            "--out",
+            str(tmp_path / "build-cli-bad"),
+            "--repo-root",
+            str(repo),
+            "--cache-dir",
+            str(tmp_path / "cache-cli-bad"),
+            "--modules",
+            "nope",
+        ],
+    )
+    assert bad.exit_code != 0
+    assert "unknown module" in bad.output
