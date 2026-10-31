@@ -63,7 +63,41 @@ export type LayoutNode =
       table: { id: string; default_sort_field?: string; default_sort_direction?: string };
       children?: LayoutNode[];
     }
-  | { column: { id: string; field: string; label?: string }; children?: LayoutNode[] };
+  | { column: { id: string; field: string; label?: string }; children?: LayoutNode[] }
+  | { kanban: KanbanConfig; children?: LayoutNode[] }
+  | { calendar: CalendarConfig; children?: LayoutNode[] };
+
+/** Board layout: columns come from `group_by` choices at render time. */
+export interface KanbanConfig {
+  id: string;
+  /** Select (or workflow-state) field whose value assigns the column. */
+  group_by: string;
+  /** Card title field; falls back to the entity `title_field`, then `name`. */
+  title_field?: string;
+  /** Secondary card lines, in order. */
+  card_fields?: string[];
+  /** Fields shown as badges on the card. */
+  badge_fields?: string[];
+  /** Left-to-right column order; unknown values append in first-seen order. */
+  column_order?: string[];
+  /** Show values with no cards as empty columns (default true). */
+  show_empty?: boolean;
+  /** Records fetched per column before "Load more" (default 20). */
+  card_limit?: number;
+}
+
+/** Calendar layout over one date/datetime field. */
+export interface CalendarConfig {
+  id: string;
+  /** Date or datetime field placing the event; no calendar without one. */
+  date_field: string;
+  /** Optional end field for multi-day spans. */
+  end_field?: string;
+  /** Event title field; falls back to the entity `title_field`, then `name`. */
+  title_field?: string;
+  /** Select field tinting the event dot. */
+  color_by?: string;
+}
 
 /** One compiled view layout, stored or synthesized (§7.4). */
 export interface CompiledView {

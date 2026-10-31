@@ -1,0 +1,17 @@
+# Customer kanban board (ARCHITECTURE.md §17.1, issue #56). Columns come
+# from the `status` select choices, so the board stays in sync with the
+# entity; `column_order` only pins their left-to-right order and
+# `show_empty` keeps values with no cards visible as drop targets.
+view: Customer.kanban
+entity: crm.Customer
+type: kanban
+layout:
+  - kanban:
+      id: kb_customers
+      group_by: status
+      title_field: customer_name
+      card_fields: [email, phone]
+      badge_fields: [status]
+      column_order: [Lead, Active, Inactive]
+      show_empty: true
+      card_limit: 20

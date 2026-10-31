@@ -109,6 +109,25 @@ export const companyRecords: Record<string, unknown>[] = [
   },
 ];
 
+export const customerKanbanView: CompiledView = {
+  key: "test.Customer.kanban",
+  view_type: "kanban",
+  layout: [
+    {
+      kanban: {
+        id: "kb_customers",
+        group_by: "status",
+        title_field: "customer_name",
+        card_fields: ["email"],
+        badge_fields: ["status"],
+        column_order: ["Lead", "Active", "Inactive"],
+        show_empty: true,
+        card_limit: 20,
+      },
+    },
+  ],
+};
+
 export const customerRecords: Record<string, unknown>[] = [
   {
     id: "rec-1",
@@ -124,6 +143,66 @@ export const customerRecords: Record<string, unknown>[] = [
     customer_name: "Globex",
     email: "globex@example.com",
     status: "Lead",
+    version: 1,
+  },
+];
+
+/**
+ * Neutral event fixtures for the calendar view (issue #56): `test.Task`
+ * stands in for any date-bearing document type, since CRM ships no date
+ * field. Used by unit, component and e2e tests — never `crm.*`.
+ */
+export const taskMeta: EntityMeta = {
+  key: "test.Task",
+  module: "test",
+  table: "test.task",
+  label: "Task",
+  title_field: "title",
+  search_fields: ["title"],
+  metadata_version: 1,
+  fields: [
+    { name: "title", type: "data", label: "Title", required: true, in_list_view: true },
+    { name: "due_date", type: "date", label: "Due date", in_list_view: true },
+    {
+      name: "priority",
+      type: "select",
+      label: "Priority",
+      options: { choices: ["Low", "High"] },
+    },
+  ],
+  views: {},
+};
+
+export const taskCalendarView: CompiledView = {
+  key: "test.Task.calendar",
+  view_type: "calendar",
+  layout: [
+    {
+      calendar: {
+        id: "cal_tasks",
+        date_field: "due_date",
+        title_field: "title",
+        color_by: "priority",
+      },
+    },
+  ],
+};
+
+export const taskRecords: Record<string, unknown>[] = [
+  {
+    id: "task-1",
+    name: "TASK-00001",
+    title: "Write report",
+    due_date: "2026-05-01",
+    priority: "High",
+    version: 1,
+  },
+  {
+    id: "task-2",
+    name: "TASK-00002",
+    title: "Review draft",
+    due_date: "2026-05-15",
+    priority: "Low",
     version: 1,
   },
 ];

@@ -18,6 +18,9 @@ Later layers win; every layer is validated, never silently ignored:
 1. **Base** — `meta.field` rows with the link `target` restored from the
    entity `definition` JSON (the raw YAML, §7.3). Missing form/list views
    are synthesized from the field list; stored `meta.view` layouts win.
+   `kanban` and `calendar` views are served exactly as stored — the
+   compiler never synthesizes them, so an entity without that layout
+   simply offers no such view.
 2. **Module patches** — `meta.patch` rows applied in module dependency
    order, restricted to the tenant's enabled modules (explicit
    `meta.tenant_module` `enabled` rows win; without any, every installed
@@ -102,15 +105,15 @@ Every row names a `kind` from an explicit registry; writing an unknown
 kind or a malformed payload is rejected at write time with an error
 naming the kind and the property — never at compile time.
 
-| Kind | What it does | Consumer |
-| ---- | ------------ | -------- |
-| `custom_field` | Adds a field stored in `custom` JSONB | Compiler layer 3 |
-| `property_override` | Changes one property of an existing field (or the entity label) | Compiler layer 3, via the patch engine |
-| `view_patch` | Moves, hides, inserts, or regroups layout elements | Compiler layer 3 |
-| `naming_override` | Replaces the naming series | Compiler (`naming`) |
-| `permission_rule` | Narrows role grants (subset of the module grant) | `PermissionStore.for_entity`, per request |
-| `record_rule` | Adds a row-level filter, ANDed with module rules | `PermissionStore.for_entity`, per request |
-| `workflow`, `print_format`, `report`, `automation`, `theme` | Stored, listed, never applied yet | None (reserved) |
+| Kind                                                        | What it does                                                    | Consumer                                  |
+| ----------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
+| `custom_field`                                              | Adds a field stored in `custom` JSONB                           | Compiler layer 3                          |
+| `property_override`                                         | Changes one property of an existing field (or the entity label) | Compiler layer 3, via the patch engine    |
+| `view_patch`                                                | Moves, hides, inserts, or regroups layout elements              | Compiler layer 3                          |
+| `naming_override`                                           | Replaces the naming series                                      | Compiler (`naming`)                       |
+| `permission_rule`                                           | Narrows role grants (subset of the module grant)                | `PermissionStore.for_entity`, per request |
+| `record_rule`                                               | Adds a row-level filter, ANDed with module rules                | `PermissionStore.for_entity`, per request |
+| `workflow`, `print_format`, `report`, `automation`, `theme` | Stored, listed, never applied yet                               | None (reserved)                           |
 
 ### Tighten-only table
 
@@ -119,14 +122,14 @@ lives in one table (`TIGHTENING_RULES`: property, direction, validator)
 enforced at compile time AND at write time through the same function
 (`check_tightening`):
 
-| Property | Direction | Rule |
-| -------- | --------- | ---- |
-| `required`, `read_only`, `unique` | tighten-only | May turn on, never off |
-| `permlevel` | tighten-only | May rise, never fall |
-| `max_length` (in `options`) | tighten-only | May fall, never rise |
-| `choices` (in `options`) | tighten-only | May narrow, never widen |
-| `type`, `target`, `storage` | immutable | May only be restated unchanged |
-| `label`, `default`, `in_list_view`, `in_filter` | free | Display and defaults never constrain writes |
+| Property                                        | Direction    | Rule                                        |
+| ----------------------------------------------- | ------------ | ------------------------------------------- |
+| `required`, `read_only`, `unique`               | tighten-only | May turn on, never off                      |
+| `permlevel`                                     | tighten-only | May rise, never fall                        |
+| `max_length` (in `options`)                     | tighten-only | May fall, never rise                        |
+| `choices` (in `options`)                        | tighten-only | May narrow, never widen                     |
+| `type`, `target`, `storage`                     | immutable    | May only be restated unchanged              |
+| `label`, `default`, `in_list_view`, `in_filter` | free         | Display and defaults never constrain writes |
 
 Permission and record rules tighten by construction: tenant rights are
 intersected with the module grant (anything above the module ceiling is
