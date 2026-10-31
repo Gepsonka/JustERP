@@ -26,7 +26,7 @@ import typer
 import yaml
 from erp_core.modules.errors import ModuleResolutionError
 from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
-from erp_core.modules.resolver import resolve
+from erp_core.modules.resolver import resolve, resolve_auto_install
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
@@ -75,6 +75,7 @@ class Distribution:
     registry: str
     image_name: str
     platforms: tuple[str, ...]
+    extends: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -167,9 +168,18 @@ def _require_str(data: dict[str, Any], key: str, *, what: str) -> str:
     return value
 
 
-def _parse_source(entry: dict[str, Any], *, what: str) -> ModuleSource:
+def _parse_source(entry: dict[str, Any] | str, *, what: str) -> ModuleSource:
+    # Named distributions (ARCH 9.13) allow short entries: a plain string
+    # or ``{name: x}`` without ``source`` means a builtin module. Deploy
+    # manifests keep the explicit form but accept the short one too.
+    if isinstance(entry, str):
+        if not entry or not entry.replace("_", "").isalnum():
+            raise BuildError(f"{what}: invalid module name {entry!r}.")
+        return ModuleSource(name=entry, kind="builtin")
     name = _require_str(entry, "name", what=what)
     raw = entry.get("source")
+    if raw is None:
+        return ModuleSource(name=name, kind="builtin")
     if raw == "builtin":
         return ModuleSource(name=name, kind="builtin")
     if isinstance(raw, dict):
@@ -232,14 +242,22 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
     version = _require_str(data, "version", what=what)
     platform = _require_str(data, "platform", what=what)
     _check_specifier(f"distribution '{name}' platform range", platform)
-    raw_modules = data.get("modules")
-    if not isinstance(raw_modules, list) or not raw_modules:
-        raise BuildError(f"{what} must set 'modules' to a non-empty list.")
+    extends = data.get("extends")
+    if extends is not None and (not isinstance(extends, str) or not extends):
+        raise BuildError(f"{what}: 'extends' must be a named distribution, e.g. 'standard'.")
+    raw_modules = data.get("modules", [])
+    if not isinstance(raw_modules, list):
+        raise BuildError(f"{what} must set 'modules' to a list.")
+    if not raw_modules and extends is None:
+        raise BuildError(
+            f"{what} must set 'modules' to a non-empty list "
+            "(or 'extends' a named distribution; the kernel is implicit, ARCH 9.13)."
+        )
     sources: list[ModuleSource] = []
     seen: set[str] = set()
     for entry in raw_modules:
-        if not isinstance(entry, dict):
-            raise BuildError(f"{what}: every 'modules' entry must be a mapping.")
+        if not isinstance(entry, (dict, str)):
+            raise BuildError(f"{what}: every 'modules' entry must be a mapping or a name.")
         source = _parse_source(entry, what=what)
         if source.name in seen:
             raise BuildError(f"{what} lists module '{source.name}' twice.")
@@ -260,7 +278,7 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
             f"{what}: 'defaults.enabled_for_new_tenants' must be a list of module names."
         )
     for module_name in enabled:
-        if module_name not in seen:
+        if module_name not in seen and module_name != "core" and extends is None:
             raise BuildError(
                 f"{what}: 'defaults.enabled_for_new_tenants' names unknown "
                 f"module '{module_name}' (not in 'modules')."
@@ -287,6 +305,7 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
         registry=registry,
         image_name=image_name,
         platforms=tuple(platforms),
+        extends=extends,
     )
 
 
@@ -595,41 +614,333 @@ def _dependency_chain(
     return None
 
 
+DISTRIBUTIONS_DIRNAME = "distributions"
+DISTRIBUTION_SCHEMA_FILENAME = "distribution.schema.json"
+
+
+def distributions_dir(repo_root: Path) -> Path:
+    """Directory holding ``distributions/<name>.yaml`` (ARCH 9.13)."""
+    return Path(repo_root) / DISTRIBUTIONS_DIRNAME
+
+
+def list_named_distributions(repo_root: Path) -> list[str]:
+    """Sorted named distributions present in the checkout."""
+    directory = distributions_dir(repo_root)
+    if not directory.is_dir():
+        return []
+    return sorted(p.stem for p in directory.glob("*.yaml") if p.is_file())
+
+
+def _parse_named_file(
+    path: Path, *, what: str
+) -> tuple[str | None, list[ModuleSource], str | None]:
+    """Parse a named distribution file (short entries allowed)."""
+    data = _read_yaml_mapping(path, what=what)
+    for key, const in (("apiVersion", "justerp/v1"), ("kind", "Distribution")):
+        if data.get(key) != const:
+            raise BuildError(f"{what} must set '{key}' to '{const}'.")
+    _require_str(data, "name", what=what)
+    extends = data.get("extends")
+    if extends is not None and (not isinstance(extends, str) or not extends):
+        raise BuildError(f"{what}: 'extends' must be a named distribution, e.g. 'standard'.")
+    platform = data.get("platform")
+    if platform is not None:
+        if not isinstance(platform, str) or not platform:
+            raise BuildError(f"{what}: 'platform' must be a non-empty version range string.")
+        _check_specifier(f"named distribution '{path.stem}' platform range", platform)
+    raw_modules = data.get("modules", [])
+    if not isinstance(raw_modules, list):
+        raise BuildError(f"{what} must set 'modules' to a list.")
+    sources: list[ModuleSource] = []
+    seen: set[str] = set()
+    for entry in raw_modules:
+        if not isinstance(entry, (dict, str)):
+            raise BuildError(f"{what}: every 'modules' entry must be a mapping or a name.")
+        source = _parse_source(entry, what=what)
+        if source.name in seen:
+            raise BuildError(f"{what} lists module '{source.name}' twice.")
+        seen.add(source.name)
+        sources.append(source)
+    return extends, sources, platform
+
+
+def resolve_named_chain(
+    name: str, repo_root: Path, *, strict: bool = False
+) -> tuple[list[ModuleSource], dict[str, str], list[str]]:
+    """Resolve ``extends:`` chain for a named distribution (ARCH 9.13).
+
+    Returns ``(sources, origins, chain)`` where ``sources`` merges base-first
+    and ``origins`` maps module to ``named distribution '<name>'``. A module
+    listed as ``builtin`` but absent from ``modules/`` warns and is skipped
+    (``--strict`` fails) so distributions can land before extractions.
+    Cycles and unknown bases are errors naming the chain.
+    """
+    repo_root = Path(repo_root)
+    chain: list[str] = []
+    visiting: list[str] = []
+    merged: dict[str, ModuleSource] = {}
+    origins: dict[str, str] = {}
+    current: str | None = name
+    schema_file = distributions_dir(repo_root).parent / "schemas" / DISTRIBUTION_SCHEMA_FILENAME
+    # Walk from the requested distribution down to its bases, then merge base-first.
+    stack: list[str] = []
+    seen_chain: set[str] = set()
+    while current is not None:
+        if current in seen_chain:
+            cycle = [*visiting, current]
+            raise BuildError(
+                f"extends cycle detected: {' -> '.join(cycle)}. "
+                "Break the chain by removing an 'extends' entry."
+            )
+        seen_chain.add(current)
+        visiting.append(current)
+        stack.append(current)
+        path = distributions_dir(repo_root) / f"{current}.yaml"
+        if not path.is_file():
+            raise BuildError(
+                f"unknown distribution '{current}': "
+                f"no distributions/{current}.yaml "
+                f"(known: {', '.join(list_named_distributions(repo_root)) or '(none)'})."
+            )
+        if schema_file.is_file():
+            try:
+                schema = json.loads(schema_file.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise BuildError(f"Cannot read schema {schema_file}: {exc}") from exc
+            data = _read_yaml_mapping(path, what=f"Named distribution '{current}'")
+            try:
+                validate_against_schema(data, schema)
+            except Exception as exc:
+                raise BuildError(f"Named distribution {path}: {exc}") from exc
+        extends, _sources, platform = _parse_named_file(
+            path, what=f"Named distribution '{current}'"
+        )
+        if platform is not None:
+            check_platform(
+                f"named distribution '{current}' platform range",
+                platform,
+                platform_version(),
+                origin=path,
+            )
+        current = extends
+    chain = list(reversed(stack))
+    for dist_name in chain:
+        path = distributions_dir(repo_root) / f"{dist_name}.yaml"
+        _extends, sources, _platform = _parse_named_file(
+            path, what=f"Named distribution '{dist_name}'"
+        )
+        for source in sources:
+            if source.kind == "builtin" and not (repo_root / "modules" / source.name).is_dir():
+                message = (
+                    f"named distribution '{dist_name}' lists missing module "
+                    f"'{source.name}': no modules/{source.name}/ in this checkout."
+                )
+                if strict:
+                    raise BuildError(message + " (--strict fails on missing named entries).")
+                typer.echo(f"warning: {message} Skipping.")
+                continue
+            if source.name in merged and merged[source.name] != source:
+                raise BuildError(
+                    f"named distribution '{dist_name}' lists module '{source.name}' "
+                    "with a different source than its base: "
+                    "give one source for each module."
+                )
+            if source.name not in merged:
+                merged[source.name] = source
+                origins[source.name] = f"named distribution '{dist_name}'"
+    return list(merged.values()), origins, chain
+
+
+def flatten_module_args(values: list[str] | str | None) -> list[str]:
+    """Flatten repeatable ``--modules``/``--without`` args (comma lists)."""
+    if values is None:
+        return []
+    items: list[str] = values if isinstance(values, list) else [values]
+    flattened: list[str] = []
+    for value in items:
+        flattened.extend(parse_module_csv(value))
+    # Preserve order, drop duplicates.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for name in flattened:
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return ordered
+
+
+def collect_explicit_sources(
+    deploy_dist: Distribution,
+    named_sources: list[ModuleSource],
+    named_origins: dict[str, str],
+    *,
+    modules_flags: list[str],
+    repo_root: Path,
+) -> tuple[list[ModuleSource], dict[str, str]]:
+    """Merge named + deploy + ``--modules`` sources with origins (ARCH 9.13).
+
+    Order: named distribution, then deploy ``modules:``, then ``--flags``.
+    Same-name different-source entries are errors. ``--modules`` names absent
+    from both become ``builtin`` entries when ``modules/<name>/`` exists.
+    ``core`` is implicit: added as ``kernel (always included)`` when absent;
+    a legacy explicit entry keeps its origin with a legacy note.
+    """
+    combined: dict[str, ModuleSource] = {}
+    origins: dict[str, str] = {}
+    for source in named_sources:
+        combined[source.name] = source
+        origins[source.name] = named_origins.get(source.name, "named distribution")
+    for source in deploy_dist.modules:
+        if source.name in combined and combined[source.name] != source:
+            raise BuildError(
+                f"deploy manifest lists module '{source.name}' with a different "
+                f"source than {origins[source.name]}: give one source for each module."
+            )
+        if source.name not in combined:
+            combined[source.name] = source
+            origins[source.name] = "deploy manifest"
+    if modules_flags:
+        repo_modules = {p.name for p in (Path(repo_root) / "modules").glob("*") if p.is_dir()}
+        known = sorted(set(combined) | repo_modules)
+        for mod_name in modules_flags:
+            if mod_name in combined:
+                origins[mod_name] = "--modules flag"
+                continue
+            if (Path(repo_root) / "modules" / mod_name).is_dir():
+                combined[mod_name] = ModuleSource(name=mod_name, kind="builtin")
+                origins[mod_name] = "--modules flag"
+            else:
+                raise BuildError(
+                    f"unknown module '{mod_name}': known modules are "
+                    f"{', '.join(known) or '(none)'}."
+                )
+    if "core" not in combined:
+        combined["core"] = ModuleSource(name="core", kind="builtin")
+        origins["core"] = "kernel (always included)"
+    else:
+        # Legacy explicit `core` entry: keep it, but mark the origin so the
+        # lock file shows the kernel was listed by hand (ARCH 9.11).
+        if origins.get("core") != "kernel (always included)":
+            origins["core"] = f"{origins.get('core', 'deploy manifest')} (legacy 'core' entry)"
+    # Deploy defaults may name modules from the named base: validate now.
+    for mod_name in deploy_dist.enabled_for_new_tenants:
+        if mod_name not in combined and mod_name != "core":
+            raise BuildError(
+                f"Distribution manifest {deploy_dist.name}: "
+                f"'defaults.enabled_for_new_tenants' names unknown module "
+                f"'{mod_name}' (not in 'modules' or its base distribution)."
+            )
+    return list(combined.values()), origins
+
+
 def apply_module_selection(
     dist: Distribution,
     fetched: dict[str, FetchedModule],
     *,
     modules: list[str] | None = None,
     without: list[str] | None = None,
+    origins: dict[str, str] | None = None,
+    repo_root: Path | None = None,
 ) -> tuple[Distribution, list[str], dict[str, FetchedModule]]:
-    """Filter a fetched distribution to ``--modules``/``--without`` (ARCH 9.11).
+    """Filter a fetched distribution to ``--modules``/``--without`` (ARCH 9.11, 9.13).
 
-    ``core`` is always included. Dependencies resolve automatically: selecting
-    a module pulls in what it needs. Excluding a module another selected module
-    needs fails with the dependency chain. Unknown names fail listing known ones.
+    Resolution order: named distribution, then deploy ``modules:``, then
+    ``--modules``, then ``--without``; dependencies and auto-install bridges
+    are added last. ``core`` (the kernel) is always included and never listed:
+    it is implicit, and a legacy explicit entry is accepted.
+    Excluding a module another kept module hard-depends on fails naming both;
+    naming the same module in ``--modules`` and ``--without`` fails.
+    ``origins`` (when given) is updated with the reason each module is kept.
     Returns the filtered distribution, dependency order, and fetched modules.
     """
     wanted = list(modules) if modules else []
     excluded = list(without) if without else []
+    local_origins: dict[str, str] = origins if origins is not None else {}
+    overlap = set(wanted) & set(excluded)
+    if overlap:
+        name = sorted(overlap)[0]
+        raise BuildError(
+            f"module '{name}' is both included (--modules) and excluded (--without): remove one."
+        )
     if not wanted and not excluded:
         order = resolve_distribution(fetched)
+        # Implicit kernel origin for lock files built without explicit flags.
+        if origins is not None:
+            for mod_name in order:
+                local_origins.setdefault(mod_name, "deploy manifest")
+            if "core" in local_origins:
+                pass
         return dist, order, fetched
-    known = sorted(fetched)
-    for name in (*wanted, *excluded):
-        if name not in fetched:
+    repo_modules: set[str] = set()
+    if repo_root is not None:
+        modules_dir = Path(repo_root) / "modules"
+        if modules_dir.is_dir():
+            repo_modules = {p.name for p in modules_dir.iterdir() if p.is_dir()}
+    known = sorted(set(fetched) | repo_modules) if repo_root is not None else sorted(fetched)
+    for name in wanted:
+        if name not in fetched and name not in repo_modules:
             raise BuildError(
                 f"unknown module '{name}': known modules are {', '.join(known) or '(none)'}."
             )
+    for name in excluded:
+        if name not in fetched and name not in repo_modules:
+            raise BuildError(
+                f"unknown module '{name}': known modules are {', '.join(known) or '(none)'}."
+            )
+    # Auto-fetch explicit ``--modules`` names that live in the repo but were
+    # not listed (ARCH 9.13: explicit list combinable with any base).
+    if repo_root is not None:
+        for name in wanted:
+            if name not in fetched and name in repo_modules:
+                source_dir = Path(repo_root) / "modules" / name
+                try:
+                    manifest = load_manifest(source_dir / "module.yaml")
+                except Exception as exc:
+                    raise BuildError(f"Module '{name}': invalid module.yaml: {exc}") from exc
+                fetched[name] = FetchedModule(
+                    name=name,
+                    version=manifest.version,
+                    kind="builtin",
+                    source_dir=source_dir,
+                    pin={},
+                    frontend_package=manifest.frontend_package,
+                    has_backend=(source_dir / "backend").is_dir()
+                    or manifest.python_package is not None,
+                )
+                local_origins[name] = "--modules flag"
     if "core" not in fetched:
-        raise BuildError(
-            "Distribution manifest must list 'core' (ARCH 9.11: only core is required)."
-        )
+        if repo_root is not None and "core" in repo_modules:
+            source_dir = Path(repo_root) / "modules" / "core"
+            try:
+                manifest = load_manifest(source_dir / "module.yaml")
+            except Exception as exc:
+                raise BuildError(f"Module 'core': invalid module.yaml: {exc}") from exc
+            fetched["core"] = FetchedModule(
+                name="core",
+                version=manifest.version,
+                kind="builtin",
+                source_dir=source_dir,
+                pin={},
+                frontend_package=manifest.frontend_package,
+                has_backend=(source_dir / "backend").is_dir()
+                or manifest.python_package is not None,
+            )
+            local_origins["core"] = "kernel (always included)"
+        else:
+            raise BuildError(
+                "Distribution manifest must list 'core' (ARCH 9.11: only core is required)."
+            )
     if "core" in excluded:
         raise BuildError("cannot exclude 'core': it is always included (ARCH 9.11).")
-    selected: set[str] = set(wanted) | {"core"} if wanted else set(known)
+    selected: set[str] = set(wanted) | {"core"} if wanted else set(fetched)
+    # When only --without is given, `selected` starts as every fetched module.
+    # Explicit --modules names already auto-fetched above, so they are in fetched.
     selected -= set(excluded)
     manifests = _load_fetched_manifests(fetched)
     # Transitive closure over required + present-optional dependencies.
+    # Missing builtin deps are auto-fetched when the repo has them (ARCH 9.13:
+    # dependencies are added last); otherwise the missing-module error names
+    # the manifest to fix. Origins record the first parent that pulled them.
     closure = set(selected)
     stack = list(selected)
     while stack:
@@ -639,30 +950,131 @@ def apply_module_selection(
             continue
         for req in (*manifest.requirements, *manifest.optional_requirements):
             dep = req.name
+            is_required = any(dep == r.name for r in manifest.requirements)
             if dep not in fetched:
-                if any(dep == r.name for r in manifest.requirements):
+                if repo_root is not None and (Path(repo_root) / "modules" / dep).is_dir():
+                    source_dir = Path(repo_root) / "modules" / dep
+                    try:
+                        dep_manifest = load_manifest(source_dir / "module.yaml")
+                    except Exception as exc:
+                        raise BuildError(f"Module '{dep}': invalid module.yaml: {exc}") from exc
+                    fetched[dep] = FetchedModule(
+                        name=dep,
+                        version=dep_manifest.version,
+                        kind="builtin",
+                        source_dir=source_dir,
+                        pin={},
+                        frontend_package=dep_manifest.frontend_package,
+                        has_backend=(source_dir / "backend").is_dir()
+                        or dep_manifest.python_package is not None,
+                    )
+                    manifests[dep] = dep_manifest
+                    local_origins.setdefault(dep, f"dependency of '{current}'")
+                elif is_required:
                     raise BuildError(
                         f"module '{current}' needs missing module '{dep}': "
                         f"add it to 'modules' in the distribution manifest."
                     )
-                continue
+                else:
+                    continue
             if dep not in closure:
                 closure.add(dep)
+                local_origins.setdefault(dep, f"dependency of '{current}'")
                 stack.append(dep)
+    # Auto-install bridges among the fetched set (ARCH 9.11): a bridge whose
+    # triggers are all selected joins the build even when not listed.
+    try:
+        bridges = resolve_auto_install(closure, manifests)
+    except Exception:
+        bridges = set()
+    for bridge in sorted(bridges):
+        if bridge in closure or bridge in excluded:
+            continue
+        if bridge in fetched:
+            closure.add(bridge)
+            triggers = manifests[bridge].auto_install_triggers()
+            detail = f" (triggers: {', '.join(triggers)})" if triggers else ""
+            local_origins.setdefault(bridge, f"bridge{detail}")
+    # Bridges that live in the repo but were never fetched join too.
+    if repo_root is not None:
+        changed = True
+        while changed:
+            changed = False
+            try:
+                pending = resolve_auto_install(closure, manifests)
+            except Exception:
+                pending = set()
+            # Also scan repo modules not yet fetched: load their manifests
+            # cheaply to find bridges whose triggers are met.
+            for candidate in sorted(repo_modules - set(fetched)):
+                if candidate in closure or candidate in excluded:
+                    continue
+                candidate_dir = Path(repo_root) / "modules" / candidate
+                try:
+                    candidate_manifest = load_manifest(candidate_dir / "module.yaml")
+                except Exception:
+                    continue
+                triggers = candidate_manifest.auto_install_triggers()
+                if not triggers:
+                    continue
+                required = set(candidate_manifest.required_names) | {
+                    req.name
+                    for req in candidate_manifest.optional_requirements
+                    if req.name in manifests or req.name in repo_modules
+                }
+                if all(t in closure for t in triggers) and all(d in closure for d in required):
+                    fetched[candidate] = FetchedModule(
+                        name=candidate,
+                        version=candidate_manifest.version,
+                        kind="builtin",
+                        source_dir=candidate_dir,
+                        pin={},
+                        frontend_package=candidate_manifest.frontend_package,
+                        has_backend=(candidate_dir / "backend").is_dir()
+                        or candidate_manifest.python_package is not None,
+                    )
+                    manifests[candidate] = candidate_manifest
+                    closure.add(candidate)
+                    detail = f" (triggers: {', '.join(triggers)})" if triggers else ""
+                    local_origins.setdefault(candidate, f"bridge{detail}")
+                    changed = True
+            for bridge in sorted(pending):
+                if bridge in closure or bridge in excluded or bridge not in fetched:
+                    continue
+                closure.add(bridge)
+                triggers = manifests[bridge].auto_install_triggers()
+                detail = f" (triggers: {', '.join(triggers)})" if triggers else ""
+                local_origins.setdefault(bridge, f"bridge{detail}")
+                changed = True
     pulled_back = closure & set(excluded)
     if pulled_back:
         missing = sorted(pulled_back)[0]
         chain: list[str] | None = None
+        # Name both sides: the kept module that needs it and the excluded one.
+        keeper: str | None = None
         for start in sorted(selected):
             chain = _dependency_chain(manifests, start, missing)
             if chain is not None:
+                keeper = start
                 break
         detail = f" (chain: {' -> '.join(chain)})" if chain else ""
+        if keeper is not None:
+            raise BuildError(f"cannot exclude '{missing}': module '{keeper}' needs it{detail}.")
         raise BuildError(f"cannot exclude '{missing}': another selected module needs it{detail}.")
     selected = closure
     filtered_fetched = {name: fetched[name] for name in selected}
     order = resolve_distribution(filtered_fetched)
-    filtered_sources = tuple(source for source in dist.modules if source.name in selected)
+    # Keep every selected module in the filtered manifest, synthesising a
+    # builtin source for deps/bridges auto-fetched from the repo (ARCH 9.13:
+    # dependencies are added last and may not have been listed).
+    by_name = {source.name: source for source in dist.modules}
+    filtered_sources_list: list[ModuleSource] = []
+    for mod_name in order:
+        if mod_name in by_name:
+            filtered_sources_list.append(by_name[mod_name])
+        elif mod_name in fetched:
+            filtered_sources_list.append(ModuleSource(name=mod_name, kind="builtin"))
+    filtered_sources = tuple(filtered_sources_list)
     filtered_enabled = tuple(name for name in dist.enabled_for_new_tenants if name in selected)
     filtered = Distribution(
         name=dist.name,
@@ -674,6 +1086,7 @@ def apply_module_selection(
         registry=dist.registry,
         image_name=dist.image_name,
         platforms=dist.platforms,
+        extends=dist.extends,
     )
     return filtered, order, filtered_fetched
 
@@ -771,6 +1184,8 @@ def write_lock(
     dist: Distribution,
     order: list[str],
     fetched: dict[str, FetchedModule],
+    origins: dict[str, str] | None = None,
+    base_distribution: str | None = None,
 ) -> dict[str, Any]:
     """Write ``justerp.lock`` and return the lock data."""
     data: dict[str, Any] = {
@@ -782,6 +1197,10 @@ def write_lock(
         "platform": platform_version(),
         "modules": {name: {"kind": fetched[name].kind, **fetched[name].pin} for name in order},
     }
+    if base_distribution is not None:
+        data["base_distribution"] = base_distribution
+    if origins is not None:
+        data["origins"] = {name: origins.get(name, "deploy manifest") for name in order}
     lock_path.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return data
 
@@ -826,7 +1245,13 @@ def check_lock_fresh(
     else:
         for name, fetched_module in fetched.items():
             want = {"kind": fetched_module.kind, **fetched_module.pin}
-            if locked[name] != want:
+            have = locked[name]
+            # Locks written by old releases store exactly kind+pin; new locks
+            # add an `origins` top-level map (and never per-module `origin`), so
+            # strip any informational keys before comparing for freshness.
+            if isinstance(have, dict):
+                have = {k: v for k, v in have.items() if k != "origin"}
+            if have != want:
                 problems.append(f"module '{name}' changed")
                 break
     if problems:
@@ -1344,8 +1769,17 @@ def run_build(
     cache_dir: Path,
     modules: list[str] | None = None,
     without: list[str] | None = None,
+    distribution: str | None = None,
+    strict: bool = False,
 ) -> dict[str, Path]:
-    """Run the full ``erp build`` pipeline; return written file paths."""
+    """Run the full ``erp build`` pipeline; return written file paths.
+
+    Resolution order (ARCH 9.13): named distribution (``extends:`` in the
+    deploy file, or ``--distribution``), then deploy ``modules:``, then
+    ``--modules``, then ``--without``; dependencies and auto-install bridges
+    are added last. The lock file records the resolved set and the origin
+    of each entry.
+    """
     manifest = manifest.resolve()
     manifest_dir = manifest.parent
     if out is None:
@@ -1354,27 +1788,83 @@ def run_build(
     resolved_lock = lock_path.resolve() if lock_path is not None else manifest_dir / LOCK_FILENAME
     dist = load_distribution(manifest)
     lock = load_lock(resolved_lock)
-    fetched = fetch_modules(
+    # Named distribution base: --distribution overrides extends:, and naming
+    # both differently is an error (the operator must pick one base).
+    base_name = distribution or dist.extends
+    if distribution is not None and dist.extends is not None and distribution != dist.extends:
+        raise BuildError(
+            f"--distribution '{distribution}' conflicts with deploy manifest "
+            f"'extends: {dist.extends}': pass one base distribution."
+        )
+    named_sources: list[ModuleSource] = []
+    named_origins: dict[str, str] = {}
+    chain: list[str] = []
+    if base_name is not None:
+        named_sources, named_origins, _chain = resolve_named_chain(
+            base_name, repo_root, strict=strict
+        )
+    modules_flags = flatten_module_args(modules)
+    without_flags = flatten_module_args(without)
+    combined_sources, explicit_origins = collect_explicit_sources(
         dist,
+        named_sources,
+        named_origins,
+        modules_flags=modules_flags,
+        repo_root=repo_root,
+    )
+    merged = Distribution(
+        name=dist.name,
+        version=dist.version,
+        platform=dist.platform,
+        modules=tuple(combined_sources),
+        remote_modules=dist.remote_modules,
+        enabled_for_new_tenants=dist.enabled_for_new_tenants,
+        registry=dist.registry,
+        image_name=dist.image_name,
+        platforms=dist.platforms,
+        extends=dist.extends,
+    )
+    fetched = fetch_modules(
+        merged,
         manifest_dir=manifest_dir,
         repo_root=repo_root,
         cache_dir=cache_dir,
         lock=lock,
         frozen=frozen,
     )
-    dist, order, fetched = apply_module_selection(dist, fetched, modules=modules, without=without)
+    origins: dict[str, str] = dict(explicit_origins)
+    merged, order, fetched = apply_module_selection(
+        merged,
+        fetched,
+        modules=modules_flags or None,
+        without=without_flags or None,
+        origins=origins,
+        repo_root=repo_root,
+    )
+    # Every kept module gets an origin: explicit entries already have one,
+    # deps/bridges were added by apply; anything still missing (the no-flag
+    # fast path) defaults to the deploy manifest or its named base.
+    for mod_name in order:
+        if mod_name not in origins:
+            origins[mod_name] = explicit_origins.get(mod_name, "deploy manifest")
     check_metadata(fetched)
     if frozen:
         check_lock_fresh(
             lock,
             lock_path=resolved_lock,
             manifest_path=manifest,
-            dist=dist,
+            dist=merged,
             fetched=fetched,
         )
     else:
         lock = write_lock(
-            resolved_lock, manifest_path=manifest, dist=dist, order=order, fetched=fetched
+            resolved_lock,
+            manifest_path=manifest,
+            dist=merged,
+            order=order,
+            fetched=fetched,
+            origins=origins,
+            base_distribution=base_name,
         )
     assert lock is not None
     out.mkdir(parents=True, exist_ok=True)
@@ -1404,15 +1894,15 @@ def run_build(
     }
     contents = {
         "backend_dockerfile": render_backend_dockerfile(
-            dist, order, fetched, out_prefix, staging_prefix, repo_root
+            merged, order, fetched, out_prefix, staging_prefix, repo_root
         ),
         "web_dockerfile": render_web_dockerfile(
-            dist, order, fetched, out_prefix, staging_prefix, repo_root
+            merged, order, fetched, out_prefix, staging_prefix, repo_root
         ),
-        "entrypoint": render_entrypoint_sh(dist, order),
-        "frontend_index": render_frontend_index(dist, order, fetched),
-        "compose": render_compose(dist, order, fetched, out_prefix, build_context),
-        "helm_values": render_helm_values(dist, order, fetched, lock),
+        "entrypoint": render_entrypoint_sh(merged, order),
+        "frontend_index": render_frontend_index(merged, order, fetched),
+        "compose": render_compose(merged, order, fetched, out_prefix, build_context),
+        "helm_values": render_helm_values(merged, order, fetched, lock),
     }
     requirements = render_backend_requirements(order, fetched, staging_prefix)
     if requirements is not None:
@@ -1426,15 +1916,15 @@ def run_build(
         _docker_build(
             context=repo_root,
             dockerfile=written["backend_dockerfile"],
-            tag=backend_tag(dist),
-            platforms=dist.platforms,
+            tag=backend_tag(merged),
+            platforms=merged.platforms,
             push=True,
         )
         _docker_build(
             context=repo_root,
             dockerfile=written["web_dockerfile"],
-            tag=web_tag(dist),
-            platforms=dist.platforms,
+            tag=web_tag(merged),
+            platforms=merged.platforms,
             push=True,
         )
     return written
@@ -1468,21 +1958,49 @@ def build(
         "--cache-dir",
         help="Cache for fetched git/package sources (default: ~/.cache/erp/build).",
     ),
-    modules_opt: str = typer.Option(
-        "",
+    modules_opt: list[str] | None = typer.Option(
+        None,
         "--modules",
-        help="Module subset for this build (core always included; deps auto).",
+        help=(
+            "Comma-separated modules to include (repeatable). Added after the "
+            "named distribution and the deploy manifest; dependencies and "
+            "auto-install bridges are added last. The kernel is never listed."
+        ),
     ),
-    without_opt: str = typer.Option(
-        "",
+    without_opt: list[str] | None = typer.Option(
+        None,
         "--without",
-        help="Modules to exclude (fails when another selected module needs one).",
+        help=(
+            "Comma-separated modules to exclude (repeatable). Fails when another "
+            "kept module hard-depends on one, naming both and the chain; naming "
+            "the same module in --modules and --without fails."
+        ),
+    ),
+    distribution: str | None = typer.Option(
+        None,
+        "--distribution",
+        help=(
+            "Named distribution from distributions/<name>.yaml (minimal, standard, "
+            "crm). Combined with the deploy manifest's extends: (one base only) "
+            "and --modules/--without."
+        ),
+    ),
+    strict: bool = typer.Option(
+        False,
+        "--strict",
+        help=(
+            "Fail when a named distribution lists a module missing from this "
+            "checkout (default warns and skips so distributions can land before "
+            "extractions)."
+        ),
     ),
 ) -> None:
-    """Build a deployment from justerp.deploy.yaml (ARCH 9.8, ADR 0001).
+    """Build a deployment from justerp.deploy.yaml (ARCH 9.8, 9.13, ADR 0001).
 
-    Selection precedence: ``--modules``/``--without`` flags, then the manifest,
-    then the default (every listed module). ``core`` is always included.
+    Resolution order: named distribution (``extends:`` or ``--distribution``),
+    then deploy ``modules:``, then ``--modules``, then ``--without``;
+    dependencies and auto-install bridges are added last. The kernel is never
+    listed: ``core`` is implicit, and a legacy explicit entry is accepted.
     """
     try:
         written = run_build(
@@ -1493,8 +2011,10 @@ def build(
             push=push,
             repo_root=Path(repo_root_opt),
             cache_dir=Path(cache_dir) if cache_dir else _DEFAULT_CACHE_DIR,
-            modules=parse_module_csv(modules_opt) or None,
-            without=parse_module_csv(without_opt) or None,
+            modules=flatten_module_args(modules_opt) or None,
+            without=flatten_module_args(without_opt) or None,
+            distribution=distribution,
+            strict=strict,
         )
     except BuildError as exc:
         typer.echo(f"error: {exc}")
