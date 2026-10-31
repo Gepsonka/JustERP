@@ -64,6 +64,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
     }
     admin = await asyncpg.connect(config.admin_dsn)
     created_customization = False
+    updated_customization = False
     try:
         await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         report["gold_rows"] = int(
@@ -75,23 +76,36 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 CUSTOM_VALUE,
             )
         )
-        # The real mechanism only indexes fields flagged in_filter.
-        exists = await admin.fetchval(
-            "SELECT count(*) FROM meta.customization WHERE tenant_id = $1"
-            " AND target = $2 AND kind = 'custom_field' AND payload ->> 'name' = $3",
+        # The real mechanism only indexes fields flagged in_filter. The seed
+        # fixture owns the tier customization, so upgrade it in place and
+        # restore it afterwards instead of deleting it.
+        in_filter = await admin.fetchval(
+            "SELECT (payload ->> 'in_filter') = 'true' FROM meta.customization"
+            " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
+            " AND payload ->> 'name' = $3",
             tenant_id,
             CUSTOMER_ENTITY,
             CUSTOM_FIELD,
         )
-        if not exists:
+        if in_filter is None:
             await admin.execute(
                 "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
                 " VALUES ($1, $2, 'custom_field', $3::jsonb)",
                 tenant_id,
                 CUSTOMER_ENTITY,
-                '{"name": "tier", "type": "data", "in_filter": true}',
+                '{"name": "tier", "type": "data", "label": "Tier", "in_filter": true}',
             )
             created_customization = True
+        elif not in_filter:
+            await admin.execute(
+                "UPDATE meta.customization SET payload = payload || '{\"in_filter\": true}'"
+                " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
+                " AND payload ->> 'name' = $3",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                CUSTOM_FIELD,
+            )
+            updated_customization = True
         async with httpx.AsyncClient(transport=transport, base_url="http://bench") as client:
             for _ in range(10):  # warmup outside the samples
                 await _measure_get(client, params, 1)
@@ -133,6 +147,15 @@ async def run(config: BenchConfig) -> dict[str, Any]:
             await admin.execute(
                 "DELETE FROM meta.customization WHERE tenant_id = $1"
                 " AND target = $2 AND kind = 'custom_field' AND payload ->> 'name' = $3",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                CUSTOM_FIELD,
+            )
+        elif updated_customization:
+            await admin.execute(
+                "UPDATE meta.customization SET payload = payload - 'in_filter'"
+                " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
+                " AND payload ->> 'name' = $3",
                 tenant_id,
                 CUSTOMER_ENTITY,
                 CUSTOM_FIELD,
