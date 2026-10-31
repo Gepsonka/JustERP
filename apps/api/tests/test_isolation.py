@@ -996,22 +996,22 @@ async def test_aggregate_returns_only_own_rows(seed: dict[str, Any]) -> None:
     created_a = await _request(
         app_a,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Iso Agg A", "status": "Active"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Iso Agg A", "email": "iso-agg-a@example.test", "status": "Active"},
     )
     assert created_a.status_code == 201, created_a.text
     created_b = await _request(
         app_b,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Iso Agg B", "status": "Lead"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Iso Agg B", "email": "iso-agg-b@example.test", "status": "Lead"},
     )
     assert created_b.status_code == 201, created_b.text
 
     agg_a = await _request(
         app_a,
         "GET",
-        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        f"/api/v1/resource/{WIDGET}/aggregate",
         params={"group_by": "status", "measure": "count"},
     )
     assert agg_a.status_code == 200, agg_a.text
@@ -1022,7 +1022,7 @@ async def test_aggregate_returns_only_own_rows(seed: dict[str, Any]) -> None:
     agg_b = await _request(
         app_b,
         "GET",
-        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        f"/api/v1/resource/{WIDGET}/aggregate",
         params={"group_by": "status", "measure": "count"},
     )
     assert agg_b.status_code == 200, agg_b.text
