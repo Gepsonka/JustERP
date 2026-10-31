@@ -31,6 +31,7 @@ import yaml
 from jsonschema.validators import validator_for
 
 from erp_core.errors import ValidationError
+from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
@@ -700,6 +701,52 @@ async def _sync_record_rules(
     return len(metadata.record_rules), len(deactivate_ids), changed
 
 
+async def _sync_field_indexes(
+    conn: asyncpg.Connection,
+    metadata: ModuleMetadata,
+    existing_fields: dict[tuple[str, str], Any],
+    deactivated_fields: list[tuple[str, str]],
+) -> None:
+    """Reconcile per-field access-path indexes (issue #173, ADR 0006).
+
+    For every active column field flagged ``in_list_view``/``in_filter`` (or
+    named in the entity's ``search_fields``) with a sortable type, ensure
+    the ``(tenant_id, column, id)`` index exists; module migrations run
+    before the sync, so the columns are present. For freshly deactivated
+    column fields that used to be indexed, drop the engine-managed index.
+    Both helpers are idempotent and validate identifiers server-side.
+    """
+    tables = {entity.key: entity.table_name.split(".") for entity in metadata.entities}
+    searches = {entity.key: set(entity.search_fields or ()) for entity in metadata.entities}
+    for item in metadata.fields:
+        location = tables.get(item.entity_key)
+        if location is None or len(location) != 2:
+            continue
+        if field_needs_index(
+            storage=item.storage,
+            fieldtype=item.fieldtype,
+            in_list_view=item.in_list_view,
+            in_filter=item.in_filter,
+            in_search=item.fieldname in searches.get(item.entity_key, set()),
+        ):
+            await ensure_field_index(conn, location[0], location[1], item.fieldname)
+    for entity_key, fieldname in deactivated_fields:
+        record = existing_fields.get((entity_key, fieldname))
+        if record is None or record["storage"] != "column":
+            continue
+        location = tables.get(entity_key)
+        if location is None or len(location) != 2:
+            continue
+        if field_needs_index(
+            storage=str(record["storage"]),
+            fieldtype=str(record["fieldtype"]),
+            in_list_view=bool(record["in_list_view"]),
+            in_filter=bool(record["in_filter"]),
+            in_search=False,
+        ):
+            await drop_field_index(conn, location[0], location[1], fieldname)
+
+
 async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadata) -> SyncResult:
     existing_entities = {
         record["key"]: record
@@ -890,6 +937,8 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
             [key[1] for key in deactivated_fields],
         )
         changed = True
+
+    await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
 
     desired_views = {view.key: view for view in metadata.views}
     for view in metadata.views:

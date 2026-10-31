@@ -33,6 +33,7 @@ jobs:
       licenses: ${{ steps.scopes.outputs.licenses }}
       docs: ${{ steps.scopes.outputs.docs }}
       minimal: ${{ steps.scopes.outputs.minimal }}
+      upgrade: ${{ steps.scopes.outputs.upgrade }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -65,6 +66,7 @@ jobs:
       licenses: ${{ needs.scope.outputs.licenses == 'true' }}
       docs: ${{ needs.scope.outputs.docs == 'true' }}
       minimal: ${{ needs.scope.outputs.minimal == 'true' }}
+      upgrade: ${{ needs.scope.outputs.upgrade == 'true' }}
 
   result:
     name: CI result

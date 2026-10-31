@@ -145,6 +145,18 @@ paths = ["supabase/**"]
 # and API changes retest it; erp-cli owns `erp modules install` used there.
 deps = ["erp-cli", "erp-core", "api", "worker"]
 
+[scopes.upgrade]
+kind = "upgrade"
+# Metadata upgrade suite (issue #42): installs scratch modules at v1,
+# adds every customization kind on two tenants, upgrades to v2 and
+# compares compiled metadata before/after. Platform migrations are in
+# `paths` so a migration change retests the upgrade path; module
+# changes arrive via the per-module dep added in scopes.py; erp-core and
+# erp-cli changes arrive via `deps`; the tool itself
+# (tools/ci/upgrade_*.py) is covered by the global `all` above.
+paths = ["supabase/**"]
+deps = ["erp-core", "erp-cli"]
+
 [scopes.e2e]
 kind = "e2e"
 paths = []

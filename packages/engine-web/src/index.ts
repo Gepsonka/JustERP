@@ -56,12 +56,22 @@ export {
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
-export { activityKeys, resourceKeys, metaKeys, navigationKeys } from "./query-keys.js";
+export {
+  activityKeys,
+  resourceKeys,
+  metaKeys,
+  navigationKeys,
+  settingsKeys,
+} from "./query-keys.js";
 export {
   navigationEntrySchema,
   navigationResponseSchema,
   parseNavigationResponse,
   groupNavigation,
+  isSettingsEntry,
+  entityFromSettingsPath,
+  settingsPathFor,
+  SETTINGS_PATH_PREFIX,
 } from "./navigation.js";
 export type { NavigationResponse, NavigationSection } from "./navigation.js";
 export { realtimeChannelName, parseRealtimeHint } from "./realtime.js";

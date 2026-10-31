@@ -20,6 +20,7 @@ so ticket #42 can reuse it as a CI job builder.
 from __future__ import annotations
 
 import json
+import os
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -402,7 +403,9 @@ def test_find_orphan_reason() -> None:
 # Database tests: the upgrade acceptance criterion end to end.
 # ---------------------------------------------------------------------------
 
-ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
 
 
 @pytest_asyncio.fixture

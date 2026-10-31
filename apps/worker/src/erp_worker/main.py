@@ -11,6 +11,7 @@ from erp_core.modules.discovery import discover_modules
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
 
+import erp_worker.indexes  # registers the custom-field index schedule
 import erp_worker.maintenance  # noqa: F401  (registers the audit schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.runner import RunnerSettings, run_forever_runner

@@ -67,9 +67,10 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 
 
 def test_migrations_and_modules_run_db() -> None:
-    assert run("supabase/migrations/0004_x.sql") == {"db"}
+    # Platform migrations also reselect the upgrade suite (issue #42).
+    assert run("supabase/migrations/0004_x.sql") == {"db", "upgrade"}
     selected = run("modules/core/migrations/0003_x.sql")
-    assert {"module-core", "db"} <= selected
+    assert {"module-core", "db", "upgrade"} <= selected
     assert "mcp" not in selected
     assert "mcp" in run("modules/core/metadata/entities/company.yaml")
 
@@ -183,9 +184,10 @@ def test_outputs_are_matrices() -> None:
 
 def test_business_module_change_skips_platform_scopes() -> None:
     # Issue #177: a business-module change runs only its own module scope
-    # (plus db for its migrations), never the platform test scopes.
+    # (plus db for its migrations), never the platform test scopes. Issue
+    # #42 adds the upgrade suite: module metadata/migrations feed it.
     selected = run("modules/crm/backend/src/erp_crm/service.py")
-    assert selected == {"module-crm", "db"}
+    assert selected == {"module-crm", "db", "upgrade"}
     for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "mcp"):
         assert platform not in selected
 
@@ -204,3 +206,26 @@ def test_outputs_include_minimal_flag() -> None:
     assert out["minimal"] == "true"
     out = ci.outputs({"api"}, SCOPES)
     assert out["minimal"] == "false"
+
+
+def test_upgrade_scope_selection() -> None:
+    # Issue #42: the upgrade suite runs when the metadata engine, the
+    # module CLI, platform migrations, any business module, or the tool
+    # itself changes -- and nothing else pulls it in.
+    assert "upgrade" in run("packages/erp-core/src/erp_core/metadata/compiler.py")
+    assert "upgrade" in run("tools/erp-cli/src/erp_cli/modules.py")
+    assert "upgrade" in run("supabase/migrations/0004_x.sql")
+    assert "upgrade" in run("modules/crm/backend/src/erp_crm/service.py")
+    assert "upgrade" in run("modules/crm/metadata/entities/customer.yaml")
+    assert "upgrade" in run("tools/ci/upgrade_snapshot.py")
+    assert "upgrade" not in run("apps/docs/internal/contributing/index.md")
+    assert "upgrade" not in run("apps/api/src/erp_api/main.py")
+    assert "upgrade" not in run("apps/worker/src/erp_worker/dispatcher.py")
+    assert "upgrade" not in run("packages/ui/src/theme/css.ts")
+
+
+def test_outputs_include_upgrade_flag() -> None:
+    out = ci.outputs({"upgrade", "api"}, SCOPES)
+    assert out["upgrade"] == "true"
+    out = ci.outputs({"api"}, SCOPES)
+    assert out["upgrade"] == "false"

@@ -3,6 +3,7 @@ import {
   ApiError,
   metaKeys,
   resourceKeys,
+  settingsKeys,
   useSessionStore,
   type CompiledView,
   type Document,
@@ -124,5 +125,20 @@ export function useDocument(entity: string, id: string | null) {
       if (id === null) throw new Error("useDocument requires an id");
       return getApi().getDocument(entity, id, { signal });
     },
+  });
+}
+
+/**
+ * The tenant's singleton settings document (issue #180): created lazily
+ * from field defaults on first read, so the first load already resolves
+ * with a document carrying `id` and `version`. Gated on sign-in like the
+ * metadata hooks.
+ */
+export function useSettingsDocument(entity: string) {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  return useQuery({
+    queryKey: settingsKeys.document(entity),
+    enabled: tenantId !== null && entity !== "",
+    queryFn: ({ signal }): Promise<Document> => getApi().getSettings(entity, { signal }),
   });
 }
