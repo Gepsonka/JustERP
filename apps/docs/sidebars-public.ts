@@ -18,12 +18,6 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
-      label: "Extensions",
-      link: { type: "doc", id: "extensions/lifecycle-hooks" },
-      items: ["extensions/lifecycle-hooks", "extensions/controllers"],
-    },
-    {
-      type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/crm" },
       items: ["modules/crm", "modules/optional-modules"],
@@ -38,7 +32,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Extensions",
       link: { type: "doc", id: "extensions/index" },
-      items: ["extensions/index"],
+      items: ["extensions/index", "extensions/lifecycle-hooks", "extensions/controllers"],
     },
     {
       type: "category",
