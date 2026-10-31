@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from erp_api.access import router as access_router
 from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
+from erp_api.docs import router as docs_router
 from erp_api.inspector import router as inspector_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -88,7 +89,18 @@ def create_app(
     module_routers: tuple[RouterRegistration, ...] | list[RouterRegistration] | None = None,
 ) -> FastAPI:
     resolved = settings or ApiSettings()
-    app = FastAPI(title="JustERP API", version="1.0", lifespan=lifespan)
+    # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
+    # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc
+    # (ARCHITECTURE.md §9.14). ``/openapi.json`` stays the static document.
+    app = FastAPI(
+        title="JustERP API",
+        version="1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/openapi.json",
+        swagger_ui_oauth2_redirect_url=None,
+    )
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
     app.state.strict_global_decorators = resolved.strict_global_decorators
@@ -170,6 +182,7 @@ def create_app(
     app.include_router(modules_router)
     app.include_router(platform_router)
     app.include_router(openapi_router)
+    app.include_router(docs_router)
     app.include_router(resource_router)
     app.include_router(transfer_router)
     app.include_router(session_router)
