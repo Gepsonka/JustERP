@@ -210,17 +210,31 @@ def test_business_module_change_skips_platform_scopes() -> None:
     # #42 adds the upgrade suite: module metadata/migrations feed it.
     selected = run("modules/crm/backend/src/erp_crm/service.py")
     assert selected == {"module-crm", "db", "upgrade"}
-    for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "mcp"):
+    for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "standard", "mcp"):
         assert platform not in selected
 
 
 def test_minimal_scope_selection() -> None:
     assert run("examples/core-only/justerp.deploy.yaml") == {"minimal"}
     selected = run("tools/erp-cli/src/erp_cli/build.py")
-    assert {"erp-cli", "minimal"} <= selected
+    assert {"erp-cli", "minimal", "standard"} <= selected
     # A pure business-module change never triggers the core-only gate.
     assert "minimal" not in run("modules/crm/backend/src/erp_crm/service.py")
     assert "minimal" not in run("modules/crm/metadata/entities/customer.yaml")
+    assert "standard" not in run("modules/crm/backend/src/erp_crm/service.py")
+
+
+def test_standard_scope_selection() -> None:
+    # Named distributions feed erp-cli (the resolver reads them), so they
+    # run erp-cli plus dependents; the gates themselves are subset-checked.
+    assert {"standard"} <= run("distributions/standard.yaml")
+    assert "minimal" not in run("distributions/standard.yaml")
+    assert {"standard"} <= run("distributions/crm.yaml")
+    assert {"minimal", "standard"} <= run("distributions/minimal.yaml")
+    selected = run("schemas/distribution.schema.json")
+    assert {"erp-cli", "minimal", "standard"} <= selected
+    # Business changes never trigger the distribution gates.
+    assert "standard" not in run("modules/crm/metadata/entities/customer.yaml")
 
 
 def test_outputs_include_minimal_flag() -> None:

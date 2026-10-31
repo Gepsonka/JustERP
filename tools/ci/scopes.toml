@@ -69,7 +69,9 @@ kind = "python"
 paths = [
   "tools/erp-cli/**",
   "schemas/justerp.deploy.schema.json",
+  "schemas/distribution.schema.json",
   "schemas/module.schema.json",
+  "distributions/**",
   "examples/notes-distribution/**",
 ]
 deps = ["erp-core"]
@@ -99,13 +101,31 @@ tests = "tools/ci/tests"
 [scopes.minimal]
 kind = "minimal"
 # Core-only distribution gate (issue #177): runs when the build pipeline,
-# the core-only example, or the platform core module changes. Business
-# module changes must NOT trigger it (asserted in test_scopes.py).
+# the core-only example, the minimal distribution, or the platform core
+# module changes. Business module changes must NOT trigger it (asserted in
+# test_scopes.py).
 paths = [
+  "distributions/minimal.yaml",
   "examples/core-only/**",
   "tools/erp-cli/**",
   "tools/ci/check_minimal_distribution.py",
   "schemas/justerp.deploy.schema.json",
+  "schemas/distribution.schema.json",
+  "modules/core/**",
+]
+
+[scopes.standard]
+kind = "standard"
+# Standard distribution gate (issue #219): resolves, builds and boots the
+# `standard` named distribution and asserts only its listed modules exist.
+# Runs when the build pipeline, any named distribution, or the platform core
+# module changes. Business module changes must NOT trigger it.
+paths = [
+  "distributions/**",
+  "tools/erp-cli/**",
+  "tools/ci/check_minimal_distribution.py",
+  "schemas/justerp.deploy.schema.json",
+  "schemas/distribution.schema.json",
   "modules/core/**",
 ]
 

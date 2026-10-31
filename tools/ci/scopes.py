@@ -163,6 +163,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "licenses": flag("licenses"),
         "docs": flag("docs"),
         "minimal": flag("minimal"),
+        "standard": flag("standard"),
         "upgrade": flag("upgrade"),
         "summary": ", ".join(s.name for s in chosen) or "nothing to test",
     }
