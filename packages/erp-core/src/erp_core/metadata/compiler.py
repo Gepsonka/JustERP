@@ -296,6 +296,7 @@ class CompiledEntity(BaseModel):
     title_field: str | None = None
     search_fields: list[str] = Field(default_factory=list)
     metadata_version: int
+    has_attachments: bool = False
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
 
@@ -946,6 +947,9 @@ def compile_entity_document(
     except errors.ValidationError as exc:
         raise MetadataCompileError(str(exc), entity_key=entity_key, layer="naming") from exc
     search_fields = entity.get("search_fields") or []
+    has_attachments = bool(definition.get("attachments", False)) if isinstance(
+        definition, Mapping
+    ) else False
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
@@ -960,6 +964,7 @@ def compile_entity_document(
         else None,
         search_fields=[str(item) for item in search_fields],
         metadata_version=version,
+        has_attachments=has_attachments,
         fields=compiled_fields,
         views=stored_views,
     )
