@@ -38,6 +38,7 @@ jobs:
       e2e: true
       licenses: true
       docs: true
+      minimal: true
 
   result:
     name: Release result

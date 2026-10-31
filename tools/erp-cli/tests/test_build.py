@@ -1059,3 +1059,56 @@ def test_build_cli_modules_wiring(tmp_path: Path) -> None:
     )
     assert bad.exit_code != 0
     assert "unknown module" in bad.output
+
+
+def test_core_only_example_build_has_no_other_module(tmp_path: Path) -> None:
+    """Issue #177 core-only proof: examples/core-only builds without any crm trace."""
+    manifest = repo_root() / "examples" / "core-only" / "justerp.deploy.yaml"
+    assert manifest.is_file()
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "core-only-build",
+        lock_path=tmp_path / "core-only.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo_root(),
+        cache_dir=tmp_path / "cache-core-only",
+    )
+    backend = written["backend_dockerfile"].read_text(encoding="utf-8")
+    web = written["web_dockerfile"].read_text(encoding="utf-8")
+    index = written["frontend_index"].read_text(encoding="utf-8")
+    compose = written["compose"].read_text(encoding="utf-8")
+    assert "COPY modules ./modules" not in backend
+    assert "COPY modules ./modules" not in web
+    assert "COPY modules/core ./modules/core" in backend
+    for text in (backend, web, index, compose):
+        assert "crm" not in text.lower()
+    assert "CoreModule" in index
+    assert "NotesModule" not in index
+    assert "# Modules: core." in compose
+    requirements = written.get("backend_requirements")
+    if requirements is not None:
+        assert "crm" not in requirements.read_text(encoding="utf-8").lower()
+
+
+def test_core_only_adding_crm_back_changes_build(tmp_path: Path) -> None:
+    """Adding crm back to a core-only manifest changes the generated files accordingly."""
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "crm", "source": "builtin"},
+        ],
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "with-crm-build",
+        lock_path=tmp_path / "with-crm.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo_root(),
+        cache_dir=tmp_path / "cache-with-crm",
+    )
+    backend = written["backend_dockerfile"].read_text(encoding="utf-8")
+    assert "COPY modules/crm ./modules/crm" in backend
+    assert "CoreModule" in written["frontend_index"].read_text(encoding="utf-8")

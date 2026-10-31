@@ -1,0 +1,14 @@
+{
+  "distribution": "core-only",
+  "distribution_version": "0.1.0",
+  "lockVersion": 1,
+  "manifest": "justerp.deploy.yaml",
+  "manifest_sha256": "a4ded64a9bcc5efa53c97f26232a1c5a758b4a725c7f85deba73c4f2377ae973",
+  "modules": {
+    "core": {
+      "kind": "builtin",
+      "version": "0.1.0"
+    }
+  },
+  "platform": "0.1.0"
+}
