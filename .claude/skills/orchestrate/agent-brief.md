@@ -9,6 +9,8 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
 
 ## While you work
 
+- Playwright: run the e2e suite with your own port (`PLAYWRIGHT_PORT=<5200 + issue % 700> pnpm exec playwright test`), never on the default 5173, which other checkouts use.
+- **Context budget.** Your context window is limited, and a provider error (HTTP 400, "invalid parameters") means it overflowed and the session is lost. A tool result stays in the context for the rest of the session. So never read a large file whole: `ARCHITECTURE.md` is about 100 KB and every file in `skills/` about 20 KB. Find the section first (`grep -n '^## ' ARCHITECTURE.md`), then read only that range (`offset`/`limit` or `sed -n 'A,Bp'`), and read only the `skills/` files the ticket needs, in ranges. Do not read many large files in one parallel batch; prefer `grep -n` and short ranges to whole files; cap command output with `| head`. Commit after every coherent step (a work-in-progress commit is fine) so that nothing is lost if the session dies.
 - Work only inside this worktree, on the branch that is checked out. Do not switch branches.
 - Do exactly what the issue asks. No unrelated refactors or drive-by changes. If the issue is ambiguous, make the most reasonable choice that fits `ARCHITECTURE.md` and say so in your report.
 - Every new behavior gets tests. Never weaken, skip or delete a test to make it pass.
