@@ -30,6 +30,7 @@ jobs:
       modules: ${{ steps.scopes.outputs.modules }}
       db: ${{ steps.scopes.outputs.db }}
       e2e: ${{ steps.scopes.outputs.e2e }}
+      openapi: ${{ steps.scopes.outputs.openapi }}
       licenses: ${{ steps.scopes.outputs.licenses }}
       docs: ${{ steps.scopes.outputs.docs }}
       minimal: ${{ steps.scopes.outputs.minimal }}
@@ -63,6 +64,9 @@ jobs:
       modules: ${{ needs.scope.outputs.modules }}
       db: ${{ needs.scope.outputs.db == 'true' }}
       e2e: ${{ needs.scope.outputs.e2e == 'true' }}
+      openapi: ${{ needs.scope.outputs.openapi == 'true' }}
+      base: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || '' }}
+      head: ${{ github.event.pull_request.head.sha || github.sha }}
       licenses: ${{ needs.scope.outputs.licenses == 'true' }}
       docs: ${{ needs.scope.outputs.docs == 'true' }}
       minimal: ${{ needs.scope.outputs.minimal == 'true' }}

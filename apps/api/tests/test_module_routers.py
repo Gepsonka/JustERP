@@ -358,7 +358,9 @@ async def test_summary_for_tenant_without_module_is_404(tenants: dict[str, Any])
     response = await _request(app, "GET", SUMMARY)
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
+    body = response.json()
+    assert body["type"] == "not_found"
+    assert body["status"] == 404
 
 
 async def test_summary_for_unknown_module_is_404(tenants: dict[str, Any]) -> None:
@@ -367,7 +369,9 @@ async def test_summary_for_unknown_module_is_404(tenants: dict[str, Any]) -> Non
     response = await _request(app, "GET", "/api/v1/m/nope/summary")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
+    body = response.json()
+    assert body["type"] == "not_found"
+    assert body["status"] == 404
 
 
 async def test_summary_counts_never_include_other_tenants(

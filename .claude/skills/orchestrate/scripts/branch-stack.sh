@@ -2,7 +2,9 @@
 # A private local Supabase stack for one ticket's branch: its own database (with the real auth schema),
 # Auth, REST gateway and realtime, on its own ports, so the branch's migrations, pgTAP, API and UI can be
 # tested without touching the shared dev stack or other branches. Studio, storage, analytics, logs, mail and
-# edge functions are not started (about 650 MB per stack).
+# edge functions are not started (about 650 MB per stack). A private RustFS (S3) container runs next to it
+# (`justerp-b<N>-rustfs`, ports base+8/base+9, its own volume): nothing in a ticket may use another project's
+# storage, in particular not the MinIO that other stacks on a developer machine keep on :9000.
 #
 # Usage: branch-stack.sh up <issue> [--demo]   start (or reuse) the stack, apply pending migrations,
 #                                              install the modules; --demo also creates a demo tenant and login
@@ -36,6 +38,13 @@ SRC="${ORCH_STACK_SRC:-$WT}"
 # Ten ports per issue: api, db, studio, inbucket, analytics, pooler, shadow, inspector, two spare.
 BASE=$((56000 + (ISSUE % 300) * 10))
 API_PORT=$BASE; DB_PORT=$((BASE + 1))
+S3_PORT=$((BASE + 8)); S3_CONSOLE_PORT=$((BASE + 9))
+S3_CONTAINER="$PROJECT-rustfs"
+S3_VOLUME="$PROJECT-rustfs-data"
+S3_IMAGE="rustfs/rustfs:1.0.4"   # the version docker-compose.yml pins
+S3_BUCKET_NAME="justerp"
+# The dev credentials of docker-compose.yml (not secrets; the container listens on 127.0.0.1 only).
+S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 
 write_project() {
   mkdir -p "$DIR/supabase"
@@ -87,7 +96,7 @@ write_env() {
   umask 077
   {
     # Everything the main checkout's .env defines, then the branch's own endpoints on top.
-    [[ -f "$ROOT/.env" ]] && grep -vE '^(SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL|JWT_JWKS_URL|JWT_ISS|VITE_SUPABASE_URL|VITE_SUPABASE_ANON_KEY)=' "$ROOT/.env"
+    [[ -f "$ROOT/.env" ]] && grep -vE '^(SUPABASE_URL|SUPABASE_ANON_KEY|SUPABASE_SERVICE_ROLE_KEY|DATABASE_URL|JWT_JWKS_URL|JWT_ISS|VITE_SUPABASE_URL|VITE_SUPABASE_ANON_KEY|S3_[A-Z_]+|S3_TEST_ENDPOINT)=' "$ROOT/.env"
     echo "SUPABASE_URL=http://127.0.0.1:$API_PORT"
     echo "SUPABASE_ANON_KEY=$anon"
     echo "SUPABASE_SERVICE_ROLE_KEY=$service"
@@ -98,6 +107,12 @@ write_env() {
     echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:$DB_PORT/postgres"
     echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:$DB_PORT/postgres"
     echo "WORKER_DATABASE_URL=postgresql://erp_worker:postgres@127.0.0.1:$DB_PORT/postgres"
+    echo "S3_ENDPOINT_URL=http://127.0.0.1:$S3_PORT"
+    echo "S3_TEST_ENDPOINT=http://127.0.0.1:$S3_PORT"
+    echo "S3_BUCKET=$S3_BUCKET_NAME"
+    echo "S3_ACCESS_KEY=$S3_KEY"
+    echo "S3_SECRET_KEY=$S3_SECRET"
+    echo "S3_REGION=us-east-1"
     echo "BRANCH_STACK=$PROJECT"
     echo "BRANCH_STACK_DIR=$DIR"
   } > "$ENV_FILE"
@@ -107,6 +122,41 @@ write_env() {
     local exclude; exclude="$(git -C "$ROOT" rev-parse --path-format=absolute --git-path info/exclude)"
     grep -qx '/.stack.env' "$exclude" 2>/dev/null || echo '/.stack.env' >> "$exclude"
   fi
+}
+
+s3_running() { docker ps --format '{{.Names}}' | grep -qx "$S3_CONTAINER"; }
+start_s3() {
+  s3_running && return 0
+  docker rm -f "$S3_CONTAINER" > /dev/null 2>&1 || true
+  lsof -nP -iTCP:"$S3_PORT" -sTCP:LISTEN > /dev/null 2>&1 && { echo "port $S3_PORT is in use" >&2; return 1; }
+  docker run -d --name "$S3_CONTAINER" \
+    -p "127.0.0.1:$S3_PORT:9000" -p "127.0.0.1:$S3_CONSOLE_PORT:9001" \
+    -e RUSTFS_ADDRESS=":9000" -e RUSTFS_CONSOLE_ADDRESS=":9001" -e RUSTFS_CONSOLE_ENABLE=true \
+    -e RUSTFS_ACCESS_KEY="$S3_KEY" -e RUSTFS_SECRET_KEY="$S3_SECRET" \
+    -v "$S3_VOLUME:/data" "$S3_IMAGE" > /dev/null
+}
+# Create the bucket on OUR container only (the endpoint is this stack's own port).
+ensure_bucket() {
+  local i
+  for i in $(seq 1 30); do
+    if ( set -a; source "$ENV_FILE"; set +a; cd "$SRC" && uv run --all-packages --all-groups python - <<'PY' ) 2>/dev/null
+import os, sys
+import boto3
+from botocore.exceptions import ClientError
+endpoint = os.environ["S3_ENDPOINT_URL"]
+assert endpoint.startswith("http://127.0.0.1:") and not endpoint.endswith(":9000"), endpoint
+client = boto3.client("s3", endpoint_url=endpoint, aws_access_key_id=os.environ["S3_ACCESS_KEY"],
+                      aws_secret_access_key=os.environ["S3_SECRET_KEY"], region_name="us-east-1")
+try:
+    client.create_bucket(Bucket=os.environ["S3_BUCKET"])
+except ClientError as exc:
+    if exc.response["Error"]["Code"] not in ("BucketAlreadyOwnedByYou", "BucketAlreadyExists"):
+        raise
+PY
+    then return 0; fi
+    sleep 1
+  done
+  return 1
 }
 
 run_in_env() { ( set -a; source "$ENV_FILE"; set +a; cd "$SRC" && "$@" ); }
@@ -125,7 +175,9 @@ case "$cmd" in
       sb start -x studio,storage-api,imgproxy,mailpit,postgres-meta,edge-runtime,logflare,vector,supavisor > "$STATE/stack.log" 2>&1 \
         || { tail -n 20 "$STATE/stack.log" >&2; exit 1; }
     fi
+    start_s3 || { echo "could not start RustFS" >&2; exit 1; }
     write_env || { echo "could not read the stack status" >&2; exit 1; }
+    ensure_bucket || echo "warning: could not create the bucket (RustFS not ready yet?)" >&2
     run_in_env uv run --all-packages --all-groups erp modules install --all > "$STATE/stack-modules.log" 2>&1 \
       || { tail -n 10 "$STATE/stack-modules.log" >&2; echo "modules install failed" >&2; exit 1; }
     if [[ -n "$demo" && ! -f "$DEMO_FILE" ]]; then
@@ -153,13 +205,15 @@ case "$cmd" in
     echo "$ENV_FILE"
     ;;
   status)
-    if running; then echo "issue $ISSUE: running, api :$API_PORT, db :$DB_PORT"; else echo "issue $ISSUE: not running"; fi
+    if running; then echo "issue $ISSUE: running, api :$API_PORT, db :$DB_PORT, s3 :$S3_PORT$(s3_running || echo ' (not running)')"; else echo "issue $ISSUE: not running"; fi
     ;;
   down)
     if [[ -d "$DIR" ]]; then
       sb stop --no-backup > /dev/null 2>&1 || true
       rm -rf "$DIR"
     fi
+    docker rm -f "$S3_CONTAINER" > /dev/null 2>&1 || true
+    docker volume rm "$S3_VOLUME" > /dev/null 2>&1 || true
     rm -f "$ENV_FILE" "$DEMO_FILE" "$WT/.stack.env" 2>/dev/null || true
     echo "stack $PROJECT removed"
     ;;

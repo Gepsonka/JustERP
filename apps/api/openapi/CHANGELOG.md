@@ -1,0 +1,24 @@
+# Public API changelog (issue #104)
+
+The versioned contract of the tenant-agnostic document
+(`openapi.v1.json`, served live at `GET /openapi.json`). One major version
+at a time: a PR that makes a breaking change (see `tools/ci/openapi_diff.py`
+for the classifier) must bump `info.version` in `create_app()` and add an
+entry here, or the `openapi-contract` CI scope fails. The full deprecation
+policy lives in the public API conventions page
+(`apps/docs/public/api/conventions.md`).
+
+## 1.0 — 2026-10-31 (baseline)
+
+First committed snapshot of the static document (slice 1). Baseline for the
+breaking-change gate; not a stability promise yet.
+
+- 46 paths: resource CRUD/bulk/search/aggregate/timeline/comments, compiled
+  metadata, navigation, session, modules, settings, shares, preferences,
+  theme, webhooks, inspector, customization, per-tenant OpenAPI.
+- Conventions introduced alongside the baseline (see the conventions page):
+  every error is `application/problem+json` with `{type, title, status}`;
+  `Idempotency-Key` on resource `POST`s; `RateLimit-*` headers;
+  `Deprecation`/`Sunset` opt-in; `?fields` on list and get-one; `ETag` +
+  `If-None-Match` on list/get-one/metadata; `If-Match` alias for the body
+  `version` on `PATCH`.

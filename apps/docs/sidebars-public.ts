@@ -5,6 +5,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "index" },
     { type: "doc", id: "getting-started" },
     { type: "doc", id: "working-with-documents" },
+    { type: "doc", id: "import-export" },
     {
       type: "category",
       label: "Administration",
@@ -43,7 +44,13 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "API",
       link: { type: "doc", id: "api/index" },
-      items: ["api/index", "api-reference/index", "api-reference/paths", "api-reference/schemas"],
+      items: [
+        "api/index",
+        "api/conventions",
+        "api-reference/index",
+        "api-reference/paths",
+        "api-reference/schemas",
+      ],
     },
     {
       type: "category",

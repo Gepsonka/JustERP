@@ -7,13 +7,34 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from fastapi import Depends, Request
+from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
+from erp_api.http_cache import (
+    apply_if_match,
+    entity_etag,
+    is_not_modified,
+    list_etag,
+    parse_if_match,
+)
+from erp_api.idempotency import (
+    IDEMPOTENCY_KEY_HEADER,
+    claim_for_request,
+    complete_for_request,
+    replay_response,
+)
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.aggregate import aggregate_documents
+from erp_api.resource.attachments import (
+    AttachmentStore,
+    delete_attachment,
+    download_attachment,
+    finalize_attachment_upload,
+    list_attachments,
+    request_attachment_upload,
+)
 from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
 from erp_api.resource.comments import (
     create_comment,
@@ -71,6 +92,7 @@ def _engine(
 )
 async def list_resources(
     entity: str,
+    request: Request,
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
@@ -79,7 +101,7 @@ async def list_resources(
     order_by: str | None = None,
     limit: int = _LIST_LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> JSONResponse:
+) -> Response:
     """List documents with filter DSL and keyset pagination (§12)."""
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
@@ -92,7 +114,10 @@ async def list_resources(
         limit=limit,
         cursor=cursor,
     )
-    return JSONResponse(content=result)
+    etag = list_etag(result)
+    if is_not_modified(request, etag):
+        return Response(status_code=304, headers={"ETag": etag})
+    return JSONResponse(content=result, headers={"ETag": etag})
 
 
 @router.post(
@@ -101,6 +126,7 @@ async def list_resources(
     responses={
         400: {"description": "Validation failed"},
         404: {"description": "Unknown entity"},
+        422: {"description": "Idempotency key reused with a different body"},
     },
 )
 async def create_resource(
@@ -109,12 +135,24 @@ async def create_resource(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
-    """Create a document through the §11 lifecycle (201 with the document)."""
+    """Create a document through the §11 lifecycle (201 with the document).
+
+    Accepts ``Idempotency-Key`` (issue #104): a replay with the same key
+    and body returns the original response with ``Idempotent-Replay``.
+    """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
+    raw = await request.body()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    if replay is not None:
+        return replay_response(replay)
     body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
     document = await create_document(engine, entity, body)
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=201, body=document)
     return JSONResponse(status_code=201, content=document)
 
 
@@ -122,6 +160,7 @@ async def create_resource(
     "/{entity}/bulk",
     responses={
         400: {"description": "Bad mode, too many items, or an item failed (atomic)"},
+        422: {"description": "Idempotency key reused with a different body"},
         404: {"description": "Unknown entity"},
         409: {"description": "An item is stale or conflicts (atomic)"},
     },
@@ -133,14 +172,20 @@ async def bulk_resources(
     tx: TransactionContext,
     registries: RegistriesContext,
     atomic: bool = True,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
     """Create or update up to 200 documents in one request (§12).
 
     Body: ``{"mode": "create"|"update", "items": [...]}``; update
     items carry their ``id`` and current ``version``. ``?atomic=false``
     returns per-item results (207 when some items fail) instead of
-    rolling everything back.
+    rolling everything back. Accepts ``Idempotency-Key`` (issue #104).
     """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
+    raw = await request.body()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    if replay is not None:
+        return replay_response(replay)
     body = await _json_body(request)
     mode = body.get("mode")
     items = body.get("items")
@@ -155,6 +200,8 @@ async def bulk_resources(
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
     status, result = await bulk_write(engine, entity, mode, items, atomic=atomic)
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=status, body=result)
     return JSONResponse(status_code=status, content=result)
 
 
@@ -216,23 +263,34 @@ async def aggregate_resources(
 @router.get(
     "/{entity}/{document_id}",
     responses={
+        400: {"description": "Bad fields selection"},
         404: {"description": "Unknown entity or document"},
     },
 )
 async def get_resource(
     entity: str,
     document_id: str,
+    request: Request,
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
-) -> JSONResponse:
-    """Read one document by id (404 when missing, deleted or foreign)."""
+    fields: str | None = None,
+) -> Response:
+    """Read one document by id (404 when missing, deleted or foreign).
+
+    ``?fields=a,b`` projects the document like the list endpoint (issue
+    #104); the response carries ``ETag: "<version>"`` and answers ``304``
+    on ``If-None-Match``.
+    """
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
-    document = await read_document(_engine(ctx, tx, registries), entity, wanted)
-    return JSONResponse(content=document)
+    document = await read_document(_engine(ctx, tx, registries), entity, wanted, fields=fields)
+    etag = entity_etag(int(document["version"]))
+    if is_not_modified(request, etag):
+        return Response(status_code=304, headers={"ETag": etag})
+    return JSONResponse(content=document, headers={"ETag": etag})
 
 
 @router.get(
@@ -320,6 +378,7 @@ async def list_resource_mentionable(
     responses={
         400: {"description": "Validation failed"},
         404: {"description": "Unknown entity or document"},
+        422: {"description": "Idempotency key reused with a different body"},
     },
 )
 async def create_resource_comment(
@@ -329,14 +388,25 @@ async def create_resource_comment(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
-    """Comment on a document; the author comes from the token (§20)."""
+    """Comment on a document; the author comes from the token (§20).
+
+    Accepts ``Idempotency-Key`` (issue #104).
+    """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    raw = await request.body()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    if replay is not None:
+        return replay_response(replay)
     body = await _json_body(request)
     document = await create_comment(_engine(ctx, tx, registries), entity, wanted, body)
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=201, body=document)
     return JSONResponse(status_code=201, content=document)
 
 
@@ -403,6 +473,7 @@ async def delete_resource_comment(
     "/{entity}/{document_id}/actions/{action}",
     responses={
         400: {"description": "Wrong state, non-submittable entity or bad version"},
+        422: {"description": "Idempotency key reused with a different body"},
         404: {"description": "Unknown entity, document or action"},
         409: {"description": "Stale version or name clash on amend"},
     },
@@ -415,14 +486,24 @@ async def run_lifecycle_action(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
-    """Run a lifecycle action: ``submit``, ``cancel`` or ``amend`` (§11, §12)."""
+    """Run a lifecycle action: ``submit``, ``cancel`` or ``amend`` (§11, §12).
+
+    Accepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after
+    a timeout replays instead of double-submitting.
+    """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
     if action not in _ACTION_RIGHTS:
         raise errors.NotFound(f"Unknown {entity} action {action!r}")
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    raw = await request.body()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    if replay is not None:
+        return replay_response(replay)
     body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
     if action == "submit":
@@ -431,6 +512,8 @@ async def run_lifecycle_action(
         document = await cancel_document(engine, entity, wanted, body)
     else:
         document = await amend_document(engine, entity, wanted, body)
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=200, body=document)
     return JSONResponse(content=document)
 
 
@@ -479,12 +562,182 @@ async def patch_resource(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
+    if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> JSONResponse:
-    """Patch a document; the body must carry the current ``version`` (§11)."""
+    """Patch a document; the body must carry the current ``version`` (§11).
+
+    ``If-Match"`` is accepted as an alias for the body ``version`` (issue
+    #104): a lone ``If-Match: "3"`` guards the write, and when both are
+    present they must agree. The response carries the new ``ETag``.
+    """
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     body = await _json_body(request)
+    body = apply_if_match(body, parse_if_match(if_match))
     document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
-    return JSONResponse(content=document)
+    return JSONResponse(content=document, headers={"ETag": entity_etag(int(document["version"]))})
+
+
+def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:
+    """Parse an attachment id; malformed ids read as 404 (no existence leak)."""
+    try:
+        return UUID(attachment_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown attachment {attachment_id!r} on {entity}") from exc
+
+
+@router.post(
+    "/{entity}/attachments/uploads",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def request_parentless_attachment_upload(
+    entity: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Start an upload for a document being created (§20).
+
+    Returns a ``pending`` attachment id plus a presigned PUT; the document
+    write claims the id, and unclaimed rows are purged after the TTL.
+    """
+    body = await _json_body(request)
+    result = await request_attachment_upload(
+        _engine(ctx, tx, registries), entity, None, body, store=store
+    )
+    return JSONResponse(status_code=201, content=result)
+
+
+@router.post(
+    "/{entity}/{document_id}/attachments/uploads",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def request_document_attachment_upload(
+    entity: str,
+    document_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Start an upload on an existing document (needs write; §20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    result = await request_attachment_upload(
+        _engine(ctx, tx, registries), entity, wanted, body, store=store
+    )
+    return JSONResponse(status_code=201, content=result)
+
+
+@router.post(
+    "/{entity}/attachments/{attachment_id}/finalize",
+    responses={
+        400: {"description": "Validation failed or missing object"},
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def finalize_document_attachment_upload(
+    entity: str,
+    attachment_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Verify the stored object and mark the upload ``attached`` (§20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    # The checksum is optional, so an empty body finalizes as-is.
+    body = await _json_body(request) if await request.body() else {}
+    result = await finalize_attachment_upload(
+        _engine(ctx, tx, registries), entity, wanted, body, store=store
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}/attachments",
+    responses={
+        400: {"description": "Bad limit"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_document_attachments(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+    field_name: str | None = None,
+    limit: int = 100,
+) -> JSONResponse:
+    """A document's attached files with fresh download URLs (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_attachments(
+        _engine(ctx, tx, registries),
+        entity,
+        wanted,
+        store=store,
+        field_name=field_name,
+        limit=limit,
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/attachments/{attachment_id}",
+    responses={
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def read_document_attachment(
+    entity: str,
+    attachment_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """One attachment with a fresh download URL (needs read; §20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    result = await download_attachment(_engine(ctx, tx, registries), entity, wanted, store=store)
+    return JSONResponse(content=result)
+
+
+@router.delete(
+    "/{entity}/attachments/{attachment_id}",
+    responses={
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def remove_document_attachment(
+    entity: str,
+    attachment_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Soft-delete one attachment; the parent must be writable (§20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    await delete_attachment(_engine(ctx, tx, registries), entity, wanted)
+    return Response(status_code=204)

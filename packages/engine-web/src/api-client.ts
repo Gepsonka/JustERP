@@ -123,6 +123,102 @@ export interface AggregateGroup {
   other?: boolean;
 }
 
+/** One CSV/XLSX column: parsed header plus the suggested writable field. */
+export interface ImportPreviewColumn {
+  header: string;
+  suggested: string | null;
+}
+
+/** One writable field the preview suggests mappings against. */
+export interface ImportPreviewField {
+  name: string;
+  label: string;
+  type: string;
+  required: boolean;
+}
+
+/** One dry-run row: coerced values plus that row's validation problems. */
+export interface ImportPreviewRow {
+  row: number;
+  values: Record<string, unknown>;
+  errors: { field: string; message: string }[];
+}
+
+/** `POST /api/v1/import/{entity}` response: preview, no writes. */
+export interface ImportPreview {
+  job: TransferJob;
+  columns: string[];
+  suggested_mapping: Record<string, string | null>;
+  fields: ImportPreviewField[];
+  rows: ImportPreviewRow[];
+  validation: { valid: number; invalid: number };
+}
+
+/** Options for `POST /api/v1/import/{entity}/{job}/run`. */
+export interface RunImportOptions {
+  columnMapping: Record<string, string | null>;
+  mode?: "create" | "update";
+  keyField?: string;
+  onMissing?: "create" | "error";
+  onError?: "collect" | "fail";
+  atomic?: boolean;
+}
+
+/** `POST .../run` response: per-row summary, never the row data. */
+export interface RunImportResult {
+  job_id: string;
+  status: string;
+  summary: {
+    created: number;
+    updated: number;
+    failed: number;
+    total: number;
+    truncated_report: boolean;
+  };
+  has_error_report: boolean;
+}
+
+/** One row of `core.transfer_job`: progress counters plus the summary. */
+export interface TransferJob {
+  id: string;
+  tenant_id: string;
+  kind: "import" | "export";
+  entity_key: string;
+  status: "preview" | "pending" | "running" | "done" | "failed" | "expired";
+  requested_by: string;
+  file_name: string | null;
+  content_type: string | null;
+  total_rows: number;
+  done_rows: number;
+  failed_rows: number;
+  expires_at: string;
+  summary: Record<string, unknown> | null;
+  has_result: boolean;
+}
+
+/** Options for `POST /api/v1/export/{entity}`. */
+export interface StartExportOptions {
+  columns?: string[] | null;
+  filters?: Record<string, unknown> | string | null;
+  orderBy?: string | null;
+  format?: "csv" | "xlsx";
+  limit?: number;
+}
+
+/** `POST /api/v1/export/{entity}` response: the finished-file job. */
+export interface StartExportResult {
+  job_id: string;
+  status: string;
+  summary: { rows: number; format: string; truncated: boolean };
+}
+
+/** A downloaded result file: payload plus the server's filename. */
+export interface DownloadedFile {
+  blob: Blob;
+  filename: string;
+  contentType: string;
+}
+
 /** Aggregate response: ordered groups plus the whole-query total. */
 export interface AggregateResponse {
   groups: AggregateGroup[];
@@ -201,6 +297,42 @@ export interface MentionableItem {
   label: string;
 }
 
+/**
+ * One file on a document (`ARCHITECTURE.md` §20). Responses never carry
+ * storage keys, bucket names or internal URLs — only short-lived presigned
+ * URLs minted per request. `attached_at` is the finalize time (ISO).
+ */
+export interface AttachmentItem {
+  id: string;
+  entity: string;
+  parent_id: string | null;
+  field_name: string | null;
+  filename: string;
+  content_type: string;
+  size: number;
+  checksum_sha256: string | null;
+  status: string;
+  uploaded_by: string | null;
+  attached_at: string | null;
+  /** Present on list/get responses; fresh per request. */
+  download_url?: string;
+  /** Seconds the URLs stay valid. */
+  expires_in?: number;
+}
+
+export interface AttachmentListResponse {
+  items: AttachmentItem[];
+}
+
+/** Created by `requestAttachmentUpload`: id plus the browser's PUT target. */
+export interface RequestUploadResponse {
+  id: string;
+  status: string;
+  upload_url: string;
+  expires_in: number;
+  filename: string;
+}
+
 export interface SearchLinksOptions {
   /** Search text (`q`). Empty or blank returns no rows. */
   query?: string;
@@ -275,10 +407,12 @@ export function createApiClient(opts: ApiClientOptions) {
   ): Promise<T> {
     const token = opts.getToken();
     const hasBody = init?.body !== undefined;
+    // FormData sets its own multipart boundary: never force JSON on it.
+    const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
     const res = await fetch(`${opts.baseUrl}${path}`, {
       ...init,
       headers: {
-        ...(hasBody ? { "content-type": "application/json" } : {}),
+        ...(hasBody && !isForm ? { "content-type": "application/json" } : {}),
         ...(token !== undefined && token !== null && token.length > 0
           ? { authorization: `Bearer ${token}` }
           : {}),
@@ -337,6 +471,41 @@ export function createApiClient(opts: ApiClientOptions) {
     if (params.cursor !== undefined) query.set("cursor", params.cursor);
     const text = query.toString();
     return text.length > 0 ? `?${text}` : "";
+  }
+
+  /**
+   * Download one result file (error report, finished export). The response
+   * is a Blob with the server's filename; failures surface as `ApiError`
+   * exactly like JSON endpoints, so dialogs share one error renderer.
+   */
+  async function download(path: string, init?: RequestInit): Promise<DownloadedFile> {
+    const token = opts.getToken();
+    const res = await fetch(`${opts.baseUrl}${path}`, {
+      ...init,
+      headers: {
+        ...(token !== undefined && token !== null && token.length > 0
+          ? { authorization: `Bearer ${token}` }
+          : {}),
+        ...init?.headers,
+      },
+    });
+    if (!res.ok) {
+      let message = `Request failed: ${res.status}`;
+      try {
+        message = errorMessage(await res.json(), message);
+      } catch {
+        message = res.status === 403 ? "Not allowed" : message;
+      }
+      if (res.status === 401) opts.onUnauthorized?.();
+      throw new ApiError(res.status, message);
+    }
+    const disposition = res.headers.get("content-disposition") ?? "";
+    const match = /filename="([^"]+)"/.exec(disposition);
+    return {
+      blob: await res.blob(),
+      filename: match?.[1] ?? "download",
+      contentType: res.headers.get("content-type") ?? "application/octet-stream",
+    };
   }
 
   return {
@@ -796,6 +965,73 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
+     * Document attachments (`ARCHITECTURE.md` §20). Uploads go straight
+     * to storage: `requestAttachmentUpload` returns a `pending` id plus a
+     * presigned PUT, the browser PUTs the bytes, then `finalize` verifies
+     * size/checksum (and image magic bytes) and marks the row `attached`.
+     * Pass `documentId: null` for a document being created; the write
+     * claims the ids. Permission model: upload needs write on the parent
+     * (or create for a new document), list/download need read, delete
+     * needs write — another tenant's id reads as 404.
+     */
+    requestAttachmentUpload: (
+      entity: string,
+      documentId: string | null,
+      payload: { filename: string; size: number; content_type: string; field_name?: string },
+    ): Promise<RequestUploadResponse> => {
+      const path =
+        documentId === null
+          ? `/api/v1/resource/${entity}/attachments/uploads`
+          : `/api/v1/resource/${entity}/${documentId}/attachments/uploads`;
+      return request<RequestUploadResponse>(path, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /** Verify the stored object and mark the upload `attached`. */
+    finalizeAttachmentUpload: (
+      entity: string,
+      attachmentId: string,
+      payload: { checksum_sha256?: string },
+    ): Promise<AttachmentItem> =>
+      request<AttachmentItem>(`/api/v1/resource/${entity}/attachments/${attachmentId}/finalize`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** A document's attached files, newest first, with fresh download URLs. */
+    listAttachments: (
+      entity: string,
+      documentId: string,
+      params?: { limit?: number; field_name?: string; signal?: AbortSignal },
+    ): Promise<AttachmentListResponse> => {
+      const query = new URLSearchParams();
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      if (params?.field_name !== undefined) query.set("field_name", params.field_name);
+      const suffix = query.toString();
+      return request<AttachmentListResponse>(
+        `/api/v1/resource/${entity}/${documentId}/attachments${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** One attached file with a fresh download URL (read on the parent). */
+    getAttachment: (
+      entity: string,
+      attachmentId: string,
+      options?: RequestOptions,
+    ): Promise<AttachmentItem> =>
+      request<AttachmentItem>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
+        signal: options?.signal,
+      }),
+
+    /** Soft-delete one file (write on the parent); the cleanup job purges it. */
+    deleteAttachment: (entity: string, attachmentId: string): Promise<void> =>
+      request<void>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
+        method: "DELETE",
+      }),
+    /**
      * Tenant members who may read the document, for @mentions (§20).
      * At most `limit` (default 20, max 20) `{ id, label }` rows, keyed
      * off the current tenant — other tenants' members never appear.
@@ -867,6 +1103,74 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "POST",
         body: JSON.stringify({ force: options?.force ?? false }),
       }),
+
+    /**
+     * Store one CSV/XLSX upload and return its validation preview: detected
+     * columns, the suggested column mapping, sample rows and dry-run
+     * validation (no writes). Needs the entity's create right (issue #52).
+     */
+    previewImport: (entity: string, file: File): Promise<ImportPreview> => {
+      const form = new FormData();
+      form.append("file", file, file.name);
+      return request<ImportPreview>(`/api/v1/import/${entity}`, {
+        method: "POST",
+        body: form,
+      });
+    },
+
+    /**
+     * Run a confirmed import through the single write path. `column_mapping`
+     * maps file columns to writable field names (`null` skips the column).
+     */
+    runImport: (
+      entity: string,
+      jobId: string,
+      options: RunImportOptions,
+    ): Promise<RunImportResult> =>
+      request<RunImportResult>(`/api/v1/import/${entity}/${jobId}/run`, {
+        method: "POST",
+        body: JSON.stringify({
+          column_mapping: options.columnMapping,
+          mode: options.mode ?? "create",
+          key_field: options.keyField ?? null,
+          on_missing: options.onMissing ?? "error",
+          on_error: options.onError ?? "collect",
+          atomic: options.atomic ?? false,
+        }),
+      }),
+
+    /** Poll one import job (progress rows while running, summary when done). */
+    importJob: (entity: string, jobId: string, options?: RequestOptions): Promise<TransferJob> =>
+      request<TransferJob>(`/api/v1/import/${entity}/${jobId}`, { signal: options?.signal }),
+
+    /** The failed-rows CSV of a finished import (requester or Tenant Admin). */
+    downloadImportErrors: (entity: string, jobId: string): Promise<DownloadedFile> =>
+      download(`/api/v1/import/${entity}/${jobId}/errors`),
+
+    /**
+     * Export the list's current view as a finished-file job (issue #52).
+     * `columns` defaults to the list columns; `filters`/`order_by` carry the
+     * list's current state. Reads respect the list's permission checks.
+     */
+    startExport: (entity: string, options?: StartExportOptions): Promise<StartExportResult> =>
+      request<StartExportResult>(`/api/v1/export/${entity}`, {
+        method: "POST",
+        body: JSON.stringify({
+          columns: options?.columns ?? null,
+          filters: options?.filters ?? null,
+          order_by: options?.orderBy ?? null,
+          format: options?.format ?? "csv",
+          limit: options?.limit ?? 5000,
+        }),
+      }),
+
+    /** Poll one export job (done carries the row count and truncation flag). */
+    exportJob: (entity: string, jobId: string, options?: RequestOptions): Promise<TransferJob> =>
+      request<TransferJob>(`/api/v1/export/${entity}/${jobId}`, { signal: options?.signal }),
+
+    /** Download a finished export (the requester or a Tenant Admin only). */
+    downloadExport: (entity: string, jobId: string): Promise<DownloadedFile> =>
+      download(`/api/v1/export/${entity}/${jobId}/download`),
   };
 }
 

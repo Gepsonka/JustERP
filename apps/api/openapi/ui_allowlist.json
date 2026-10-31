@@ -1,0 +1,4 @@
+{
+  "_note": "UI-to-API contract allowlist (issue #104, slice 1). Every URL the web client uses must map to a documented operation in apps/api/openapi/openapi.v1.json (method + path template, placeholder names ignored). Entries here are the deliberate exceptions: UI calls with no public counterpart yet, each with a reason and a follow-up. Format: {\"method\": \"GET\", \"path\": \"/api/v1/...\", \"reason\": \"...\"}. Paths use literal segments (no ${...} templates). An entry that matches the snapshot again fails the test as stale — remove it instead of keeping it.",
+  "allow": []
+}

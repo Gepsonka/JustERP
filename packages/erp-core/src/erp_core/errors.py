@@ -31,6 +31,16 @@ class ValidationError(DomainError):
         self.field_errors: list[dict[str, str]] = list(field_errors or [])
 
 
+class UnprocessableError(ValidationError):
+    """A syntactically valid request the API refuses to apply; HTTP 422.
+
+    Shares the ``validation_error`` problem shape with :class:`ValidationError`
+    but keeps its status code: 400 is a semantic rejection (bad field value),
+    422 is a request-shape rejection (FastAPI body errors, an idempotency key
+    reused with a different body). Carries ``field_errors`` the same way.
+    """
+
+
 class PermissionDenied(DomainError):
     pass
 

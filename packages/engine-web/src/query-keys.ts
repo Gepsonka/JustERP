@@ -9,6 +9,13 @@ export const resourceKeys = {
     [...resourceKeys.entity(entity), "aggregate", params] as const,
 };
 
+/** Import/export job cache keys (`/api/v1/import|export/{entity}`, issue #52). */
+export const transferKeys = {
+  all: ["transfer"] as const,
+  job: (kind: "import" | "export", entity: string, jobId: string) =>
+    [...transferKeys.all, kind, entity, jobId] as const,
+};
+
 /** Shell navigation cache key (`GET /api/v1/meta/navigation`). */
 export const navigationKeys = {
   all: ["navigation"] as const,

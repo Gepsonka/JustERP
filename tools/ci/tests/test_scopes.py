@@ -38,9 +38,17 @@ def test_glob_matching() -> None:
 def test_leaf_change_runs_only_that_scope() -> None:
     assert run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py") == {"erp-remote-sdk"}
     # API changes also run the db job (it runs pytest -m db for the API),
-    # the bench scope (its unit tests import erp_api), and the api-reference
-    # scope (its drift test regenerates the OpenAPI reference from the API).
-    assert run("apps/api/src/erp_api/main.py") == {"api", "api-reference", "bench", "e2e", "db"}
+    # the bench scope (its unit tests import erp_api), the api-reference
+    # scope (its drift test regenerates the OpenAPI reference from the API),
+    # and the openapi-contract scope (its snapshot covers the API routes).
+    assert run("apps/api/src/erp_api/main.py") == {
+        "api",
+        "api-reference",
+        "bench",
+        "e2e",
+        "db",
+        "openapi-contract",
+    }
     # Worker changes also run the db job (it runs pytest -m db for the worker).
     assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db"}
 
@@ -85,7 +93,8 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     assert run("skills/REACT.md") == {"docs"}
     # The lockfile feeds every frontend build, the docs build and the license check.
     assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "ui", "web"}
-    # Docs plus code: both run (bench and api-reference follow the API change).
+    # Docs plus code: both run (bench, api-reference and openapi-contract
+    # follow the API change).
     assert run("apps/docs/internal/runbooks/migrations.md", "apps/api/src/erp_api/main.py") == {
         "api",
         "api-reference",
@@ -93,6 +102,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "e2e",
         "db",
         "docs",
+        "openapi-contract",
     }
 
 
@@ -115,6 +125,18 @@ def test_api_reference_scope_selection() -> None:
     assert "api-reference" in run("apps/api/src/erp_api/main.py")
     # erp-core changes retest bench (it imports erp_core).
     assert "bench" in run("packages/erp-core/src/erp_core/db.py")
+
+
+def test_openapi_contract_scope_selection() -> None:
+    # The snapshot, its tooling and its tests run the contract gate (alongside
+    # the api scope, whose `apps/api/**` paths cover them); an API change
+    # re-runs the gate because the scope depends on the API.
+    assert {"api", "openapi-contract"} <= run("apps/api/openapi/openapi.v1.json")
+    assert {"api", "openapi-contract"} <= run("apps/api/scripts/dump_openapi.py")
+    assert {"api", "openapi-contract"} <= run("apps/api/tests/test_ui_api_contract.py")
+    assert "openapi-contract" in run("apps/api/src/erp_api/main.py")
+    # A pure business-module change never triggers the contract gate.
+    assert "openapi-contract" not in run("modules/crm/backend/src/erp_crm/service.py")
 
 
 def test_module_dependencies_from_manifest(tmp_path: Path) -> None:

@@ -185,7 +185,11 @@ async def test_switch_tenant_rejects_non_member(
             )
 
             assert response.status_code == 403
-            assert response.json() == {"detail": "Not a member of the requested tenant"}
+            body = response.json()
+            assert body["type"] == "forbidden"
+            assert body["status"] == 403
+            assert body["title"] == "Not a member of the requested tenant"
+            assert response.headers["content-type"] == "application/problem+json"
             assert await _active_tenant(admin, session_seed["user_id"]) == session_seed["tenant_a"]
     finally:
         await admin.close()
@@ -235,7 +239,12 @@ async def test_switch_tenant_rejects_service_accounts(
         )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Service accounts cannot switch tenants"}
+    body = response.json()
+    assert body["type"] == "unauthorized"
+    assert body["status"] == 401
+    assert body["title"] == "Service accounts cannot switch tenants"
+    assert response.headers["content-type"] == "application/problem+json"
+    assert response.headers["www-authenticate"] == "Bearer"
 
 
 async def test_switch_tenant_rejects_bad_bodies(
@@ -246,12 +255,18 @@ async def test_switch_tenant_rejects_bad_bodies(
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         not_a_uuid = await client.post("/api/v1/session/switch-tenant", json={"tenant_id": "nope"})
         assert not_a_uuid.status_code == 422
+        assert not_a_uuid.json()["type"] == "validation_error"
+        assert not_a_uuid.json()["status"] == 422
+        assert not_a_uuid.json()["errors"]
+        assert not_a_uuid.headers["content-type"] == "application/problem+json"
 
         extra_field = await client.post(
             "/api/v1/session/switch-tenant",
             json={"tenant_id": str(session_seed["tenant_b"]), "role": "admin"},
         )
         assert extra_field.status_code == 422
+        assert extra_field.json()["type"] == "validation_error"
+        assert extra_field.json()["status"] == 422
 
 
 async def test_switch_tenant_without_token_is_401() -> None:
@@ -263,7 +278,11 @@ async def test_switch_tenant_without_token_is_401() -> None:
         )
 
     assert response.status_code == 401
-    assert response.json() == {"detail": "Missing bearer token"}
+    body = response.json()
+    assert body["type"] == "unauthorized"
+    assert body["status"] == 401
+    assert body["title"] == "Missing bearer token"
+    assert response.headers["content-type"] == "application/problem+json"
 
 
 async def test_list_tenants_returns_memberships_with_current_flag(
