@@ -1,0 +1,571 @@
+"""Document comments with mentions (issue #35, ``ARCHITECTURE.md`` §19, §20).
+
+``core.Comment`` targets any document through ``reference_entity`` +
+``reference_id`` (the same idea as a ``dynamic_link``), so commenting
+needs no per-entity code::
+
+    GET    /api/v1/resource/{entity}/{id}/comments
+    POST   /api/v1/resource/{entity}/{id}/comments
+    PATCH  /api/v1/resource/{entity}/{id}/comments/{comment_id}
+    DELETE /api/v1/resource/{entity}/{id}/comments/{comment_id}
+
+Authorisation mirrors reads: the caller needs a read grant on the target
+entity and the target document must be visible through tenant scope and
+record rules (404 otherwise, exactly like a normal read), so comments on
+other tenants' documents are impossible. The author always comes from the
+token, never from the client. Comments are never hard-deleted by users:
+DELETE soft-deletes (the timeline keeps a tombstone). An author may edit
+their own comment; an author or a Tenant Admin may delete it.
+
+Mentions are user ids sent with the body. Each one must be a member of
+the tenant AND may read the target document (a 400 naming the offending
+id otherwise), so a mention never notifies someone who could not open the
+document. One ``core.Comment.mentioned`` outbox event is emitted per
+mentioned user, plus ``core.Comment.created`` for the comment itself.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import json
+from collections.abc import Mapping, Sequence
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from erp_core import errors, naming
+from erp_core.filters import compile_filter, compile_to_sql
+from erp_core.outbox import emit_event
+from erp_core.permissions import record_filter
+
+from erp_api.resource.common import (
+    _check_entity_key,
+    _filter_fields,
+    _offset_placeholders,
+)
+from erp_api.resource.compiled import (
+    CompiledRequest,
+    EngineHandle,
+    _bundle_for,
+    _ensure_any_grant,
+    _qualified,
+    _read_spec,
+    _record_clause,
+)
+
+_COMMENT_LIMIT_DEFAULT = 50
+_COMMENT_LIMIT_MAX = 200
+
+_COMMENT_BODY_MIN = 1
+_COMMENT_BODY_MAX = 10_000
+_COMMENT_MENTIONS_MAX = 20
+
+_COMMENT_NAMING_SERIES = "COMM-.#####"
+
+_ADMIN_ROLE = "Tenant Admin"
+
+
+# ---------------------------------------------------------------------------
+# Keyset cursor (wire-compatible with the timeline cursor)
+# ---------------------------------------------------------------------------
+def _encode_comment_cursor(at: datetime, row_id: UUID) -> str:
+    """Encode a ``(created_at, id)`` page position (same shape as timeline)."""
+    payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
+    return base64.urlsafe_b64encode(payload).decode()
+
+
+def _decode_comment_cursor(cursor: str) -> tuple[datetime, UUID]:
+    """Decode a page cursor; 400 when it is not decodable."""
+    try:
+        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
+        return datetime.fromisoformat(payload["at"]), UUID(str(payload["id"]))
+    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
+        raise errors.ValidationError(
+            "Invalid cursor: not decodable",
+            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
+        ) from exc
+
+
+# ---------------------------------------------------------------------------
+# Target visibility (mirrors reads)
+# ---------------------------------------------------------------------------
+async def _assert_comment_target(
+    engine: EngineHandle, entity_key: str, document_id: UUID
+) -> CompiledRequest:
+    """Check the target document is visible; 404 when hidden, like a read.
+
+    The caller needs a read grant on the entity (403 otherwise) and the
+    row must pass tenant scope plus record rules, so cross-tenant comment
+    reads and writes are impossible.
+    """
+    _check_entity_key(entity_key)
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    visibility = (
+        f"SELECT 1 FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        visibility += f" AND {clause}"
+    if await engine.tx.connection.fetchval(visibility, *params) is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    return bundle
+
+
+async def _user_may_read(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    *,
+    entity_key: str,
+    document_id: UUID,
+    user_id: UUID,
+    roles: Sequence[str],
+) -> bool:
+    """Whether ``user_id`` with ``roles`` may read the target document.
+
+    Same path as reads — a read grant plus tenant scope and record rules —
+    evaluated for the mentioned user instead of the caller.
+    """
+    grants = await _bundle_for(engine, entity_key)
+    wanted = set(roles)
+    if not any(row.role in wanted and "read" in row.rights for row in grants.permissions):
+        return False
+    node = record_filter(
+        grants,
+        roles=roles,
+        user_id=str(user_id),
+        tenant_id=str(engine.tenant_id),
+        entity_key=entity_key,
+        right="read",
+    )
+    clause: str | None = None
+    extra: list[Any] = []
+    if node is not None:
+        predicate = compile_filter(node, fields=_filter_fields(bundle.spec))
+        if predicate is not None:
+            sql, bound = compile_to_sql(predicate)
+            clause = f"({_offset_placeholders(sql, 2)})"
+            extra = list(bound.values())
+    query = (
+        f"SELECT 1 FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        query += f" AND {clause}"
+    return await engine.tx.connection.fetchval(query, *params) is not None
+
+
+# ---------------------------------------------------------------------------
+# Validation
+# ---------------------------------------------------------------------------
+def _validate_body(body: Any) -> str:
+    """Body is plain text, 1 to 10,000 characters."""
+    if not isinstance(body, str) or not _COMMENT_BODY_MIN <= len(body) <= _COMMENT_BODY_MAX:
+        raise errors.ValidationError(
+            "Invalid comment: body must be between 1 and 10000 characters",
+            field_errors=[{"field": "body", "message": "must be between 1 and 10000 characters"}],
+        )
+    return body
+
+
+def _invalid_mention(user_id: str, message: str) -> errors.ValidationError:
+    """400 naming the offending mentioned id (never the reason's details)."""
+    return errors.ValidationError(
+        f"Invalid mentions: user {user_id} {message}",
+        field_errors=[{"field": "mentions", "message": f"user {user_id} {message}"}],
+    )
+
+
+async def _validate_mentions(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    *,
+    entity_key: str,
+    document_id: UUID,
+    mentions: Any,
+) -> list[str]:
+    """Validate mention ids; duplicates collapse, order is kept.
+
+    Every id must parse as a UUID, belong to a member of the tenant, and
+    may read the target document — a mention never notifies someone who
+    could not open the document.
+    """
+    if mentions is None:
+        return []
+    if not isinstance(mentions, list):
+        raise errors.ValidationError(
+            "Invalid mentions: expected a list of user ids",
+            field_errors=[{"field": "mentions", "message": "expected a list of user ids"}],
+        )
+    seen: list[str] = []
+    for raw in mentions:
+        try:
+            candidate = UUID(str(raw))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise _invalid_mention(str(raw), "is not a valid user id") from exc
+        if str(candidate) not in seen:
+            seen.append(str(candidate))
+    if len(seen) > _COMMENT_MENTIONS_MAX:
+        raise errors.ValidationError(
+            f"Invalid mentions: at most {_COMMENT_MENTIONS_MAX} users may be mentioned",
+            field_errors=[
+                {
+                    "field": "mentions",
+                    "message": f"at most {_COMMENT_MENTIONS_MAX} users may be mentioned",
+                }
+            ],
+        )
+    for user_id in seen:
+        member = await engine.tx.connection.fetchval(
+            "SELECT 1 FROM core.user_role WHERE tenant_id = $1 AND user_id = $2",
+            engine.tenant_id,
+            UUID(user_id),
+        )
+        if member is None:
+            raise _invalid_mention(user_id, "is not a member of this tenant")
+        role_rows = await engine.tx.connection.fetch(
+            "SELECT r.name FROM core.role r"
+            " JOIN core.user_role ur ON ur.role_id = r.id"
+            " WHERE ur.tenant_id = $1 AND ur.user_id = $2",
+            engine.tenant_id,
+            UUID(user_id),
+        )
+        if not await _user_may_read(
+            engine,
+            bundle,
+            entity_key=entity_key,
+            document_id=document_id,
+            user_id=UUID(user_id),
+            roles=[row["name"] for row in role_rows],
+        ):
+            raise _invalid_mention(user_id, "cannot read this document")
+    return seen
+
+
+def _parse_mentions_column(value: Any) -> list[str]:
+    """Read the ``mentions`` jsonb column back as a list of id strings."""
+    if value is None:
+        return []
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else value
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return [str(item) for item in parsed]
+
+
+def _comment_item(row: Any) -> dict[str, Any]:
+    """Serialize one comment row (never a deleted row; see tombstones)."""
+    edited_at = row["edited_at"]
+    return {
+        "id": str(row["id"]),
+        "author": {"id": str(row["created_by"]) if row["created_by"] is not None else None},
+        "at": row["created_at"].isoformat(),
+        "edited": edited_at is not None,
+        "edited_at": edited_at.isoformat() if edited_at is not None else None,
+        "body": row["body"],
+        "mentions": _parse_mentions_column(row["mentions"]),
+    }
+
+
+_COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text AS mentions"
+
+
+async def _load_comment(
+    engine: EngineHandle, *, entity_key: str, document_id: UUID, comment_id: UUID
+) -> Any:
+    """Load one live comment of the target document; 404 when missing."""
+    row = await engine.tx.connection.fetchrow(
+        "SELECT id, created_by, created_at, edited_at, body, mentions::text AS mentions"
+        " FROM core.comment"
+        " WHERE id = $1 AND tenant_id = $2 AND reference_entity = $3"
+        " AND reference_id = $4 AND deleted_at IS NULL",
+        comment_id,
+        engine.tenant_id,
+        entity_key,
+        document_id,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown comment {comment_id} on {entity_key} {document_id}")
+    return row
+
+
+# ---------------------------------------------------------------------------
+# CRUD
+# ---------------------------------------------------------------------------
+async def list_comments(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    limit: int = _COMMENT_LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> dict[str, Any]:
+    """List a document's live comments, newest first, keyset-paginated."""
+    if not 1 <= limit <= _COMMENT_LIMIT_MAX:
+        raise errors.ValidationError(
+            f"Invalid limit {limit}: must be between 1 and {_COMMENT_LIMIT_MAX}",
+            field_errors=[{"field": "limit", "message": "must be between 1 and 200"}],
+        )
+    since: tuple[datetime, UUID] | None = None
+    if cursor is not None:
+        since = _decode_comment_cursor(cursor)
+    await _assert_comment_target(engine, entity_key, document_id)
+
+    rows = await engine.tx.connection.fetch(
+        "SELECT id, created_by, created_at, edited_at, body, mentions::text AS mentions"
+        " FROM core.comment"
+        " WHERE tenant_id = $1 AND reference_entity = $2 AND reference_id = $3"
+        " AND deleted_at IS NULL"
+        + (" AND (created_at, id) < ($4, $5)" if since is not None else "")
+        + " ORDER BY created_at DESC, id DESC"
+        + f" LIMIT {limit + 1}",
+        *(
+            [engine.tenant_id, entity_key, document_id]
+            + ([since[0], since[1]] if since is not None else [])
+        ),
+    )
+    items = [_comment_item(row) for row in rows[:limit]]
+    next_cursor = (
+        _encode_comment_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["id"])
+        if len(rows) > limit
+        else None
+    )
+    return {"items": items, "next_cursor": next_cursor}
+
+
+async def create_comment(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    values: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Create a comment on a visible document; the author is the caller."""
+    bundle = await _assert_comment_target(engine, entity_key, document_id)
+    if not isinstance(values, Mapping):
+        raise errors.ValidationError(
+            "Invalid comment: expected an object with body and mentions",
+            field_errors=[{"field": "body", "message": "expected an object"}],
+        )
+    body = _validate_body(values.get("body"))
+    mentions = await _validate_mentions(
+        engine,
+        bundle,
+        entity_key=entity_key,
+        document_id=document_id,
+        mentions=values.get("mentions"),
+    )
+
+    name = await naming.allocate_name(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        series=_COMMENT_NAMING_SERIES,
+        fields={"reference_entity": entity_key},
+        gap_free=False,
+    )
+    row = await engine.tx.connection.fetchrow(
+        "INSERT INTO core.comment"
+        " (tenant_id, name, owner_id, created_by, modified_by,"
+        "  reference_entity, reference_id, body, mentions, custom)"
+        " VALUES ($1, $2, $3, $3, $3, $4, $5, $6, $7::jsonb, '{}')"
+        f" RETURNING {_COMMENT_COLUMNS}",
+        engine.tenant_id,
+        name,
+        engine.user_id,
+        entity_key,
+        document_id,
+        body,
+        json.dumps(mentions),
+    )
+    assert row is not None
+    comment_id = row["id"]
+    await emit_event(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        event_type="core.Comment.created",
+        payload={
+            "comment_id": str(comment_id),
+            "reference_entity": entity_key,
+            "reference_id": str(document_id),
+            "author": str(engine.user_id),
+            "mentions": mentions,
+        },
+        entity_key="core.Comment",
+        document_id=comment_id,
+    )
+    for mentioned_user_id in mentions:
+        await emit_event(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            event_type="core.Comment.mentioned",
+            payload={
+                "comment_id": str(comment_id),
+                "reference_entity": entity_key,
+                "reference_id": str(document_id),
+                "mentioned_user_id": mentioned_user_id,
+                "author": str(engine.user_id),
+            },
+            entity_key="core.Comment",
+            document_id=comment_id,
+        )
+    return _comment_item(row)
+
+
+async def patch_comment(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    comment_id: UUID,
+    values: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Edit a comment's body and/or mentions; only the author may edit."""
+    bundle = await _assert_comment_target(engine, entity_key, document_id)
+    stored = await _load_comment(
+        engine, entity_key=entity_key, document_id=document_id, comment_id=comment_id
+    )
+    if stored["created_by"] != engine.user_id:
+        raise errors.PermissionDenied(f"Requires 'write' on {entity_key}")
+    if not isinstance(values, Mapping):
+        raise errors.ValidationError(
+            "Invalid comment: expected an object with body and mentions",
+            field_errors=[{"field": "body", "message": "expected an object"}],
+        )
+    if "body" not in values and "mentions" not in values:
+        raise errors.ValidationError(
+            "Invalid comment: nothing to update (body and/or mentions)",
+            field_errors=[{"field": "body", "message": "nothing to update"}],
+        )
+    body = _validate_body(values["body"]) if "body" in values else stored["body"]
+    mentions = (
+        await _validate_mentions(
+            engine,
+            bundle,
+            entity_key=entity_key,
+            document_id=document_id,
+            mentions=values["mentions"],
+        )
+        if "mentions" in values
+        else _parse_mentions_column(stored["mentions"])
+    )
+    row = await engine.tx.connection.fetchrow(
+        "UPDATE core.comment SET body = $1, mentions = $2::jsonb, edited_at = now(),"
+        " modified_at = now(), modified_by = $3, version = version + 1"
+        " WHERE id = $4 AND deleted_at IS NULL"
+        f" RETURNING {_COMMENT_COLUMNS}",
+        body,
+        json.dumps(mentions),
+        engine.user_id,
+        comment_id,
+    )
+    assert row is not None
+    await emit_event(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        event_type="core.Comment.updated",
+        payload={
+            "comment_id": str(comment_id),
+            "reference_entity": entity_key,
+            "reference_id": str(document_id),
+            "author": str(engine.user_id),
+        },
+        entity_key="core.Comment",
+        document_id=comment_id,
+    )
+    return _comment_item(row)
+
+
+async def delete_comment(
+    engine: EngineHandle, entity_key: str, document_id: UUID, comment_id: UUID
+) -> None:
+    """Soft-delete a comment; the author or a Tenant Admin may delete."""
+    await _assert_comment_target(engine, entity_key, document_id)
+    stored = await _load_comment(
+        engine, entity_key=entity_key, document_id=document_id, comment_id=comment_id
+    )
+    if stored["created_by"] != engine.user_id and _ADMIN_ROLE not in engine.roles:
+        raise errors.PermissionDenied(f"Requires 'delete' on {entity_key}")
+    await engine.tx.connection.execute(
+        "UPDATE core.comment SET deleted_at = now(), modified_at = now(),"
+        " modified_by = $1, version = version + 1"
+        " WHERE id = $2 AND deleted_at IS NULL",
+        engine.user_id,
+        comment_id,
+    )
+    await emit_event(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        event_type="core.Comment.deleted",
+        payload={
+            "comment_id": str(comment_id),
+            "reference_entity": entity_key,
+            "reference_id": str(document_id),
+            "author": str(engine.user_id),
+        },
+        entity_key="core.Comment",
+        document_id=comment_id,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Timeline merge
+# ---------------------------------------------------------------------------
+async def read_target_comments(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    document_id: UUID,
+    since: tuple[datetime, UUID] | None,
+) -> list[dict[str, Any]]:
+    """Timeline items for the target's comments, newest first.
+
+    Deleted comments surface as tombstones (``deleted: true``) without
+    body or mentions, so the timeline never leaks removed text.
+    """
+    rows = await engine.tx.connection.fetch(
+        "SELECT id, created_by, created_at, edited_at, body,"
+        " mentions::text AS mentions, deleted_at"
+        " FROM core.comment"
+        " WHERE tenant_id = $1 AND reference_entity = $2 AND reference_id = $3"
+        + (" AND (created_at, id) < ($4, $5)" if since is not None else "")
+        + " ORDER BY created_at DESC, id DESC",
+        *(
+            [engine.tenant_id, entity_key, document_id]
+            + ([since[0], since[1]] if since is not None else [])
+        ),
+    )
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        actor = {"id": str(row["created_by"]) if row["created_by"] is not None else None}
+        if row["deleted_at"] is not None:
+            items.append(
+                {
+                    "id": str(row["id"]),
+                    "kind": "comment",
+                    "action": "delete",
+                    "actor": actor,
+                    "at": row["created_at"].isoformat(),
+                    "deleted": True,
+                }
+            )
+            continue
+        edited_at = row["edited_at"]
+        items.append(
+            {
+                "id": str(row["id"]),
+                "kind": "comment",
+                "action": "insert",
+                "actor": actor,
+                "at": row["created_at"].isoformat(),
+                "edited": edited_at is not None,
+                "edited_at": edited_at.isoformat() if edited_at is not None else None,
+                "body": row["body"],
+                "mentions": _parse_mentions_column(row["mentions"]),
+            }
+        )
+    return items

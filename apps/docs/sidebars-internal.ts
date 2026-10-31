@@ -32,7 +32,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "API",
       link: { type: "doc", id: "api/generic-api" },
-      items: ["api/generic-api", "api/module-routes", "custom-fields"],
+      items: ["api/generic-api", "api/module-routes", "api/comments", "custom-fields"],
     },
     {
       type: "category",
@@ -46,6 +46,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "architecture" },
       items: [
         "architecture",
+        "metadata-compiler",
         "adr/README",
         "adr/template",
         "adr/distribution-manifest",

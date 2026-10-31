@@ -119,7 +119,7 @@ first, keyset-paginated on `(created_at, id)`. `limit` defaults to 50
 ```
 
 `kind` is `created`, `updated`, `submitted`, `cancelled`, `amended`,
-`deleted` or `system` (lifecycle kinds come from `docstatus` transitions;
+`deleted`, `comment` or `system` (lifecycle kinds come from `docstatus` transitions;
 `amended` marks the new document's creation). Child-table rows appear with
 a `child` marker (`{"entity", "field", "id"}`). Visibility rules:
 
@@ -131,5 +131,12 @@ a `child` marker (`{"entity", "field", "id"}`). Visibility rules:
 - `system` (sudo) entries are visible only to the Tenant Admin role.
 - Other tenants' rows are never visible (tenant isolation + RLS).
 
-Planned, not implemented: comments, emails and attachments in the timeline
+Comments appear interleaved as `kind: "comment"` items carrying `body`,
+`mentions` and an `edited` flag; deleted comments appear as tombstones
+(`{"kind": "comment", "deleted": true}`) without body or mentions, so
+removed text never leaks. Comment visibility follows the document:
+anyone who may read it sees its comments (see
+[Comments and mentions](../api/comments.md)).
+
+Planned, not implemented: emails and attachments in the timeline
 (`kind` stays an open set for them).

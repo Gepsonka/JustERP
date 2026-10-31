@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Comment
+module: core
+table: core.comment
+label: Comment
+submittable: false
+naming:
+  series: COMM-.#####
+fields:
+  - name: reference_entity
+    type: data
+    label: Reference entity
+    required: true
+    in_list_view: true
+  - name: reference_id
+    type: dynamic_link
+    label: Reference document
+    required: true
+    options:
+      entity_field: reference_entity
+    in_list_view: true
+  - name: body
+    type: long_text
+    label: Body
+    required: true
+    in_list_view: true
+  - name: mentions
+    type: json
+    label: Mentions

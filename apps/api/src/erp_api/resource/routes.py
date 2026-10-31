@@ -14,6 +14,12 @@ from fastapi.routing import APIRouter
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
+from erp_api.resource.comments import (
+    create_comment,
+    delete_comment,
+    list_comments,
+    patch_comment,
+)
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
 from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.lifecycle import (
@@ -209,6 +215,118 @@ async def get_timeline(
         _engine(ctx, tx, registries), entity, wanted, limit=limit, cursor=cursor
     )
     return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}/comments",
+    responses={
+        400: {"description": "Bad limit or cursor"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_resource_comments(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    limit: int = 50,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """A document's comments, newest first (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_comments(
+        _engine(ctx, tx, registries), entity, wanted, limit=limit, cursor=cursor
+    )
+    return JSONResponse(content=result)
+
+
+@router.post(
+    "/{entity}/{document_id}/comments",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def create_resource_comment(
+    entity: str,
+    document_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Comment on a document; the author comes from the token (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    document = await create_comment(_engine(ctx, tx, registries), entity, wanted, body)
+    return JSONResponse(status_code=201, content=document)
+
+
+@router.patch(
+    "/{entity}/{document_id}/comments/{comment_id}",
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity, document or comment"},
+    },
+)
+async def patch_resource_comment(
+    entity: str,
+    document_id: str,
+    comment_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Edit a comment; only the author may edit (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    try:
+        comment_wanted = UUID(comment_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown comment {comment_id!r} on {entity} {document_id}") from exc
+    body = await _json_body(request)
+    document = await patch_comment(
+        _engine(ctx, tx, registries), entity, wanted, comment_wanted, body
+    )
+    return JSONResponse(content=document)
+
+
+@router.delete(
+    "/{entity}/{document_id}/comments/{comment_id}",
+    responses={
+        404: {"description": "Unknown entity, document or comment"},
+    },
+)
+async def delete_resource_comment(
+    entity: str,
+    document_id: str,
+    comment_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Soft-delete a comment; the author or a Tenant Admin may delete (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    try:
+        comment_wanted = UUID(comment_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown comment {comment_id!r} on {entity} {document_id}") from exc
+    await delete_comment(_engine(ctx, tx, registries), entity, wanted, comment_wanted)
+    return Response(status_code=204)
 
 
 @router.post(
