@@ -24,6 +24,13 @@ cross-tenant ids, and rows hidden by record rules all return `404` (never
 | `POST /api/v1/resource/{entity}/{id}/actions/cancel`          | Cancel a submitted doc                 | `200`                        | Amend chain kept via `amended_from`                                                                                                                                            |
 | `POST /api/v1/resource/{entity}/{id}/actions/amend`           | Create an amend draft                  | `200`                        | Requires `create` grant                                                                                                                                                        |
 | `POST /api/v1/resource/{entity}/bulk`                         | Bulk create/update, max 200 items      | `201` / `200` / `207`        | `?atomic=false` returns per-item results; larger sets belong to import/export jobs                                                                                             |
+| `POST /api/v1/import/{entity}`                                | Upload a CSV/XLSX file, get a preview  | `201` job + mapping preview  | Multipart `file`; returns suggested mapping, coerced sample rows, dry-run validation; see [Import and export](#import-and-export)                                              |
+| `POST /api/v1/import/{entity}/{job}/run`                      | Run a previewed import                 | `200` summary + error report | Same write path as create/update (hooks, naming, permission levels, record rules); per-row by default, `atomic` up to 1,000 rows                                               |
+| `GET /api/v1/import/{entity}/{job}`                           | Import job status                      | `200` job                    | 404 for another tenant's or another user's job                                                                                                                                 |
+| `GET /api/v1/import/{entity}/{job}/errors`                    | Failed rows as CSV                     | `200` download               | Original values plus `row`, `field`, `message`                                                                                                                                 |
+| `POST /api/v1/export/{entity}`                                | Start an export job                    | `200` job + row summary      | `columns`, current `filters`/`order_by`, `format` csv/xlsx, `limit` (default 5,000, max 20,000); reads through the list endpoint                                               |
+| `GET /api/v1/export/{entity}/{job}`                           | Export job status                      | `200` job                    | 404 for another tenant's or another user's job                                                                                                                                 |
+| `GET /api/v1/export/{entity}/{job}/download`                  | Download the export file               | `200` download               | Requester or Tenant Admin only; expires after 7 days; cells sanitized against formula injection                                                                                |
 | `GET /api/v1/resource/{entity}/{id}/timeline`                 | Version, workflow and comment history  | `200`                        | `kind: "comment"` items carry `body`, `mentions`, `edited`; deleted comments are tombstones                                                                                    |
 | `GET /api/v1/resource/{entity}/{id}/comments`                 | List comments, newest first            | `200`                        | `limit` default 50, max 200; keyset over `(created_at, id)`; see [Comments](comments.md)                                                                                       |
 | `GET /api/v1/resource/{entity}/{id}/mentionable`              | Members who may read the document      | `200`                        | `q` filter and `limit` (default/max 20); `{ id, label }` rows for the @mention picker; see [Comments](comments.md)                                                             |
@@ -91,6 +98,32 @@ Hard cap is 200 items per request — above that the API answers `400` and
 points at the import/export jobs, which own the large-set path. Statuses:
 atomic create `201`, atomic update `200`, non-atomic `207` when any item
 fails (or `200`/`201` when all pass).
+
+## Import and export
+
+Jobs live in `core.transfer_job` (migration `0035`; `FORCE ROW LEVEL
+SECURITY`, tenant-isolated, requester-or-Tenant-Admin reads). The flow is
+upload → preview (suggested mapping, coerced sample, dry-run validation
+of the first 25 rows inside a rolled-back transaction) → run. Every row
+goes through the single write path (`create_document` / `patch_document`),
+so hooks, naming series, permission levels and audit run exactly as for
+API writes; `on_error=fail` aborts the whole import (the request
+transaction rolls back) and `atomic` additionally caps the file at 1,000
+rows. Exports page through `list_documents`, so record rules and field
+permission levels apply exactly as in the list.
+
+Defaults (all capped by environment overrides, see `transfer/limits.py`):
+uploads 10 MiB / 10,000 rows / 100 columns, XLSX unpack 64 MiB and 1,000
+archive members, export default 5,000 rows max 20,000, error reports keep
+the first 1,000 failures, results expire after 7 days.
+
+Security notes: CSV delimiter sniffing is limited to comma, semicolon
+and tab; XLSX parsing is read-only with external entities disabled;
+export cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed
+with a single quote; error messages never carry other tenants' data; the
+upload endpoints share the expensive-endpoint rate limit. The generic
+`export` right in the vocabulary is not separately enforced — export
+requires the same read access as the list.
 
 ## Aggregate
 

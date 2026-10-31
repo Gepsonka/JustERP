@@ -83,6 +83,17 @@ Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `image`, `json`, `computed`. `computed` is reserved — nothing reads it
 yet; compute derived values in a `before_validate` hook instead.
 
+### Importability
+
+Import (`POST /api/v1/import/{entity}`) accepts any field the write
+path accepts, with the file value coerced from text: numbers, `check`,
+dates and times parse from their usual written forms, `select` values
+must be one of the field's `choices`, `link` values look up the target by
+its title field. A field is importable when it is writable —
+`read_only` fields and fields above the caller's permission level are
+rejected like any other write. `unique` fields are the natural
+`key_field` for update-mode imports.
+
 ## Views (`metadata/views/*.yaml`)
 
 View types: `form`, `list`, `kanban`, `calendar`, `report`. A view names
