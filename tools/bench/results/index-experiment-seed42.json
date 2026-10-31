@@ -1,0 +1,31 @@
+{
+  "method": "Same in-process app as the list benchmark; the custom-field scenario (tier = gold on bench-01) is measured before the index, after CREATE INDEX + ANALYZE, and the index is dropped again.",
+  "index": "bench_exp_customer_tier",
+  "tenant": "e32618f3-1eaa-593a-aec1-bd00cb8d2764",
+  "filter": {
+    "field": "tier",
+    "op": "=",
+    "value": "gold"
+  },
+  "gold_rows": 32073,
+  "before": {
+    "count": 200,
+    "min_ms": 48.72616590000689,
+    "mean_ms": 58.68527167476714,
+    "p50_ms": 56.886396021582186,
+    "p95_ms": 73.93208337016404,
+    "p99_ms": 85.47544771339744,
+    "max_ms": 91.58133296296
+  },
+  "plan_before": "Limit  (cost=37050.01..37052.46 rows=21 width=264) (actual time=49.850..52.608 rows=21 loops=1)\n  Buffers: shared hit=10667 read=18157\n  ->  Gather Merge  (cost=37050.01..37243.23 rows=1656 width=264) (actual time=49.848..52.605 rows=21 loops=1)\n        Workers Planned: 2\n        Workers Launched: 2\n        Buffers: shared hit=10667 read=18157\n        ->  Sort  (cost=36049.99..36052.06 rows=828 width=264) (actual time=46.587..46.590 rows=20 loops=3)\n              Sort Key: modified_at DESC, id\n              Sort Method: top-N heapsort  Memory: 31kB\n              Buffers: shared hit=10667 read=18157\n              Worker 0:  Sort Method: top-N heapsort  Memory: 34kB\n              Worker 1:  Sort Method: top-N heapsort  Memory: 34kB\n              ->  Parallel Seq Scan on customer  (cost=0.00..36027.67 rows=828 width=264) (actual time=2.823..44.284 rows=10691 loops=3)\n                    Filter: ((deleted_at IS NULL) AND (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid) AND ((custom ->> 'tier'::text) = 'gold'::text))\n                    Rows Removed by Filter: 322642\n                    Buffers: shared hit=10579 read=18157\nPlanning:\n  Buffers: shared hit=77 read=8\nPlanning Time: 2.317 ms\nExecution Time: 52.796 ms",
+  "plan_after": "Limit  (cost=6363.89..6363.94 rows=21 width=264) (actual time=55.894..55.898 rows=21 loops=1)\n  Buffers: shared hit=1 read=8985\n  ->  Sort  (cost=6363.89..6368.91 rows=2008 width=264) (actual time=55.893..55.895 rows=21 loops=1)\n        Sort Key: modified_at DESC, id\n        Sort Method: top-N heapsort  Memory: 32kB\n        Buffers: shared hit=1 read=8985\n        ->  Bitmap Heap Scan on customer  (cost=23.98..6309.75 rows=2008 width=264) (actual time=2.348..47.891 rows=32073 loops=1)\n              Recheck Cond: (((custom ->> 'tier'::text) = 'gold'::text) AND (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid))\n              Filter: (deleted_at IS NULL)\n              Heap Blocks: exact=8957\n              Buffers: shared hit=1 read=8985\n              ->  Bitmap Index Scan on bench_exp_customer_tier  (cost=0.00..23.48 rows=2008 width=0) (actual time=1.010..1.010 rows=32073 loops=1)\n                    Index Cond: ((custom ->> 'tier'::text) = 'gold'::text)\n                    Buffers: shared read=29\nPlanning:\n  Buffers: shared hit=110 read=3\nPlanning Time: 0.317 ms\nExecution Time: 55.919 ms",
+  "after": {
+    "count": 200,
+    "min_ms": 41.09429195523262,
+    "mean_ms": 52.89047997677699,
+    "p50_ms": 51.44187540281564,
+    "p95_ms": 70.93324853340164,
+    "p99_ms": 79.0916320728137,
+    "max_ms": 94.63362512178719
+  }
+}

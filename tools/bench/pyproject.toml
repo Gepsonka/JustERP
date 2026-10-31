@@ -1,0 +1,31 @@
+[project]
+name = "erp-bench"
+version = "0.1.0"
+description = "Seed data generator and performance benchmarks for JustERP (issue #14; scratch DB only, never CI)"
+requires-python = ">=3.12"
+dependencies = [
+  "asyncpg>=0.29",
+  "erp-api",
+  "erp-core",
+  "httpx>=0.27",
+]
+
+[project.scripts]
+erp-bench = "erp_bench.cli:main"
+
+[tool.uv.sources]
+erp-api = { workspace = true }
+erp-core = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_bench"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "mypy>=1.11", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

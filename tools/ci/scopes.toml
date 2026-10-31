@@ -63,6 +63,15 @@ deps = ["erp-core"]
 src = "tools/erp-cli"
 tests = "tools/erp-cli/tests"
 
+[scopes.bench]
+kind = "python"
+# Scratch-database benchmarks (issue #14); the benchmark run itself is
+# never CI, only these pure unit tests.
+paths = ["tools/bench/**"]
+deps = ["erp-core", "api"]
+src = "tools/bench"
+tests = "tools/bench/tests"
+
 [scopes.license-check]
 kind = "python"
 paths = ["tools/license-check/**"]

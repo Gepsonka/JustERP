@@ -10,6 +10,7 @@ resolution-markers = [
 [manifest]
 members = [
     "erp-api",
+    "erp-bench",
     "erp-cli",
     "erp-core",
     "erp-mcp",
@@ -623,6 +624,41 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "httpx", specifier = ">=0.27" },
+    { name = "mypy", specifier = ">=1.11" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "pytest-asyncio", specifier = ">=0.23" },
+    { name = "ruff", specifier = ">=0.6" },
+]
+
+[[package]]
+name = "erp-bench"
+version = "0.1.0"
+source = { editable = "tools/bench" }
+dependencies = [
+    { name = "asyncpg" },
+    { name = "erp-api" },
+    { name = "erp-core" },
+    { name = "httpx" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asyncpg", specifier = ">=0.29" },
+    { name = "erp-api", editable = "apps/api" },
+    { name = "erp-core", editable = "packages/erp-core" },
+    { name = "httpx", specifier = ">=0.27" },
+]
+
+[package.metadata.requires-dev]
+dev = [
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },

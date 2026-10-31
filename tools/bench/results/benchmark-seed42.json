@@ -1,0 +1,181 @@
+{
+  "method": "FastAPI app in-process with RequestContext stubbed (as in apps/api/tests/test_resource.py), requests via httpx ASGITransport. Rate limiting disabled (flood protection, not the measured path). Measures the full engine path minus TCP and JWT verification.",
+  "entity": "crm.Customer",
+  "config": {
+    "seed": 42,
+    "total_rows": 1000000,
+    "tenants": [
+      {
+        "slug": "bench-01",
+        "share": 0.4,
+        "rows": 400000
+      },
+      {
+        "slug": "bench-02",
+        "share": 0.25,
+        "rows": 250000
+      },
+      {
+        "slug": "bench-03",
+        "share": 0.15,
+        "rows": 150000
+      },
+      {
+        "slug": "bench-04",
+        "share": 0.12,
+        "rows": 120000
+      },
+      {
+        "slug": "bench-05",
+        "share": 0.08,
+        "rows": 80000
+      }
+    ],
+    "list_iterations": 200,
+    "save_iterations": 100,
+    "deep_pages": [
+      100,
+      100
+    ],
+    "concurrency": {
+      "levels": [
+        1,
+        8,
+        32
+      ],
+      "requests_per_client": 25
+    },
+    "repeat": 1
+  },
+  "machine": {
+    "system": "Darwin 25.6.0 arm64",
+    "python": "3.12.15",
+    "cpu_count": 10,
+    "memory_total": "33554432 kB",
+    "postgres": "PostgreSQL 17.6 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit",
+    "postgres_settings": {
+      "shared_buffers": "128MB",
+      "max_connections": "100",
+      "effective_cache_size": "128MB"
+    },
+    "engine_pool": "min 1 / max 10 (erp_core.db.get_pool)",
+    "naming_pool": "min 1 / max 4 (erp_core.db.get_naming_pool)"
+  },
+  "scenarios": {
+    "list_first_default": {
+      "count": 200,
+      "min_ms": 69.30741714313626,
+      "mean_ms": 83.07020543026738,
+      "p50_ms": 79.82118800282478,
+      "p95_ms": 105.6838329765014,
+      "p99_ms": 125.16994504490866,
+      "max_ms": 140.7468339893967
+    },
+    "list_first_name_sort": {
+      "count": 200,
+      "min_ms": 84.30920797400177,
+      "mean_ms": 134.36045023729093,
+      "p50_ms": 107.45856200810522,
+      "p95_ms": 264.99307958874834,
+      "p99_ms": 343.49662824533874,
+      "max_ms": 626.0411250405014
+    },
+    "list_filter_status": {
+      "count": 200,
+      "min_ms": 66.54062494635582,
+      "mean_ms": 81.05092064477503,
+      "p50_ms": 76.04875043034554,
+      "p95_ms": 108.11993934912601,
+      "p99_ms": 139.44839635398233,
+      "max_ms": 222.44991711340845
+    },
+    "list_filter_like": {
+      "count": 200,
+      "min_ms": 46.5339170768857,
+      "mean_ms": 61.21779563254677,
+      "p50_ms": 56.822875048965216,
+      "p95_ms": 84.70027486328031,
+      "p99_ms": 150.46427987515904,
+      "max_ms": 183.36070817895234
+    },
+    "list_filter_custom": {
+      "count": 200,
+      "min_ms": 49.82329090125859,
+      "mean_ms": 58.17749558482319,
+      "p50_ms": 56.44614598713815,
+      "p95_ms": 67.95494778780267,
+      "p99_ms": 74.57398398779333,
+      "max_ms": 95.7873750012368
+    },
+    "list_deep_page": {
+      "count": 20,
+      "min_ms": 65.30870799906552,
+      "mean_ms": 70.89086039923131,
+      "p50_ms": 69.35095856897533,
+      "p95_ms": 79.87201107898727,
+      "p99_ms": 81.83170219184831,
+      "max_ms": 82.32162497006357
+    },
+    "save_create": {
+      "count": 100,
+      "min_ms": 11.128332931548357,
+      "mean_ms": 23.698999597691,
+      "p50_ms": 17.421666998416185,
+      "p95_ms": 59.08099628286436,
+      "p99_ms": 84.25691857934015,
+      "max_ms": 116.02370790205896
+    },
+    "save_update": {
+      "count": 100,
+      "min_ms": 16.06441684998572,
+      "mean_ms": 39.42999957129359,
+      "p50_ms": 24.82387505006045,
+      "p95_ms": 107.1282983757555,
+      "p99_ms": 183.27761943219235,
+      "max_ms": 192.47999996878207
+    }
+  },
+  "concurrency": {
+    "clients_1": {
+      "count": 25,
+      "min_ms": 74.40941710956395,
+      "mean_ms": 105.6619266141206,
+      "p50_ms": 98.41499989852309,
+      "p95_ms": 163.01708365790546,
+      "p99_ms": 193.0560061056166,
+      "max_ms": 202.39416579715908,
+      "throughput_rps": 9.5,
+      "wall_s": 2.64
+    },
+    "clients_8": {
+      "count": 200,
+      "min_ms": 129.92850015871227,
+      "mean_ms": 387.8060329204891,
+      "p50_ms": 364.14372897706926,
+      "p95_ms": 633.878677524626,
+      "p99_ms": 801.7890393128616,
+      "max_ms": 953.2217080704868,
+      "throughput_rps": 20.0,
+      "wall_s": 10.01
+    },
+    "clients_32": {
+      "count": 800,
+      "min_ms": 78.76720884814858,
+      "mean_ms": 1274.652712958341,
+      "p50_ms": 1272.1078124595806,
+      "p95_ms": 1648.0789837427435,
+      "p99_ms": 1855.930942967534,
+      "max_ms": 2148.138000164181,
+      "throughput_rps": 24.5,
+      "wall_s": 32.61
+    }
+  },
+  "explains": {
+    "list_first_name_sort": "Limit  (cost=39455.17..39457.62 rows=21 width=264) (actual time=84.857..88.663 rows=21 loops=1)\n  Buffers: shared hit=15112 read=13712 written=1\n  ->  Gather Merge  (cost=39455.17..78495.72 rows=334610 width=264) (actual time=84.855..88.659 rows=21 loops=1)\n        Workers Planned: 2\n        Workers Launched: 2\n        Buffers: shared hit=15112 read=13712 written=1\n        ->  Sort  (cost=38455.14..38873.40 rows=167305 width=264) (actual time=81.633..81.634 rows=17 loops=3)\n              Sort Key: customer_name, id\n              Sort Method: top-N heapsort  Memory: 33kB\n              Buffers: shared hit=15112 read=13712 written=1\n              Worker 0:  Sort Method: top-N heapsort  Memory: 34kB\n              Worker 1:  Sort Method: top-N heapsort  Memory: 34kB\n              ->  Parallel Seq Scan on customer  (cost=0.00..33944.33 rows=167305 width=264) (actual time=0.020..44.400 rows=133367 loops=3)\n                    Filter: ((deleted_at IS NULL) AND (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid))\n                    Rows Removed by Filter: 200000\n                    Buffers: shared hit=15024 read=13712 written=1\nPlanning:\n  Buffers: shared hit=184 read=25\nPlanning Time: 0.919 ms\nExecution Time: 88.745 ms",
+    "slowest_scenario": "list_first_name_sort"
+  },
+  "save_cleanup": {
+    "created": 100,
+    "leftover": 0
+  }
+}

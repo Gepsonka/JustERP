@@ -1,0 +1,253 @@
+{
+  "method": "FastAPI app in-process with RequestContext stubbed (as in apps/api/tests/test_resource.py), requests via httpx ASGITransport. Rate limiting disabled (flood protection, not the measured path). Measures the full engine path minus TCP and JWT verification.",
+  "entity": "crm.Customer",
+  "config": {
+    "seed": 42,
+    "total_rows": 1000000,
+    "tenants": [
+      {
+        "slug": "bench-01",
+        "share": 0.4,
+        "rows": 400000
+      },
+      {
+        "slug": "bench-02",
+        "share": 0.25,
+        "rows": 250000
+      },
+      {
+        "slug": "bench-03",
+        "share": 0.15,
+        "rows": 150000
+      },
+      {
+        "slug": "bench-04",
+        "share": 0.12,
+        "rows": 120000
+      },
+      {
+        "slug": "bench-05",
+        "share": 0.08,
+        "rows": 80000
+      }
+    ],
+    "list_iterations": 200,
+    "save_iterations": 100,
+    "deep_pages": [
+      100,
+      100
+    ],
+    "concurrency": {
+      "levels": [
+        1,
+        8,
+        32
+      ],
+      "requests_per_client": 25
+    },
+    "repeat": 2
+  },
+  "machine": {
+    "system": "Darwin 25.6.0 arm64",
+    "python": "3.12.15",
+    "cpu_count": 10,
+    "memory_total": "33554432 kB",
+    "postgres": "PostgreSQL 17.6 on aarch64-unknown-linux-gnu, compiled by gcc (GCC) 15.2.0, 64-bit",
+    "postgres_settings": {
+      "shared_buffers": "128MB",
+      "max_connections": "100",
+      "effective_cache_size": "128MB"
+    },
+    "engine_pool": "min 1 / max 10 (erp_core.db.get_pool)",
+    "naming_pool": "min 1 / max 4 (erp_core.db.get_naming_pool)"
+  },
+  "scenarios": {
+    "list_first_default__r0": {
+      "count": 200,
+      "min_ms": 71.00312504917383,
+      "mean_ms": 83.79677601275034,
+      "p50_ms": 79.35668795835227,
+      "p95_ms": 109.06403789995234,
+      "p99_ms": 160.8936266996895,
+      "max_ms": 196.64512504823506
+    },
+    "list_first_name_sort__r0": {
+      "count": 200,
+      "min_ms": 80.8880829717964,
+      "mean_ms": 96.27375015523285,
+      "p50_ms": 90.55981261190027,
+      "p95_ms": 128.05294322315598,
+      "p99_ms": 179.9694600421935,
+      "max_ms": 192.73666595108807
+    },
+    "list_filter_status__r0": {
+      "count": 200,
+      "min_ms": 64.61645802482963,
+      "mean_ms": 91.62624978227541,
+      "p50_ms": 74.52456303872168,
+      "p95_ms": 189.91825797129408,
+      "p99_ms": 306.23439036542544,
+      "max_ms": 354.0045840200037
+    },
+    "list_filter_like__r0": {
+      "count": 200,
+      "min_ms": 44.640458887442946,
+      "mean_ms": 82.44223663816229,
+      "p50_ms": 54.62129204533994,
+      "p95_ms": 209.89246917888516,
+      "p99_ms": 290.7575406879186,
+      "max_ms": 315.4116671066731
+    },
+    "list_filter_custom__r0": {
+      "count": 200,
+      "min_ms": 48.00795903429389,
+      "mean_ms": 94.26387729588896,
+      "p50_ms": 56.061250041238964,
+      "p95_ms": 322.98087998060487,
+      "p99_ms": 488.2528806966727,
+      "max_ms": 541.4842499885708
+    },
+    "list_deep_page__r0": {
+      "count": 20,
+      "min_ms": 65.87016698904335,
+      "mean_ms": 69.3583625019528,
+      "p50_ms": 68.97097907494754,
+      "p95_ms": 72.4341681227088,
+      "p99_ms": 74.89280082285404,
+      "max_ms": 75.50745899789035
+    },
+    "save_create__r0": {
+      "count": 100,
+      "min_ms": 10.090208845213056,
+      "mean_ms": 14.553351690992713,
+      "p50_ms": 12.131187017075717,
+      "p95_ms": 21.632377826608717,
+      "p99_ms": 25.375331249088305,
+      "max_ms": 74.95762500911951
+    },
+    "save_update__r0": {
+      "count": 100,
+      "min_ms": 11.21537503786385,
+      "mean_ms": 15.235612080432475,
+      "p50_ms": 14.49739548843354,
+      "p95_ms": 19.33303290279582,
+      "p99_ms": 24.393674649763895,
+      "max_ms": 32.6732920948416
+    },
+    "list_first_default__r1": {
+      "count": 200,
+      "min_ms": 70.88808412663639,
+      "mean_ms": 83.49229335202836,
+      "p50_ms": 78.58064561150968,
+      "p95_ms": 107.38901857985184,
+      "p99_ms": 153.54956893017513,
+      "max_ms": 202.96275010332465
+    },
+    "list_first_name_sort__r1": {
+      "count": 200,
+      "min_ms": 82.42354216054082,
+      "mean_ms": 93.33266367553733,
+      "p50_ms": 91.25483350362629,
+      "p95_ms": 112.08387347869574,
+      "p99_ms": 132.7194410818629,
+      "max_ms": 212.72329101338983
+    },
+    "list_filter_status__r1": {
+      "count": 200,
+      "min_ms": 61.72445905394852,
+      "mean_ms": 69.610145870829,
+      "p50_ms": 68.48616700153798,
+      "p95_ms": 77.90056039812043,
+      "p99_ms": 84.80227054096758,
+      "max_ms": 184.85437496565282
+    },
+    "list_filter_like__r1": {
+      "count": 200,
+      "min_ms": 41.463375091552734,
+      "mean_ms": 49.054364775074646,
+      "p50_ms": 48.19204146042466,
+      "p95_ms": 59.10683748079463,
+      "p99_ms": 65.21383207757026,
+      "max_ms": 66.66820892132819
+    },
+    "list_filter_custom__r1": {
+      "count": 200,
+      "min_ms": 44.789165956899524,
+      "mean_ms": 52.302753942785785,
+      "p50_ms": 50.58210343122482,
+      "p95_ms": 62.35018572770058,
+      "p99_ms": 67.18475769739597,
+      "max_ms": 137.74841581471264
+    },
+    "list_deep_page__r1": {
+      "count": 20,
+      "min_ms": 62.22825008444488,
+      "mean_ms": 69.66139782452956,
+      "p50_ms": 68.83722951170057,
+      "p95_ms": 78.89897143468261,
+      "p99_ms": 80.1455614157021,
+      "max_ms": 80.45720891095698
+    },
+    "save_create__r1": {
+      "count": 100,
+      "min_ms": 8.574166102334857,
+      "mean_ms": 14.48234582785517,
+      "p50_ms": 13.510500080883503,
+      "p95_ms": 27.98299165442586,
+      "p99_ms": 31.55911949696022,
+      "max_ms": 36.73537517897785
+    },
+    "save_update__r1": {
+      "count": 100,
+      "min_ms": 9.870499838143587,
+      "mean_ms": 12.863966675940901,
+      "p50_ms": 12.426083558239043,
+      "p95_ms": 16.290996014140546,
+      "p99_ms": 17.834419258870202,
+      "max_ms": 21.60079195164144
+    }
+  },
+  "concurrency": {
+    "clients_1": {
+      "count": 25,
+      "min_ms": 69.9652498587966,
+      "mean_ms": 81.01106995716691,
+      "p50_ms": 80.3480411414057,
+      "p95_ms": 95.43539155274628,
+      "p99_ms": 96.58486620523036,
+      "max_ms": 96.61491611041129,
+      "throughput_rps": 12.3,
+      "wall_s": 2.03
+    },
+    "clients_8": {
+      "count": 200,
+      "min_ms": 77.00799987651408,
+      "mean_ms": 219.27544710575603,
+      "p50_ms": 198.9914794685319,
+      "p95_ms": 379.99165205983434,
+      "p99_ms": 434.83197325607733,
+      "max_ms": 503.24600003659725,
+      "throughput_rps": 34.5,
+      "wall_s": 5.8
+    },
+    "clients_32": {
+      "count": 800,
+      "min_ms": 81.3622078858316,
+      "mean_ms": 938.3899492703495,
+      "p50_ms": 932.9222915694118,
+      "p95_ms": 1209.1397959040476,
+      "p99_ms": 1352.313949607778,
+      "max_ms": 1492.5170838832855,
+      "throughput_rps": 33.1,
+      "wall_s": 24.17
+    }
+  },
+  "explains": {
+    "list_filter_custom__r0": "Limit  (cost=37050.26..37052.71 rows=21 width=264) (actual time=40.968..44.957 rows=21 loops=1)\n  Buffers: shared hit=15482 read=13342 written=5\n  ->  Gather Merge  (cost=37050.26..37245.57 rows=1674 width=264) (actual time=40.966..44.954 rows=21 loops=1)\n        Workers Planned: 2\n        Workers Launched: 2\n        Buffers: shared hit=15482 read=13342 written=5\n        ->  Sort  (cost=36050.23..36052.33 rows=837 width=264) (actual time=38.725..38.726 rows=14 loops=3)\n              Sort Key: modified_at DESC, id\n              Sort Method: top-N heapsort  Memory: 36kB\n              Buffers: shared hit=15482 read=13342 written=5\n              Worker 0:  Sort Method: top-N heapsort  Memory: 34kB\n              Worker 1:  Sort Method: top-N heapsort  Memory: 36kB\n              ->  Parallel Seq Scan on customer  (cost=0.00..36027.67 rows=837 width=264) (actual time=15.746..36.568 rows=10758 loops=3)\n                    Filter: ((deleted_at IS NULL) AND (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid) AND ((custom ->> 'tier'::text) = 'gold'::text))\n                    Rows Removed by Filter: 322642\n                    Buffers: shared hit=15394 read=13342 written=5\nPlanning:\n  Buffers: shared hit=192 read=26\nPlanning Time: 0.441 ms\nExecution Time: 44.995 ms",
+    "slowest_scenario": "list_filter_custom__r0"
+  },
+  "save_cleanup": {
+    "created": 200,
+    "leftover": 0
+  }
+}
