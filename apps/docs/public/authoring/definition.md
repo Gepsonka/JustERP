@@ -37,6 +37,9 @@ required; everything else unlocks a capability:
 | `auto_install`             | boolean                    | Installed alongside its dependencies automatically                |
 | `demo`                     | boolean                    | Whether `demo/*.yaml` rows load with `--with-sample-data`         |
 | `provides`                 | string[]                   | Capabilities this module satisfies                                |
+| `provides.features`        | string[]                   | Feature ids offered (`<owner>.<capability>`), one provider each   |
+| `uses`                     | object[]                   | Feature dependencies: `{feature, fallback: skip\|log\|error, reason?}` |
+| `available_when`           | object[]                   | `{config: NAME}` / `{setting: NAME}` gates for provided features  |
 | `trust`                    | `first_party` \| `remote`  | First-party code vs. remote module                                |
 | `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav   |
 | `platform`                 | string                     | Platform version range this module supports                       |
