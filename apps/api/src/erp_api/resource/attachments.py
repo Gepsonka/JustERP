@@ -123,9 +123,7 @@ def _attachment_field_type(bundle: CompiledRequest, field_name: str | None) -> s
                 return item.type
             raise errors.ValidationError(
                 f"Invalid field_name {field_name!r}: not an attachment field",
-                field_errors=[
-                    {"field": "field_name", "message": "not an attachment field"}
-                ],
+                field_errors=[{"field": "field_name", "message": "not an attachment field"}],
             )
     raise errors.ValidationError(
         f"Invalid field_name {field_name!r}: unknown field",
@@ -154,9 +152,7 @@ async def request_attachment_upload(
         await _ensure_create_or_write(engine, entity_key)
         bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     else:
-        bundle = await _assert_attachment_target(
-            engine, entity_key, document_id, right="write"
-        )
+        bundle = await _assert_attachment_target(engine, entity_key, document_id, right="write")
     assert bundle is not None
     if not isinstance(values, dict):
         raise errors.ValidationError(
@@ -232,8 +228,7 @@ async def finalize_attachment_upload(
             field_errors=[{"field": "checksum_sha256", "message": "must be a hex string"}],
         )
     stored = await engine.tx.connection.fetchrow(
-        "SELECT parent_entity, parent_id FROM core.attachment"
-        " WHERE id = $1 AND tenant_id = $2",
+        "SELECT parent_entity, parent_id FROM core.attachment WHERE id = $1 AND tenant_id = $2",
         attachment_id,
         engine.tenant_id,
     )
@@ -281,9 +276,7 @@ def _attachment_item(attachment: attachments.Attachment, *, entity_key: str) -> 
         "size": attachment.size_bytes,
         "checksum_sha256": attachment.checksum_sha256,
         "status": attachment.status,
-        "uploaded_by": str(attachment.uploaded_by)
-        if attachment.uploaded_by is not None
-        else None,
+        "uploaded_by": str(attachment.uploaded_by) if attachment.uploaded_by is not None else None,
     }
 
 
@@ -310,7 +303,9 @@ async def list_attachments(
     await _assert_attachment_target(engine, entity_key, document_id, right="read")
     s3, s3_settings = store
     rows = await engine.tx.connection.fetch(
-        "SELECT * FROM core.attachment"
+        "SELECT id, parent_entity, parent_id, field_name, storage_key, filename,"
+        " content_type, size_bytes, checksum_sha256, status, uploaded_by"
+        " FROM core.attachment"
         " WHERE tenant_id = $1 AND parent_entity = $2 AND parent_id = $3"
         " AND status = 'attached'"
         + (" AND field_name = $4" if field_name is not None else "")
@@ -324,7 +319,11 @@ async def list_attachments(
     resolved = attachment_settings()
     items = []
     for row in rows[:limit]:
-        attachment = attachments.Attachment(**dict(row))
+        # storage_key stays server-side: it mints the URL but never
+        # enters the Attachment item returned to the client.
+        payload = dict(row)
+        key = payload.pop("storage_key")
+        attachment = attachments.Attachment(**payload)
         item = _attachment_item(attachment, entity_key=entity_key)
         item["download_url"] = presigned_get_url(
             s3,
@@ -347,7 +346,9 @@ async def download_attachment(
 ) -> dict[str, Any]:
     """Mint a fresh download URL for one file (read on the parent)."""
     stored = await engine.tx.connection.fetchrow(
-        "SELECT * FROM core.attachment WHERE id = $1 AND tenant_id = $2",
+        "SELECT id, parent_entity, parent_id, field_name, filename,"
+        " content_type, size_bytes, checksum_sha256, status, uploaded_by"
+        " FROM core.attachment WHERE id = $1 AND tenant_id = $2",
         attachment_id,
         engine.tenant_id,
     )
@@ -377,9 +378,7 @@ async def download_attachment(
     }
 
 
-async def delete_attachment(
-    engine: EngineHandle, entity_key: str, attachment_id: UUID
-) -> None:
+async def delete_attachment(engine: EngineHandle, entity_key: str, attachment_id: UUID) -> None:
     """Soft-delete one file; the parent must be writable (204 on success)."""
     stored = await engine.tx.connection.fetchrow(
         "SELECT parent_entity, parent_id FROM core.attachment"

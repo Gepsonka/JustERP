@@ -319,6 +319,7 @@ async def request_upload(
     )
     return {
         "id": str(row["id"]),
+        "status": "pending",
         "upload_url": upload_url,
         "expires_in": resolved.url_expiry_seconds,
         "filename": safe_name,
