@@ -48,12 +48,13 @@ documents appear in the recipient's lists automatically.
 
 ## Permission inspector
 
-`GET /api/v1/permissions/inspect` answers "can user X do action Y on
-document Z, and why". It returns the verdict plus one entry per layer —
-module profile, role rights, if-owner, permlevel, record rules, user
-permissions, shares, and the final document-visibility check — naming
-which layer allowed or denied. Only tenant admins may call it, and only
-for users of their own tenant.
+The **Permission inspector** page (and `GET /api/v1/permissions/inspect`
+behind it) answers "can user X do action Y on document Z, and why".
+It returns the verdict plus one entry per layer — module profile, role
+rights, if-owner, permlevel, record rules, user permissions, shares,
+and the final document-visibility check — naming which layer allowed
+or denied. Only tenant admins may use it, and only for users of their
+own tenant.
 
 ## The roles that exist today
 
@@ -72,6 +73,51 @@ Field-level tiers (permlevels) and per-record rules exist in the platform
 design, but no shipped module restricts individual fields or individual
 records today — rights are per record type per role.
 
+## Managing access (admin UI)
+
+Tenant admins (the `Tenant Admin` role, or the `Administrator` /
+`System Manager` standards) manage everything above from **Access
+control** in the user menu — also reachable from the command palette.
+A member without an admin role sees none of it: direct URLs show a
+plain 403 message.
+
+- **Permission matrix**: pick a record type and see every role × right
+  × permission level, with the module default beside the tenant
+override on each cell. Toggle rights as a draft, review the preview,
+  then save per row; saving writes a tenant `permission_rule`. Rows the
+  module never granted stay denied — the matrix explains the ceiling
+  before saving. "Reset" on a row deletes the override (back to the
+  module default); the `if owner` badge marks grants that apply only to
+documents the member created. Level 0 must be granted before higher
+  levels apply.
+- **Roles**: list every role with member counts, create custom roles
+  with the desk-access flag, and edit them. Standard roles
+  (`Administrator`, `System Manager`, `All`, `Guest`, and the legacy
+  `Tenant Admin`) are marked and protected: they cannot be renamed or
+  deleted, and the last `Administrator` grant cannot go.
+- **Role profiles**: named role bundles with a live count of assigned
+  members. Changing a bundle updates every assigned member's roles on
+  their next request.
+- **Module profiles**: blocked-module bundles; assigning one hides
+  those modules in navigation and returns 403 from the API, whatever
+  the member's roles allow.
+- **User Permissions**: list each member's restrictions, add one with a
+  record search (apply to every linked record type or only selected
+  ones, optional default), apply one restriction to many members at
+  once, and remove with confirm. Changes apply on the member's next
+  request.
+- **Inspector**: the permission inspector page described above.
+- **Sharing**: the Share action on any record form (visible when you
+  hold the `share` right there) shares the document with a member or
+  the whole tenant, lists current shares, and revokes with confirm.
+
+Every change is written to the audit log, and takes effect on the next
+request — there is nothing to publish or restart.
+
+User invitations, deactivation, portal users, and the "view as user"
+preview are not part of this build (see
+[What is not available yet](../not-available-yet.md)).
+
 ## How someone gets a role
 
 A tenant's first admin gets the **Tenant Admin** role when the tenant is
@@ -83,14 +129,13 @@ erp tenant create demo --admin-email admin@example.com
 
 Inspecting who has what is a platform-owner command,
 `erp tenant show <slug>`, which lists a tenant's modules, users, and
-roles. There is no self-service page for granting roles in this build —
-adding a member to a role is done by the platform owner directly in the
-database (`core.role` / `core.user_role`), and a roles UI is tracked for a
-later ticket (see [What is not available yet](../not-available-yet.md)).
+roles. Tenant admins then grant access themselves: assign members to
+role profiles (and manage custom roles) in Access control, as described
+above.
 
 ## Tenants can only tighten
 
 Modules ship their default grants (listed above); a tenant may narrow them
-with `permission_rule` customizations but never widen them. Customization
-rules are metadata written by module developers, not something admins edit
-in the UI.
+with `permission_rule` customizations but never widen them — the
+Permission matrix is the UI over those customizations, and the §8 ceiling
+rejects anything above the module grant.

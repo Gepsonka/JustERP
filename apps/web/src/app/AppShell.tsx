@@ -13,6 +13,7 @@ import {
   Palette,
   Plus,
   Search,
+  ShieldCheck,
   Store,
   Sun,
 } from "lucide-react";
@@ -400,6 +401,12 @@ export function AppShell(): JSX.Element {
               <DropdownMenuItem onSelect={() => setTenantOpen(true)}>
                 Switch tenant
               </DropdownMenuItem>
+              {isTenantAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate("/app/admin/access")}>
+                  <ShieldCheck className="size-4" aria-hidden="true" />
+                  Access control
+                </DropdownMenuItem>
+              ) : null}
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/theme")}>
                   <Palette className="size-4" aria-hidden="true" />

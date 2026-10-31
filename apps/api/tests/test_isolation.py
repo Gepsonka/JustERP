@@ -232,6 +232,42 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
     "DELETE /api/v1/shares/{share_id}": ("test_shares_cross_tenant_are_denied_and_empty",),
     "GET /api/v1/permissions/inspect": ("test_inspector_cross_tenant_user_is_404",),
+    "GET /api/v1/access/users": ("test_access_routes_are_tenant_scoped",),
+    "GET /api/v1/access/roles": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/roles": ("test_access_routes_are_tenant_scoped",),
+    "PATCH /api/v1/access/roles/{role_id}": ("test_access_routes_are_tenant_scoped",),
+    "DELETE /api/v1/access/roles/{role_id}": ("test_access_routes_are_tenant_scoped",),
+    "GET /api/v1/access/role-profiles": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/role-profiles": ("test_access_routes_are_tenant_scoped",),
+    "GET /api/v1/access/role-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "PATCH /api/v1/access/role-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "DELETE /api/v1/access/role-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/role-profiles/{profile_id}/members": (
+        "test_access_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/access/role-profiles/{profile_id}/members/{user_id}": (
+        "test_access_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/access/module-profiles": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/module-profiles": ("test_access_routes_are_tenant_scoped",),
+    "GET /api/v1/access/module-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "PATCH /api/v1/access/module-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "DELETE /api/v1/access/module-profiles/{profile_id}": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/module-profiles/{profile_id}/members": (
+        "test_access_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/access/module-profiles/{profile_id}/members/{user_id}": (
+        "test_access_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/access/user-permissions": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/user-permissions": ("test_access_routes_are_tenant_scoped",),
+    "POST /api/v1/access/user-permissions/bulk": ("test_access_routes_are_tenant_scoped",),
+    "DELETE /api/v1/access/user-permissions/{permission_id}": (
+        "test_access_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/access/matrix": ("test_access_routes_are_tenant_scoped",),
+    "PUT /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
+    "DELETE /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
     "GET /api/v1/config/export": ("test_config_routes_are_tenant_scoped",),
     "POST /api/v1/config/plan": ("test_config_routes_are_tenant_scoped",),
     "POST /api/v1/config/apply": ("test_config_routes_are_tenant_scoped",),
@@ -1577,6 +1613,216 @@ async def test_inspector_cross_tenant_user_is_404(seed: dict[str, Any]) -> None:
     body = own.json()
     assert body["allowed"] is True
     assert body["user_id"] == str(seed["tenant_a"]["user_id"])
+
+
+async def test_access_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Access management never crosses tenants: B sees only its own roles,
+    profiles, restrictions and matrix overrides, and every foreign id 404s
+    (foreign users are a 400 on the user-scoped routes, like the
+    inspector). Own-tenant rows created here are deleted again, since the
+    fixture teardown only covers roles and customizations."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    user_a = str(seed["tenant_a"]["user_id"])
+
+    # Roles: B neither lists A's custom role nor touches it by id.
+    created = await _request(app_a, "POST", "/api/v1/access/roles", json={"name": "Iso Clerk"})
+    assert created.status_code == 201, created.text
+    role_id = created.json()["id"]
+    try:
+        names_b = {
+            row["name"] for row in (await _request(app_b, "GET", "/api/v1/access/roles")).json()
+        }
+        assert "Iso Clerk" not in names_b
+        assert (
+            await _request(app_b, "PATCH", f"/api/v1/access/roles/{role_id}", json={"name": "X"})
+        ).status_code == 404
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/access/roles/{role_id}")
+        ).status_code == 404
+        # The same name stays available in B (per-tenant uniqueness).
+        same = await _request(app_b, "POST", "/api/v1/access/roles", json={"name": "Iso Clerk"})
+        assert same.status_code == 201, same.text
+
+        # Role profiles: foreign ids 404 on detail, member and delete legs.
+        profile = await _request(
+            app_a,
+            "POST",
+            "/api/v1/access/role-profiles",
+            json={"name": "Iso Crew", "roles": ["Tenant Admin"]},
+        )
+        assert profile.status_code == 201, profile.text
+        profile_id = profile.json()["id"]
+        try:
+            listed = await _request(app_a, "GET", "/api/v1/access/role-profiles")
+            assert listed.status_code == 200, listed.text
+            assert any(row["id"] == profile_id for row in listed.json())
+            renamed = await _request(
+                app_a,
+                "PATCH",
+                f"/api/v1/access/role-profiles/{profile_id}",
+                json={"name": "Iso Crew 2"},
+            )
+            assert renamed.status_code == 200, renamed.text
+            assert renamed.json()["name"] == "Iso Crew 2"
+            assert (
+                await _request(app_b, "GET", f"/api/v1/access/role-profiles/{profile_id}")
+            ).status_code == 404
+            assert (
+                await _request(
+                    app_b,
+                    "POST",
+                    f"/api/v1/access/role-profiles/{profile_id}/members",
+                    json={"user_id": user_a},
+                )
+            ).status_code == 404
+            assigned = await _request(
+                app_a,
+                "POST",
+                f"/api/v1/access/role-profiles/{profile_id}/members",
+                json={"user_id": user_a},
+            )
+            assert assigned.status_code == 201, assigned.text
+            assert (
+                await _request(
+                    app_b, "DELETE", f"/api/v1/access/role-profiles/{profile_id}/members/{user_a}"
+                )
+            ).status_code == 404
+            assert (
+                await _request(app_b, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+            ).status_code == 404
+        finally:
+            await _request(app_a, "DELETE", f"/api/v1/access/role-profiles/{profile_id}")
+
+        # Module profiles: same foreign-id shape as role profiles.
+        module_profile = await _request(
+            app_a,
+            "POST",
+            "/api/v1/access/module-profiles",
+            json={"name": "Iso Counters", "blocked_modules": ["crm"]},
+        )
+        assert module_profile.status_code == 201, module_profile.text
+        module_profile_id = module_profile.json()["id"]
+        try:
+            listed_modules = await _request(app_a, "GET", "/api/v1/access/module-profiles")
+            assert listed_modules.status_code == 200, listed_modules.text
+            assert any(row["id"] == module_profile_id for row in listed_modules.json())
+            renamed_module = await _request(
+                app_a,
+                "PATCH",
+                f"/api/v1/access/module-profiles/{module_profile_id}",
+                json={"blocked_modules": ["crm", "core"]},
+            )
+            assert renamed_module.status_code == 200, renamed_module.text
+            assert renamed_module.json()["blocked_modules"] == ["core", "crm"]
+            assert (
+                await _request(app_b, "GET", f"/api/v1/access/module-profiles/{module_profile_id}")
+            ).status_code == 404
+            assert (
+                await _request(
+                    app_b, "DELETE", f"/api/v1/access/module-profiles/{module_profile_id}"
+                )
+            ).status_code == 404
+        finally:
+            await _request(app_a, "DELETE", f"/api/v1/access/module-profiles/{module_profile_id}")
+
+        # User Permissions: B lists only its own rows, cannot delete A's
+        # row, and cannot even name A's user (400, like the inspector).
+        company = await _request(
+            app_a, "POST", f"/api/v1/resource/{COMPANY}", json=_fresh_body(COMPANY)
+        )
+        assert company.status_code == 201, company.text
+        restriction = await _request(
+            app_a,
+            "POST",
+            "/api/v1/access/user-permissions",
+            json={"user_id": user_a, "entity_key": COMPANY, "value": company.json()["id"]},
+        )
+        assert restriction.status_code == 201, restriction.text
+        permission_id = restriction.json()["id"]
+        try:
+            rows_b = (await _request(app_b, "GET", "/api/v1/access/user-permissions")).json()
+            assert all(row["id"] != permission_id for row in rows_b)
+            assert (
+                await _request(app_b, "DELETE", f"/api/v1/access/user-permissions/{permission_id}")
+            ).status_code == 404
+            foreign_user = await _request(
+                app_b, "GET", "/api/v1/access/user-permissions", params={"user_id": user_a}
+            )
+            assert foreign_user.status_code == 400, foreign_user.text
+            bulk = await _request(
+                app_b,
+                "POST",
+                "/api/v1/access/user-permissions/bulk",
+                json={"user_ids": [user_a], "entity_key": COMPANY, "value": company.json()["id"]},
+            )
+            assert bulk.status_code == 400, bulk.text
+        finally:
+            await _request(app_a, "DELETE", f"/api/v1/access/user-permissions/{permission_id}")
+
+        # Matrix: A's override is invisible to B; B resets only its own.
+        matrix_a = await _request(app_a, "GET", "/api/v1/access/matrix", params={"entity": COMPANY})
+        assert matrix_a.status_code == 200, matrix_a.text
+        admin_cell = next(
+            item
+            for item in matrix_a.json()["cells"]
+            if item["role"] == "Tenant Admin" and item["permlevel"] == 0
+        )
+        assert admin_cell["tenant"] is None
+        tightened = {**admin_cell["module"], "delete": False}
+        saved = await _request(
+            app_a,
+            "PUT",
+            "/api/v1/access/matrix/cells",
+            json={
+                "entity": COMPANY,
+                "role": "Tenant Admin",
+                "permlevel": 0,
+                "if_owner": False,
+                "rights": tightened,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        try:
+            matrix_b = await _request(
+                app_b, "GET", "/api/v1/access/matrix", params={"entity": COMPANY}
+            )
+            assert matrix_b.status_code == 200, matrix_b.text
+            foreign_cell = next(
+                item
+                for item in matrix_b.json()["cells"]
+                if item["role"] == "Tenant Admin" and item["permlevel"] == 0
+            )
+            assert foreign_cell["tenant"] is None
+            assert (
+                await _request(
+                    app_b,
+                    "DELETE",
+                    "/api/v1/access/matrix/cells",
+                    params={"entity": COMPANY, "role": "Tenant Admin", "permlevel": 0},
+                )
+            ).status_code == 404
+            unknown = await _request(
+                app_b, "GET", "/api/v1/access/matrix", params={"entity": "nope.Nope"}
+            )
+            assert unknown.status_code == 404, unknown.text
+        finally:
+            reset = await _request(
+                app_a,
+                "DELETE",
+                "/api/v1/access/matrix/cells",
+                params={"entity": COMPANY, "role": "Tenant Admin", "permlevel": 0},
+            )
+            assert reset.status_code == 200, reset.text
+
+        # Member listing stays inside the tenant.
+        labels_b = {
+            row["id"]
+            for row in (await _request(app_b, "GET", "/api/v1/access/users")).json()["items"]
+        }
+        assert user_a not in labels_b
+    finally:
+        await _request(app_a, "DELETE", f"/api/v1/access/roles/{role_id}")
 
 
 async def test_config_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:

@@ -14,6 +14,526 @@ Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant diff
 
 OpenAPI version: `3.1.0`.
 
+## `/api/v1/access/matrix`
+
+### `GET /api/v1/access/matrix`
+
+Get Matrix
+
+Operation ID: `get_matrix_api_v1_access_matrix_get`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | query | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/access/matrix/cells`
+
+### `PUT /api/v1/access/matrix/cells`
+
+Save Matrix Cell
+
+Operation ID: `save_matrix_cell_api_v1_access_matrix_cells_put`
+
+Tags: `access`
+
+Request body: `MatrixCellSave`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Unknown role, bad level, or above the ceiling. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/access/matrix/cells`
+
+Reset Matrix Cell
+
+Operation ID: `reset_matrix_cell_api_v1_access_matrix_cells_delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | query | yes | `string` |
+| `role` | query | yes | `string` |
+| `permlevel` | query | yes | `integer` |
+| `if_owner` | query | no | `boolean` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity, or no tenant override. |
+| `422` | Validation Error |
+
+## `/api/v1/access/module-profiles`
+
+### `GET /api/v1/access/module-profiles`
+
+List Module Profiles
+
+Operation ID: `list_module_profiles_api_v1_access_module_profiles_get`
+
+Tags: `access`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+
+### `POST /api/v1/access/module-profiles`
+
+Create Module Profile
+
+Operation ID: `create_module_profile_api_v1_access_module_profiles_post`
+
+Tags: `access`
+
+Request body: `ModuleProfileCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Blank or duplicate name, or bad module name. |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+## `/api/v1/access/module-profiles/{profile_id}`
+
+### `GET /api/v1/access/module-profiles/{profile_id}`
+
+Get Module Profile
+
+Operation ID: `get_module_profile_api_v1_access_module_profiles__profile_id__get`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown module profile. |
+| `422` | Validation Error |
+
+### `PATCH /api/v1/access/module-profiles/{profile_id}`
+
+Update Module Profile
+
+Operation ID: `update_module_profile_api_v1_access_module_profiles__profile_id__patch`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+Request body: `ModuleProfilePatch`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Duplicate name or bad module name. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown module profile. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/access/module-profiles/{profile_id}`
+
+Delete Module Profile
+
+Operation ID: `delete_module_profile_api_v1_access_module_profiles__profile_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown module profile. |
+| `422` | Validation Error |
+
+## `/api/v1/access/module-profiles/{profile_id}/members`
+
+### `POST /api/v1/access/module-profiles/{profile_id}/members`
+
+Assign Module Profile
+
+Operation ID: `assign_module_profile_api_v1_access_module_profiles__profile_id__members_post`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+Request body: `MemberBody`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unknown user, or already assigned. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown module profile. |
+| `422` | Validation Error |
+
+## `/api/v1/access/module-profiles/{profile_id}/members/{user_id}`
+
+### `DELETE /api/v1/access/module-profiles/{profile_id}/members/{user_id}`
+
+Unassign Module Profile
+
+Operation ID: `unassign_module_profile_api_v1_access_module_profiles__profile_id__members__user_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown module profile or assignment. |
+| `422` | Validation Error |
+
+## `/api/v1/access/role-profiles`
+
+### `GET /api/v1/access/role-profiles`
+
+List Role Profiles
+
+Operation ID: `list_role_profiles_api_v1_access_role_profiles_get`
+
+Tags: `access`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+
+### `POST /api/v1/access/role-profiles`
+
+Create Role Profile
+
+Operation ID: `create_role_profile_api_v1_access_role_profiles_post`
+
+Tags: `access`
+
+Request body: `RoleProfileCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Blank or duplicate name, or unknown role. |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+## `/api/v1/access/role-profiles/{profile_id}`
+
+### `GET /api/v1/access/role-profiles/{profile_id}`
+
+Get Role Profile
+
+Operation ID: `get_role_profile_api_v1_access_role_profiles__profile_id__get`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role profile. |
+| `422` | Validation Error |
+
+### `PATCH /api/v1/access/role-profiles/{profile_id}`
+
+Update Role Profile
+
+Operation ID: `update_role_profile_api_v1_access_role_profiles__profile_id__patch`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+Request body: `RoleProfilePatch`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Duplicate name or unknown role. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role profile. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/access/role-profiles/{profile_id}`
+
+Delete Role Profile
+
+Operation ID: `delete_role_profile_api_v1_access_role_profiles__profile_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role profile. |
+| `422` | Validation Error |
+
+## `/api/v1/access/role-profiles/{profile_id}/members`
+
+### `POST /api/v1/access/role-profiles/{profile_id}/members`
+
+Assign Role Profile
+
+Operation ID: `assign_role_profile_api_v1_access_role_profiles__profile_id__members_post`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+
+Request body: `MemberBody`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unknown user, or already assigned. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role profile. |
+| `422` | Validation Error |
+
+## `/api/v1/access/role-profiles/{profile_id}/members/{user_id}`
+
+### `DELETE /api/v1/access/role-profiles/{profile_id}/members/{user_id}`
+
+Unassign Role Profile
+
+Operation ID: `unassign_role_profile_api_v1_access_role_profiles__profile_id__members__user_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `profile_id` | path | yes | `string (uuid)` |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `400` | Removing the last Administrator. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role profile or assignment. |
+| `422` | Validation Error |
+
+## `/api/v1/access/roles`
+
+### `GET /api/v1/access/roles`
+
+List Roles
+
+Operation ID: `list_roles_api_v1_access_roles_get`
+
+Tags: `access`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+
+### `POST /api/v1/access/roles`
+
+Create Role
+
+Operation ID: `create_role_api_v1_access_roles_post`
+
+Tags: `access`
+
+Request body: `RoleCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Blank, reserved, or duplicate name. |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+## `/api/v1/access/roles/{role_id}`
+
+### `PATCH /api/v1/access/roles/{role_id}`
+
+Update Role
+
+Operation ID: `update_role_api_v1_access_roles__role_id__patch`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `role_id` | path | yes | `string (uuid)` |
+
+Request body: `RolePatch`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Standard role rename, or duplicate name. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/access/roles/{role_id}`
+
+Delete Role
+
+Operation ID: `delete_role_api_v1_access_roles__role_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `role_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `400` | Standard role, or the last Administrator grant. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown role. |
+| `422` | Validation Error |
+
+## `/api/v1/access/user-permissions`
+
+### `GET /api/v1/access/user-permissions`
+
+List User Permissions
+
+Operation ID: `list_user_permissions_api_v1_access_user_permissions_get`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | query | no | `string (uuid) \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+### `POST /api/v1/access/user-permissions`
+
+Create User Permission
+
+Operation ID: `create_user_permission_api_v1_access_user_permissions_post`
+
+Tags: `access`
+
+Request body: `UserPermissionCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unknown user, entity, or bad scope. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/access/user-permissions/bulk`
+
+### `POST /api/v1/access/user-permissions/bulk`
+
+Bulk User Permissions
+
+Operation ID: `bulk_user_permissions_api_v1_access_user_permissions_bulk_post`
+
+Tags: `access`
+
+Request body: `UserPermissionBulk`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Unknown user, entity, or bad scope. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/access/user-permissions/{permission_id}`
+
+### `DELETE /api/v1/access/user-permissions/{permission_id}`
+
+Delete User Permission
+
+Operation ID: `delete_user_permission_api_v1_access_user_permissions__permission_id__delete`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `permission_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown User Permission. |
+| `422` | Validation Error |
+
+## `/api/v1/access/users`
+
+### `GET /api/v1/access/users`
+
+List Users
+
+Operation ID: `list_users_api_v1_access_users_get`
+
+Tags: `access`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `q` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`

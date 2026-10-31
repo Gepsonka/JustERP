@@ -68,11 +68,11 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
 }
 
 /**
- * Static palette item for the Apps catalog (issue #84): a shell entry,
- * not a navigation response entry, visible to tenant admins only.
- * Exported for tests.
+ * Static palette items for the admin area (issues #84, #92): shell
+ * entries, not navigation response entries, visible to tenant admins
+ * only. Exported for tests.
  */
-export function catalogPaletteItems(isAdmin: boolean): PaletteItem[] {
+export function adminPaletteItems(isAdmin: boolean): PaletteItem[] {
   if (!isAdmin) return [];
   return [
     {
@@ -81,7 +81,54 @@ export function catalogPaletteItems(isAdmin: boolean): PaletteItem[] {
       hint: "/apps",
       path: "/apps",
     },
+    {
+      key: "/app/admin/access/matrix",
+      label: "Administration / Permission matrix",
+      hint: "/app/admin/access/matrix",
+      path: "/app/admin/access/matrix",
+    },
+    {
+      key: "/app/admin/access/roles",
+      label: "Administration / Roles",
+      hint: "/app/admin/access/roles",
+      path: "/app/admin/access/roles",
+    },
+    {
+      key: "/app/admin/access/role-profiles",
+      label: "Administration / Role profiles",
+      hint: "/app/admin/access/role-profiles",
+      path: "/app/admin/access/role-profiles",
+    },
+    {
+      key: "/app/admin/access/module-profiles",
+      label: "Administration / Module profiles",
+      hint: "/app/admin/access/module-profiles",
+      path: "/app/admin/access/module-profiles",
+    },
+    {
+      key: "/app/admin/access/user-permissions",
+      label: "Administration / User permissions",
+      hint: "/app/admin/access/user-permissions",
+      path: "/app/admin/access/user-permissions",
+    },
+    {
+      key: "/app/admin/access/inspector",
+      label: "Administration / Permission inspector",
+      hint: "/app/admin/access/inspector",
+      path: "/app/admin/access/inspector",
+    },
+    {
+      key: "/app/admin/theme",
+      label: "Administration / Theme",
+      hint: "/app/admin/theme",
+      path: "/app/admin/theme",
+    },
   ];
+}
+
+/** Backwards-compatible alias (issue #84 named it for the catalog). */
+export function catalogPaletteItems(isAdmin: boolean): PaletteItem[] {
+  return adminPaletteItems(isAdmin).filter((item) => item.key === "/apps");
 }
 
 function matches(item: PaletteItem, query: string): boolean {
@@ -105,7 +152,7 @@ export function CommandPalette(): JSX.Element {
   const isAdmin = useIsTenantAdmin();
   const [query, setQuery] = useState("");
 
-  const items = [...paletteItems(navigation.data?.entries ?? []), ...catalogPaletteItems(isAdmin)];
+  const items = [...paletteItems(navigation.data?.entries ?? []), ...adminPaletteItems(isAdmin)];
   const visible = items.filter((item) => matches(item, query));
 
   function onOpenChange(next: boolean): void {

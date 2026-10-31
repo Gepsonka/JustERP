@@ -307,6 +307,30 @@ Required: `id`, `operation`, `module`, `state`
 
 Type: `string | integer | number | boolean | array[JsonValue] | object | null`
 
+## `MatrixCellSave`
+
+Type: `object`
+
+Required: `entity`, `role`, `rights`
+
+| Property | Type |
+| --- | --- |
+| `entity` | `string` |
+| `if_owner` | `boolean` |
+| `permlevel` | `integer` |
+| `rights` | `object` |
+| `role` | `string` |
+
+## `MemberBody`
+
+Type: `object`
+
+Required: `user_id`
+
+| Property | Type |
+| --- | --- |
+| `user_id` | `string (uuid)` |
+
 ## `ModuleDetailOut`
 
 Type: `object`
@@ -350,6 +374,28 @@ Required: `module`
 | `module` | `string` |
 | `pending_migrations` | `object` |
 | `to_install` | `array[string]` |
+
+## `ModuleProfileCreate`
+
+Type: `object`
+
+Required: `name`
+
+| Property | Type |
+| --- | --- |
+| `blocked_modules` | `array[string]` |
+| `description` | `string \| null` |
+| `name` | `string` |
+
+## `ModuleProfilePatch`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `blocked_modules` | `array[string] \| null` |
+| `description` | `string \| null` |
+| `name` | `string \| null` |
 
 ## `ModuleSummaryOut`
 
@@ -486,6 +532,50 @@ Type: `object`
 | --- | --- |
 | `field` | `string \| null` |
 | `target` | `string \| null` |
+
+## `RoleCreate`
+
+Type: `object`
+
+Required: `name`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `desk_access` | `boolean` |
+| `name` | `string` |
+
+## `RolePatch`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `desk_access` | `boolean \| null` |
+| `name` | `string \| null` |
+
+## `RoleProfileCreate`
+
+Type: `object`
+
+Required: `name`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `name` | `string` |
+| `roles` | `array[string]` |
+
+## `RoleProfilePatch`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `name` | `string \| null` |
+| `roles` | `array[string] \| null` |
 
 ## `SavedFilter`
 
@@ -734,6 +824,36 @@ Required: `feature`, `fallback`
 | `fallback` | `string` |
 | `feature` | `string` |
 | `providers` | `array[string]` |
+
+## `UserPermissionBulk`
+
+Type: `object`
+
+Required: `user_ids`, `entity_key`, `value`
+
+| Property | Type |
+| --- | --- |
+| `apply_to_all` | `boolean` |
+| `entities` | `array[string]` |
+| `entity_key` | `string` |
+| `is_default` | `boolean` |
+| `user_ids` | `array[string (uuid)]` |
+| `value` | `string (uuid)` |
+
+## `UserPermissionCreate`
+
+Type: `object`
+
+Required: `user_id`, `entity_key`, `value`
+
+| Property | Type |
+| --- | --- |
+| `apply_to_all` | `boolean` |
+| `entities` | `array[string]` |
+| `entity_key` | `string` |
+| `is_default` | `boolean` |
+| `user_id` | `string (uuid)` |
+| `value` | `string (uuid)` |
 
 ## `ValidationError`
 

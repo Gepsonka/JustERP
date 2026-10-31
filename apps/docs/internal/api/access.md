@@ -1,0 +1,92 @@
+---
+title: Access management API (roles, profiles, permissions)
+sidebar_position: 10
+---
+
+# Access management API (roles, profiles, permissions)
+
+The admin UI in `apps/web/src/access/` is served by the tenant-admin
+endpoints in `apps/api/src/erp_api/access.py` (issue #92, slice 2),
+next to the share routes (`apps/api/src/erp_api/shares.py`) and the
+permission inspector (`apps/api/src/erp_api/inspector.py`, slice 1).
+Every route needs one of the admin roles (`Tenant Admin` legacy, or the
+#92 `Administrator` / `System Manager` standards — anything else gets a
+403), is tenant-scoped by forced row-level security, and is audited
+through the existing `audit.change_log` triggers on each table (§19).
+Writes take effect on the next request: role and profile rows are read
+per-request by `PermissionStore`, and permission-rule saves invalidate
+the compiled-metadata cache like any other customization.
+
+The write guardrails mirror the database backstops, but surface as 400s
+instead of trigger errors: standard roles (`Administrator`,
+`System Manager`, `All`, `Guest`, plus legacy `Tenant Admin`) cannot be
+renamed or deleted, and the last `Administrator` grant cannot go (checked
+before unassigning a profile member or deleting the role; the 0032
+trigger stays the race backstop).
+
+## Routes
+
+| Method   | Path                                            | Notes                                              |
+| -------- | ----------------------------------------------- | -------------------------------------------------- |
+| `GET`    | `/api/v1/access/users`                          | Tenant members with roles (`q`, `limit`; pickers)  |
+| `GET`    | `/api/v1/access/roles`                          | Roles with member counts, standard marking        |
+| `POST`   | `/api/v1/access/roles`                          | Create a custom role (`name`, `description?`, `desk_access?`) |
+| `PATCH`  | `/api/v1/access/roles/{id}`                     | Rename (custom only), blurb, desk access           |
+| `DELETE` | `/api/v1/access/roles/{id}`                     | Custom roles only; last-admin guard                |
+| `GET`    | `/api/v1/access/role-profiles`                  | Bundles with roles and member counts               |
+| `POST`   | `/api/v1/access/role-profiles`                  | Create (`name`, `description?`, `roles?` by name/id) |
+| `GET`    | `/api/v1/access/role-profiles/{id}`             | Bundle with roles and assigned members             |
+| `PATCH`  | `/api/v1/access/role-profiles/{id}`             | Rename, blurb, or replace the bundle (re-syncs)    |
+| `DELETE` | `/api/v1/access/role-profiles/{id}`             | Synced grants go, direct grants stay                |
+| `POST`   | `/api/v1/access/role-profiles/{id}/members`     | Assign one member (`user_id`; sync trigger grants) |
+| `DELETE` | `/api/v1/access/role-profiles/{id}/members/{user_id}` | Unassign (profile-derived grants go)          |
+| `GET`    | `/api/v1/access/module-profiles`                | Blocked-module bundles with member counts          |
+| `POST`   | `/api/v1/access/module-profiles`                | Create (`name`, `description?`, `blocked_modules?`) |
+| `GET`    | `/api/v1/access/module-profiles/{id}`           | Bundle with blocked modules and members            |
+| `PATCH`  | `/api/v1/access/module-profiles/{id}`           | Rename, blurb, or replace the blocked list         |
+| `DELETE` | `/api/v1/access/module-profiles/{id}`           | Blocks lift on the next request                    |
+| `POST`   | `/api/v1/access/module-profiles/{id}/members`   | Assign one member                                  |
+| `DELETE` | `/api/v1/access/module-profiles/{id}/members/{user_id}` | Unassign one member                        |
+| `GET`    | `/api/v1/access/user-permissions`               | Restrictions (`?user_id=` filters to one member)   |
+| `POST`   | `/api/v1/access/user-permissions`               | Restrict one user to one record                    |
+| `POST`   | `/api/v1/access/user-permissions/bulk`          | One restriction for up to 100 users                |
+| `DELETE` | `/api/v1/access/user-permissions/{id}`          | Lift one restriction                               |
+| `GET`    | `/api/v1/access/matrix?entity=`                 | Rights matrix: module default vs tenant override   |
+| `PUT`    | `/api/v1/access/matrix/cells`                   | Save one cell as a tenant `permission_rule`        |
+| `DELETE` | `/api/v1/access/matrix/cells`                   | Reset one cell to the module default               |
+
+`GET user-permissions` with a foreign `user_id` is a 400 (never a
+cross-tenant read); role and profile detail routes 404 outside the
+tenant.
+
+## The rights matrix
+
+`GET matrix` returns one entity's tenant roles plus one cell per
+`(role, permlevel, if_owner)` combo: `module` is the module grant
+(`null` when the module grants no row), `tenant` is the stored
+`permission_rule` override (`null` while the tenant follows the
+default), and `effective` is the intersection the engine enforces.
+
+`PUT matrix/cells` takes the full 14-right grant for one cell and runs
+it through the §8 ceiling (`check_permission_ceiling`): rights the
+module never granted are a 400 naming each right. Saving exactly the
+module grant deletes the override row (a reset); `DELETE matrix/cells`
+resets explicitly and 404s when no override exists.
+
+## User Permissions
+
+`entity_key` and every `entities` entry must resolve to a known entity
+(unknown names are 400/404, never stored). `entities` must be empty when
+`apply_to_all` is true and non-empty otherwise (the same check
+constraint the table enforces). Setting `is_default` clears the member's
+other defaults for that entity, so one rule per record type stays the
+default. `POST bulk` upserts the same restriction for many users and
+reports `{created, updated}`.
+
+## Tests and contract
+
+`apps/api/tests/test_access.py` covers CRUD, the ceiling, the
+last-Administrator guard, the admin gate (403), tenant isolation (404
+across tenants, 400 for foreign users), and audit rows. The routes are
+part of the OpenAPI snapshot (`apps/api/openapi/openapi.v1.json`) and
+the generated API reference like every other endpoint.
