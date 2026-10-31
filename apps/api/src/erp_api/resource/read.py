@@ -44,7 +44,43 @@ from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 logger = logging.getLogger(__name__)
 
 
-async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID) -> dict[str, Any]:
+def _apply_get_field_selection(
+    document: dict[str, Any], spec: Any, *, fields: str | None
+) -> dict[str, Any]:
+    """Project one document onto ``?fields=a,b`` (issue #104, slice 1).
+
+    Mirrors the list endpoint: unknown names are a 400, unreadable fields
+    are silently absent (the document was already stripped to the caller's
+    grants), and ``id`` is always kept. ``None`` returns the document as is,
+    so existing callers see no behavior change.
+    """
+    if fields is None:
+        return document
+    known = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
+    if spec.is_child:
+        known.update(dict.fromkeys(CHILD_LINK_COLUMNS))
+    known.pop("custom", None)
+    known.pop("deleted_at", None)
+    wanted = [name.strip() for name in fields.split(",") if name.strip()]
+    unknown = sorted(name for name in wanted if name not in known)
+    if unknown:
+        raise errors.ValidationError(
+            f"Invalid fields {unknown[0]!r}: unknown field",
+            field_errors=[
+                {"field": name, "message": f"unknown field {name!r}"} for name in unknown
+            ],
+        )
+    keep = {"id", *(name for name in wanted if name != "id")}
+    return {key: value for key, value in document.items() if key in keep}
+
+
+async def read_document(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    fields: str | None = None,
+) -> dict[str, Any]:
     """Load one document; 403 without any read grant, 404 when hidden."""
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
@@ -75,7 +111,8 @@ async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID
         document_id=document_id,
     )
     document = _strip_unreadable(_row_to_document(row), readable=readable)
-    return await _attach_child_tables(engine, bundle, document, readable=readable)
+    document = await _attach_child_tables(engine, bundle, document, readable=readable)
+    return _apply_get_field_selection(document, bundle.spec, fields=fields)
 
 
 def _escape_like(value: str) -> str:
