@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -908,6 +909,70 @@ def render_backend_requirements(
     return "".join(f"{line}\n" for line in lines)
 
 
+def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a workspace member is copied by the main builder COPY lines."""
+    return any(
+        candidate == prefix.rstrip("/") or candidate.startswith(prefix) for prefix in prefixes
+    )
+
+
+def _workspace_builder_copies(repo_root: Path) -> tuple[list[str], list[str]]:
+    """Builder-only COPY lines completing the uv/pnpm workspaces (ARCH 9.11).
+
+    Returns ``(uv_copies, pnpm_copies)``. ``uv sync --locked`` and ``pnpm
+    install --frozen-lockfile`` verify the lockfile against the whole
+    workspace, so every workspace member must exist in the build context —
+    even members the distribution does not ship. These copies land in the
+    discarded builder stage only; the runtime stage copies exactly the
+    selected modules. Members whose source is copied anyway (platform
+    packages, apps, ``modules/``) are skipped. Only manifests are copied
+    for pnpm extras: their source is never built with the web filter.
+    """
+    uv_copies: list[str] = []
+    try:
+        root = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        members = root["tool"]["uv"]["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        members = []
+    covered = ("apps/api", "apps/mcp", "apps/worker", "packages/", "tools/erp-cli", "modules/")
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        if member.endswith("/*"):
+            candidates = sorted(
+                str(p.relative_to(repo_root))
+                for p in (repo_root / member[:-2]).glob("*")
+                if p.is_dir() and (p / "pyproject.toml").is_file()
+            )
+        else:
+            candidates = [member]
+        for candidate in candidates:
+            if _covered(candidate, covered):
+                continue
+            if (repo_root / candidate).is_dir():
+                uv_copies.append(f"COPY {candidate} ./{candidate}")
+    pnpm_copies: list[str] = []
+    try:
+        import yaml as _yaml
+
+        workspace = _yaml.safe_load((repo_root / "pnpm-workspace.yaml").read_text(encoding="utf-8"))
+        patterns = workspace.get("packages", []) if isinstance(workspace, dict) else []
+    except OSError:
+        patterns = []
+    pnpm_covered = ("packages/", "apps/web", "modules/")
+    for pattern in patterns:
+        if not isinstance(pattern, str):
+            continue
+        for path in sorted(repo_root.glob(pattern)):
+            if not path.is_dir() or not (path / "package.json").is_file():
+                continue
+            candidate = str(path.relative_to(repo_root))
+            if _covered(candidate, pnpm_covered):
+                continue
+            pnpm_copies.append(f"COPY {candidate}/package.json ./{candidate}/package.json")
+    return uv_copies, pnpm_copies
+
+
 def _builder_modules_copy() -> str:
     """Wholesale modules COPY for the builder stage only (ARCH 9.11).
 
@@ -931,10 +996,12 @@ def render_backend_dockerfile(
     fetched: dict[str, FetchedModule],
     out_prefix: str,
     staging_prefix: str,
+    repo_root: Path | None = None,
 ) -> str:
     """Multi-stage Dockerfile: one image for api, worker, and migrate."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
-    builtins = _builder_modules_copy()
+    extra_uv, _ = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
+    builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_uv)
     runtime_modules = "".join(
         f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
     )
@@ -972,7 +1039,7 @@ COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
 COPY --from=builder /src/apps ./apps
 {runtime_modules}
-COPY --from=builder /src/tools ./tools
+COPY --from=builder /src/tools/erp-cli ./tools/erp-cli
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
 COPY {_ctx_path(out_prefix, "entrypoint.sh")} ./entrypoint.sh
 USER app
@@ -1031,10 +1098,12 @@ def render_web_dockerfile(
     fetched: dict[str, FetchedModule],
     out_prefix: str,
     staging_prefix: str,
+    repo_root: Path | None = None,
 ) -> str:
     """Dockerfile building the React app with the generated module list."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
-    builtins = _builder_modules_copy()
+    _, extra_pnpm = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
+    builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_pnpm)
     specs = _extra_frontends(order, fetched)
     wire = (
         "RUN pnpm --filter @justerp/web add " + " ".join(specs) + " --lockfile-only\n"
@@ -1335,9 +1404,11 @@ def run_build(
     }
     contents = {
         "backend_dockerfile": render_backend_dockerfile(
-            dist, order, fetched, out_prefix, staging_prefix
+            dist, order, fetched, out_prefix, staging_prefix, repo_root
         ),
-        "web_dockerfile": render_web_dockerfile(dist, order, fetched, out_prefix, staging_prefix),
+        "web_dockerfile": render_web_dockerfile(
+            dist, order, fetched, out_prefix, staging_prefix, repo_root
+        ),
         "entrypoint": render_entrypoint_sh(dist, order),
         "frontend_index": render_frontend_index(dist, order, fetched),
         "compose": render_compose(dist, order, fetched, out_prefix, build_context),
