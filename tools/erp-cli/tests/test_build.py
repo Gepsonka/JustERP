@@ -1119,3 +1119,164 @@ def test_core_only_adding_crm_back_changes_build(tmp_path: Path) -> None:
     backend = written["backend_dockerfile"].read_text(encoding="utf-8")
     assert "COPY --from=builder /src/modules/crm ./modules/crm" in backend
     assert "CoreModule" in written["frontend_index"].read_text(encoding="utf-8")
+
+
+def _feature_repo(tmp_path: Path) -> Path:
+    """Repo with a scratch provider (courier) and a user (shop), never CRM."""
+    repo = tmp_path / "featrepo"
+    core = repo / "modules" / "core"
+    core.mkdir(parents=True)
+    (core / "module.yaml").write_text("name: core\nversion: 0.1.0\n", encoding="utf-8")
+    courier = repo / "modules" / "courier"
+    courier.mkdir(parents=True)
+    (courier / "module.yaml").write_text(
+        "name: courier\nversion: 0.1.0\nprovides:\n  features: [post.send]\n",
+        encoding="utf-8",
+    )
+    shop = repo / "modules" / "shop"
+    shop.mkdir(parents=True)
+    (shop / "module.yaml").write_text(
+        "name: shop\nversion: 0.1.0\n"
+        "uses:\n  - feature: post.send\n    fallback: skip\n    reason: Order confirmations\n",
+        encoding="utf-8",
+    )
+    (repo / "schemas").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(REAL_DEPLOY_SCHEMA, repo / "schemas" / "justerp.deploy.schema.json")
+    shutil.copy2(REAL_PATCH_SCHEMA, repo / "schemas" / "patch.schema.json")
+    return repo
+
+
+def test_build_reports_unmet_features_without_failing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _feature_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "courier", "source": "builtin"},
+            {"name": "shop", "source": "builtin"},
+        ],
+    )
+    run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+        without=["courier"],
+    )
+
+    output = capsys.readouterr().out
+    assert "post.send" in output
+    assert "courier" in output
+    assert "shop" in output
+
+
+def test_build_strict_features_fails_on_unmet_uses(tmp_path: Path) -> None:
+    repo = _feature_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "courier", "source": "builtin"},
+            {"name": "shop", "source": "builtin"},
+        ],
+    )
+    with pytest.raises(BuildError, match=r"strict-features.*shop needs post\.send"):
+        run_build(
+            manifest=manifest,
+            out=tmp_path / "build",
+            lock_path=tmp_path / "justerp.lock",
+            frozen=False,
+            push=False,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+            without=["courier"],
+            strict_features=True,
+        )
+
+
+def test_build_met_features_report_all_met(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _feature_repo(tmp_path)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "courier", "source": "builtin"},
+            {"name": "shop", "source": "builtin"},
+        ],
+    )
+    run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+
+    assert "every 'uses' entry has a provider" in capsys.readouterr().out
+
+
+def test_build_duplicate_feature_providers_fail(tmp_path: Path) -> None:
+    repo = _feature_repo(tmp_path)
+    pigeon = repo / "modules" / "pigeon"
+    pigeon.mkdir(parents=True)
+    (pigeon / "module.yaml").write_text(
+        "name: pigeon\nversion: 0.1.0\nprovides:\n  features: [post.send]\n",
+        encoding="utf-8",
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "core", "source": "builtin"},
+            {"name": "courier", "source": "builtin"},
+            {"name": "pigeon", "source": "builtin"},
+        ],
+    )
+    with pytest.raises(BuildError, match="provided twice"):
+        run_build(
+            manifest=manifest,
+            out=tmp_path / "build",
+            lock_path=tmp_path / "justerp.lock",
+            frozen=False,
+            push=False,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+        )
+
+
+def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    repo = _feature_repo(tmp_path)
+    runner = CliRunner()
+
+    full = runner.invoke(app, ["modules", "check", "--repo-root", str(repo)])
+    assert full.exit_code == 0, full.output
+    assert "every 'uses' entry has a provider" in full.output
+
+    shop_only = runner.invoke(
+        app, ["modules", "check", "--repo-root", str(repo), "--modules", "shop"]
+    )
+    assert shop_only.exit_code == 0, shop_only.output
+    assert "post.send" in shop_only.output
+    assert "courier" in shop_only.output
+
+    strict = runner.invoke(
+        app,
+        ["modules", "check", "--repo-root", str(repo), "--modules", "shop", "--strict-features"],
+    )
+    assert strict.exit_code == 1, strict.output
+    assert "post.send" in strict.output
+
+    unknown = runner.invoke(
+        app, ["modules", "check", "--repo-root", str(repo), "--modules", "ghost"]
+    )
+    assert unknown.exit_code != 0
