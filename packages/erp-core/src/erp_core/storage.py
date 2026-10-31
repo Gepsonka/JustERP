@@ -6,6 +6,7 @@ proxies file bytes. All keys are tenant-namespaced: ``t/{tenant}/{entity}/{doc}/
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -45,6 +46,17 @@ class S3Settings:
     secret_key: str
     bucket: str
     region: str = "us-east-1"
+
+
+def s3_settings_from_env() -> S3Settings:
+    """Build S3 settings from the environment (``S3_*`` vars, §20)."""
+    return S3Settings(
+        endpoint_url=os.environ.get("S3_ENDPOINT_URL", "").strip(),
+        access_key=os.environ.get("S3_ACCESS_KEY", "").strip(),
+        secret_key=os.environ.get("S3_SECRET_KEY", "").strip(),
+        bucket=os.environ.get("S3_BUCKET", "").strip(),
+        region=os.environ.get("S3_REGION", "us-east-1").strip() or "us-east-1",
+    )
 
 
 def get_s3_client(settings: S3Settings) -> Any:
