@@ -1,5 +1,5 @@
 /**
- * ERP donut chart card (issue #178): aggregate groups as slices.
+ * ERP donut chart card (issue 178): aggregate groups as slices.
  *
  * Slices cycle the theme tokens, the legend prints every slice label with
  * its formatted value, and the data table repeats it all — colour is only

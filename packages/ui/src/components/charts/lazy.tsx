@@ -1,5 +1,5 @@
 /**
- * Lazy chart boundaries (issue #178): pages without charts never pay for
+ * Lazy chart boundaries (issue 178): pages without charts never pay for
  * recharts. Import these (not the cards directly) outside chart routes —
  * the Home page renders them under `Suspense` with a skeleton fallback.
  */

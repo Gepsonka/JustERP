@@ -1,5 +1,5 @@
 /**
- * Shared shapes for the ready-made ERP chart cards (issue #178).
+ * Shared shapes for the ready-made ERP chart cards (issue 178).
  *
  * Cards are presentational: data arrives as `{ key, label, value }` groups
  * (the aggregate endpoint shape), so cards never fetch and stay usable in

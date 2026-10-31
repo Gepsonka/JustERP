@@ -1,5 +1,5 @@
 /**
- * ERP bar chart card (issue #178): one aggregate series over groups.
+ * ERP bar chart card (issue 178): one aggregate series over groups.
  *
  * Direct value labels sit on every bar and the legend carries the series
  * text, so the token colour is never the only encoding. Animations stay

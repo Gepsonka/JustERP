@@ -1,5 +1,5 @@
 /**
- * ERP area chart card (issue #178): one aggregate series over groups.
+ * ERP area chart card (issue 178): one aggregate series over groups.
  *
  * Token stroke with a translucent fill plus direct value labels; the fill
  * never stands alone as the encoding because every point is labelled.

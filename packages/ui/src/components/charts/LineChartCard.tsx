@@ -1,5 +1,5 @@
 /**
- * ERP line chart card (issue #178): one aggregate series over groups.
+ * ERP line chart card (issue 178): one aggregate series over groups.
  *
  * A solid line with markers plus direct value labels; multi-line use goes
  * through `chartDash` so lines differ by dash as well as token colour.

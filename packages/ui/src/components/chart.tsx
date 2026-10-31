@@ -1,5 +1,5 @@
 /**
- * shadcn `Chart` primitives for JustERP (`skills/REACT.md`, issue #178).
+ * shadcn `Chart` primitives for JustERP (`skills/REACT.md`, issue 178).
  *
  * The only plotting library is `recharts`, and every series colour comes
  * from the theme chart tokens (`--chart-1` to `--chart-6`): `useChartTheme`

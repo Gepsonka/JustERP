@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Chart card suite (issue #178): every card renders data, loading, error,
+ * Chart card suite (issue 178): every card renders data, loading, error,
  * empty and the data-table toggle; helpers format and summarize.
  *
  * Recharts measures its parent with `ResizeObserver`, which jsdom lacks, so

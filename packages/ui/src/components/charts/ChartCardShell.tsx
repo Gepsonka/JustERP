@@ -1,5 +1,5 @@
 /**
- * Shared card shell for the ERP chart cards (issue #178).
+ * Shared card shell for the ERP chart cards (issue 178).
  *
  * One place for the loading skeleton, the error state with retry, the calm
  * empty state, the accessible summary (`aria-describedby`) and the `Show
