@@ -118,3 +118,63 @@ def test_compile_reports_bad_customization(
     rerun = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
     assert rerun.exit_code == 0, rerun.output
     assert "FAIL" not in (rerun.output or "")
+
+
+def test_compile_reports_layer_errors_with_entity_and_layer(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    installed: list[str],
+    seed_tenant: tuple[uuid.UUID, str],
+    admin_dsn: str,
+) -> None:
+    """A broken module patch fails --check with the entity and layer named."""
+    tenant_id, slug = seed_tenant
+    # The patch module is never installed, so it is invisible to every
+    # other tenant (installed-only fallback); the seed tenant enables it
+    # explicitly, which scopes the breakage to this test's tenant.
+    module = f"mtest-broken-{uuid.uuid4().hex[:8]}"
+
+    async def seed_bad_patch() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute(
+                "insert into meta.tenant_module (tenant_id, module, state)"
+                " values ($1, $2, 'enabled')",
+                tenant_id,
+                module,
+            )
+            await conn.execute(
+                "insert into meta.patch (module, target, kind, payload)"
+                " values ($1, 'crm.Customer', 'entity_patch', $2)",
+                module,
+                json.dumps({"modify_fields": [{"name": "no_such_field", "label": "X"}]}),
+            )
+        finally:
+            await conn.close()
+
+    async def clear_bad_patch() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute("delete from meta.patch where module = $1", module)
+            await conn.execute(
+                "delete from meta.tenant_module where tenant_id = $1 and module = $2",
+                tenant_id,
+                module,
+            )
+        finally:
+            await conn.close()
+
+    asyncio.run(seed_bad_patch())
+    try:
+        result = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
+        assert result.exit_code == 1, result.output
+        body = result.output or ""
+        assert f"FAIL {slug}: crm.Customer" in body
+        assert "crm.Customer" in body
+        assert f"module-patch:{module}" in body
+    finally:
+        asyncio.run(clear_bad_patch())
+
+    rerun = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
+    assert rerun.exit_code == 0, rerun.output
+    assert "FAIL" not in (rerun.output or "")
