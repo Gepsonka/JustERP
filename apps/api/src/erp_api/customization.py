@@ -101,6 +101,7 @@ class CustomFieldResponse(BaseModel):
     in_list_view: bool = False
     in_filter: bool = False
     help_text: str | None = None
+    orphaned: bool = False
 
 
 def _coerce_payload(raw: Any) -> dict[str, Any] | None:
@@ -194,7 +195,7 @@ def _check_type(field_type: Any) -> str:
     return field_type
 
 
-def _payload_to_response(payload: dict[str, Any]) -> CustomFieldResponse:
+def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> CustomFieldResponse:
     options = payload.get("options")
     choices: list[str] | None = None
     if isinstance(options, dict):
@@ -211,6 +212,7 @@ def _payload_to_response(payload: dict[str, Any]) -> CustomFieldResponse:
         in_list_view=bool(payload.get("in_list_view", False)),
         in_filter=bool(payload.get("in_filter", False)),
         help_text=str(description) if isinstance(description, str) and description else None,
+        orphaned=orphaned,
     )
 
 
@@ -289,7 +291,7 @@ async def list_custom_fields(
     await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
-        "select payload from meta.customization"
+        "select payload, is_orphaned from meta.customization"
         " where target = $1 and kind = $2 order by created_at",
         entity,
         _CUSTOMIZATION_KIND,
@@ -298,7 +300,7 @@ async def list_custom_fields(
     for row in rows:
         payload = _coerce_payload(row["payload"])
         if payload is not None:
-            fields.append(_payload_to_response(payload))
+            fields.append(_payload_to_response(payload, orphaned=bool(row["is_orphaned"])))
     return fields
 
 
@@ -336,13 +338,21 @@ async def create_custom_field(
         in_filter=in_filter,
         help_text=_clean_help_text(body.help_text),
     )
+    stored = _response_to_payload(response)
+    # Write-time validation through the shared kind registry (same function
+    # the compiler uses), so a malformed payload fails here, not at compile.
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    validate_customization_payload(
+        _CUSTOMIZATION_KIND, stored, source=f"custom field {name!r} on {entity!r}"
+    )
     await tx.connection.execute(
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
         " values ($1::uuid, $2, $3, $4::jsonb, $5)",
         ctx.tenant_id,
         entity,
         _CUSTOMIZATION_KIND,
-        json.dumps(_response_to_payload(response)),
+        json.dumps(stored),
         _created_by(ctx),
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)

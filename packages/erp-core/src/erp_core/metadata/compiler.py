@@ -71,6 +71,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
+from erp_core.metadata.customizations import (
+    CUSTOMIZATION_KINDS,
+    OVERRIDABLE_FIELD_PROPERTIES,
+    validate_customization_payload,
+)
 from erp_core.metadata.patches import (
     FIELD_TYPES,
     PatchError,
@@ -105,18 +110,23 @@ _NAMING_OVERRIDE_KIND: Final = "naming_override"
 _PROPERTY_OVERRIDE_KIND: Final = "property_override"
 _VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 
+#: Tenant kinds resolved per request by ``PermissionStore`` (§8 layer 3).
+#: They are validated here (clear error at compile time) but never merged
+#: into the document.
+_PERMISSION_RULE_KIND: Final = "permission_rule"
+_RECORD_RULE_KIND: Final = "record_rule"
+
 #: Patch kind read from ``meta.patch`` for the entity layer (§10.1).
 _ENTITY_PATCH_KIND: Final = "entity_patch"
 
 #: Patch kind read from ``meta.patch`` for stored/synthesized view layouts.
 _VIEW_PATCH_KIND: Final = "view_patch"
 
-#: Field properties a ``property_override`` customization may change (§8).
-#: Structural properties (``type``, ``target``, ``storage``, ``unique``,
-#: ``module``, permissions) stay owned by the module and are rejected.
-_OVERRIDABLE_FIELD_PROPERTIES: Final = frozenset(
-    {"label", "required", "read_only", "default", "options", "in_list_view", "in_filter"}
-)
+#: Field properties a ``property_override`` customization may name (§8).
+#: The tighten-only table (``customizations.TIGHTENING_RULES``) decides the
+#: direction; ``type``/``target``/``storage`` are listed so they fail with an
+#: immutability error naming the property instead of "unknown property".
+_OVERRIDABLE_FIELD_PROPERTIES: Final = OVERRIDABLE_FIELD_PROPERTIES
 
 #: Coalescing cap for pending invalidation scopes (proof: burst test).
 _PENDING_SCOPE_CAP: Final = 1024
@@ -299,6 +309,8 @@ def customization_fingerprint(customizations: Sequence[Mapping[str, Any]]) -> st
 
     The global metadata version never moves on a tenant customization
     write, so the ETag and the cache key carry this fingerprint next to it.
+    The orphan flag joins the hash: flagging or reviving an orphan must
+    evict the cached document even though the payload never changes.
     """
     canonical = json.dumps(
         [
@@ -307,6 +319,7 @@ def customization_fingerprint(customizations: Sequence[Mapping[str, Any]]) -> st
                 "kind": item.get("kind"),
                 "payload": _coerce_json(item.get("payload")),
                 "updated_at": str(item.get("updated_at")),
+                "is_orphaned": bool(item.get("is_orphaned", False)),
             }
             for item in customizations
         ],
@@ -341,6 +354,9 @@ def _base_field_mappings(
             "label": str(row["label"]),
             "required": bool(row["required"]),
             "read_only": bool(row["read_only"]),
+            "unique": bool(row.get("unique_field", False)),
+            "permlevel": int(row.get("permlevel", 0)),
+            "storage": str(row.get("storage", "column")),
             "allow_on_submit": bool(raw.get("allow_on_submit", False))
             or bool(row.get("allow_on_submit", False)),
             "options": _coerce_json(row.get("options")) or {},
@@ -560,12 +576,13 @@ def _apply_property_overrides(
     """Apply tenant ``property_override`` rows; return default and label overrides.
 
     Each row names a field plus one property, or names no field to retitle
-    the entity itself. Field rows run through the module patch engine so
-    the §8 tightening rules apply to tenants too (``required``/``read_only``
-    can only turn on, ``options`` choices can only narrow, anything
-    structural is rejected); ``default`` bypasses the engine and is
-    recorded for the compile step instead. The payload carries the layer
-    in its source, so failures name the exact customization.
+    the entity itself. The payload shape is validated through the kind
+    registry first (``validate_customization_payload`` — the same function
+    writers call), then field rows run through the module patch engine so
+    the §8 tighten-only table applies to tenants too; ``default`` bypasses
+    the engine and is recorded for the compile step instead, and
+    ``max_length`` maps onto ``options.max_length``. The payload carries
+    the layer in its source, so failures name the exact customization.
     """
     layer = "customization:property_override"
     default_overrides: dict[str, Any] = {}
@@ -575,30 +592,20 @@ def _apply_property_overrides(
         if customization.get("kind") != _PROPERTY_OVERRIDE_KIND:
             continue
         source = f"tenant customization {customization.get('id', '?')} (property_override)"
-        payload = _coerce_json(customization.get("payload")) or {}
-        if not isinstance(payload, Mapping):
-            raise MetadataCompileError(
-                f"{source}: payload must be a mapping",
-                entity_key=entity_key,
-                layer=layer,
+        try:
+            payload = validate_customization_payload(
+                "property_override",
+                _coerce_json(customization.get("payload")) or {},
+                source=source,
             )
-        prop = payload.get("property")
-        value = payload.get("value")
-        if not isinstance(prop, str) or "value" not in payload:
-            raise MetadataCompileError(
-                f"{source}: payload needs a string 'property' and a 'value'",
-                entity_key=entity_key,
-                layer=layer,
-            )
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(str(exc), entity_key=entity_key, layer=layer) from exc
+        assert isinstance(payload, Mapping)  # registry returns a mapping for this kind
+        prop = str(payload["property"])
+        value = payload["value"]
         field_name = payload.get("field")
         if field_name is None:
-            if prop != "label" or not isinstance(value, str) or not value:
-                raise MetadataCompileError(
-                    f"{source}: an entity-level override may only set a non-empty 'label'",
-                    entity_key=entity_key,
-                    layer=layer,
-                )
-            label_override = value
+            label_override = str(value)
             continue
         if str(field_name) not in field_names:
             raise MetadataCompileError(
@@ -606,40 +613,20 @@ def _apply_property_overrides(
                 entity_key=entity_key,
                 layer=layer,
             )
-        if prop not in _OVERRIDABLE_FIELD_PROPERTIES:
-            raise MetadataCompileError(
-                f"{source}: property {prop!r} is structural and cannot be "
-                f"overridden (overridable: {sorted(_OVERRIDABLE_FIELD_PROPERTIES)})",
-                entity_key=entity_key,
-                layer=layer,
-            )
-        if prop == "label" and (not isinstance(value, str) or not value):
-            raise MetadataCompileError(
-                f"{source}: label must be a non-empty string",
-                entity_key=entity_key,
-                layer=layer,
-            )
-        if prop in ("required", "read_only", "in_list_view", "in_filter") and not isinstance(
-            value, bool
-        ):
-            raise MetadataCompileError(
-                f"{source}: {prop} must be a boolean",
-                entity_key=entity_key,
-                layer=layer,
-            )
-        if prop == "options" and not isinstance(value, Mapping):
-            raise MetadataCompileError(
-                f"{source}: options must be a mapping",
-                entity_key=entity_key,
-                layer=layer,
-            )
         if prop == "default":
             default_overrides[str(field_name)] = value
             continue
+        if prop == "max_length":
+            modification: dict[str, Any] = {
+                "name": str(field_name),
+                "options": {"max_length": value},
+            }
+        else:
+            modification = {"name": str(field_name), prop: value}
         try:
             patched = apply_entity_patch(
                 working,
-                {"modify_fields": [{"name": str(field_name), prop: value}]},
+                {"modify_fields": [modification]},
                 source=source,
             )
         except PatchError as exc:
@@ -708,6 +695,7 @@ def compile_entity_document(
     child_columns: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     view_patches: Sequence[Mapping[str, Any]] | None = None,
     module_order: Sequence[str] | None = None,
+    skip_customization_ids: Sequence[Any] | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -720,14 +708,39 @@ def compile_entity_document(
     for this entity's views, in the same order. ``customizations`` are
     ``meta.customization`` rows, of which the ``custom_field``,
     ``property_override``, ``view_patch`` and ``naming_override`` kinds
-    apply here. Raises :class:`errors.NotFound` when the entity row is
-    missing or inactive, and :class:`MetadataCompileError` (an
+    apply here. Rows whose ids are in ``skip_customization_ids`` (orphans
+    flagged by ``erp modules upgrade`` / ``erp metadata orphans``) are
+    skipped: they stay stored and are reported, never applied and never
+    crashing the compile. Raises :class:`errors.NotFound` when the entity
+    row is missing or inactive, and :class:`MetadataCompileError` (an
     :class:`errors.ValidationError` carrying the entity key and layer)
     for every other layer failure.
     """
     if not entity or not bool(entity.get("is_active", False)):
         raise errors.NotFound(f"Unknown entity {entity.get('key', '?')!r}")
     entity_key = str(entity["key"])
+    skipped = {str(item) for item in (skip_customization_ids or ())}
+    customizations = [item for item in customizations if str(item.get("id", "?")) not in skipped]
+    for item in customizations:
+        kind = item.get("kind")
+        if kind not in CUSTOMIZATION_KINDS:
+            raise MetadataCompileError(
+                f"tenant customization {item.get('id', '?')}: unknown customization "
+                f"kind {kind!r}; expected one of {sorted(CUSTOMIZATION_KINDS)}",
+                entity_key=entity_key,
+                layer="customization",
+            )
+        if kind in (_PERMISSION_RULE_KIND, _RECORD_RULE_KIND):
+            try:
+                validate_customization_payload(
+                    str(kind),
+                    _coerce_json(item.get("payload")) or {},
+                    source=f"tenant customization {item.get('id', '?')} ({kind})",
+                )
+            except errors.ValidationError as exc:
+                raise MetadataCompileError(
+                    str(exc), entity_key=entity_key, layer=f"customization:{kind}"
+                ) from exc
 
     definition = _coerce_json(entity.get("definition")) or {}
     raw_fields = definition.get("fields", []) if isinstance(definition, Mapping) else []
@@ -820,7 +833,12 @@ def compile_entity_document(
             module=owners.get(str(item["name"]), str(entity["module"])),
             required=bool(item.get("required", False)),
             read_only=bool(item.get("read_only", False)),
-            unique=bool(row_by_name.get(str(item["name"]), {}).get("unique_field", False)),
+            unique=bool(
+                item.get(
+                    "unique",
+                    row_by_name.get(str(item["name"]), {}).get("unique_field", False),
+                )
+            ),
             default=default_overrides.get(
                 str(item["name"]),
                 _coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
@@ -828,7 +846,12 @@ def compile_entity_document(
             options=_coerce_json(item.get("options")) or None,
             target=item.get("target") if isinstance(item.get("target"), str) else None,
             depends_on=row_by_name.get(str(item["name"]), {}).get("depends_on"),
-            permlevel=int(row_by_name.get(str(item["name"]), {}).get("permlevel", 0)),
+            permlevel=int(
+                item.get(
+                    "permlevel",
+                    row_by_name.get(str(item["name"]), {}).get("permlevel", 0),
+                )
+            ),
             allow_on_submit=bool(item.get("allow_on_submit", False)),
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
@@ -1107,12 +1130,44 @@ async def _enabled_patch_modules(
     return None
 
 
+async def _fetch_customization_rows(
+    connection: EngineConnection,
+    *,
+    entity_key: str,
+) -> list[dict[str, Any]]:
+    """Read one entity's customization rows, tolerating a missing orphan patch.
+
+    The ``is_orphaned`` / ``orphan_reason`` columns arrive with migration
+    ``0022``; a database that has not applied it yet still serves rows
+    without the flags instead of failing every metadata read.
+    """
+    # View-targeted rows (``view_patch`` on ``"<entity>.<view>"``) belong to
+    # this entity too (longest-prefix rule, like the ``meta_changed``
+    # trigger in migration ``0021``); an exact match alone would silently
+    # drop every view patch stored against its view key.
+    try:
+        records = await connection.fetch(
+            "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
+            " from meta.customization where target = $1 or target like $1 || '.%'"
+            " order by created_at",
+            entity_key,
+        )
+    except asyncpg.UndefinedColumnError:
+        records = await connection.fetch(
+            "select id, target, kind, payload, updated_at from meta.customization"
+            " where target = $1 or target like $1 || '.%' order by created_at",
+            entity_key,
+        )
+    return [_row_dict(row) for row in records]
+
+
 async def get_compiled_entity(
     tx: EngineTransaction,
     *,
     tenant_id: UUID,
     entity_key: str,
     module_order: Sequence[str] | None = None,
+    skip_customization_ids: Sequence[Any] | None = None,
 ) -> tuple[CompiledEntity, str]:
     """Compile (or reuse the cached) document for one tenant and entity.
 
@@ -1121,20 +1176,30 @@ async def get_compiled_entity(
     customization write is visible on the next read even though it never
     bumps the version. Module patches are filtered to the tenant's enabled
     modules and sorted into dependency order before compilation, so stored
-    row order can never corrupt the layers. Raises
-    :class:`errors.NotFound` for unknown entities and
+    row order can never corrupt the layers. Rows flagged orphaned by
+    ``erp modules upgrade`` (migration ``0022``) are skipped with a
+    recorded warning: they stay stored, are never applied, and never crash
+    the compile. Raises :class:`errors.NotFound` for unknown entities and
     :class:`MetadataCompileError` for any other layer failure.
     """
     connection = tx.connection
     version = await _fetch_version(connection)
-    customization_rows = [
-        _row_dict(row)
-        for row in await connection.fetch(
-            "select id, target, kind, payload, updated_at from meta.customization"
-            " where target = $1 order by created_at",
-            entity_key,
-        )
-    ]
+    customization_rows = await _fetch_customization_rows(connection, entity_key=entity_key)
+    skipped = {str(item) for item in (skip_customization_ids or ())}
+    live_rows: list[dict[str, Any]] = []
+    for row in customization_rows:
+        row_id = str(row.get("id", "?"))
+        if row_id in skipped or bool(row.get("is_orphaned", False)):
+            logger.warning(
+                "skipping orphaned customization %s (%s) for tenant %s: %s",
+                row_id,
+                row.get("kind"),
+                tenant_id,
+                row.get("orphan_reason") or "target no longer exists",
+            )
+            continue
+        live_rows.append(row)
+    customization_rows = live_rows
     fingerprint = customization_fingerprint(customization_rows)
     cache_key: _CacheKey = (str(tenant_id), entity_key, version, fingerprint)
     with _cache_lock:

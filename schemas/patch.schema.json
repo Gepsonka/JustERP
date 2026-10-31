@@ -53,17 +53,20 @@
     "fieldModification": {
       "type": "object",
       "required": ["name"],
-      "description": "Tightening only (§8): required/read_only may only go false->true, select choices may only narrow, type/target may only be restated unchanged.",
+      "description": "Tightening only (§8, tighten-only table in erp_core.metadata.customizations): required/read_only/unique may only go false->true, permlevel may only rise, max_length (in options) may only fall, select choices may only narrow, type/target/storage may only be restated unchanged.",
       "properties": {
         "name": { "type": "string", "minLength": 1 },
         "label": { "type": "string", "minLength": 1 },
         "required": { "type": "boolean" },
         "read_only": { "type": "boolean" },
+        "unique": { "type": "boolean" },
+        "permlevel": { "type": "integer", "minimum": 0 },
         "options": { "type": "object" },
         "in_list_view": { "type": "boolean" },
         "in_filter": { "type": "boolean" },
         "type": { "$ref": "#/definitions/fieldType" },
-        "target": { "type": "string" }
+        "target": { "type": "string" },
+        "storage": { "type": "string" }
       },
       "additionalProperties": false
     },

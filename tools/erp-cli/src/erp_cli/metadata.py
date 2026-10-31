@@ -45,22 +45,83 @@ def compile_metadata(
         help="Engine-role URL used to read tenant customizations",
     ),
 ) -> None:
-    """Compile every installed entity for every tenant; exit non-zero on failure."""
+    """Compile every installed entity for every tenant; exit non-zero on failure.
+
+    Orphaned customizations (targets an upgrade removed) are warnings, not
+    failures: they are skipped by the compiler and listed here so an admin
+    can fix or delete them (see ``erp metadata orphans``).
+    """
     url = resolve_database_url(database_url)
     engine_url = engine_database_url or os.environ.get("ENGINE_DATABASE_URL", "")
     if not engine_url:
         raise typer.BadParameter("set ENGINE_DATABASE_URL or pass --engine-database-url")
-    failures = asyncio.run(_compile_all(url, engine_url))
+    failures, warnings = asyncio.run(_compile_all(url, engine_url))
     for tenant_slug, entity_key, message in failures:
         typer.echo(f"FAIL {tenant_slug}: {entity_key}: {message}")
+    for tenant_slug, target, kind, reason in warnings:
+        typer.echo(f"WARN {tenant_slug}: orphaned {kind} on {target}: {reason}")
     if failures:
         raise typer.Exit(code=1)
     if not check:
-        typer.echo("metadata compiles clean")
+        if warnings:
+            typer.echo(f"metadata compiles with {len(warnings)} orphaned customization(s)")
+        else:
+            typer.echo("metadata compiles clean")
 
 
-async def _compile_all(url: str, engine_url: str) -> list[tuple[str, str, str]]:
-    """Return (tenant slug, entity key, error) for every compile failure."""
+@metadata_app.command("orphans")
+def list_orphans(
+    tenant: str = typer.Option(
+        "", "--tenant", help="Only list orphans for the tenant with this slug"
+    ),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """List orphaned tenant customizations (targets an upgrade removed)."""
+    url = resolve_database_url(database_url)
+    rows = asyncio.run(_fetch_orphans(url, tenant or None))
+    if not rows:
+        typer.echo("no orphaned customizations")
+        return
+    for slug, target, kind, reason in rows:
+        typer.echo(f"{slug}: orphaned {kind} on {target}: {reason or 'target no longer exists'}")
+
+
+def _longest_prefix(target: str, entity_keys: set[str]) -> str | None:
+    """Entity key owning a customization target (view keys extend it)."""
+    candidates = [key for key in entity_keys if target == key or target.startswith(key + ".")]
+    return max(candidates, key=len) if candidates else None
+
+
+async def _fetch_orphans(
+    url: str, tenant_slug: str | None
+) -> list[tuple[str, str, str, str | None]]:
+    """Return (tenant slug, target, kind, reason) for flagged orphans."""
+    conn = await asyncpg.connect(url)
+    try:
+        if tenant_slug:
+            records = await conn.fetch(
+                "select t.slug, c.target, c.kind, c.orphan_reason"
+                " from meta.customization c join core.tenant t on t.id = c.tenant_id"
+                " where c.is_orphaned and t.slug = $1 order by c.target, c.kind",
+                tenant_slug,
+            )
+        else:
+            records = await conn.fetch(
+                "select t.slug, c.target, c.kind, c.orphan_reason"
+                " from meta.customization c join core.tenant t on t.id = c.tenant_id"
+                " where c.is_orphaned order by t.slug, c.target, c.kind"
+            )
+    finally:
+        await conn.close()
+    return [(str(r["slug"]), str(r["target"]), str(r["kind"]), r["orphan_reason"]) for r in records]
+
+
+async def _compile_all(
+    url: str, engine_url: str
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str, str | None]]]:
+    """Return failures (tenant slug, entity key, error) plus orphan warnings."""
     owner = await asyncpg.connect(url)
     try:
         tenants = await owner.fetch("select id, slug from core.tenant order by slug")
@@ -72,17 +133,36 @@ async def _compile_all(url: str, engine_url: str) -> list[tuple[str, str, str]]:
         custom_targets = await owner.fetch(
             "select distinct tenant_id, target from meta.customization"
         )
+        orphans = await owner.fetch(
+            "select t.slug, c.target, c.kind, c.orphan_reason"
+            " from meta.customization c join core.tenant t on t.id = c.tenant_id"
+            " where c.is_orphaned order by t.slug, c.target, c.kind"
+        )
     finally:
         await owner.close()
+    entity_keys = {str(r["key"]) for r in entities}
+    flagged = {(str(r["tenant_id"]), str(r["target"])) for r in orphans}
     extra: dict[str, set[str]] = {}
     for record in custom_targets:
-        extra.setdefault(str(record["tenant_id"]), set()).add(str(record["target"]))
+        tenant_id, target = str(record["tenant_id"]), str(record["target"])
+        if target in entity_keys:
+            extra.setdefault(tenant_id, set()).add(target)
+        elif (tenant_id, target) in flagged:
+            continue  # reported as an orphan warning below, not compiled
+        else:
+            # A live view-key target (or a garbage one): resolve to its
+            # entity so patch errors surface, or fail loudly when unknown.
+            entity = _longest_prefix(target, entity_keys)
+            extra.setdefault(tenant_id, set()).add(entity or target)
     failures: list[tuple[str, str, str]] = []
     for tenant in tenants:
         keys = {str(r["key"]) for r in entities} | extra.get(str(tenant["id"]), set())
         tenant_failures = await _compile_tenant(engine_url, tenant, sorted(keys))
         failures.extend(tenant_failures)
-    return failures
+    warnings = [
+        (str(r["slug"]), str(r["target"]), str(r["kind"]), r["orphan_reason"]) for r in orphans
+    ]
+    return failures, warnings
 
 
 async def _compile_tenant(
