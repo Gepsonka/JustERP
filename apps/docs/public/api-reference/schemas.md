@@ -212,6 +212,17 @@ Type: `object`
 | --- | --- |
 | `detail` | `array[ValidationError]` |
 
+## `HealthOut`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `database` | `string` |
+| `installed_modules` | `integer` |
+| `status` | `string` |
+| `tenants` | `integer` |
+
 ## `InspectorLayer`
 
 Type: `object`
@@ -238,6 +249,26 @@ Required: `user_id`, `entity_key`, `right`, `document_id`, `allowed`, `layers`
 | `layers` | `array[InspectorLayer]` |
 | `right` | `string` |
 | `user_id` | `string` |
+
+## `JobOut`
+
+Type: `object`
+
+Required: `id`, `operation`, `module`, `state`
+
+| Property | Type |
+| --- | --- |
+| `created_at` | `string` |
+| `error` | `string \| null` |
+| `finished_at` | `string \| null` |
+| `id` | `string` |
+| `log` | `string` |
+| `module` | `string` |
+| `operation` | `string` |
+| `progress` | `object` |
+| `requested_by` | `string \| null` |
+| `state` | `string` |
+| `updated_at` | `string` |
 
 ## `JsonValue`
 
@@ -269,6 +300,20 @@ Required: `name`, `title`, `version`
 | `title` | `string` |
 | `version` | `string` |
 | `website` | `string \| null` |
+
+## `ModulePlanOut`
+
+Type: `object`
+
+Required: `module`
+
+| Property | Type |
+| --- | --- |
+| `already_installed` | `array[string]` |
+| `applied` | `boolean` |
+| `module` | `string` |
+| `pending_migrations` | `object` |
+| `to_install` | `array[string]` |
 
 ## `ModuleSummaryOut`
 
@@ -312,6 +357,22 @@ Required: `navigation`
 | --- | --- |
 | `enabled_modules` | `array[string]` |
 | `navigation` | `array[NavigationEntryOut]` |
+
+## `PlatformModuleOut`
+
+Type: `object`
+
+Required: `name`, `title`
+
+| Property | Type |
+| --- | --- |
+| `application` | `boolean` |
+| `available_version` | `string \| null` |
+| `installed_version` | `string \| null` |
+| `name` | `string` |
+| `state` | `string` |
+| `tenants_using` | `integer` |
+| `title` | `string` |
 
 ## `PreferencesPut`
 
@@ -467,6 +528,48 @@ Required: `tenant_id`
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
 
+## `TenantCreateOut`
+
+Type: `object`
+
+Required: `slug`, `name`, `admin_email`, `admin_password_once`
+
+| Property | Type |
+| --- | --- |
+| `admin_email` | `string` |
+| `admin_password_once` | `string` |
+| `enabled_modules` | `array[string]` |
+| `name` | `string` |
+| `slug` | `string` |
+| `status` | `string` |
+
+## `TenantCreateRequest`
+
+Type: `object`
+
+Required: `slug`, `admin_email`
+
+| Property | Type |
+| --- | --- |
+| `admin_email` | `string` |
+| `modules` | `array[string]` |
+| `name` | `string \| null` |
+| `slug` | `string` |
+
+## `TenantDetailOut`
+
+Type: `object`
+
+Required: `slug`, `name`, `status`
+
+| Property | Type |
+| --- | --- |
+| `enabled_modules` | `array[string]` |
+| `name` | `string` |
+| `slug` | `string` |
+| `status` | `string` |
+| `users` | `integer` |
+
 ## `TenantMembership`
 
 Type: `object`
@@ -479,6 +582,63 @@ Required: `id`, `name`, `slug`, `current`
 | `id` | `string (uuid)` |
 | `name` | `string` |
 | `slug` | `string` |
+
+## `TenantModuleDisableOut`
+
+Type: `object`
+
+Required: `target`
+
+| Property | Type |
+| --- | --- |
+| `applied` | `boolean` |
+| `target` | `string` |
+| `to_disable` | `array[string]` |
+| `unaffected` | `array[string]` |
+
+## `TenantModuleDisableRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `force` | `boolean` |
+| `preview` | `boolean` |
+
+## `TenantModuleEnableOut`
+
+Type: `object`
+
+Required: `requested`
+
+| Property | Type |
+| --- | --- |
+| `already_enabled` | `array[string]` |
+| `applied` | `boolean` |
+| `requested` | `string` |
+| `to_enable` | `array[string]` |
+
+## `TenantModuleEnableRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `preview` | `boolean` |
+
+## `TenantSummaryOut`
+
+Type: `object`
+
+Required: `slug`, `name`, `status`
+
+| Property | Type |
+| --- | --- |
+| `enabled_modules` | `array[string]` |
+| `name` | `string` |
+| `slug` | `string` |
+| `status` | `string` |
+| `users` | `integer` |
 
 ## `ThemeModeResponse`
 
@@ -501,6 +661,30 @@ Required: `id`, `name`, `css`, `etag`
 | `id` | `string` |
 | `name` | `string` |
 | `override` | `object \| null` |
+
+## `UninstallPreviewOut`
+
+Type: `object`
+
+Required: `module`
+
+| Property | Type |
+| --- | --- |
+| `applied` | `boolean` |
+| `dependents` | `array[string]` |
+| `enabled_tenants` | `array[string]` |
+| `enabled_tenants_count` | `integer` |
+| `module` | `string` |
+| `requires_confirm` | `string` |
+
+## `UninstallRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `confirm` | `string \| null` |
+| `purge` | `boolean` |
 
 ## `ValidationError`
 

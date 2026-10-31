@@ -8,6 +8,14 @@ entry here, or the `openapi-contract` CI scope fails. The full deprecation
 policy lives in the public API conventions page
 (`apps/docs/public/api/conventions.md`).
 
+## Unreleased (additive, no version bump)
+
+- Platform API (issue #104, slice 2): 10 new paths under
+  `/api/v1/platform/...` (health, tenants + per-tenant module
+  enable/disable, database module catalog, install/upgrade/uninstall as
+  background jobs, job reads) plus 14 new schemas. Purely additive:
+  no existing path, operation, or schema changed.
+
 ## 1.0 — 2026-10-31 (baseline)
 
 First committed snapshot of the static document (slice 1). Baseline for the
