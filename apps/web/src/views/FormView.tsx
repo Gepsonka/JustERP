@@ -10,6 +10,7 @@ import {
   fieldLabel,
   recordTitle,
   shouldShowField,
+  useSessionStore,
   useUiStore,
   useWidget,
   type Document,
@@ -46,6 +47,7 @@ import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
+import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
@@ -267,9 +269,18 @@ function FormBody({
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number | null>(version);
-  // The activity rail shows document history when a backend provides it;
-  // there is none in this ticket, so it opens on a clearly empty state.
-  const [activityOpen, setActivityOpen] = useState(true);
+  // The activity rail shows the document timeline and comment composer
+  // (issue 168). The collapsed state persists per user; storage failures
+  // fall back to open so the page keeps working without localStorage.
+  const userId = useSessionStore((state) => state.userId);
+  const [activityOpen, setActivityOpen] = useState(() => readActivityOpen(userId));
+  const showActivity = documentId !== null;
+
+  function toggleActivity(): void {
+    const next = !activityOpen;
+    setActivityOpen(next);
+    writeActivityOpen(userId, next);
+  }
   const schema = useMemo(() => buildZodSchema(meta), [meta]);
 
   const form = useForm<Record<string, unknown>>({
@@ -421,7 +432,8 @@ function FormBody({
               size="icon"
               aria-label={activityOpen ? "Hide activity" : "Show activity"}
               aria-expanded={activityOpen}
-              onClick={() => setActivityOpen((open) => !open)}
+              disabled={!showActivity}
+              onClick={() => toggleActivity()}
             >
               <PanelRight className="size-4" aria-hidden="true" />
             </Button>
@@ -454,7 +466,10 @@ function FormBody({
           {serverError}
         </p>
       )}
-      <div className="flex items-start gap-6">
+      {/* Single mount: stacks below the form on narrow screens, sits beside
+          it on wide ones. A duplicate mount would double the landmarks for
+          assistive tech, so the layout switches with flex direction. */}
+      <div className="flex flex-col items-stretch gap-4 lg:flex-row lg:items-start lg:gap-6">
         <div className="min-w-0 flex-1">
           <FormProvider {...form}>
             <form
@@ -472,16 +487,18 @@ function FormBody({
             </form>
           </FormProvider>
         </div>
-        {activityOpen && (
-          <aside aria-label="Activity" className="hidden w-80 shrink-0 lg:block xl:w-[320px]">
+        {activityOpen && showActivity && documentId !== null && (
+          <aside
+            aria-label="Activity"
+            data-testid="activity-panel"
+            className="w-full shrink-0 lg:w-80 xl:w-[320px]"
+          >
             <Card>
               <CardHeader>
                 <CardTitle className="text-[15px]">Activity</CardTitle>
               </CardHeader>
               <CardContent>
-                <p role="status" className="text-sm text-muted-foreground">
-                  No activity yet.
-                </p>
+                <ActivityPanel entity={entity} documentId={documentId} />
               </CardContent>
             </Card>
           </aside>

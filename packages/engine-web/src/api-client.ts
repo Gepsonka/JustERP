@@ -92,6 +92,66 @@ export interface LinkSearchResult {
   items: LinkSearchItem[];
 }
 
+/** One timeline item (`GET /api/v1/resource/{entity}/{id}/timeline`, §19). */
+export interface TimelineChange {
+  field: string;
+  label: string;
+  old: unknown;
+  new: unknown;
+}
+
+export interface TimelineItem {
+  id: string;
+  kind:
+    | "created"
+    | "updated"
+    | "submitted"
+    | "cancelled"
+    | "amended"
+    | "deleted"
+    | "system"
+    | "comment";
+  action: string;
+  actor: { id: string | null; label?: string | null };
+  at: string;
+  changes?: TimelineChange[];
+  child?: { entity: string; field: string; id: string | null };
+  /** Comment items only. */
+  body?: string;
+  mentions?: string[];
+  edited?: boolean;
+  edited_at?: string | null;
+  deleted?: boolean;
+}
+
+/** Keyset page of timeline items; `next_cursor` ends the feed. */
+export interface TimelineResponse {
+  items: TimelineItem[];
+  next_cursor: string | null;
+}
+
+/** One comment (`GET/POST .../comments`, §20). */
+export interface CommentItem {
+  id: string;
+  author: { id: string | null };
+  at: string;
+  edited: boolean;
+  edited_at: string | null;
+  body: string;
+  mentions: string[];
+}
+
+export interface CommentListResponse {
+  items: CommentItem[];
+  next_cursor: string | null;
+}
+
+/** One mentionable member (`GET .../mentionable`, §20). */
+export interface MentionableItem {
+  id: string;
+  label: string;
+}
+
 export interface SearchLinksOptions {
   /** Search text (`q`). Empty or blank returns no rows. */
   query?: string;
@@ -413,6 +473,92 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "PATCH",
         body: JSON.stringify(values),
       }),
+
+    /**
+     * Document history, newest first (`ARCHITECTURE.md` §19, issue 168).
+     * Keyset-paginated: pass `next_cursor` back as `cursor`. Actor ids
+     * resolve to display names via `actor.label` when known (`"Someone"`
+     * is the UI fallback, never a raw UUID).
+     */
+    getTimeline: (
+      entity: string,
+      id: string,
+      params?: { limit?: number; cursor?: string; signal?: AbortSignal },
+    ): Promise<TimelineResponse> => {
+      const query = new URLSearchParams();
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      if (params?.cursor !== undefined) query.set("cursor", params.cursor);
+      const suffix = query.toString();
+      return request<TimelineResponse>(
+        `/api/v1/resource/${entity}/${id}/timeline${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** A document's comments, newest first (§20). */
+    listComments: (
+      entity: string,
+      id: string,
+      params?: { limit?: number; cursor?: string; signal?: AbortSignal },
+    ): Promise<CommentListResponse> => {
+      const query = new URLSearchParams();
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      if (params?.cursor !== undefined) query.set("cursor", params.cursor);
+      const suffix = query.toString();
+      return request<CommentListResponse>(
+        `/api/v1/resource/${entity}/${id}/comments${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** Comment on a document; `mentions` holds mentioned user ids (§20). */
+    createComment: (
+      entity: string,
+      id: string,
+      payload: { body: string; mentions?: string[] },
+    ): Promise<CommentItem> =>
+      request<CommentItem>(`/api/v1/resource/${entity}/${id}/comments`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Edit a comment; only the author may edit (§20). */
+    patchComment: (
+      entity: string,
+      id: string,
+      commentId: string,
+      payload: { body: string },
+    ): Promise<CommentItem> =>
+      request<CommentItem>(`/api/v1/resource/${entity}/${id}/comments/${commentId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Soft-delete a comment; the author or a Tenant Admin may delete. */
+    deleteComment: (entity: string, id: string, commentId: string): Promise<void> =>
+      request<void>(`/api/v1/resource/${entity}/${id}/comments/${commentId}`, {
+        method: "DELETE",
+      }),
+
+    /**
+     * Tenant members who may read the document, for @mentions (§20).
+     * At most `limit` (default 20, max 20) `{ id, label }` rows, keyed
+     * off the current tenant — other tenants' members never appear.
+     */
+    listMentionable: (
+      entity: string,
+      id: string,
+      params?: { q?: string; limit?: number; signal?: AbortSignal },
+    ): Promise<{ items: MentionableItem[] }> => {
+      const query = new URLSearchParams();
+      if (params?.q !== undefined) query.set("q", params.q);
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      const suffix = query.toString();
+      return request<{ items: MentionableItem[] }>(
+        `/api/v1/resource/${entity}/${id}/mentionable${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
   };
 }
 

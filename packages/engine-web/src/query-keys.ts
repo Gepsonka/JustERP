@@ -26,3 +26,12 @@ export const linkKeys = {
   all: ["link"] as const,
   search: (entity: string, query: string) => [...linkKeys.all, entity, "search", query] as const,
 };
+
+/** Activity panel cache keys (issue 168: timeline, comments, mentionable). */
+export const activityKeys = {
+  all: ["activity"] as const,
+  timeline: (entity: string, id: string) => [...activityKeys.all, entity, id, "timeline"] as const,
+  comments: (entity: string, id: string) => [...activityKeys.all, entity, id, "comments"] as const,
+  mentionable: (entity: string, id: string, query: string) =>
+    [...activityKeys.all, entity, id, "mentionable", query] as const,
+};
