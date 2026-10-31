@@ -113,8 +113,14 @@ class PermissionRow:
     can_delete: bool
     can_submit: bool
     can_cancel: bool
+    can_amend: bool
+    can_email: bool
+    can_report: bool
+    can_import: bool
     can_export: bool
     can_print: bool
+    can_share: bool
+    can_set_user_permissions: bool
     if_owner: bool
 
 
@@ -398,8 +404,14 @@ def _normalize_permission(
         can_delete=flags["delete"],
         can_submit=flags["submit"],
         can_cancel=flags["cancel"],
+        can_amend=flags["amend"],
+        can_email=flags["email"],
+        can_report=flags["report"],
+        can_import=flags["import"],
         can_export=flags["export"],
         can_print=flags["print"],
+        can_share=flags["share"],
+        can_set_user_permissions=flags["set_user_permissions"],
         if_owner=if_owner,
     )
 
@@ -559,7 +571,9 @@ async def _sync_permissions(
         ): record
         for record in await conn.fetch(
             "select id, entity_key, role, permlevel, if_owner, can_read, can_write,"
-            " can_create, can_delete, can_submit, can_cancel, can_export, can_print,"
+            " can_create, can_delete, can_submit, can_cancel, can_amend, can_email,"
+            " can_report, can_import, can_export, can_print, can_share,"
+            " can_set_user_permissions,"
             " is_active from meta.permission where module = $1",
             metadata.module,
         )
@@ -577,15 +591,23 @@ async def _sync_permissions(
             row.can_delete,
             row.can_submit,
             row.can_cancel,
+            row.can_amend,
+            row.can_email,
+            row.can_report,
+            row.can_import,
             row.can_export,
             row.can_print,
+            row.can_share,
+            row.can_set_user_permissions,
         )
         if record is None:
             await conn.execute(
                 "insert into meta.permission (entity_key, role, permlevel, module,"
                 " can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-                " can_export, can_print, if_owner, is_active)"
-                " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, true)",
+                " can_amend, can_email, can_report, can_import, can_export, can_print,"
+                " can_share, can_set_user_permissions, if_owner, is_active)"
+                " values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,"
+                " $15, $16, $17, $18, $19, true)",
                 row.entity_key,
                 row.role,
                 row.permlevel,
@@ -602,18 +624,26 @@ async def _sync_permissions(
                 and bool(record["can_delete"]) == row.can_delete
                 and bool(record["can_submit"]) == row.can_submit
                 and bool(record["can_cancel"]) == row.can_cancel
+                and bool(record["can_amend"]) == row.can_amend
+                and bool(record["can_email"]) == row.can_email
+                and bool(record["can_report"]) == row.can_report
+                and bool(record["can_import"]) == row.can_import
                 and bool(record["can_export"]) == row.can_export
                 and bool(record["can_print"]) == row.can_print
+                and bool(record["can_share"]) == row.can_share
+                and bool(record["can_set_user_permissions"]) == row.can_set_user_permissions
                 and bool(record["is_active"])
             )
             if not same:
                 await conn.execute(
                     "update meta.permission set can_read = $5, can_write = $6,"
                     " can_create = $7, can_delete = $8, can_submit = $9, can_cancel = $10,"
-                    " can_export = $11, can_print = $12,"
+                    " can_amend = $11, can_email = $12, can_report = $13,"
+                    " can_import = $14, can_export = $15, can_print = $16,"
+                    " can_share = $17, can_set_user_permissions = $18,"
                     " is_active = true, updated_at = now()"
                     " where module = $1 and entity_key = $2 and role = $3"
-                    " and permlevel = $4 and if_owner = $13",
+                    " and permlevel = $4 and if_owner = $19",
                     row.module,
                     row.entity_key,
                     row.role,

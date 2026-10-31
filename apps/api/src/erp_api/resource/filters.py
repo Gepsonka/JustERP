@@ -170,7 +170,9 @@ async def _resolve_dot_target(
                 path=path,
             )
         target_grants = await _bundle_for(engine, declared.target)
-        _ensure_any_grant(target_grants, engine=engine, entity_key=declared.target, right="read")
+        await _ensure_any_grant(
+            target_grants, engine=engine, entity_key=declared.target, right="read"
+        )
         target_spec = get_write_spec(str(engine.tenant_id), declared.target, target_compiled, etag)
         schema, table = _split_table(target_compiled.table)
         hops.append(
@@ -343,7 +345,7 @@ async def _dot_exists_sql(
         op=op,
         value=value,
     )
-    final_rec_sql, final_rec_params = _record_clause(
+    final_rec_sql, final_rec_params = await _record_clause(
         engine,
         dot.grants,
         final_bundle.spec,
@@ -377,7 +379,7 @@ async def _dot_exists_sql(
     outer_bundle = outer.target
     outer_qualified = _qualified(outer_bundle)
     outer_alias_quoted = f'"{outer_alias}".'
-    outer_rec_sql, outer_rec_params = _record_clause(
+    outer_rec_sql, outer_rec_params = await _record_clause(
         engine,
         outer.grants,
         outer_bundle.spec,
@@ -690,7 +692,7 @@ async def _dot_sort_expr(
             f' AND {alias_quoted}"deleted_at" IS NULL'
         )
         params.append(engine.tenant_id)
-        record_sql, record_params = _record_clause(
+        record_sql, record_params = await _record_clause(
             engine,
             hop.grants,
             hop.target.spec,

@@ -72,10 +72,18 @@ running() { docker ps --format '{{.Names}}' | grep -qx "supabase_db_$PROJECT"; }
 sb() { supabase --workdir "$DIR" "$@"; }
 
 write_env() {
-  local status; status="$(sb status -o env 2>/dev/null)" || return 1
-  local anon service
+  # `supabase status` refuses to answer while Docker marks a container unhealthy, which happens on a busy
+  # machine although the services work: fall back to the keys stored by an earlier run (they are the CLI's
+  # fixed local defaults, the same for every stack).
+  local status anon service
+  status="$(sb status -o env 2>/dev/null)" || status=""
   anon="$(sed -n 's/^ANON_KEY="\(.*\)"$/\1/p' <<<"$status")"
   service="$(sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p' <<<"$status")"
+  if [[ -z "$anon" && -f "$ENV_FILE" ]]; then
+    anon="$(sed -n 's/^SUPABASE_ANON_KEY=//p' "$ENV_FILE")"
+    service="$(sed -n 's/^SUPABASE_SERVICE_ROLE_KEY=//p' "$ENV_FILE")"
+  fi
+  [[ -n "$anon" && -n "$service" ]] || return 1
   umask 077
   {
     # Everything the main checkout's .env defines, then the branch's own endpoints on top.

@@ -38,7 +38,8 @@ _MANIFESTS = {
     "core": ("name: core\ntitle: Core\nversion: 1.0.0\napplication: false\nicon: Building2\n",),
     "sales": (
         "name: sales\ntitle: Sales\nversion: 1.0.0\napplication: true\ncategory: Sales\n"
-        "summary: Quotes and orders\nicon: ShoppingCart\ndepends: [core]\n",
+        "summary: Quotes and orders\nicon: ShoppingCart\ndepends: [core]\n"
+        "provides:\n  entities: [sales.Order]\n  roles: [Sales User]\n",
     ),
     "inventory": (
         "name: inventory\ntitle: Inventory\nversion: 1.0.0\napplication: true\n"
@@ -48,7 +49,10 @@ _MANIFESTS = {
         "name: sales_inventory\ntitle: Sales Inventory Bridge\nversion: 1.0.0\n"
         "application: false\ndepends: [sales, inventory]\nauto_install: true\n",
     ),
-    "spare": ("name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\ndepends: [core]\n",),
+    "spare": (
+        "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\ndepends: [core]\n"
+        "provides:\n  entities: [spare.Part]\n  roles: [Spare Keeper]\n",
+    ),
 }
 
 
@@ -256,3 +260,85 @@ async def test_disable_core_is_refused(shop: dict[str, Any]) -> None:
     await _request(app, "POST", "/api/v1/modules/sales/enable", json={})
     response = await _request(app, "POST", "/api/v1/modules/core/disable", json={})
     assert response.status_code == 400
+
+
+async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any]) -> None:
+    """Detail lists provided entities (labels) and roles, filtered by read grants.
+
+    Entities union the manifest's ``provides.entities`` with the module's
+    ``meta.entity`` rows; only entities the caller may read (the navigation
+    check) are returned. Roles come from the manifest alone. A member
+    without a grant — including in another tenant — sees no entities.
+    """
+    admin = await asyncpg.connect(ADMIN_DSN)
+    other_tenant_id = uuid.uuid4()
+    other_user_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+        other_user_id,
+        f"mod83b-{other_user_id.hex}@test.example",
+    )
+    await admin.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
+        other_tenant_id,
+        "Mod83b",
+        f"m83b-{other_tenant_id.hex[:12]}",
+    )
+    await admin.execute(
+        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
+        other_user_id,
+        other_tenant_id,
+    )
+    other_role_id = await admin.fetchval(
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Support') RETURNING id",
+        uuid.uuid4(),
+        other_tenant_id,
+    )
+    await admin.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+        other_tenant_id,
+        other_user_id,
+        other_role_id,
+    )
+    await admin.execute(
+        "INSERT INTO meta.entity (key, module, table_name, label)"
+        " VALUES ('sales.Order', 'sales', 'sales_order', 'Orders')"
+    )
+    await admin.execute(
+        "INSERT INTO meta.permission (entity_key, role, module, can_read)"
+        " VALUES ('sales.Order', 'Tenant Admin', 'sales', true)"
+    )
+    try:
+        admin_app = _app_for(shop, ("Tenant Admin",))
+        sales = (await _request(admin_app, "GET", "/api/v1/modules/sales")).json()
+        assert sales["provides_entities"] == [{"key": "sales.Order", "label": "Orders"}]
+        assert sales["provides_roles"] == ["Sales User"]
+
+        # A member whose role has no read grant sees no entities (roles stay).
+        member_app = _app_for(shop, ("Sales User",))
+        member = (await _request(member_app, "GET", "/api/v1/modules/sales")).json()
+        assert member["provides_entities"] == []
+        assert member["provides_roles"] == ["Sales User"]
+
+        # Same for a caller in another tenant with an ungranted role.
+        other = {"tenant_id": other_tenant_id, "user_id": other_user_id}
+        stranger = (
+            await _request(_app_for(other, ("Support",)), "GET", "/api/v1/modules/sales")
+        ).json()
+        assert stranger["provides_entities"] == []
+        assert stranger["enabled"] is False
+
+        # ``spare`` is not installed and has no grants: manifest roles show,
+        # declared entities are filtered out rather than leaked.
+        spare = (await _request(admin_app, "GET", "/api/v1/modules/spare")).json()
+        assert spare["provides_entities"] == []
+        assert spare["provides_roles"] == ["Spare Keeper"]
+    finally:
+        await admin.execute("DELETE FROM meta.permission WHERE entity_key = 'sales.Order'")
+        await admin.execute("DELETE FROM meta.entity WHERE key = 'sales.Order'")
+        await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", other_tenant_id)
+        await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", other_tenant_id)
+        await admin.execute('DELETE FROM core."user" WHERE id = $1', other_user_id)
+        await admin.execute("DELETE FROM core.tenant WHERE id = $1", other_tenant_id)
+        await admin.execute("DELETE FROM auth.users WHERE id = $1", other_user_id)
+        await admin.close()

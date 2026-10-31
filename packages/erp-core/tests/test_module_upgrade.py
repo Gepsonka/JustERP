@@ -271,6 +271,8 @@ async def scratch_upgrade(
             form_key=f"{entity_key}.form",
             list_key=f"{entity_key}.list",
             kanban_key=f"{entity_key}.kanban",
+            form_move_target="f_priority",
+            list_move_target="c_priority",
         ):
             await admin.execute(
                 "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
@@ -382,12 +384,15 @@ async def test_additive_upgrade_keeps_every_customization(
     )
     for key in expected:
         assert '"status"' in "\n".join(diffs[key])
-    # Every customization still applies: custom field present, tighten kept.
+    # Every customization still applies: custom field present, tighten kept,
+    # rename kept (#41: the label override and the set_props rename agree).
     for tenant_id, user_id in scratch_upgrade["members"]:
         document = await _compile(admin, tenant_id, user_id, scratch_upgrade["entity_key"])
         names = {field.name for field in document.fields}
         assert {"title", "code", "priority", "status", "x_topic"} <= names
-        assert next(f for f in document.fields if f.name == "title").required is True
+        title = next(f for f in document.fields if f.name == "title")
+        assert title.required is True
+        assert title.label == "Tenant label"
 
 
 async def test_removal_orphans_and_tenant_keeps_working(
@@ -395,10 +400,11 @@ async def test_removal_orphans_and_tenant_keeps_working(
 ) -> None:
     """(b) Dropping a field + the kanban view orphans exactly those rows.
 
-    The dropped field (`title`) orphans the property override; the
-    dropped view orphans the kanban patch. The form/list patches hide
-    `code` elements that survive, so they keep applying and the tenant
-    keeps working on a valid compiled entity.
+    The dropped field (`title`) orphans both property overrides (the
+    required tighten and the #41 label rename); the dropped view orphans
+    the kanban patch. The form/list patches only touch `code` elements
+    that survive, so they keep applying and the tenant keeps working on a
+    valid compiled entity.
     """
     v2_fields: list[dict[str, Any]] = [f for f in V1_FIELDS if f["name"] not in ("title",)]
     report = await _upgrade_to(
@@ -408,8 +414,10 @@ async def test_removal_orphans_and_tenant_keeps_working(
     entity_key = scratch_upgrade["entity_key"]
     assert (entity_key, "property_override") in orphaned
     assert (f"{entity_key}.kanban", "view_patch") in orphaned
-    assert len(report["orphaned"]) == 2 * len(scratch_upgrade["members"])
-    assert any("title" in row["reason"] for row in report["orphaned"])
+    override_rows = [row for row in report["orphaned"] if row["kind"] == "property_override"]
+    assert len(override_rows) == 2 * len(scratch_upgrade["members"])
+    assert len(report["orphaned"]) == 3 * len(scratch_upgrade["members"])
+    assert all("title" in row["reason"] for row in override_rows)
     for tenant_id, user_id in scratch_upgrade["members"]:
         document = await _compile(admin, tenant_id, user_id, entity_key)
         assert {f.name for f in document.fields} == {"code", "priority", "x_topic"}

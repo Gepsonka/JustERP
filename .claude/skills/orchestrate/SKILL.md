@@ -87,7 +87,7 @@ Flags:
 
 - `--db` for tickets that touch the database: also applies the branch's migrations to the shared local Supabase database, reinstalls `core` there and runs pgTAP (transactional, so it is safe to share). It never resets the shared database.
 - `--docs` builds the Docusaurus site (docs tickets).
-- `--e2e` runs every Playwright spec; it needs port 5173 free, so stop the dev web server first (Playwright reuses whatever answers there).
+- `--e2e` runs every Playwright spec on the issue's own port (`PLAYWRIGHT_PORT`, the one `serve.sh` uses), so it neither needs the dev server stopped nor collides with other runs.
 
 `review.sh` prints the commits, the diff stat and the result of every check (ruff, mypy, pytest, typecheck, unit tests, theme check, license check, plus the flagged ones). Then read the full diff yourself:
 

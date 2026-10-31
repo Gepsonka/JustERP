@@ -230,10 +230,12 @@ def check_patch_sequence(
         previous = module
 
 
-#: Views every compiled document carries. Stored layouts win when present;
-#: missing ones are synthesized from the field list so the frontend can
-#: always render from this response alone.
-_COMPILED_VIEW_TYPES: Final = ("form", "list")
+#: Views with a synthesized fallback. Stored layouts win when present;
+#: missing form/list layouts are synthesized from the field list so the
+#: frontend can always render from this response alone. Kanban and
+#: calendar views never synthesize: without a stored layout (and, for the
+#: calendar, a date field on the entity) the frontend offers no such view.
+_COMPILED_VIEW_TYPES: Final = ("form", "list", "kanban", "calendar")
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -261,6 +263,7 @@ class CompiledField(BaseModel):
     default: JsonValue = None
     options: dict[str, JsonValue] | None = None
     target: str | None = None
+    ignore_user_permissions: bool = False
     depends_on: str | None = None
     permlevel: int = 0
     allow_on_submit: bool = False
@@ -367,6 +370,8 @@ def _base_field_mappings(
         target = raw.get("target")
         if isinstance(target, str) and target:
             merged["target"] = target
+        if bool(raw.get("ignore_user_permissions", False)):
+            merged["ignore_user_permissions"] = True
         fields.append(merged)
     return fields
 
@@ -846,6 +851,7 @@ def compile_entity_document(
             ),
             options=_coerce_json(item.get("options")) or None,
             target=item.get("target") if isinstance(item.get("target"), str) else None,
+            ignore_user_permissions=bool(item.get("ignore_user_permissions", False)),
             depends_on=row_by_name.get(str(item["name"]), {}).get("depends_on"),
             permlevel=int(
                 item.get(
