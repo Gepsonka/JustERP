@@ -128,6 +128,22 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         },
     ),
     (
+        "list_first_email_sort",
+        "First page sorted by email (in_list_view index)",
+        {
+            "limit": 20,
+            "order_by": "email",
+        },
+    ),
+    (
+        "list_first_status_sort",
+        "First page sorted by status (in_list_view index)",
+        {
+            "limit": 20,
+            "order_by": "status",
+        },
+    ),
+    (
         "list_filter_status",
         "Status equality filter (status = Active)",
         {"limit": 20, "filters": {"field": "status", "op": "=", "value": "Active"}},
@@ -274,8 +290,10 @@ def _mirror_sql(scenario: str, params: dict[str, Any]) -> tuple[str, list[Any]]:
         elif filt["field"] == "tier":
             values.append(filt["value"])
             clauses.append(f"(custom ->> 'tier') = ${len(values) + 1}")
-    if params.get("order_by") == "customer_name":
-        order = '"customer_name" ASC'
+    order_by = params.get("order_by")
+    if isinstance(order_by, str) and order_by.lstrip("-").isidentifier():
+        direction = "DESC" if order_by.startswith("-") else "ASC"
+        order = f'"{order_by.lstrip("-")}" {direction}'
     limit = int(params.get("limit", 20)) + 1
     sql = (
         f"SELECT {columns} FROM crm.customer"
