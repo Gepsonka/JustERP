@@ -657,9 +657,7 @@ async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) ->
 
 async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
-    alpha = (
-        await _create(app, _widget_body("Alpha", "alpha@example.com"), entity=WIDGET)
-    ).json()
+    alpha = (await _create(app, _widget_body("Alpha", "alpha@example.com"), entity=WIDGET)).json()
     beta = (await _create(app, _widget_body("Beta", "beta@example.com"), entity=WIDGET)).json()
 
     conflicted = await _request(

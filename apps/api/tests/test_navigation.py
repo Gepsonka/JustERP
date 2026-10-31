@@ -23,7 +23,6 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from scratch import (
-    delete_widget_rows,
     disable_modules,
     drop_widget,
     enable_modules,

@@ -15,7 +15,6 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -398,9 +397,7 @@ async def test_permlevel_fields_filtered_on_read_and_rejected_on_write(
         )
         assert created.status_code == 201, created.text
         assert "notes" not in created.json()
-        read = await _request(
-            admin_app, "GET", f"/api/v1/resource/{WIDGET}/{created.json()['id']}"
-        )
+        read = await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}/{created.json()['id']}")
         assert read.status_code == 200
         assert "notes" not in read.json()
         items = (await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}")).json()["items"]

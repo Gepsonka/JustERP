@@ -124,8 +124,7 @@ async def enable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
     """
     for module in ("core", "t99"):
         await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, $2, 'enabled')",
+            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
             tenant_id,
             module,
         )

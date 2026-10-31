@@ -27,7 +27,6 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from scratch import (
-    delete_widget_rows,
     disable_modules,
     drop_widget,
     enable_modules,
@@ -213,9 +212,7 @@ async def _admin_conn() -> asyncpg.Connection:
 
 
 async def _create_widget(app: FastAPI, name: str = "Acme BV") -> Any:
-    created = await _request(
-        app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": name}
-    )
+    created = await _request(app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": name})
     assert created.status_code == 201, created.text
     data: Any = created.json()
     return data
@@ -403,9 +400,7 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
     )
     assert soft.status_code == 200, soft.text
     assert soft.json()["deleted_at"] is not None
-    assert (
-        await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")
-    ).status_code == 404
+    assert (await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")).status_code == 404
 
 
 async def test_trigger_rejects_direct_db_writes(members: dict[str, Any]) -> None:

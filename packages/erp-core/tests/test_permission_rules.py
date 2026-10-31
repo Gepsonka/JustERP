@@ -63,7 +63,9 @@ def test_default_deny_without_matching_grant() -> None:
     bundle = _bundle(_row("Sales User", "read"))
     assert not can(bundle, roles=["Tenant Admin"], user_id="u1", entity_key=ENTITY, right="read")
     assert not can(bundle, roles=["Sales User"], user_id="u1", entity_key=ENTITY, right="delete")
-    assert not can(bundle, roles=["Sales User"], user_id="u1", entity_key="test.Order", right="read")
+    assert not can(
+        bundle, roles=["Sales User"], user_id="u1", entity_key="test.Order", right="read"
+    )
 
 
 def test_unknown_right_is_rejected() -> None:

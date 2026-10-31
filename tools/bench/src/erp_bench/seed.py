@@ -165,9 +165,7 @@ async def require_crm_installed(config: BenchConfig) -> None:
     """Fail fast unless ``crm`` is installed in the bench database."""
     admin = await asyncpg.connect(config.admin_dsn)
     try:
-        state = await admin.fetchval(
-            "SELECT state FROM meta.installed_module WHERE name = 'crm'"
-        )
+        state = await admin.fetchval("SELECT state FROM meta.installed_module WHERE name = 'crm'")
     finally:
         await admin.close()
     if state != "installed":
