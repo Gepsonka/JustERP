@@ -2,7 +2,7 @@
 # Run the review checks in a ticket's worktree and print a compact report.
 # Usage: review.sh <issue-number> [--db] [--e2e] [--docs]
 #   --db    also start the branch's own Supabase stack (migrations, modules) and run pgTAP against it
-#   --e2e   also run every Playwright spec (needs port 5173 free: stop the dev web server first)
+#   --e2e   also run every Playwright spec (on this issue's own port)
 #   --docs  also build the Docusaurus site
 # The Python tests always run in a private database built from the branch's migrations (see below).
 source "$(dirname "$0")/common.sh"
@@ -92,7 +92,10 @@ if [[ -n "$DOCS" ]]; then
   check "docs build" pnpm --filter @justerp/docs build
 fi
 if [[ -n "$E2E" ]]; then
-  check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 pnpm exec playwright test"
+  # Its own port (the same one serve.sh uses), so it neither needs the dev server stopped nor collides with
+  # an agent's e2e run on 5173.
+  read -r E2E_PORT _ <<<"$(ports "$ISSUE")"
+  check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 PLAYWRIGHT_PORT=$E2E_PORT pnpm exec playwright test"
 fi
 if [[ "$DB" == "--db" ]]; then
   # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
