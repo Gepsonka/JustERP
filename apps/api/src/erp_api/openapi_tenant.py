@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionStore
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -30,6 +32,7 @@ from fastapi.routing import APIRouter
 from pydantic import create_model
 
 from erp_api.models import READABLE_STANDARD_FIELDS, get_write_spec, python_type_for
+from erp_api.module_routers import module_openapi_paths
 from erp_api.navigation import NavigationResponse, enabled_modules_for
 
 router = APIRouter(prefix="/api/v1", tags=["meta"])
@@ -204,9 +207,17 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
 
 
 async def build_tenant_openapi(
-    tx: TransactionContext, *, tenant_id: UUID, roles: tuple[str, ...]
+    tx: TransactionContext,
+    *,
+    tenant_id: UUID,
+    roles: tuple[str, ...],
+    module_routers: Collection[RouterRegistration] | None = None,
 ) -> dict[str, Any]:
     """Assemble the tenant-scoped OpenAPI document (no HTTP concerns)."""
+    if module_routers is None:
+        from erp_api.module_routers import get_module_router_registrations
+
+        module_routers = get_module_router_registrations()
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
         "SELECT key FROM meta.entity WHERE is_active AND NOT is_child"
@@ -247,6 +258,7 @@ async def build_tenant_openapi(
             "responses": {"200": {"description": "Navigation entries"}},
         }
     }
+    paths.update(module_openapi_paths(module_routers, enabled=frozenset(enabled)))
     schemas["NavigationResponse"] = NavigationResponse.model_json_schema(
         ref_template="#/components/schemas/{model}"
     )
@@ -273,7 +285,12 @@ async def read_tenant_openapi(
     request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> JSONResponse:
     """Return the OpenAPI document for the caller's tenant (§12)."""
-    document = await build_tenant_openapi(tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles))
+    document = await build_tenant_openapi(
+        tx,
+        tenant_id=UUID(ctx.tenant_id),
+        roles=tuple(ctx.roles),
+        module_routers=getattr(request.app.state, "module_routers", None),
+    )
     version = await tx.connection.fetchval("SELECT version FROM meta.metadata_version WHERE id = 1")
     fingerprint = hashlib.sha256(
         json.dumps(document, sort_keys=True, default=str).encode()

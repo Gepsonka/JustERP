@@ -9,12 +9,14 @@ from contextlib import asynccontextmanager, suppress
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import start_meta_invalidation_listener
+from erp_core.modules.registration import RouterRegistration
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
+from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
 from erp_api.ratelimit import (
@@ -45,7 +47,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         await db.close_pool()
 
 
-def create_app(settings: ApiSettings | None = None) -> FastAPI:
+def create_app(
+    settings: ApiSettings | None = None,
+    *,
+    module_routers: tuple[RouterRegistration, ...] | list[RouterRegistration] | None = None,
+) -> FastAPI:
     resolved = settings or ApiSettings()
     app = FastAPI(title="JustERP API", lifespan=lifespan)
     app.state.rate_limiter = RateLimiter()
@@ -101,6 +107,9 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
+    if module_routers is None:
+        module_routers = get_module_router_registrations()
+    mount_module_routers(app, module_routers)
 
     @app.get("/health")
     async def health() -> dict[str, str]:
