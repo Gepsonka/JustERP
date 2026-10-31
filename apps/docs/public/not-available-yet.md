@@ -20,8 +20,6 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 - **Apps catalog UI** — enabling modules is a CLI operation (see
   [Managing modules](administration/modules.md)); the in-app catalog is
   ticket #84 (module packaging itself is #83).
-- **Form-layout editor** — the Customize dialog adds data fields only;
-  visually rearranging forms is ticket #41.
 - **Settings in the bundled apps** — the sidebar can show a Settings
   area, but it stays hidden until an enabled app provides a settings
   page, and none of the bundled apps does yet.
