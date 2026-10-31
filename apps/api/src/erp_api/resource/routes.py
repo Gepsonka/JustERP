@@ -93,7 +93,7 @@ async def list_resources(
     order_by: str | None = None,
     limit: int = _LIST_LIMIT_DEFAULT,
     cursor: str | None = None,
-) -> JSONResponse:
+) -> Response:
     """List documents with filter DSL and keyset pagination (§12)."""
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)

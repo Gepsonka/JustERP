@@ -212,11 +212,12 @@ def _operation_params(operation: dict[str, Any]) -> dict[tuple[str, str], dict[s
 
 def _diff_parameters(
     location: str,
-    base: dict[str, Any],
-    head: dict[str, Any],
+    base: dict[tuple[str, str], dict[str, Any]],
+    head: dict[tuple[str, str], dict[str, Any]],
     result: DiffResult,
 ) -> None:
-    for key in sorted(set(base) | set(head)):
+    all_keys: list[tuple[str, str]] = sorted(set(base) | set(head))
+    for key in all_keys:
         where, name = key
         if key not in base:
             if head[key].get("required") is True:

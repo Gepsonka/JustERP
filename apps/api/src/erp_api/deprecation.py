@@ -18,7 +18,8 @@ prove the headers in the wild.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from typing import Any
 
 from fastapi import Response
 
@@ -26,7 +27,7 @@ from fastapi import Response
 DEPRECATION_HEADER_VALUE = "true"
 
 
-def deprecated_endpoint(sunset: str) -> Callable[..., None]:
+def deprecated_endpoint(sunset: str) -> Callable[[Response], Coroutine[Any, Any, None]]:
     """Build a dependency that stamps ``Deprecation``/``Sunset`` headers.
 
     ``sunset`` must be an HTTP-date (``Sun, 06 Nov 1994 08:49:37 GMT``);

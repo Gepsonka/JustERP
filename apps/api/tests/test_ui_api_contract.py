@@ -102,7 +102,7 @@ def _matches(snapshot_path: str, ui_path: str) -> bool:
     expected = _snapshot_segments(snapshot_path)
     actual = ui_path.split("/")
     return len(expected) == len(actual) and all(
-        want == "{}" or want == got for want, got in zip(expected, actual)
+        want == "{}" or want == got for want, got in zip(expected, actual, strict=True)
     )
 
 

@@ -231,7 +231,7 @@ def create_app(
                 "field": ".".join(str(part) for part in item["loc"]) or "body",
                 "message": str(item["msg"]),
             }
-            for item in exc.errors(include_url=False)
+            for item in exc.errors()
         ]
         return problem_response(
             422, "validation_error", "Request failed validation", errors=problems or None
