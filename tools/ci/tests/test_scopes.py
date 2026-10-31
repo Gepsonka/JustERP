@@ -118,6 +118,45 @@ def test_module_dependencies_from_manifest(tmp_path: Path) -> None:
     }
 
 
+def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
+    (tmp_path / "modules" / "plain").mkdir(parents=True)
+    (tmp_path / "modules" / "plain" / "module.yaml").write_text("name: plain\n")
+    (tmp_path / "modules" / "rootpkg").mkdir(parents=True)
+    (tmp_path / "modules" / "rootpkg" / "module.yaml").write_text("name: rootpkg\n")
+    (tmp_path / "modules" / "rootpkg" / "pyproject.toml").write_text(
+        '[project]\nname = "example-rootpkg"\nversion = "0.1.0"\n'
+    )
+    (tmp_path / "modules" / "subpkg" / "backend").mkdir(parents=True)
+    (tmp_path / "modules" / "subpkg" / "module.yaml").write_text("name: subpkg\n")
+    (tmp_path / "modules" / "subpkg" / "backend" / "pyproject.toml").write_text(
+        '[project]\nname = "example-subpkg"\nversion = "0.1.0"\n'
+    )
+    found = {s.name: s.backend for s in ci.discover_modules(tmp_path)}
+    assert found == {
+        "module-plain": None,
+        "module-rootpkg": "modules/rootpkg",
+        "module-subpkg": "modules/subpkg/backend",
+    }
+    scopes = {s.name: s for s in ci.discover_modules(tmp_path)}
+    out = ci.outputs({"module-rootpkg", "module-subpkg"}, scopes)
+    assert json.loads(out["modules"]) == [
+        {
+            "name": "module-rootpkg",
+            "path": "modules/rootpkg",
+            "tests": "",
+            "package": "",
+            "backend": "modules/rootpkg",
+        },
+        {
+            "name": "module-subpkg",
+            "path": "modules/subpkg",
+            "tests": "",
+            "package": "",
+            "backend": "modules/subpkg/backend",
+        },
+    ]
+
+
 def test_outputs_are_matrices() -> None:
     out = ci.outputs({"api", "ui", "db", "module-core"}, SCOPES)
     assert json.loads(out["python"]) == [

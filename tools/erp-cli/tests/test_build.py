@@ -43,6 +43,8 @@ def write_module(
     depends: tuple[str, ...] = (),
     platform: str | None = None,
     frontend_package: str | None = None,
+    python_package: str | None = None,
+    pyproject: bool = False,
     entities: dict[str, str] | None = None,
     views: dict[str, str] | None = None,
     patches: dict[str, str] | None = None,
@@ -57,8 +59,15 @@ def write_module(
         lines.append(f"platform: {platform!r}")
     if frontend_package is not None:
         lines.append(f"frontend_package: {frontend_package!r}")
+    if python_package is not None:
+        lines.append(f"python_package: {python_package!r}")
     module_dir.mkdir(parents=True, exist_ok=True)
     (module_dir / "module.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if pyproject:
+        (module_dir / "pyproject.toml").write_text(
+            '[project]\nname = "example-module-' + name + '"\nversion = "0.1.0"\n',
+            encoding="utf-8",
+        )
     for kind, files in (
         ("entities", entities or {}),
         ("views", views or {}),
@@ -470,6 +479,57 @@ def test_build_outputs_content(tmp_path: Path) -> None:
     assert lock is not None and set(lock["modules"]) == {"alpha", "beta", "gamma"}
     staged = sorted((out / "staging" / "modules" / "gamma").rglob("*"))
     assert any(p.name == "module.yaml" for p in staged)
+
+
+def test_builtin_backend_installed_when_listed(tmp_path: Path) -> None:
+    """A listed builtin with a ``pyproject.toml`` is pip-installed into the image."""
+    repo = make_repo(tmp_path)
+    write_module(repo / "modules", "gamma", python_package="erp_gamma", pyproject=True)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [
+            {"name": "alpha", "source": "builtin"},
+            {"name": "gamma", "source": "builtin"},
+        ],
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    backend = (tmp_path / "build" / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "backend-requirements.txt" in backend
+    assert "uv pip install --system --require-hashes -r" in backend
+    requirements = written["backend_requirements"].read_text(encoding="utf-8")
+    assert "./modules/gamma\n" in requirements
+    assert "alpha" not in requirements
+
+
+def test_builtin_backend_missing_when_not_listed(tmp_path: Path) -> None:
+    """An unlisted builtin backend leaves no install behind."""
+    repo = make_repo(tmp_path)
+    write_module(repo / "modules", "gamma", python_package="erp_gamma", pyproject=True)
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml",
+        [{"name": "alpha", "source": "builtin"}],
+    )
+    run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    backend = (tmp_path / "build" / "Dockerfile.backend").read_text(encoding="utf-8")
+    assert "backend-requirements" not in backend
+    assert "uv pip install" not in backend
+    assert not (tmp_path / "build" / "backend-requirements.txt").exists()
 
 
 def test_extra_frontends(tmp_path: Path) -> None:

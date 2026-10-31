@@ -2,6 +2,7 @@
 name: crm
 title: CRM
 version: 0.1.0
+python_package: erp_crm
 depends:
   - core >=0.1
 application: true

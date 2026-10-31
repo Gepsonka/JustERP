@@ -1,0 +1,20 @@
+[project]
+name = "justerp-module-crm"
+version = "0.1.0"
+description = "JustERP CRM module: customer master data and sales pipeline"
+requires-python = ">=3.12"
+# No runtime dependencies: a module backend always runs inside the
+# platform virtualenv (installed after `uv sync --package erp-api`, which
+# provides erp-core and fastapi), and `uv pip install <module path>`
+# during image builds cannot resolve workspace packages from an index.
+dependencies = []
+
+[project.entry-points."erp.modules"]
+crm = "erp_crm:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_crm"]

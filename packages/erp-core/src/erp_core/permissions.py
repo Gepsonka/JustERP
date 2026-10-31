@@ -30,14 +30,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
-
-if TYPE_CHECKING:
-    from erp_core.deps import CurrentContext
+from erp_core.deps import CurrentContext, TransactionContext
 
 __all__ = [
     "RIGHTS",
@@ -559,10 +557,7 @@ def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[C
     if right not in _VALID_RIGHTS:
         raise ValueError(f"unknown right {right!r}; expected one of {sorted(_VALID_RIGHTS)}")
 
-    from erp_core.deps import CurrentContext as _CurrentContext
-    from erp_core.deps import TransactionContext as _TransactionContext
-
-    async def _dependency(ctx: _CurrentContext, tx: _TransactionContext) -> _CurrentContext:
+    async def _dependency(ctx: CurrentContext, tx: TransactionContext) -> CurrentContext:
         from uuid import UUID as _UUID
 
         bundle = await PermissionStore().for_entity(

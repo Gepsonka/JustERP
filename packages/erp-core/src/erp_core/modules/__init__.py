@@ -64,7 +64,6 @@ from erp_core.modules.registration import (
     ModuleEntry,
     RegistrationContext,
     RegistrationResult,
-    RouterRegistration,
     TenantContext,
     register_modules,
 )
@@ -72,6 +71,12 @@ from erp_core.modules.resolver import (
     ResolvedModules,
     resolve,
     resolve_auto_install,
+)
+from erp_core.modules.routers import (
+    DuplicateRouterPrefixError,
+    RouterRegistration,
+    RouterRegistry,
+    RouterRegistryError,
 )
 
 __all__ = [
@@ -84,6 +89,7 @@ __all__ = [
     "BoundServices",
     "CoreModule",
     "DependencyCycleError",
+    "DuplicateRouterPrefixError",
     "JobRegistration",
     "ManifestError",
     "MigrationChecksumError",
@@ -102,6 +108,8 @@ __all__ = [
     "RegistrationResult",
     "ResolvedModules",
     "RouterRegistration",
+    "RouterRegistry",
+    "RouterRegistryError",
     "TenantContext",
     "VersionConflictError",
     "apply_module_migrations",

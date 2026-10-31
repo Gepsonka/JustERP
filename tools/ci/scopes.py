@@ -33,6 +33,7 @@ class Scope:
     src: str | None = None
     tests: str | None = None
     package: str | None = None
+    backend: str | None = None
     extra: list[str] = field(default_factory=list)
 
 
@@ -66,6 +67,12 @@ def discover_modules(root: Path) -> list[Scope]:
         rel = f"modules/{name}"
         frontend = manifest.parent / "frontend" / "package.json"
         tests = manifest.parent / "tests"
+        if (manifest.parent / "pyproject.toml").is_file():
+            backend: str | None = rel
+        elif (manifest.parent / "backend" / "pyproject.toml").is_file():
+            backend = f"{rel}/backend"
+        else:
+            backend = None
         scopes.append(
             Scope(
                 name=f"module-{name}",
@@ -75,6 +82,7 @@ def discover_modules(root: Path) -> list[Scope]:
                 src=rel,
                 tests=f"{rel}/tests" if tests.is_dir() else None,
                 package=json.loads(frontend.read_text())["name"] if frontend.is_file() else None,
+                backend=backend,
             )
         )
     return scopes
@@ -129,7 +137,13 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         {"name": s.name, "package": s.package, "extra": s.extra} for s in chosen if s.kind == "node"
     ]
     modules = [
-        {"name": s.name, "path": s.src, "tests": s.tests or "", "package": s.package or ""}
+        {
+            "name": s.name,
+            "path": s.src,
+            "tests": s.tests or "",
+            "package": s.package or "",
+            "backend": s.backend or "",
+        }
         for s in chosen
         if s.kind == "module"
     ]

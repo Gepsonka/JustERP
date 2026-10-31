@@ -16,7 +16,7 @@ on:
         default: "[]"
       modules:
         description: >
-          JSON list of business modules ({name, path, tests, package})
+          JSON list of business modules ({name, path, tests, package, backend})
         type: string
         default: "[]"
       db:
@@ -141,9 +141,15 @@ jobs:
             "import sys, yaml, pathlib; [yaml.safe_load(p.read_text()) \
             for p in pathlib.Path(sys.argv[1]).rglob('*.yaml')]" \
             "${{ matrix.module.path }}"
+      - name: backend lint and typecheck
+        if: matrix.module.backend != ''
+        run: |
+          uv run ruff check "${{ matrix.module.backend }}"
+          uv run ruff format --check "${{ matrix.module.backend }}"
+          uv run mypy "${{ matrix.module.backend }}/src"
       - name: backend tests
         if: matrix.module.tests != ''
-        run: uv run pytest "${{ matrix.module.tests }}" -q
+        run: uv run pytest "${{ matrix.module.tests }}" -q -m "not db"
       # v4.4.0
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
         if: matrix.module.package != ''
@@ -198,7 +204,7 @@ jobs:
           ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
         run: >
           uv run pytest -m db packages/erp-core/tests apps/api/tests
-          apps/worker/tests tools/erp-cli/tests -q
+          apps/worker/tests tools/erp-cli/tests modules/crm/tests -q
 
   e2e:
     if: inputs.e2e
