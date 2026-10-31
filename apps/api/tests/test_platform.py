@@ -78,9 +78,7 @@ async def platform_env(
     # ``core`` would verify the real core migrations against scratch files.
     # Tenant enable plans still add ``core`` via the planner, which only
     # needs its manifest present and installed — both true here.
-    _write_scratch_module(
-        modules_dir, "core", depends=""
-    )
+    _write_scratch_module(modules_dir, "core", depends="")
     _write_scratch_module(modules_dir, "plat_widget", depends="")
     _write_scratch_module(modules_dir, "plat_gadget", depends="depends: [plat_widget]\n")
     monkeypatch.setenv("JUSTERP_MODULES_DIR", str(modules_dir))
