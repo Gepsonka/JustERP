@@ -815,8 +815,12 @@ def collect_explicit_sources(
                     f"{', '.join(known) or '(none)'}."
                 )
     if "core" not in combined:
-        combined["core"] = ModuleSource(name="core", kind="builtin")
-        origins["core"] = "kernel (always included)"
+        # The kernel is implicit (ARCH 9.11, 9.13): add it when the checkout
+        # provides it. Scratch test repos without modules/core stay core-free
+        # so offline unit tests do not need a kernel checkout.
+        if (Path(repo_root) / "modules" / "core").is_dir():
+            combined["core"] = ModuleSource(name="core", kind="builtin")
+            origins["core"] = "kernel (always included)"
     else:
         # Legacy explicit `core` entry: keep it, but mark the origin so the
         # lock file shows the kernel was listed by hand (ARCH 9.11).
