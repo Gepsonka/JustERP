@@ -35,6 +35,7 @@ import {
 import {
   actorDisplayName,
   composerFieldError,
+  isTimelineItem,
   removeTimelineComment,
   useCreateComment,
   useMentionable,
@@ -89,7 +90,13 @@ export function ActivityPanel({ entity, documentId }: ActivityPanelProps): JSX.E
   const remove = useDeleteComment(entity, documentId);
   const people = useMemo(() => mentionable.data?.items ?? [], [mentionable.data]);
   const items = useMemo(
-    () => timeline.data?.pages.flatMap((page) => page.items) ?? [],
+    // Malformed rows (a catch-all mock answering the timeline route with
+    // a document list, a truncated row) never reach the rows below: the
+    // feed drops them so the form keeps working (issue 168 follow-up).
+    () =>
+      timeline.data?.pages.flatMap((page) =>
+        (Array.isArray(page.items) ? page.items : []).filter(isTimelineItem),
+      ) ?? [],
     [timeline.data],
   );
   const feedKey = activityKeys.timeline(entity, documentId);
@@ -361,9 +368,11 @@ export function renderCommentSegments(
 ): Array<{ text: string; mention: boolean }> {
   const pool =
     mentionIds === undefined ? people : people.filter((entry) => mentionIds.includes(entry.id));
+  // Labels arrive typed as strings, but a misbehaving backend can send
+  // anything; only real non-empty strings may reach the RegExp builder.
   const labels = pool
     .map((entry) => entry.label)
-    .filter((label) => label !== "")
+    .filter((label): label is string => typeof label === "string" && label !== "")
     .sort((a, b) => b.length - a.length);
   if (labels.length === 0) return [{ text: body, mention: false }];
   const pattern = new RegExp(`(${labels.map(escapeRegExp).join("|")})`, "g");

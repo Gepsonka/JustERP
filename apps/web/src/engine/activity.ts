@@ -65,19 +65,51 @@ export function useMentionable(entity: string, documentId: string | null, query:
   });
 }
 
+/** Kinds the Activity feed knows how to render (`ARCHITECTURE.md` §19).
+ * Items with any other kind are skipped: a mocked or misbehaving backend
+ * must never take down the form (issue 168 follow-up). */
+const KNOWN_TIMELINE_KINDS: ReadonlySet<string> = new Set([
+  "created",
+  "updated",
+  "submitted",
+  "cancelled",
+  "amended",
+  "deleted",
+  "system",
+  "comment",
+]);
+
+/** Runtime guard for timeline items: the feed renders only well-formed
+ * items (object with a known kind, an actor object and a timestamp).
+ * Anything else — a document list from a catch-all mock, a truncated
+ * row — is dropped before render so the form keeps working. */
+export function isTimelineItem(value: unknown): value is TimelineItem {
+  if (typeof value !== "object" || value === null) return false;
+  const item = value as Record<string, unknown>;
+  if (typeof item["id"] !== "string") return false;
+  if (typeof item["kind"] !== "string" || !KNOWN_TIMELINE_KINDS.has(item["kind"])) return false;
+  if (typeof item["actor"] !== "object" || item["actor"] === null) return false;
+  if (typeof item["at"] !== "string") return false;
+  return true;
+}
+
 /** Display name for a timeline actor; never a raw UUID (issue 168).
  *
  * Prefers the server-resolved ``actor.label``; falls back to the
  * mentionable list so optimistic items still resolve, then "Someone".
+ * Null-safe: malformed items are filtered by ``isTimelineItem``, but the
+ * lookups must not throw even if one slips through.
  */
 export function actorDisplayName(
   item: Pick<TimelineItem, "actor">,
   people: MentionableItem[] = [],
 ): string {
-  const label = item.actor.label;
+  const actor = item.actor as TimelineItem["actor"] | null | undefined;
+  const label = actor?.label;
   if (typeof label === "string" && label.trim() !== "") return label;
-  if (item.actor.id !== null) {
-    const hit = people.find((entry) => entry.id === item.actor.id);
+  const id = actor?.id ?? null;
+  if (id !== null) {
+    const hit = people.find((entry) => entry.id === id);
     if (hit !== undefined && hit.label !== "") return hit.label;
   }
   return "Someone";
@@ -92,9 +124,10 @@ export function authorDisplayName(
   comment: Pick<CommentItem, "author" | "mentions">,
   mentionable: MentionableItem[],
 ): string {
-  const label = comment.author.label;
+  const author = comment.author as CommentItem["author"] | null | undefined;
+  const label = author?.label;
   if (typeof label === "string" && label.trim() !== "") return label;
-  const id = comment.author.id;
+  const id = author?.id ?? null;
   if (id === null) return "Someone";
   const hit = mentionable.find((entry) => entry.id === id);
   if (hit !== undefined && hit.label !== "") return hit.label;

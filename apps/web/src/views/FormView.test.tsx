@@ -135,6 +135,25 @@ describe("<FormView>", () => {
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   });
 
+  it("keeps the form usable while the activity requests hang or fail", async () => {
+    // The panel must never take down the form: the timeline never
+    // resolves and mentionable fails, yet the record still renders and
+    // the panel stays in its own loading state (issue 168 follow-up).
+    useBackend();
+    server.use(
+      http.get("/api/v1/resource/crm.Customer/rec-1/timeline", () => {
+        return new Promise(() => {});
+      }),
+      http.get("/api/v1/resource/crm.Customer/rec-1/mentionable", () => {
+        return HttpResponse.json({ title: "boom" }, { status: 500 });
+      }),
+    );
+    renderForm("rec-1");
+    expect(await screen.findByLabelText(/Customer name/)).toBeInTheDocument();
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Loading activity")).toBeInTheDocument();
+  });
+
   it("titles a new form and an existing record", async () => {
     useBackend();
     const { unmount } = renderForm();

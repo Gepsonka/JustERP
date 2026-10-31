@@ -2,8 +2,13 @@ import { http, HttpResponse } from "msw";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { useSessionStore, type MentionableItem, type TimelineItem } from "@justerp/engine";
-import { actorDisplayName, authorDisplayName } from "../engine/activity.js";
+import {
+  useSessionStore,
+  type CommentItem,
+  type MentionableItem,
+  type TimelineItem,
+} from "@justerp/engine";
+import { actorDisplayName, authorDisplayName, isTimelineItem } from "../engine/activity.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import {
@@ -119,6 +124,33 @@ describe("<ActivityPanel>", () => {
     renderPanel();
 
     expect(await screen.findByText("No activity yet.", { exact: true })).toBeInTheDocument();
+  });
+
+  it("drops malformed rows instead of crashing the feed", async () => {
+    // A catch-all mock answering the timeline route with a document list
+    // (rows without kind/actor/at, as responsive-layout.spec.ts did before
+    // activity-stubs.ts): the malformed row never renders and the page
+    // keeps working instead of unmounting the form.
+    const garbage = {
+      id: "rec-1",
+      name: "CUST-00001",
+      customer_name: "Acme",
+      version: 2,
+    } as unknown as TimelineItem;
+    useActivityStubs({ pages: [[garbage]] });
+    renderPanel();
+    expect(await screen.findByText("No activity yet.")).toBeInTheDocument();
+    expect(screen.queryByText("CUST-00001")).not.toBeInTheDocument();
+  });
+
+  it("keeps well-formed rows next to malformed ones", async () => {
+    const garbage = { id: "rec-1", name: "CUST-00001" } as unknown as TimelineItem;
+    useActivityStubs({
+      pages: [[garbage, item({ id: "ok-1", kind: "created" })]],
+    });
+    renderPanel();
+    expect(await screen.findByText("created this record")).toBeInTheDocument();
+    expect(screen.queryByText("No activity yet.")).not.toBeInTheDocument();
   });
 
   it("renders every timeline kind", async () => {
@@ -559,6 +591,32 @@ describe("activity panel helpers", () => {
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(seenPosts).toHaveLength(1));
     expect(seenPosts[0]).toEqual({ body: "Hey there", mentions: [] });
+  });
+
+  it("accepts only well-formed timeline items", () => {
+    expect(isTimelineItem(item({ id: "a", kind: "created" }))).toBe(true);
+    // A document row from a catch-all mock: no kind, no actor, no at.
+    expect(isTimelineItem({ id: "rec-1", customer_name: "Acme" })).toBe(false);
+    expect(
+      isTimelineItem({
+        ...item({ id: "b", kind: "created" }),
+        actor: undefined,
+      }),
+    ).toBe(false);
+    expect(isTimelineItem({ ...item({ id: "c", kind: "created" }), kind: "renamed" })).toBe(false);
+    expect(isTimelineItem({ ...item({ id: "d", kind: "created" }), at: null })).toBe(false);
+    expect(isTimelineItem(null)).toBe(false);
+    expect(isTimelineItem("created")).toBe(false);
+  });
+
+  it("resolves display names without throwing on missing actors", () => {
+    const noActor = { actor: undefined } as unknown as Pick<TimelineItem, "actor">;
+    expect(actorDisplayName(noActor, PEOPLE)).toBe("Someone");
+    const noAuthor = { author: null, mentions: [] } as unknown as Pick<
+      CommentItem,
+      "author" | "mentions"
+    >;
+    expect(authorDisplayName(noAuthor, PEOPLE)).toBe("Someone");
   });
 
   it("resolves actor and author labels without raw UUIDs", () => {

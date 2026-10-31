@@ -5,6 +5,7 @@ import {
   customerMeta,
   customerRecords,
 } from "../src/test/fixtures.js";
+import { stubEmptyActivity } from "./activity-stubs.js";
 
 const ENTITY = "crm.Customer";
 const SUPABASE_USER = {
@@ -168,6 +169,9 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }
     return route.fulfill({ status: 405, body: "" });
   });
+  // The Activity panel mounts on every record form; feed it the
+  // documented empty shapes (later registrations win over the catch-all).
+  await stubEmptyActivity(page);
 }
 
 function freshState(): FakeState {
