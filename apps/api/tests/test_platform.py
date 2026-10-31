@@ -204,7 +204,7 @@ async def _wait_job(app: FastAPI, job_id: str, *, timeout: float = 60.0) -> dict
 
 
 async def _create_tenant(app: FastAPI, state: dict[str, Any], slug: str) -> dict[str, Any]:
-    body = (
+    raw: Any = (
         await _request(
             app,
             "POST",
@@ -212,6 +212,8 @@ async def _create_tenant(app: FastAPI, state: dict[str, Any], slug: str) -> dict
             json={"slug": slug, "admin_email": f"{slug}@example.com", "modules": []},
         )
     ).json()
+    assert isinstance(raw, dict)
+    body: dict[str, Any] = dict(raw)
     state["tenants"].append(slug)
     return body
 
@@ -239,7 +241,7 @@ async def test_tenant_admin_gets_403_on_every_platform_route(
     )
     app = create_app()
     headers = {"Authorization": "Bearer stub-token"}
-    routes = [
+    routes: list[tuple[str, str, dict[str, Any]]] = [
         ("GET", "/api/v1/platform/health", {}),
         ("GET", "/api/v1/platform/tenants", {}),
         ("POST", "/api/v1/platform/tenants", {"json": {"slug": "x", "admin_email": "a@b.c"}}),
