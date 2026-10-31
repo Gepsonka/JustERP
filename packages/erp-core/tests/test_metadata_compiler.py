@@ -1272,3 +1272,54 @@ async def test_db_reconnect_clears_the_cache(
         with contextlib.suppress(asyncio.CancelledError):
             await listener
         invalidate_all_cached()
+
+
+def test_singleton_compiles_fixed_series_and_flag() -> None:
+    document = _compile(
+        entity=_entity_row(
+            is_singleton=True,
+            naming_rule=json.dumps({"series": "APP-SETTINGS"}),
+        )
+    )
+    assert document.singleton is True
+    assert document.naming == {"series": "APP-SETTINGS", "gap_free": False}
+
+
+def test_singleton_without_naming_compiles_to_none() -> None:
+    document = _compile(entity=_entity_row(is_singleton=True))
+    assert document.singleton is True
+    assert document.naming is None
+
+
+def test_singleton_child_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError, match="cannot be a child"):
+        _compile(entity=_entity_row(is_singleton=True, is_child=True))
+
+
+def test_singleton_counter_series_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError, match="fixed naming series"):
+        _compile(
+            entity=_entity_row(
+                is_singleton=True,
+                naming_rule=json.dumps({"series": "SET-.#####"}),
+            )
+        )
+
+
+def test_singleton_naming_override_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError, match="naming_override"):
+        _compile(
+            entity=_entity_row(
+                is_singleton=True,
+                naming_rule=json.dumps({"series": "APP-SETTINGS"}),
+            ),
+            customizations=[
+                {
+                    "id": "cust-single",
+                    "target": "crm.Customer",
+                    "kind": "naming_override",
+                    "payload": {"series": "OTHER"},
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                }
+            ],
+        )

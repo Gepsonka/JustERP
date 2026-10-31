@@ -12,6 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 from uuid import UUID, uuid4
 
+import pydantic
 import pytest
 from erp_core.errors import ValidationError
 from erp_core.hooks import (
@@ -46,9 +47,14 @@ class FakeHookContext(HookContext):
         self.emitted: list[tuple[str, Mapping[str, Any] | None]] = []
         self.sudo_calls: list[str] = []
         self._store: dict[tuple[str, Any], Any] = {}
+        self._settings_docs: dict[str, dict[str, Any]] = {}
 
     def seed(self, entity: str, document_id: Any, doc: Any) -> None:
         self._store[(entity, document_id)] = doc
+
+    def seed_settings(self, entity: str, values: Mapping[str, Any]) -> None:
+        """Seed one singleton settings document for :meth:`settings` (issue #37)."""
+        self._settings_docs[entity] = dict(values)
 
     async def get(self, entity: str, document_id: Any) -> Any:
         self.got.append((entity, document_id))
@@ -58,6 +64,35 @@ class FakeHookContext(HookContext):
         record = dict(values)
         self.inserted.append((entity, record))
         return {"entity": entity, **record}
+
+    async def settings(self, entity: str) -> Any:
+        """Frozen typed snapshot of a seeded singleton document (issue #37)."""
+        if entity not in self._settings_docs:
+            raise ValidationError(f"{entity} is not a singleton settings entity")
+        from erp_core.metadata.compiler import CompiledEntity, CompiledField
+        from erp_core.settings import build_settings_model, snapshot_from_stored
+
+        stored = self._settings_docs[entity]
+        module = entity.partition(".")[0] or entity
+        compiled = CompiledEntity(
+            key=entity,
+            module=module,
+            table=f"{module}.settings",
+            label=entity,
+            metadata_version=1,
+            singleton=True,
+            fields=[
+                CompiledField(
+                    name=name,
+                    type="data",
+                    label=name,
+                    storage="column",
+                    module=module,
+                )
+                for name in stored
+            ],
+        )
+        return snapshot_from_stored(build_settings_model(compiled), compiled, stored)
 
     def emit(self, event_type: str, payload: Mapping[str, Any] | None = None) -> None:
         self.emitted.append((event_type, payload))
@@ -516,3 +551,21 @@ async def test_global_dispatch_hooks_runs_controller_and_hooks() -> None:
     )
 
     assert log == ["controller-validate", "hook"]
+
+
+async def test_fake_settings_returns_frozen_snapshot() -> None:
+    """The fake serves seeded singletons as frozen snapshots (issue #37)."""
+    ctx = FakeHookContext()
+    ctx.seed_settings("t37.Settings", {"mode": "auto"})
+    snapshot = await ctx.settings("t37.Settings")
+    assert snapshot.mode == "auto"
+    assert snapshot.model_config.get("frozen") is True
+    with pytest.raises(pydantic.ValidationError, match="frozen"):
+        snapshot.mode = "manual"
+
+
+async def test_fake_settings_rejects_unknown_entity() -> None:
+    """Unknown (or non-singleton) keys fail with a clear error."""
+    ctx = FakeHookContext()
+    with pytest.raises(ValidationError, match="not a singleton settings entity"):
+        await ctx.settings("t37.Missing")

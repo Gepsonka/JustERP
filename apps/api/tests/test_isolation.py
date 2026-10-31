@@ -22,6 +22,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -34,6 +35,14 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from settings_scratch import (
+    SETTINGS,
+    create_tables,
+    delete_metadata,
+    delete_rows,
+    sync_metadata,
+    write_module,
+)
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -132,6 +141,8 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_switch_tenant_to_foreign_tenant_is_403",
         "test_revoked_membership_is_401_immediately",
     ),
+    "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
+    "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
 }
 
 #: Route key -> why it carries no tenant data and needs no scenario.
@@ -1167,3 +1178,90 @@ async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, An
     schemas_reread = reread.json()["components"]["schemas"]
     for schema in ("CrmCustomerCreate", "CrmCustomerUpdate", "CrmCustomer"):
         assert "loyalty_tier" not in schemas_reread[schema]["properties"], schema
+
+
+async def _seed_settings_scratch(tmp_path: Path) -> asyncpg.Connection:
+    """Create and sync the scratch singleton module; caller cleans up."""
+    admin = await _admin()
+    write_module(tmp_path)
+    await create_tables(admin)
+    await sync_metadata(admin, tmp_path)
+    return admin
+
+
+async def _drop_settings_scratch(admin: asyncpg.Connection, seed: dict[str, Any]) -> None:
+    tenants = [seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]]
+    await delete_rows(admin, tenants)
+    await delete_metadata(admin)
+    await admin.close()
+
+
+async def test_settings_get_never_leaks_across_tenants(
+    seed: dict[str, Any], tmp_path: Path
+) -> None:
+    """Each tenant's settings read returns its own document, never the other's."""
+    admin = await _seed_settings_scratch(tmp_path)
+    try:
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+
+        doc_a = await _request(app_a, "GET", f"/api/v1/settings/{SETTINGS}")
+        assert doc_a.status_code == 200, doc_a.text
+        got_a = await _request(app_a, "GET", f"/api/v1/settings/{SETTINGS}")
+        assert got_a.status_code == 200, got_a.text
+        assert got_a.json()["id"] == doc_a.json()["id"]
+
+        got_b = await _request(app_b, "GET", f"/api/v1/settings/{SETTINGS}")
+        assert got_b.status_code == 200, got_b.text
+        assert got_b.json()["id"] != doc_a.json()["id"]
+        assert got_b.json()["mode"] == "auto"
+
+        # Admin leg: one row per tenant, each tenant-scoped.
+        for member in (seed["tenant_a"], seed["tenant_b"]):
+            count = await admin.fetchval(
+                "SELECT count(*) FROM t37.settings WHERE tenant_id = $1",
+                member["tenant_id"],
+            )
+            assert count == 1
+    finally:
+        await _drop_settings_scratch(admin, seed)
+
+
+async def test_settings_patch_never_leaks_across_tenants(
+    seed: dict[str, Any], tmp_path: Path
+) -> None:
+    """Tenant B patching its settings changes only tenant B's row."""
+    admin = await _seed_settings_scratch(tmp_path)
+    try:
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+
+        doc_a = await _request(app_a, "GET", f"/api/v1/settings/{SETTINGS}")
+        assert doc_a.status_code == 200, doc_a.text
+
+        patched = await _request(
+            app_b,
+            "PATCH",
+            f"/api/v1/settings/{SETTINGS}",
+            json={"mode": "manual", "version": 1},
+        )
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["mode"] == "manual"
+
+        reread_a = await _request(app_a, "GET", f"/api/v1/settings/{SETTINGS}")
+        assert reread_a.status_code == 200, reread_a.text
+        assert reread_a.json()["id"] == doc_a.json()["id"]
+        assert reread_a.json()["mode"] == "auto"
+
+        # Admin leg: B's row changed, A's row untouched.
+        mode_a = await admin.fetchval(
+            "SELECT mode FROM t37.settings WHERE tenant_id = $1",
+            seed["tenant_a"]["tenant_id"],
+        )
+        mode_b = await admin.fetchval(
+            "SELECT mode FROM t37.settings WHERE tenant_id = $1",
+            seed["tenant_b"]["tenant_id"],
+        )
+        assert (mode_a, mode_b) == ("auto", "manual")
+    finally:
+        await _drop_settings_scratch(admin, seed)

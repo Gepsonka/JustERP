@@ -82,7 +82,7 @@ from erp_core.metadata.patches import (
     apply_entity_patch,
     apply_view_patch,
 )
-from erp_core.naming import NamingRule, validate_naming_rule
+from erp_core.naming import NamingRule, is_fixed_series, validate_naming_rule
 
 __all__ = [
     "CompiledEntity",
@@ -289,6 +289,7 @@ class CompiledEntity(BaseModel):
     label: str
     is_child: bool = False
     is_submittable: bool = False
+    singleton: bool = False
     naming: dict[str, JsonValue] | None = None
     title_field: str | None = None
     search_fields: list[str] = Field(default_factory=list)
@@ -917,13 +918,28 @@ def compile_entity_document(
     if tenant_view_entries:
         _apply_view_patch_entries(stored_views, tenant_view_entries, entity_key=entity_key)
 
+    singleton = bool(entity.get("is_singleton", False))
+    if singleton and bool(entity.get("is_child", False)):
+        raise MetadataCompileError(
+            f"singleton entity {entity_key!r} cannot be a child entity",
+            entity_key=entity_key,
+            layer="entity",
+        )
     field_names = {field.name for field in compiled_fields}
     try:
-        naming = _compile_naming(
-            entity.get("naming_rule"),
-            customizations,
-            entity_key=entity_key,
-            field_names=field_names,
+        naming = (
+            _compile_singleton_naming(
+                entity.get("naming_rule"),
+                customizations,
+                entity_key=entity_key,
+            )
+            if singleton
+            else _compile_naming(
+                entity.get("naming_rule"),
+                customizations,
+                entity_key=entity_key,
+                field_names=field_names,
+            )
         )
     except errors.ValidationError as exc:
         raise MetadataCompileError(str(exc), entity_key=entity_key, layer="naming") from exc
@@ -935,6 +951,7 @@ def compile_entity_document(
         table=str(entity["table_name"]),
         label=label_override or str(entity["label"]),
         is_submittable=bool(entity.get("is_submittable", False)),
+        singleton=singleton,
         naming=naming if isinstance(naming, dict) else None,
         title_field=entity.get("title_field")
         if isinstance(entity.get("title_field"), str)
@@ -978,6 +995,46 @@ def _check_series_fields(rule: NamingRule, *, source: str, field_names: set[str]
                 f"{source}: unknown field {name!r} in naming series "
                 f"{rule.series!r}; the series may only reference the entity's own fields"
             )
+
+
+def _compile_singleton_naming(
+    raw: Any,
+    customizations: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+) -> dict[str, Any] | None:
+    """Resolve the compiled ``naming`` rule of a singleton entity (issue #37).
+
+    The document name is fixed per tenant, so the base series must be a
+    fixed literal (no counter, date part or ``{field}`` reference) and a
+    ``naming_override`` customization is rejected: the name never varies.
+    Returns ``None`` when the entity declares no naming (the engine then
+    names the document after the entity key).
+    """
+    for customization in customizations:
+        if customization.get("kind") == _NAMING_OVERRIDE_KIND:
+            raise errors.ValidationError(
+                f"singleton entity {entity_key!r} must use a fixed naming series:"
+                " 'naming_override' customizations are not allowed"
+            )
+    if raw is None:
+        return None
+    rule = _coerce_json(raw)
+    if not isinstance(rule, Mapping) or not isinstance(rule.get("series"), str):
+        raise errors.ValidationError(
+            f"singleton entity {entity_key!r} naming: 'naming.series' must be a non-empty string"
+        )
+    series = rule["series"]
+    if not series.strip():
+        raise errors.ValidationError(
+            f"singleton entity {entity_key!r} naming: 'naming.series' must be a non-empty string"
+        )
+    if not is_fixed_series(series):
+        raise errors.ValidationError(
+            f"singleton entity {entity_key!r} must use a fixed naming series"
+            f" (literal text only, no counter, date part or field reference): {series!r}"
+        )
+    return {"series": series, "gap_free": False}
 
 
 def _compile_naming(
@@ -1208,8 +1265,8 @@ async def get_compiled_entity(
             return _cache[cache_key]
 
     entity_row = await connection.fetchrow(
-        "select key, module, table_name, label, is_child, is_submittable, naming_rule,"
-        " title_field, search_fields, track_changes, definition, is_active"
+        "select key, module, table_name, label, is_child, is_submittable, is_singleton,"
+        " naming_rule, title_field, search_fields, track_changes, definition, is_active"
         " from meta.entity where key = $1",
         entity_key,
     )
