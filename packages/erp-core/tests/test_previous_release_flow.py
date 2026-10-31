@@ -1,9 +1,10 @@
 """Previous-release upgrade flow against a temp git repo (issue #42, db).
 
-Builds a two-commit repository (scratch module v1 tagged ``v0.1.0``, then
-v2 with a new field, a new module migration, a dropped list view and a
-trivial platform migration), runs ``run_previous_release_upgrade`` on a
-scratch database, and checks the whole flow: old install, fixture
+Builds a two-commit repository (a full copy of this checkout with a
+scratch module at v1 tagged ``v0.1.0``, then v2 with a new field, a new
+module migration, a dropped list view and a trivial platform migration),
+runs ``run_previous_release_upgrade`` on a scratch database, and checks
+the whole flow: old install via the old tree's own installer, fixture
 customizations, snapshots before/after, orphan report, expected-diff gate
 and scratch cleanup. Skips without a live database or git.
 """
@@ -45,15 +46,31 @@ def _git(repo: Path, *args: str) -> None:
         pytest.skip(f"no git: {exc}")
 
 
+#: Checkout entries the temp repo does not need (VCS, envs, build output).
+_COPY_IGNORE = (".git", ".venv", "node_modules", "build", "dist", ".next", ".pi")
+
+#: Never copied, at any depth (pnpm symlinks, generated output).
+_COPY_IGNORE_NAMES = ("node_modules", "build", "dist", ".next")
+
+
+def _copy_checkout(dest: Path) -> None:
+    """Copy this checkout (minus VCS/envs/build output) into ``dest``."""
+    ignore = shutil.ignore_patterns(*_COPY_IGNORE_NAMES)
+    for entry in REPO_ROOT.iterdir():
+        if entry.name in _COPY_IGNORE:
+            continue
+        target = dest / entry.name
+        if entry.is_dir() and not entry.is_symlink():
+            shutil.copytree(entry, target, symlinks=True, ignore=ignore)
+        elif entry.is_file() or entry.is_symlink():
+            shutil.copy2(entry, target, follow_symlinks=False)
+
+
 def _write_tree(repo: Path, fields: list[dict[str, Any]], *, extra_migration: bool) -> None:
-    (repo / "supabase" / "migrations").mkdir(parents=True, exist_ok=True)
-    for path in sorted((REPO_ROOT / "supabase" / "migrations").glob("*.sql")):
-        shutil.copy(path, repo / "supabase" / "migrations" / path.name)
-    if (repo / "schemas").exists():
-        shutil.rmtree(repo / "schemas")
-    shutil.copytree(REPO_ROOT / "schemas", repo / "schemas")
+    # Module ``aaaflow`` sorts before every real module, so the runtime
+    # entity discovery binds the fixture to it and not to core/crm.
     mu._write_module(
-        repo, "scratchmod", fields=fields, with_kanban=False, extra_migration=extra_migration
+        repo, "aaaflow", fields=fields, with_kanban=False, extra_migration=extra_migration
     )
 
 
@@ -65,6 +82,7 @@ def release_repo(tmp_path: Path) -> Iterator[Path]:
     _git(repo, "init", "-q")
     _git(repo, "config", "user.email", "uprel@test.example")
     _git(repo, "config", "user.name", "uprel")
+    _copy_checkout(repo)
     v1 = [
         {"name": "title", "type": "data", "label": "Title"},
         {"name": "code", "type": "data", "label": "Code"},
@@ -84,7 +102,7 @@ def release_repo(tmp_path: Path) -> Iterator[Path]:
         {"name": "priority", "type": "int", "label": "Priority"},
     ]
     _write_tree(repo, v2, extra_migration=True)
-    (repo / "modules" / "scratchmod" / "metadata" / "views" / "Widget.list.yaml").unlink()
+    (repo / "modules" / "aaaflow" / "metadata" / "views" / "Widget.list.yaml").unlink()
     (repo / "supabase" / "migrations" / PLATFORM_PROBE).write_text(
         "-- previous-release flow probe (issue #42): trivial platform file\nselect 1;\n"
     )
@@ -117,9 +135,10 @@ async def test_previous_release_flow_upgrades_and_verifies(
         expected={},
         progress=lambda *args: None,
     )
-    assert summary["entity"] == "scratchmod.Widget"
+    assert summary["entity"] == "aaaflow.Widget"
     assert summary["platform_new"] == [PLATFORM_PROBE]
-    assert summary["before"] == summary["after"] == 2  # one entity x two tenants
+    # Every installed entity for both tenants, before and after.
+    assert summary["before"] == summary["after"] > 2
     assert summary["customizations"] > 0
     orphaned = summary["orphaned"]
     assert orphaned, "dropping the list view must orphan its view patch"

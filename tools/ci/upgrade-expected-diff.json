@@ -1,0 +1,58 @@
+{
+  "core.Comment": {
+    "lines": [
+      "@@ -85,6 +85,7 @@",
+      "     \"series\": \"COMM-.#####\"",
+      "   },",
+      "   \"search_fields\": [],",
+      "+  \"singleton\": false,",
+      "   \"table\": \"core.comment\",",
+      "   \"title_field\": null,",
+      "   \"views\": {"
+    ],
+    "reason": "migration 0023_singleton_settings.sql (issue #37): the checked-out compiler emits the singleton flag for every entity, so upgrades that newly apply 0023 gain one line per compiled document",
+    "when_new_migrations": ["0023_singleton_settings.sql"]
+  },
+  "core.Company": {
+    "lines": [
+      "@@ -47,6 +47,7 @@",
+      "     \"series\": \"COMP-.#####\"",
+      "   },",
+      "   \"search_fields\": [],",
+      "+  \"singleton\": false,",
+      "   \"table\": \"core.company\",",
+      "   \"title_field\": null,",
+      "   \"views\": {"
+    ],
+    "reason": "migration 0023_singleton_settings.sql (issue #37): the checked-out compiler emits the singleton flag for every entity, so upgrades that newly apply 0023 gain one line per compiled document",
+    "when_new_migrations": ["0023_singleton_settings.sql"]
+  },
+  "core.UserViewSettings": {
+    "lines": [
+      "@@ -80,6 +80,7 @@",
+      "   \"module\": \"core\",",
+      "   \"naming\": null,",
+      "   \"search_fields\": [],",
+      "+  \"singleton\": false,",
+      "   \"table\": \"core.user_view_settings\",",
+      "   \"title_field\": null,",
+      "   \"views\": {"
+    ],
+    "reason": "migration 0023_singleton_settings.sql (issue #37): the checked-out compiler emits the singleton flag for every entity, so upgrades that newly apply 0023 gain one line per compiled document",
+    "when_new_migrations": ["0023_singleton_settings.sql"]
+  },
+  "crm.Customer": {
+    "lines": [
+      "@@ -134,6 +134,7 @@",
+      "     \"customer_name\",",
+      "     \"email\"",
+      "   ],",
+      "+  \"singleton\": false,",
+      "   \"table\": \"crm.customer\",",
+      "   \"title_field\": \"customer_name\",",
+      "   \"views\": {"
+    ],
+    "reason": "migration 0023_singleton_settings.sql (issue #37): the checked-out compiler emits the singleton flag for every entity, so upgrades that newly apply 0023 gain one line per compiled document",
+    "when_new_migrations": ["0023_singleton_settings.sql"]
+  }
+}

@@ -46,18 +46,21 @@ touches `packages/erp-core/**`, `tools/erp-cli/**`, `modules/**`,
   library plus `erp_core` on the database path): resolves the newest `v*`
   tag (or an explicit `--from-ref`), exports it with `git archive` into
   a temp directory — the working tree is never touched — then really
-  upgrades: a random-suffixed scratch database (dropped afterwards)
-  gets the old ref's own `supabase/migrations/*.sql`, the old ref's
-  modules installed at their old versions (`erp modules install
---repo-root`, also new), the fixture customizations for two tenants,
-  and a snapshot of the compiled metadata; then the same database moves
-  to this checkout (new platform migrations plus the real module upgrade
-  path) and is snapshotted again. The before/after diff is gated by
-  `check_release_diff()`: only expected per-entity lines and orphaned
-  entities pass. With no `v*` tag yet it prints `no previous release to
-upgrade from` and succeeds, so the job stays green until the first
-  release. `test_previous_release_flow.py` covers the whole flow against
-  a two-commit temp git repo.
+  upgrades. The old side runs the **old tree's own code**: its locked
+  environment is built with `uv sync` (needs `uv` plus network or a warm
+  cache; a clear error names the missing piece), its modules are installed
+  at their old versions with its own `erp modules install --all` in a
+  subprocess against the scratch database, and its own `erp_core` compiles
+  the before-snapshot (the checked-out compiler may read columns the old
+  schema lacks). Fixture writes only set columns that exist
+  (introspected from `information_schema`), so old schemas are accepted.
+  Then the same database moves to this checkout (new platform migrations
+  plus the real module upgrade path) and is snapshotted again. The
+  before/after diff is gated by `check_release_diff()`: only expected
+  per-entity lines and orphaned entities pass. With no `v*` tag yet it
+  prints `no previous release to upgrade from` and succeeds, so the job
+  stays green until the first release. `test_previous_release_flow.py`
+  covers the whole flow against a two-commit temp git repo.
 
 ## How to add a customization kind
 
@@ -96,9 +99,17 @@ from` and succeeds; otherwise it runs the full old-install -> customize ->
 upgrade -> compare flow on a scratch database named `uprel_<random>` (always
 dropped afterwards, never the shared dev database). Point it at history with
 `--from-ref <tag-or-sha>` and at release notes with `--expected-diff
-<file.json>` (a JSON object mapping entity keys to the exact expected diff
-lines; absent or `{}` means the snapshots must match exactly apart from
-reported orphans).
+<file.json>`. Each entry maps an entity key either to the exact expected
+diff body lines, or to a mapping with `lines`, a `reason` naming the change
+(e.g. the migration and issue, such as 0023 / #37), and an optional
+`when_new_migrations` scope: the entry only applies when one of those
+platform files is newly applied, so one file covers many release ranges.
+File headers (`---`/`+++`, which carry the random tenant id) are ignored
+when comparing, so one entry covers every tenant. Absent or `{}` means the
+snapshots must match exactly apart from reported orphans. An in-scope
+entry whose diff no longer occurs fails the run, so stale entries cannot
+rot silently. On success the temp export (including the old env) is
+removed; on failure it is kept and its path printed for debugging.
 
 ## How to read a failing diff
 
@@ -114,9 +125,18 @@ upgrade (unexpected orphan, collision, or dropped customization).
 - Scratch databases carry a minimal shim (`extensions`/`pgmq` schemas plus
   a bare `auth.users` FK target) because the supabase-managed auth schema is
   not part of `supabase/migrations`. Platform files run unmodified.
-- The engine pool connects as `erp_engine`, never the admin superuser:
+- The old side needs `uv` plus network or a warm cache: the old ref's
+  locked environment is built with `uv sync --frozen --all-packages
+--all-groups` (workspace members included, like the repo's own sync)
+  before its installer and snapshotter run. The old ref must be new
+  enough to carry the pieces the flow uses: a uv workspace with an `erp`
+  script (`tools/erp-cli`), `modules/`, `schemas/`, and
+  `supabase/migrations/`. Older refs fail fast with the sync/install
+  error naming the ref.
+- Engine connections use `erp_engine`, never the admin superuser:
   RLS policies target `erp_engine` and superusers bypass RLS, so compiling
   as superuser would leak every tenant's customizations into one document.
+  The old before-snapshot connects the same way with the old code.
 - The flow binds the fixture to the first active form+list entity it finds
   and skips `naming_override` when that entity has no naming rule.
 - A new release that removes a view element the fixture patches fails loud

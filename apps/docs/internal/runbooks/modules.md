@@ -27,9 +27,12 @@ uv run erp modules install --all --repo-root /tmp/old-release  # modules from an
 ```
 
 `--repo-root` (or the `JUSTERP_REPO_ROOT` env var) points discovery at a
-different repository root instead of the current checkout. The
-previous-release upgrade flow uses it to install the exported old ref at
-its old versions; see the [upgrade tests](../contributing/upgrade-tests.md).
+different repository root instead of the current checkout, for manually
+installing another checkout's modules with this checkout's engine. The
+previous-release upgrade flow instead runs the _old_ tree's own installer
+(`uv run --project <export> erp modules install --all`) in a subprocess,
+because only the old engine matches the old schema; see the [upgrade
+tests](../contributing/upgrade-tests.md).
 
 Install applies the module's `migrations/*.sql` in filename order (recorded
 with SHA-256 checksums in `meta.module_migrations` — see the

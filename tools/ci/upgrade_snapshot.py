@@ -130,6 +130,20 @@ def _entity_of_key(key: str) -> str:
     return key.split(":", 1)[1] if ":" in key else key
 
 
+def _diff_body(lines: Sequence[str]) -> list[str]:
+    """Unified-diff body without the ``---``/``+++`` file headers.
+
+    The headers carry the snapshot key (tenant id), which is random per
+    run, so expected-diff files list bodies only and stay portable. The
+    ``@@`` hunk headers and every ``-``/``+``/`` `` line still compare
+    exactly.
+    """
+    body = list(lines)
+    if len(body) >= 2 and body[0].startswith("--- ") and body[1].startswith("+++ "):
+        body = body[2:]
+    return body
+
+
 def check_release_diff(
     diffs: Mapping[str, Sequence[str]],
     expected: Mapping[str, Sequence[str]] | None = None,
@@ -139,12 +153,13 @@ def check_release_diff(
 
     A changed key passes when its entity is in ``orphan_entities`` (the
     orphan report lists the change) or when ``expected`` maps its entity
-    to exactly these diff lines. Every expected entity must appear in the
+    to exactly these diff lines (file headers excluded, so one entry
+    covers every tenant). Every expected entity must appear in the
     diffs. Absent/empty ``expected`` with no orphans means exact match.
     """
     wanted: dict[str, list[str]] = {}
     for entity, lines in (expected or {}).items():
-        wanted[entity] = list(lines)
+        wanted[entity] = _diff_body(lines)
     orphans = set(orphan_entities)
     problems: list[str] = []
     seen: set[str] = set()
@@ -156,7 +171,7 @@ def check_release_diff(
         want = wanted.get(entity)
         if want is None:
             problems.append(f"unexpected change: {key}")
-        elif list(diffs[key]) != want:
+        elif _diff_body(diffs[key]) != want:
             problems.append(f"changed lines differ: {key}")
     for entity in sorted(wanted):
         if entity not in seen:

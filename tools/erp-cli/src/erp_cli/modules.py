@@ -127,9 +127,9 @@ def _echo_outcome(verb: str, name: str, applied: int, total: int, result: SyncRe
 def _repo_root(repo_root_opt: str) -> Path:
     """Resolve the repo root holding ``modules/`` (issue #42).
 
-    ``--repo-root`` (or ``$JUSTERP_REPO_ROOT``) lets the previous-release
-    upgrade flow install the exported release's modules from a directory
-    outside this checkout; empty means the checked-out repo.
+    ``--repo-root`` (or ``$JUSTERP_REPO_ROOT``) installs another checkout's
+    modules with this checkout's engine (manual use); empty means the
+    checked-out repo.
     """
     if repo_root_opt:
         root = Path(repo_root_opt).expanduser().resolve()

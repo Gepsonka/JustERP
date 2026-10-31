@@ -20,13 +20,18 @@ The flow, in order:
    (``extensions``/``pgmq`` schemas plus a minimal ``auth.users`` table —
    the supabase-managed auth schema is not part of ``supabase/migrations``)
    followed by the old ref's platform migrations in filename order.
-3. Install the old ref's modules at their old versions from the exported
-   tree (same engine as ``erp modules install --all --repo-root <export>``),
-   discover a form+list entity at runtime (no business-module names in this
-   tool), create two tenants, and add every fixture customization kind
-   through the real ``meta.customization`` path.
-4. Snapshot the compiled metadata for every tenant (canonical JSON,
-   volatile keys stripped).
+3. Install the old ref's modules at their old versions with the old
+   tree's own installer (``uv run --project <export> erp modules
+   install --all`` in a subprocess, after ``uv sync`` of the old env),
+   discover a form+list entity at runtime (no business-module names in
+   this tool), create two tenants, and add every fixture customization
+   kind through the real ``meta.customization`` path. Writes only set
+   columns that exist (introspected from ``information_schema``), so old
+   schemas are accepted.
+4. Snapshot the compiled metadata for every tenant with the OLD tree's
+   own ``erp_core`` (run in the old env — the checked-out compiler may
+   read columns the old schema lacks), then canonicalize here (volatile
+   keys stripped).
 5. Move the same database to the checked-out version: apply the platform
    migrations this checkout has beyond the old ref, run the real module
    upgrade (verify, apply, sync, orphan refresh) and snapshot again.
@@ -48,6 +53,8 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -71,11 +78,16 @@ __all__ = [
     "list_release_tags",
     "load_expected_diff",
     "load_fixture_builders",
+    "old_install_command",
     "platform_files",
     "resolve_from_ref",
+    "run_old_install",
     "run_previous_release_upgrade",
     "scratch_engine_url_for",
     "scratch_url_for",
+    "select_expected_diff",
+    "snapshot_old_tree",
+    "sync_old_environment",
 ]
 
 #: Scratch database name prefix (random hex suffix per run).
@@ -199,8 +211,40 @@ def scratch_engine_url_for(admin_url: str, db_name: str) -> str:
     return f"{scheme}://erp_engine:postgres@{host}"
 
 
-def load_expected_diff(path: Path | None) -> dict[str, list[str]]:
-    """Read the expected-diff file (absent means exact match)."""
+def _normalize_expected_entry(entity: str, value: Any, path: Path) -> dict[str, Any]:
+    """Normalize one expected-diff entry to ``{"lines", "reason", "when"}``.
+
+    Plain ``{entity: [lines]}`` entries always apply. Mapping entries add
+    a ``reason`` (required, names the change, e.g. the migration/issue)
+    and an optional ``when_new_migrations`` list: the entry only applies
+    when one of those platform files is newly applied by this upgrade, so
+    one file can cover many release ranges without hiding changes.
+    """
+    where = f"expected-diff {path}: {entity!r}"
+    if isinstance(value, list):
+        if not all(isinstance(line, str) for line in value):
+            raise SystemExit(f"{where} must map to a list of lines")
+        return {"lines": [str(line) for line in value], "reason": "", "when": []}
+    if not isinstance(value, Mapping):
+        raise SystemExit(f"{where} must map to a list of lines or an entry mapping")
+    lines = value.get("lines")
+    if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
+        raise SystemExit(f'{where} entry needs a list of "lines"')
+    reason = value.get("reason", "")
+    if not isinstance(reason, str) or not reason.strip():
+        raise SystemExit(f'{where} entry needs a non-empty "reason"')
+    when = value.get("when_new_migrations", value.get("when", []))
+    if not isinstance(when, list) or not all(isinstance(name, str) for name in when):
+        raise SystemExit(f'{where} entry "when_new_migrations" must be a list of names')
+    return {"lines": [str(line) for line in lines], "reason": reason, "when": list(when)}
+
+
+def load_expected_diff(path: Path | None) -> dict[str, dict[str, Any]]:
+    """Read the expected-diff file (absent means exact match).
+
+    Returns ``{entity: {"lines", "reason", "when"}}``; use
+    :func:`select_expected_diff` to keep only the entries in scope.
+    """
     if path is None or not path.exists():
         return {}
     try:
@@ -209,12 +253,31 @@ def load_expected_diff(path: Path | None) -> dict[str, list[str]]:
         raise SystemExit(f"expected-diff {path}: cannot read ({exc})") from exc
     if not isinstance(raw, dict):
         raise SystemExit(f"expected-diff {path} must be a JSON object")
-    expected: dict[str, list[str]] = {}
-    for entity, lines in raw.items():
-        if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
-            raise SystemExit(f"expected-diff {path}: {entity!r} must map to a list of lines")
-        expected[str(entity)] = [str(line) for line in lines]
-    return expected
+    return {
+        str(entity): _normalize_expected_entry(str(entity), value, path)
+        for entity, value in raw.items()
+    }
+
+
+def select_expected_diff(
+    raw: Mapping[str, Mapping[str, Any]], platform_new: Sequence[str]
+) -> dict[str, list[str]]:
+    """Keep the expected entries in scope for this upgrade.
+
+    Entries without ``when_new_migrations`` always apply. Scoped entries
+    apply only when one of the named platform files is newly applied:
+    out-of-scope entries are ignored (no false failures on older refs),
+    while an in-scope entry whose diff no longer occurs is still reported
+    by the gate (no silent rot).
+    """
+    applied = set(platform_new)
+    selected: dict[str, list[str]] = {}
+    for entity, entry in raw.items():
+        when = entry.get("when") or []
+        if when and applied.isdisjoint(when):
+            continue
+        selected[str(entity)] = [str(line) for line in entry.get("lines", [])]
+    return selected
 
 
 def load_fixture_builders(new_root: Path) -> Any:
@@ -326,6 +389,227 @@ async def discover_fixture_binding(conn: Any) -> dict[str, Any] | None:
     return None
 
 
+#: Inline snapshotter executed by the OLD tree's own interpreter. It uses
+#: the old tree's ``erp_core`` (which matches the old schema) to compile
+#: every entity for every tenant and prints one JSON document
+#: ``{"<tenant>:<entity>": <document>}`` to stdout. URLs arrive via the
+#: environment so no credential ever appears in ``ps`` output.
+_OLD_SNAPSHOT_SCRIPT = """\
+import asyncio
+import asyncpg
+import json
+import os
+from erp_core.db import engine_transaction_for
+from erp_core.metadata.compiler import get_compiled_entity
+
+
+async def _main() -> None:
+    scratch_url = os.environ["UPREL_SCRATCH_URL"]
+    engine_url = os.environ["UPREL_ENGINE_URL"]
+    admin = await asyncpg.connect(scratch_url)
+    try:
+        tenants = [row["id"] for row in await admin.fetch("select id from core.tenant")]
+        entities = [
+            row["key"]
+            for row in await admin.fetch("select key from meta.entity where is_active")
+        ]
+    finally:
+        await admin.close()
+    pool = await asyncpg.create_pool(engine_url)
+    try:
+        out: dict[str, object] = {}
+        for tenant_id in tenants:
+            probe = await asyncpg.connect(scratch_url)
+            try:
+                member = await probe.fetchrow(
+                    "select user_id from core.user_role where tenant_id = $1 limit 1",
+                    tenant_id,
+                )
+            finally:
+                await probe.close()
+            if member is None:
+                continue
+            async with engine_transaction_for(
+                user_id=str(member["user_id"]),
+                tenant_id=str(tenant_id),
+                pool=pool,
+            ) as tx:
+                for entity_key in entities:
+                    document, _etag = await get_compiled_entity(
+                        tx, tenant_id=tenant_id, entity_key=entity_key
+                    )
+                    raw = (
+                        document.model_dump()
+                        if hasattr(document, "model_dump")
+                        else dict(document)
+                    )
+                    out[f"{tenant_id}:{entity_key}"] = raw
+    finally:
+        await pool.close()
+    print(json.dumps(out, default=str))
+
+
+asyncio.run(_main())
+"""
+
+
+def old_install_command(old_root: Path) -> list[str]:
+    """argv installing the old tree's modules with its own locked env."""
+    return [
+        "uv",
+        "run",
+        "--project",
+        str(old_root),
+        "--frozen",
+        "--no-sync",
+        "erp",
+        "modules",
+        "install",
+        "--all",
+    ]
+
+
+def sync_old_environment(
+    old_root: Path,
+    progress: Any = print,
+    runner: Any = subprocess.run,
+) -> None:
+    """Build the old tree's locked environment (fails fast with a clear error)."""
+    progress(f"syncing old environment at {old_root}")
+    proc = runner(
+        [
+            "uv",
+            "sync",
+            "--project",
+            str(old_root),
+            "--frozen",
+            "--all-packages",
+            "--all-groups",
+        ],
+        cwd=str(old_root),
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(
+            f"cannot build the old environment at {old_root} "
+            "(needs `uv` plus network or a warm cache):\n"
+            f"{proc.stderr.strip()[-2000:]}"
+        )
+
+
+def run_old_install(
+    old_root: Path,
+    scratch_url: str,
+    engine_url: str,
+    progress: Any = print,
+    runner: Any = subprocess.run,
+) -> None:
+    """Install the old tree's modules with its own installer into ``scratch_url``."""
+    progress(f"installing old modules from {old_root}")
+    # Point every engine variable at scratch: no old code path may fall
+    # back to a default pool on the shared dev database.
+    env = {**os.environ, "DATABASE_URL": scratch_url, "ENGINE_DATABASE_URL": engine_url}
+    proc = runner(
+        old_install_command(old_root),
+        cwd=str(old_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"old installer failed for {old_root}:\n{proc.stderr.strip()[-3000:]}")
+
+
+def snapshot_old_tree(
+    old_root: Path,
+    scratch_url: str,
+    engine_url: str,
+    progress: Any = print,
+    runner: Any = subprocess.run,
+) -> dict[str, Any]:
+    """Compile every entity per tenant with the OLD tree's own ``erp_core``."""
+    progress(f"snapshotting old metadata with {old_root}'s installer env")
+    env = {
+        **os.environ,
+        "UPREL_SCRATCH_URL": scratch_url,
+        "UPREL_ENGINE_URL": engine_url,
+    }
+    proc = runner(
+        [
+            "uv",
+            "run",
+            "--project",
+            str(old_root),
+            "--frozen",
+            "--no-sync",
+            "python",
+            "-",
+        ],
+        input=_OLD_SNAPSHOT_SCRIPT,
+        cwd=str(old_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"old snapshot failed for {old_root}:\n{proc.stderr.strip()[-3000:]}")
+    try:
+        raw = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"old snapshot for {old_root} is not JSON ({exc})") from exc
+    if not isinstance(raw, dict):
+        raise SystemExit(f"old snapshot for {old_root} must be a JSON object")
+    return {str(key): value for key, value in raw.items()}
+
+
+async def _table_columns(conn: Any, schema: str, table: str) -> set[str]:
+    """Column names the scratch database actually has (old-schema safe)."""
+    rows = await conn.fetch(
+        "select column_name from information_schema.columns"
+        " where table_schema = $1 and table_name = $2",
+        schema,
+        table,
+    )
+    return {str(row["column_name"]) for row in rows}
+
+
+#: SQL identifiers in this tool come from our own call sites, but the one
+#: dynamic statement builder still allowlists them so a bad name fails
+#: fast instead of reaching the database.
+_SAFE_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+async def _insert_filtered(
+    conn: Any,
+    schema: str,
+    table: str,
+    row: Mapping[str, Any],
+    casts: Mapping[str, str] | None = None,
+) -> None:
+    """Insert ``row`` setting only columns that exist (old-schema safe)."""
+    for ident in (schema, table, *row):
+        if _SAFE_IDENT.match(ident) is None:
+            raise SystemExit(f"refusing unsafe SQL identifier {ident!r}")
+    columns = _table_columns_cache.get((schema, table))
+    if columns is None:
+        columns = await _table_columns(conn, schema, table)
+        _table_columns_cache[(schema, table)] = columns
+    wanted = {key: value for key, value in row.items() if key in columns}
+    names = ", ".join(f'"{key}"' for key in wanted)
+    slots = ", ".join(
+        f"${index}" + (f"::{casts[key]}" if casts and key in casts else "")
+        for index, key in enumerate(wanted, start=1)
+    )
+    await conn.execute(
+        f'INSERT INTO "{schema}"."{table}" ({names}) VALUES ({slots})',
+        *wanted.values(),
+    )
+
+
+_table_columns_cache: dict[tuple[str, str], set[str]] = {}
+
+
 async def install_tree_modules(
     conn: Any, root: Path, wanted: Sequence[str] | None = None
 ) -> tuple[dict[str, Any], dict[str, list[dict[str, Any]]]]:
@@ -364,36 +648,48 @@ async def install_tree_modules(
 
 
 async def _make_flow_member(conn: Any, tag: str) -> tuple[Any, Any]:
-    """Create a tenant + user + Tenant Admin role (mirrors the v1/v2 suite)."""
+    """Create a tenant + user + Tenant Admin role (mirrors the v1/v2 suite).
+
+    Writes go through ``_insert_filtered`` so refs older than the newest
+    platform migration still accept them (only existing columns are set).
+    """
     import uuid
 
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     role_id = uuid.uuid4()
-    await conn.execute(
-        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
-        user_id,
-        f"uprel-{tag}-{user_id.hex[:8]}@test.example",
+    await _insert_filtered(
+        conn,
+        "auth",
+        "users",
+        {
+            "id": user_id,
+            "email": f"uprel-{tag}-{user_id.hex[:8]}@test.example",
+            "encrypted_password": "x",
+        },
     )
-    await conn.execute(
-        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
-        tenant_id,
-        f"UpRel {tag}",
-        f"uprel-{tag}-{tenant_id.hex[:8]}",
+    await _insert_filtered(
+        conn,
+        "core",
+        "tenant",
+        {
+            "id": tenant_id,
+            "name": f"UpRel {tag}",
+            "slug": f"uprel-{tag}-{tenant_id.hex[:8]}",
+        },
     )
-    await conn.execute(
-        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+    await _insert_filtered(conn, "core", "user", {"id": user_id, "active_tenant_id": tenant_id})
+    await _insert_filtered(
+        conn,
+        "core",
+        "role",
+        {"id": role_id, "tenant_id": tenant_id, "name": "Tenant Admin"},
     )
-    await conn.execute(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
-        role_id,
-        tenant_id,
-    )
-    await conn.execute(
-        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-        tenant_id,
-        user_id,
-        role_id,
+    await _insert_filtered(
+        conn,
+        "core",
+        "user_role",
+        {"tenant_id": tenant_id, "user_id": user_id, "role_id": role_id},
     )
     return tenant_id, user_id
 
@@ -411,17 +707,22 @@ async def run_previous_release_upgrade(
     new_root: Path,
     ref: str,
     admin_url: str,
-    expected: Mapping[str, Sequence[str]] | None = None,
+    expected: Mapping[str, Any] | None = None,
     export_parent: Path | None = None,
-    keep_export: bool = False,
     keep_db: bool = False,
     progress: Any = print,
 ) -> dict[str, Any]:
-    """Install ``ref``, customize, upgrade to ``new_root``, compare snapshots.
+    """Install ``ref`` with its own code, customize, upgrade to ``new_root``.
 
-    Returns a summary dict with ``ok`` (bool), ``ref``, ``db``, ``diffs``,
-    ``problems``, ``orphaned``/``revived`` rows and snapshot sizes. The
-    scratch database is always dropped unless ``keep_db`` (debugging only).
+    ``expected`` is the raw expected-diff mapping (plain ``{entity: lines}``
+    or ``{entity: {"lines", "reason", "when_new_migrations"}}`` entries);
+    entries are resolved against the newly applied platform files, so one
+    file covers many release ranges. Returns a summary dict with ``ok``
+    (bool), ``ref``, ``db``, ``diffs``, ``problems``, ``orphaned``/``revived``
+    rows and snapshot sizes. On success the temp export (including the old
+    env) is removed and the scratch database dropped; on failure both are
+    kept and their paths reported. ``keep_db`` keeps the scratch database
+    for debugging.
     """
     import asyncpg
     from erp_core.db import engine_transaction_for
@@ -437,6 +738,8 @@ async def run_previous_release_upgrade(
         if not old_files:
             raise SystemExit(f"ref {ref!r} has no supabase/migrations/*.sql")
         db_name = f"{SCRATCH_DB_PREFIX}{secrets.token_hex(4)}"
+        if _SAFE_IDENT.match(db_name) is None:  # defense in depth: generated name only
+            raise SystemExit(f"refusing unsafe scratch database name {db_name!r}")
         summary["db"] = db_name
         scratch_url = scratch_url_for(admin_url, db_name)
 
@@ -451,6 +754,9 @@ async def run_previous_release_upgrade(
                 return snap.snapshot_to_canonical(data)
 
         async def _flow() -> dict[str, Any]:
+            _table_columns_cache.clear()
+            engine_url = scratch_engine_url_for(admin_url, db_name)
+            sync_old_environment(old_root, progress)
             admin = await asyncpg.connect(admin_url)
             try:
                 await admin.execute(f'CREATE DATABASE "{db_name}"')
@@ -458,14 +764,18 @@ async def run_previous_release_upgrade(
                 await admin.close()
             result: dict[str, Any] = {}
             conn = await asyncpg.connect(scratch_url)
-            pool = await asyncpg.create_pool(scratch_engine_url_for(admin_url, db_name))
+            pool = await asyncpg.create_pool(engine_url)
             try:
                 await conn.execute(_SHIM_SQL)
                 for path in old_files:
                     await conn.execute(path.read_text())
                 result["platform_old"] = [path.name for path in old_files]
                 old_names = [path.name for path in old_files]
-                await install_tree_modules(conn, old_root)
+                # The old side runs the OLD tree's own code: its installer
+                # (its engine matches the old schema) and its snapshotter.
+                # Only plain-SQL platform files and introspected writes use
+                # this checkout's connections.
+                run_old_install(old_root, scratch_url, engine_url, progress)
                 binding = await discover_fixture_binding(conn)
                 if binding is None:
                     raise SystemExit(f"ref {ref!r}: no form+list entity to customize")
@@ -484,18 +794,20 @@ async def run_previous_release_upgrade(
                 )
                 if not binding["has_naming"]:
                     rows = [row for row in rows if row[0] != "naming_override"]
-                import json as _json
-
                 custom_count = 0
                 for tenant_id, _user_id in members:
                     for kind, target, payload in rows:
-                        await conn.execute(
-                            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
-                            " VALUES ($1, $2, $3, $4::jsonb)",
-                            tenant_id,
-                            target,
-                            kind,
-                            _json.dumps(payload),
+                        await _insert_filtered(
+                            conn,
+                            "meta",
+                            "customization",
+                            {
+                                "tenant_id": tenant_id,
+                                "target": target,
+                                "kind": kind,
+                                "payload": json.dumps(payload),
+                            },
+                            casts={"payload": "jsonb"},
                         )
                         custom_count += 1
                 result["customizations"] = custom_count
@@ -503,7 +815,8 @@ async def run_previous_release_upgrade(
                 async def compile_fn(tenant: str, user: str, entity: str) -> Any:
                     return await _compile(pool, tenant, user, entity)
 
-                before = await snap.snapshot_database(scratch_url, compile_fn)
+                old_docs = snapshot_old_tree(old_root, scratch_url, engine_url, progress)
+                before = {key: snap.snapshot_to_canonical(value) for key, value in old_docs.items()}
                 new_files = platform_files(new_root)
                 pending = [path for path in new_files if path.name not in set(old_names)]
                 for path in pending:
@@ -540,7 +853,12 @@ async def run_previous_release_upgrade(
         }
         summary["orphan_entities"] = sorted(orphan_entities)
         diffs = snap.diff_snapshots(flow_result["before_snapshot"], flow_result["after_snapshot"])
-        ok, problems = snap.check_release_diff(dict(diffs), dict(expected or {}), orphan_entities)
+        normalized = {
+            str(entity): _normalize_expected_entry(str(entity), value, Path("<expected>"))
+            for entity, value in (expected or {}).items()
+        }
+        in_scope = select_expected_diff(normalized, flow_result["platform_new"])
+        ok, problems = snap.check_release_diff(dict(diffs), in_scope, orphan_entities)
         summary["diffs"] = dict(diffs)
         summary["problems"] = problems
         summary["ok"] = ok
@@ -563,17 +881,27 @@ async def run_previous_release_upgrade(
             progress(
                 f"  orphan report: {row['kind']} on {row['target']}: {row.get('reason', 'revived')}"
             )
+        for entity in sorted(in_scope):
+            reason = normalized[entity]["reason"]
+            if reason:
+                progress(f"  expected: {entity} ({reason})")
         if ok:
-            progress(f"result: PASS ({len(diffs)} unexpected diff(s): none)")
+            progress(f"result: PASS ({len(diffs)} changed document(s), all expected or orphaned)")
         else:
             progress("result: FAIL")
             for problem in problems:
                 progress(f"  {problem}")
+            for key in sorted(diffs):
+                progress(f"--- diff {key} ---")
+                for line in diffs[key]:
+                    progress(line)
     finally:
-        if not keep_export:
+        if summary.get("ok"):
+            # Success: remove the temp export (including the old env) so
+            # nothing accumulates; the --out-dir copy is the user's to keep.
             shutil.rmtree(dest, ignore_errors=True)
         else:
-            progress(f"export kept at {dest}")
+            progress(f"export kept at {dest} for debugging (old env included)")
         if keep_db:
             progress(f"scratch database kept: {summary.get('db')} (drop it manually)")
         else:
@@ -616,7 +944,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--expected-diff",
         default=None,
-        help="JSON file mapping entity keys to expected diff lines (default: "
+        help="JSON file of expected per-entity diffs (entries carry a reason "
+        "and optional when_new_migrations scope; default: "
         "tools/ci/upgrade-expected-diff.json when present, else exact match)",
     )
     parser.add_argument(
@@ -625,13 +954,9 @@ def main(argv: list[str] | None = None) -> int:
         help="export the ref here too (default: temp dir only, removed after)",
     )
     parser.add_argument(
-        "--keep-export", action="store_true", help="keep the export dir for inspection"
-    )
-    parser.add_argument(
         "--keep-db", action="store_true", help="keep the scratch database for inspection"
     )
     args = parser.parse_args(argv)
-    import os
 
     repo = Path(args.repo)
     new_root = _toplevel(repo)
@@ -662,7 +987,6 @@ def main(argv: list[str] | None = None) -> int:
             ref=ref,
             admin_url=admin_url,
             expected=expected,
-            keep_export=args.keep_export or args.out_dir is not None,
             keep_db=args.keep_db,
         )
     )

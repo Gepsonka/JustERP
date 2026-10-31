@@ -61,7 +61,13 @@ def test_check_release_diff_matches_expected_lines_per_entity() -> None:
     assert not ok and problems == ["expected change missing: e"]
 
 
-def test_check_release_diff_exempts_orphan_entities() -> None:
+def test_check_release_diff_ignores_tenant_file_headers() -> None:
+    body = ["@@ -1,2 +1,3 @@", " a", '+  "singleton": false,']
+    tenant_a = ["--- before/T1:e", "+++ after/T1:e", *body]
+    tenant_b = ["--- before/T2:e", "+++ after/T2:e", *body]
+    ok, problems = snap.check_release_diff({"T1:e": tenant_a, "T2:e": tenant_b}, {"e": body}, ())
+    assert (ok, problems) == (True, [])
+    assert snap._diff_body(["- x"]) == ["- x"]
     diffs = {"t1:e": ["- x"], "t2:e": ["- x"], "t1:other": ["- y"]}
     ok, problems = snap.check_release_diff(diffs, {}, {"e"})
     assert not ok and problems == ["unexpected change: t1:other"]
