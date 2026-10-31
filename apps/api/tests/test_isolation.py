@@ -1514,33 +1514,23 @@ async def test_transfer_jobs_are_tenant_scoped(seed: dict[str, Any], entity: str
     assert own_status.status_code == 200
 
     # Exports read through the list path: each tenant sees only its own row.
-    started_a = await _request(
-        app_a, "POST", f"/api/v1/export/{entity}", json={"format": "csv"}
-    )
+    started_a = await _request(app_a, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
     assert started_a.status_code == 201, started_a.text
     export_a = str(started_a.json()["job_id"])
-    started_b = await _request(
-        app_b, "POST", f"/api/v1/export/{entity}", json={"format": "csv"}
-    )
+    started_b = await _request(app_b, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
     assert started_b.status_code == 201, started_b.text
     export_b = str(started_b.json()["job_id"])
 
     foreign_status = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}")
     assert foreign_status.status_code == 404
-    foreign_file = await _request(
-        app_b, "GET", f"/api/v1/export/{entity}/{export_a}/download"
-    )
+    foreign_file = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}/download")
     assert foreign_file.status_code == 404
 
-    download_a = await _request(
-        app_a, "GET", f"/api/v1/export/{entity}/{export_a}/download"
-    )
+    download_a = await _request(app_a, "GET", f"/api/v1/export/{entity}/{export_a}/download")
     assert download_a.status_code == 200, download_a.text
     assert "Iso A" in download_a.text
     assert "Iso B" not in download_a.text
-    download_b = await _request(
-        app_b, "GET", f"/api/v1/export/{entity}/{export_b}/download"
-    )
+    download_b = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_b}/download")
     assert download_b.status_code == 200, download_b.text
     assert "Iso B" in download_b.text
     assert "Iso A" not in download_b.text
