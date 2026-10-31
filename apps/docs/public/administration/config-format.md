@@ -61,7 +61,7 @@ recorded it — re-export, merge, or re-apply with `--force`), and `skip`
 | `module_profiles` | `core.module_profile`                   | profile name                                                                                                                                                             |
 | `customizations`  | `meta.customization`, every kind        | `target#kind#natural-key`: field name, `field.property`, `role@permlevel`, or the view key; keyless rule sets use a fingerprint suffix and plan edits as delete + create |
 | `settings`        | singleton entity documents              | entity key (the document name re-derives from the naming series)                                                                                                         |
-| `webhooks`        | `core.webhook_subscription`             | subscription name, plus `secret_ref: "env:VAR_NAME"`                                                                                                                     |
+| `webhooks`        | `webhooks.webhook_subscription` (optional `webhooks` module) | subscription name, plus `secret_ref: "env:VAR_NAME"` |
 
 Validation on apply mirrors the admin endpoints for the same kind: the
 tighten-only rules and the permission ceiling for overrides and rules,

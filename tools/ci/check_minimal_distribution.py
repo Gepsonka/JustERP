@@ -22,6 +22,11 @@ from pathlib import Path
 #: names from ARCHITECTURE.md §9.7).
 FORBIDDEN_RE = re.compile(r"(?i)\bcrm\b|customer|sales|inventory|accounting")
 
+#: The first extracted optional module (issue #222): a minimal boot has no
+#: webhook table, route, job, entity, navigation entry or UI, so every
+#: generated file is also scanned for its traces.
+WEBHOOK_RE = re.compile(r"(?i)webhook|erp_webhooks|module-webhooks")
+
 
 def _read(path: Path) -> str:
     try:
@@ -69,6 +74,12 @@ def check_build(build_dir: Path) -> list[str]:
         match = FORBIDDEN_RE.search(text)
         if match:
             failures.append(f"{label} mentions a non-core module ({match.group(0)!r})")
+        webhook = WEBHOOK_RE.search(text)
+        if webhook:
+            failures.append(
+                f"{label} mentions webhooks ({webhook.group(0)!r}): "
+                "the optional webhooks module must leave no trace in a core-only build"
+            )
         for mod in re.findall(r"(?:COPY |\./|/src/)modules/([a-z0-9_]+)(?=[\s/])", text):
             if mod != "core":
                 failures.append(f"{label} references non-core module dir ({mod!r})")
@@ -89,9 +100,16 @@ def check_build(build_dir: Path) -> list[str]:
         match = FORBIDDEN_RE.search(req_text)
         if match:
             failures.append(f"backend requirements mention {match.group(0)!r}")
+        webhook = WEBHOOK_RE.search(req_text)
+        if webhook:
+            failures.append(
+                f"backend requirements mention webhooks ({webhook.group(0)!r})"
+            )
     helm_text = _read(helm)
     if FORBIDDEN_RE.search(helm_text):
         failures.append("helm values mention a non-core module")
+    if WEBHOOK_RE.search(helm_text):
+        failures.append("helm values mention webhooks")
     return failures
 
 
