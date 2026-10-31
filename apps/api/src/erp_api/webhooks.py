@@ -202,7 +202,7 @@ async def send_test_event(
         queue="webhooks",
         handler="webhooks.deliver",
         tenant_id=tenant_id,
-        payload={"delivery_id": str(delivery_id)},
+        payload={"args": [str(delivery_id)]},
         event_id=delivery_id,
     )
     return JSONResponse(
@@ -263,7 +263,7 @@ async def redeliver_delivery(
         queue="webhooks",
         handler="webhooks.deliver",
         tenant_id=tenant_id,
-        payload={"delivery_id": str(delivery_id)},
+        payload={"args": [str(delivery_id)]},
         event_id=event_id,
     )
     return JSONResponse(

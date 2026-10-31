@@ -127,7 +127,9 @@ async def send_job(
 
     Same body shape as the runner's ``enqueue_job`` so the consumers are
     interchangeable; the engine connection just needs the ``pgmq.send``
-    grant (platform migration for issue #55).
+    grant (platform migration for issue #55). ``payload`` follows the
+    runner convention: the job runs as ``fn(ctx, *payload["args"],
+    **payload["kwargs"])``.
     """
     body: dict[str, Any] = {
         "handler": handler,
@@ -207,8 +209,8 @@ def delivery_body(
     return json.dumps(stub, separators=(",", ":"), default=str).encode("utf-8")
 
 
-def _next_attempt_at(delay_seconds: float) -> str:
-    return (datetime.now(UTC) + timedelta(seconds=delay_seconds)).isoformat()
+def _next_attempt_at(delay_seconds: float) -> datetime:
+    return datetime.now(UTC) + timedelta(seconds=delay_seconds)
 
 
 @on_event("*", retries=5, backoff="exponential", timeout=60.0, priority=200, registry=handlers)
@@ -246,7 +248,7 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
             queue="webhooks",
             handler=DELIVER_JOB,
             tenant_id=event.tenant_id,
-            payload={"delivery_id": str(delivery_id)},
+            payload={"args": [str(delivery_id)]},
             event_id=delivery_id,
         )
 
@@ -414,7 +416,7 @@ async def _record_failure(
         queue="webhooks",
         handler=DELIVER_JOB,
         tenant_id=ctx.tenant_id,
-        payload={"delivery_id": str(row["delivery_id"])},
+        payload={"args": [str(row["delivery_id"])]},
         event_id=None,
         delay_seconds=int(delay),
     )

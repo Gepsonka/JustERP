@@ -9,6 +9,7 @@ return value of :func:`provision_secret`, shown once by the API.
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
@@ -204,7 +205,7 @@ async def mark_attempt(
     status_code: int | None,
     error: str | None,
     response_body: bytes | None,
-    next_attempt_at: str | None = None,
+    next_attempt_at: datetime | None = None,
 ) -> None:
     """Record a failed attempt (bounded fields, secret-free by construction)."""
     await connection.execute(
