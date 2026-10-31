@@ -3,7 +3,6 @@ import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
 const sidebars: SidebarsConfig = {
   internal: [
     "index",
-    "custom-fields",
     {
       type: "category",
       label: "Contributing",
@@ -13,6 +12,7 @@ const sidebars: SidebarsConfig = {
         "contributing/testing",
         "contributing/ci-scopes",
         "contributing/conventions",
+        "contributing/frontend-links",
       ],
     },
     {
@@ -27,6 +27,12 @@ const sidebars: SidebarsConfig = {
         "runbooks/audit",
         "runbooks/naming",
       ],
+    },
+    {
+      type: "category",
+      label: "API",
+      link: { type: "doc", id: "api/generic-api" },
+      items: ["api/generic-api", "custom-fields"],
     },
     {
       type: "category",

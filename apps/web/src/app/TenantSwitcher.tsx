@@ -14,6 +14,7 @@ import {
   Label,
   RadioGroup,
   RadioGroupItem,
+  clearLinkLabelCache,
 } from "@justerp/ui";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./auth.js";
@@ -80,6 +81,7 @@ export function TenantSwitcherDialog({
       // and let the mounted queries (navigation, lists, documents) refetch
       // under the new tenant.
       queryClient.clear();
+      clearLinkLabelCache();
       setSelected(null);
       onOpenChange(false);
       pushToast({ title: "Tenant switched", variant: "success" });

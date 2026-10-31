@@ -3,6 +3,7 @@ import type { JSX, ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import type { Session as SupabaseSession } from "@supabase/supabase-js";
 import { useSessionStore } from "@justerp/engine";
+import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "./api.js";
 import { getSupabase } from "./supabaseClient.js";
 
@@ -97,6 +98,8 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   const signOut = useCallback(async (): Promise<void> => {
     await getSupabase().auth.signOut();
     useSessionStore.getState().clearSession();
+    // Session-scoped caches must not leak into the next sign-in.
+    clearLinkLabelCache();
     setEmail(null);
     setStatus("signed-out");
   }, []);

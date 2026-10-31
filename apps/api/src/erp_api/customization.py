@@ -30,13 +30,18 @@ from erp_core.metadata.compiler import (
     invalidate_cached_entity,
 )
 from erp_core.permissions import PermissionStore, can, forbidden
-from fastapi import status
+from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from erp_api.models import STANDARD_COLUMNS
+from erp_api.ratelimit import require_rate_limit
 
-router = APIRouter(prefix="/api/v1/meta", tags=["customization"])
+router = APIRouter(
+    prefix="/api/v1/meta",
+    tags=["customization"],
+    dependencies=[Depends(require_rate_limit)],
+)
 
 _ADMIN_ROLE: Final = "Tenant Admin"
 

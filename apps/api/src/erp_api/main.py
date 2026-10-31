@@ -9,12 +9,21 @@ from contextlib import asynccontextmanager, suppress
 from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import start_meta_invalidation_listener
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
+from erp_api.navigation import router as navigation_router
+from erp_api.openapi_tenant import router as openapi_router
+from erp_api.ratelimit import (
+    EXEMPT_PATHS,
+    RateLimiter,
+    rate_limited_response,
+    require_rate_limit,
+    retry_wait,
+)
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
@@ -37,9 +46,43 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def create_app(settings: ApiSettings | None = None) -> FastAPI:
+    resolved = settings or ApiSettings()
     app = FastAPI(title="JustERP API", lifespan=lifespan)
+    app.state.rate_limiter = RateLimiter()
+    app.state.rate_limit_settings = resolved
 
-    origins = (settings or ApiSettings()).cors_origins()
+    # Best-effort flood guard, installed only when explicitly enabled with
+    # a positive limit: behind a reverse proxy/ingress every client shares
+    # the proxy's address (ARCHITECTURE.md §21), so a shared bucket there
+    # would 429 the whole installation under normal load. This is the only
+    # limiter that runs before authentication, so it keys on
+    # ``request.client.host`` alone — never on tokens (verified or not)
+    # and never on ``X-Forwarded-For`` (no trusted-proxy configuration
+    # exists). Forged or missing tokens still fail with ``401`` downstream
+    # without touching any tenant or user bucket.
+    if resolved.rate_limit_enabled and resolved.rate_limit_ip_max_requests > 0:
+
+        @app.middleware("http")
+        async def ip_flood_guard(request: Request, call_next):  # type: ignore[no-untyped-def]
+            limiter: RateLimiter = request.app.state.rate_limiter
+            if request.url.path not in EXEMPT_PATHS:
+                host = request.client.host if request.client is not None else None
+                if host is not None:
+                    retry_after = limiter.check(
+                        f"ip:{host}",
+                        limit=resolved.rate_limit_ip_max_requests,
+                        window=resolved.rate_limit_ip_window_seconds,
+                    )
+                    if retry_after is not None:
+                        wait = retry_wait(retry_after)
+                        return JSONResponse(
+                            status_code=429,
+                            content=rate_limited_response(retry_after),
+                            headers={"Retry-After": str(wait)},
+                        )
+            return await call_next(request)
+
+    origins = resolved.cors_origins()
     if origins:
         app.add_middleware(
             CORSMiddleware,
@@ -49,8 +92,13 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
             allow_headers=["*"],
         )
 
-    app.include_router(meta_router)
+    # Navigation first: ``/meta/{entity}`` below would otherwise swallow ``/meta/navigation``.
+    # Custom fields next: ``/{entity}/custom-fields`` sits under the generic
+    # ``/meta/{entity}`` route, so it registers before ``meta_router``.
+    app.include_router(navigation_router)
     app.include_router(customization_router)
+    app.include_router(meta_router)
+    app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
 
@@ -58,7 +106,7 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
     async def health() -> dict[str, str]:
         return {"status": "ok"}
 
-    @app.get("/api/v1/me")
+    @app.get("/api/v1/me", dependencies=[Depends(require_rate_limit)])
     async def me(ctx: CurrentContext) -> dict[str, object]:
         return {
             "user_id": ctx.user_id,
@@ -83,6 +131,23 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         if exc.field_errors:
             content["errors"] = exc.field_errors
         return JSONResponse(status_code=400, content=content)
+
+    @app.exception_handler(429)
+    async def rate_limit_handler(_req: Request, exc: HTTPException) -> JSONResponse:
+        retry_after = exc.headers.get("Retry-After", "1") if exc.headers else "1"
+        try:
+            wait = max(1, int(retry_after))
+        except ValueError:
+            wait = 1
+        return JSONResponse(
+            status_code=429,
+            content={
+                "type": "rate_limited",
+                "title": "Rate limit exceeded, retry shortly",
+                "retry_after": wait,
+            },
+            headers={"Retry-After": str(wait)},
+        )
 
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:

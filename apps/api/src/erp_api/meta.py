@@ -19,11 +19,13 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compiled_entity
 from erp_core.permissions import PermissionBundle, forbidden, readable_fields
-from fastapi import Request, Response
+from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
-router = APIRouter(prefix="/api/v1/meta", tags=["meta"])
+from erp_api.ratelimit import require_rate_limit
+
+router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
 
 async def _compiled_for_request(

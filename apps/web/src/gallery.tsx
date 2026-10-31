@@ -30,8 +30,13 @@ import type { AttachmentRef, DynamicLinkValue, LinkOption } from "@justerp/ui";
 type Doc = Record<string, unknown>;
 
 const CUSTOMERS: LinkOption[] = [
-  { id: "c1", label: "Acme Corp" },
-  { id: "c2", label: "Globex" },
+  { id: "c1", label: "Acme Corp", name: "CUST-00001" },
+  { id: "c2", label: "Globex", name: "CUST-00002" },
+];
+
+const SUPPLIERS: LinkOption[] = [
+  { id: "s1", label: "Initech", name: "SUP-00001" },
+  { id: "s2", label: "Umbrella", name: "SUP-00002" },
 ];
 
 const TARGETS = [
@@ -39,7 +44,7 @@ const TARGETS = [
   { key: "crm.Supplier", label: "Supplier" },
 ];
 
-function searchCustomers(query: string): Promise<LinkOption[]> {
+function searchCustomers(query: string, _signal: AbortSignal): Promise<LinkOption[]> {
   const needle = query.trim().toLowerCase();
   return Promise.resolve(
     needle.length === 0
@@ -48,14 +53,8 @@ function searchCustomers(query: string): Promise<LinkOption[]> {
   );
 }
 
-function searchTarget(target: string, query: string): Promise<LinkOption[]> {
-  const pool =
-    target === "crm.Customer"
-      ? CUSTOMERS
-      : [
-          { id: "s1", label: "Initech" },
-          { id: "s2", label: "Umbrella" },
-        ];
+function searchTarget(target: string, query: string, _signal: AbortSignal): Promise<LinkOption[]> {
+  const pool = target === "crm.Customer" ? CUSTOMERS : SUPPLIERS;
   const needle = query.trim().toLowerCase();
   return Promise.resolve(
     needle.length === 0 ? pool : pool.filter((c) => c.label.toLowerCase().includes(needle)),
@@ -225,6 +224,7 @@ export function WidgetGallery(): JSX.Element {
           value={doc.customer}
           onChange={set("customer")}
           onSearch={searchCustomers}
+          loadLabel={async (id) => CUSTOMERS.find((c) => c.id === id)?.label ?? null}
           searchDelay={0}
         />
         <DynamicLinkWidget
@@ -233,6 +233,10 @@ export function WidgetGallery(): JSX.Element {
           onChange={set("party")}
           targets={TARGETS}
           onSearchTarget={searchTarget}
+          loadLabelTarget={async (target, id) =>
+            (target === "crm.Customer" ? CUSTOMERS : SUPPLIERS).find((c) => c.id === id)?.label ??
+            null
+          }
           searchDelay={0}
         />
       </Section>

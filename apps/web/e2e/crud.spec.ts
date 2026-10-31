@@ -214,7 +214,7 @@ test.describe("customer CRUD from metadata", () => {
     await expect(page.getByLabel(/^email$/i)).toHaveValue("hello@initech.example");
     await page.getByRole("button", { name: "Save" }).click();
 
-    await expect(page.getByText("Saved")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
     await expect(page.getByLabel(/customer name/i)).toHaveValue("Initech");
   });
 
@@ -237,6 +237,6 @@ test.describe("customer CRUD from metadata", () => {
 
     await page.getByLabel(/^phone$/i).fill("555-0100");
     await page.getByRole("button", { name: "Save" }).click();
-    await expect(page.getByText("Saved")).toBeVisible();
+    await expect(page.getByText("Saved", { exact: true })).toBeVisible();
   });
 });
