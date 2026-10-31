@@ -30,6 +30,7 @@ from erp_api.ratelimit import (
 from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
+from erp_api.settings_api import router as settings_router
 
 
 @asynccontextmanager
@@ -110,6 +111,7 @@ def create_app(
     app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
+    app.include_router(settings_router)
     if module_routers is None:
         module_routers = get_module_router_registrations()
     mount_module_routers(app, module_routers)

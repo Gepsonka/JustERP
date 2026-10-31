@@ -8,6 +8,7 @@
     "table": { "type": "string" },
     "label": { "type": "string" },
     "submittable": { "type": "boolean" },
+    "singleton": { "type": "boolean" },
     "naming": {
       "type": "object",
       "properties": {

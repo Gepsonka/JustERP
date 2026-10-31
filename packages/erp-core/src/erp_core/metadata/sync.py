@@ -31,7 +31,7 @@ import yaml
 from jsonschema.validators import validator_for
 
 from erp_core.errors import ValidationError
-from erp_core.naming import validate_naming_rule
+from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -57,6 +57,7 @@ class EntityRow:
     label: str
     is_child: bool
     is_submittable: bool
+    is_singleton: bool
     naming_rule: str | None
     title_field: str | None
     search_fields: list[str] | None
@@ -215,11 +216,17 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
     _validate_with_schema(data, schema, source)
     for required in ("entity", "module", "table", "label"):
         _require_text(data, required, source)
+    singleton = bool(data.get("singleton", False))
+    if singleton and bool(data.get("is_child", False)):
+        raise MetadataValidationError(f"{source}: 'singleton' entities cannot be child entities")
     if data.get("naming") is not None:
-        try:
-            validate_naming_rule(data["naming"], source=f"{source}: 'naming'")
-        except ValidationError as exc:
-            raise MetadataValidationError(str(exc)) from exc
+        if singleton:
+            _validate_fixed_naming(data["naming"], source)
+        else:
+            try:
+                validate_naming_rule(data["naming"], source=f"{source}: 'naming'")
+            except ValidationError as exc:
+                raise MetadataValidationError(str(exc)) from exc
     fields = data.get("fields", [])
     if not isinstance(fields, list):
         raise MetadataValidationError(f"{source}: 'fields' must be a list")
@@ -247,6 +254,32 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                 )
 
 
+def _validate_fixed_naming(naming: Any, source: str) -> None:
+    """Validate the naming block of a singleton entity (issue #37).
+
+    A singleton document keeps one fixed name per tenant, so its series
+    must be fixed (literal text only: no counter, date part or ``{field}``
+    reference). Counter series are rejected here instead of in
+    :func:`validate_naming_rule`, which mandates exactly one counter run.
+    """
+    if not isinstance(naming, dict):
+        raise MetadataValidationError(f"{source}: 'naming' must be a mapping")
+    series = naming.get("series")
+    if not isinstance(series, str) or not series.strip():
+        raise MetadataValidationError(f"{source}: 'naming.series' must be a non-empty string")
+    gap_free = naming.get("gap_free", False)
+    if not isinstance(gap_free, bool):
+        raise MetadataValidationError(f"{source}: 'naming.gap_free' must be true or false")
+    unknown = sorted(set(naming) - {"series", "gap_free"})
+    if unknown:
+        raise MetadataValidationError(f"{source}: unknown naming option(s): {', '.join(unknown)}")
+    if not is_fixed_series(series):
+        raise MetadataValidationError(
+            f"{source}: 'singleton' entities must use a fixed naming series"
+            f" (literal text only, no counter, date part or field reference): {series!r}"
+        )
+
+
 def _normalize_entity(module: str, data: dict[str, Any]) -> EntityRow:
     name = _require_text(data, "entity", module)
     declared_module = _require_text(data, "module", name)
@@ -270,6 +303,7 @@ def _normalize_entity(module: str, data: dict[str, Any]) -> EntityRow:
         label=_require_text(data, "label", name),
         is_child=bool(data.get("is_child", False)),
         is_submittable=bool(data.get("submittable", False)),
+        is_singleton=bool(data.get("singleton", False)),
         naming_rule=_normalize_json(data.get("naming")),
         title_field=data.get("title_field") if isinstance(data.get("title_field"), str) else None,
         search_fields=search_fields,
@@ -671,8 +705,8 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         record["key"]: record
         for record in await conn.fetch(
             "select key, module, table_name, label, is_child, is_submittable,"
-            " naming_rule, title_field, search_fields, track_changes, definition,"
-            " is_active from meta.entity where module = $1",
+            " is_singleton, naming_rule, title_field, search_fields, track_changes,"
+            " definition, is_active from meta.entity where module = $1",
             metadata.module,
         )
     }
@@ -703,15 +737,16 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         if record is None:
             await conn.execute(
                 "insert into meta.entity (key, module, table_name, label, is_child,"
-                " is_submittable, naming_rule, title_field, search_fields,"
+                " is_submittable, is_singleton, naming_rule, title_field, search_fields,"
                 " track_changes, definition, is_active)"
-                " values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11::jsonb, true)",
+                " values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, $11, $12::jsonb, true)",
                 entity.key,
                 entity.module,
                 entity.table_name,
                 entity.label,
                 entity.is_child,
                 entity.is_submittable,
+                entity.is_singleton,
                 entity.naming_rule,
                 entity.title_field,
                 entity.search_fields,
@@ -725,6 +760,7 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                 and record["label"] == entity.label
                 and bool(record["is_child"]) == entity.is_child
                 and bool(record["is_submittable"]) == entity.is_submittable
+                and bool(record["is_singleton"]) == entity.is_singleton
                 and _db_json(record["naming_rule"]) == entity.naming_rule
                 and record["title_field"] == entity.title_field
                 and (list(record["search_fields"]) if record["search_fields"] else None)
@@ -736,14 +772,16 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
             if not same:
                 await conn.execute(
                     "update meta.entity set table_name = $2, label = $3, is_child = $4,"
-                    " is_submittable = $5, naming_rule = $6::jsonb, title_field = $7,"
-                    " search_fields = $8, track_changes = $9, definition = $10::jsonb,"
+                    " is_submittable = $5, is_singleton = $6, naming_rule = $7::jsonb,"
+                    " title_field = $8, search_fields = $9, track_changes = $10,"
+                    " definition = $11::jsonb,"
                     " is_active = true, updated_at = now() where key = $1",
                     entity.key,
                     entity.table_name,
                     entity.label,
                     entity.is_child,
                     entity.is_submittable,
+                    entity.is_singleton,
                     entity.naming_rule,
                     entity.title_field,
                     entity.search_fields,

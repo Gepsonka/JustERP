@@ -322,3 +322,52 @@ def test_load_rejects_table_field_with_column_storage(tmp_path: Path) -> None:
     )
     with pytest.raises(MetadataValidationError, match="'storage' must be 'virtual'"):
         load_module_metadata("testmod", tmp_path)
+
+
+def test_load_rejects_singleton_child(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "singleton: true\nis_child: true\n"
+    )
+    with pytest.raises(MetadataValidationError, match="cannot be child"):
+        load_module_metadata("testmod", tmp_path)
+
+
+def test_load_rejects_singleton_counter_series(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "singleton: true\nnaming:\n  series: THG-.#####\n"
+    )
+    with pytest.raises(MetadataValidationError, match="fixed naming series"):
+        load_module_metadata("testmod", tmp_path)
+
+
+@pytest.mark.db
+async def test_sync_persists_singleton_flag(tmp_path: Path) -> None:
+    """The ``singleton`` flag survives a metadata sync (issue #37)."""
+    module = "sync37mod"
+    module_dir = _make_module(tmp_path, module)
+    (module_dir / "metadata" / "entities" / "settings.yaml").write_text(
+        f"entity: Settings\nmodule: {module}\ntable: {module}.settings\nlabel: Settings\n"
+        "singleton: true\nnaming:\n  series: SYNC37-SETTINGS\n"
+        "fields:\n  - name: mode\n    type: text\n    default: auto\n"
+    )
+    conn = await _connect()
+    try:
+        first = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert first.changed is True
+        assert (
+            await conn.fetchval(
+                "select is_singleton from meta.entity where key = $1", f"{module}.Settings"
+            )
+            is True
+        )
+        second = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert second.changed is False
+    finally:
+        await conn.execute("delete from meta.field where module = $1", module)
+        await conn.execute("delete from meta.entity where module = $1", module)
+        await conn.execute("delete from meta.installed_module where name = $1", module)
+        await conn.close()

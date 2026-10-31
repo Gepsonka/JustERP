@@ -54,6 +54,7 @@ __all__ = [
     "allocate_name",
     "allocate_series_value",
     "counter_key",
+    "is_fixed_series",
     "parse_series",
     "render_series",
     "validate_naming_rule",
@@ -201,6 +202,28 @@ def _parse(source: str) -> SeriesPattern:
 
 parse_series = functools.lru_cache(maxsize=1024)(_parse)
 """Parse ``source`` once into a shared immutable :class:`SeriesPattern`."""
+
+
+def is_fixed_series(series: str) -> bool:
+    """Check whether a naming series renders one constant name (issue #37).
+
+    A fixed series carries no counter run, no date part and no ``{field}``
+    reference — only literal text — so every allocation renders the same
+    name. Singleton settings entities (``ARCHITECTURE.md`` §20) may only
+    declare a fixed series: the document name never varies per tenant.
+    """
+    if not isinstance(series, str) or not series.strip():
+        return False
+    for part in series.split("."):
+        if not part:
+            continue
+        if set(part) == {"#"}:
+            return False
+        if part in _DATE_PARTS:
+            return False
+        if "{" in part or "}" in part:
+            return False
+    return True
 
 
 def validate_naming_rule(rule: Mapping[str, Any] | None, *, source: str) -> NamingRule:

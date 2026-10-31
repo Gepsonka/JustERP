@@ -11,8 +11,13 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors, naming
 from erp_core.hooks import HookContext
-from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import can, forbidden, writable_fields
+from erp_core.settings import (
+    get_settings_model,
+    settings_defaults,
+    snapshot_from_stored,
+)
 
 from erp_api.models import get_write_spec
 from erp_api.resource.children import (
@@ -64,6 +69,7 @@ class RequestHookContext:
     document_id: UUID | None = None
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
+    settings_cache: dict[str, Any] = field(default_factory=dict)
 
     async def get(self, entity: str, document_id: Any) -> Any:
         try:
@@ -95,6 +101,184 @@ class RequestHookContext:
             raise ValueError("sudo() requires a non-blank reason so the escalation is auditable")
         self.escalations.append(reason)
         return cast(HookContext, self)
+
+    async def settings(self, entity: str) -> Any:
+        """Load the tenant's frozen settings snapshot for ``entity`` (issue #37).
+
+        ``entity`` must be a singleton entity key. The snapshot never
+        creates the row — a tenant without a stored document reads the
+        compiled defaults — and it is cached per request, so reading the
+        same settings twice costs one query. Unknown or non-singleton
+        entity keys raise a clear error.
+        """
+        cached = self.settings_cache.get(entity)
+        if cached is not None:
+            return cached
+        snapshot = await load_settings_snapshot(self.engine, entity)
+        self.settings_cache[entity] = snapshot
+        return snapshot
+
+
+# ---------------------------------------------------------------------------
+# Singleton settings documents (issue #37)
+# ---------------------------------------------------------------------------
+
+
+def singleton_settings_path(entity_key: str) -> str:
+    """Public settings URL for one singleton entity."""
+    return f"/api/v1/settings/{entity_key}"
+
+
+def _singleton_resource_message(entity_key: str) -> str:
+    return f"singleton entity {entity_key}: use {singleton_settings_path(entity_key)}"
+
+
+def _not_singleton_message(entity_key: str) -> str:
+    return f"{entity_key} is not a singleton entity: use /api/v1/resource/{entity_key}"
+
+
+async def _require_singleton(engine: EngineHandle, entity_key: str) -> tuple[CompiledEntity, str]:
+    """Compile ``entity_key`` and reject non-singleton keys (400)."""
+    _check_entity_key(entity_key)
+    compiled, etag = await get_compiled_entity(
+        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+    if not compiled.singleton:
+        raise errors.ValidationError(_not_singleton_message(entity_key))
+    return compiled, etag
+
+
+async def reject_singleton_resource(engine: EngineHandle, entity_key: str) -> None:
+    """Reject generic resource list/create/delete for singleton entities (400).
+
+    Unknown entities keep their 404 from metadata compilation; singleton
+    entities get a clear redirect to their settings endpoint.
+    """
+    _check_entity_key(entity_key)
+    compiled, _ = await get_compiled_entity(
+        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+    if compiled.singleton:
+        raise errors.ValidationError(_singleton_resource_message(entity_key))
+
+
+async def ensure_settings_document(
+    engine: EngineHandle, entity_key: str, *, right: str = "read"
+) -> UUID:
+    """Return the tenant's singleton document id, lazily creating it.
+
+    Creation seeds the row from the compiled field defaults in the
+    caller's transaction and runs the create hooks, audit trigger and the
+    ``created`` outbox event exactly like a resource create. Concurrent
+    first reads are idempotent: the insert is ``ON CONFLICT DO NOTHING``
+    on the ``(tenant_id)`` unique index from ``core.make_singleton`` and
+    the loser reads the winner's row. The caller must hold ``right``
+    (``read`` for GET, ``write`` for PATCH) before any row is created.
+    """
+    compiled, etag = await _require_singleton(engine, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
+    spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
+    schema, table = _split_table(compiled.table)
+    bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    row = await engine.tx.connection.fetchrow(
+        f"SELECT id FROM {_qualified(bundle)} WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+        engine.tenant_id,
+    )
+    if row is not None:
+        return UUID(str(row["id"]))
+    validated = validate_write_values(entity_key, spec, settings_defaults(compiled))
+    columns, custom = spec.split_storage(validated)
+    naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
+    # The compiler guarantees a fixed literal series here (or no naming at
+    # all); the row name never varies, so no series counter is allocated.
+    if isinstance(naming_rule, str) and naming_rule.strip():
+        name = naming_rule.strip()
+    else:
+        name = entity_key
+    doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
+    ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
+    controller = _build_controller(engine.registries, entity_key, doc)
+    hooks = engine.registries.hooks
+    await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
+    await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
+    await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    stored_columns, stored_custom = spec.split_storage(
+        {k: v for k, v in doc.items() if k in spec.writable}
+    )
+    insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
+    insert_values: list[Any] = [
+        engine.tenant_id,
+        name,
+        engine.user_id,
+        engine.user_id,
+        engine.user_id,
+    ]
+    for field_name in spec.column_fields:
+        if field_name in stored_columns:
+            insert_columns.append(field_name)
+            insert_values.append(_bind_value(stored_columns[field_name]))
+    insert_columns.append("custom")
+    insert_values.append(json.dumps(stored_custom, default=_json_default))
+    placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
+    quoted = ", ".join(f'"{_check_identifier("column", col)}"' for col in insert_columns)
+    field_names = set(spec.writable) | set(spec.read_only)
+    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    try:
+        created = await engine.tx.connection.fetchrow(
+            f"INSERT INTO {_qualified(bundle)} ({quoted}) VALUES ({placeholders})"
+            " ON CONFLICT (tenant_id) DO NOTHING RETURNING id",
+            *insert_values,
+        )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
+    if created is not None:
+        document_id = UUID(str(created["id"]))
+        await hooks.dispatch(entity_key, "after_insert", doc, ctx, controller=controller)
+        if ctx.document_id is None:
+            ctx.document_id = document_id
+        changed = {k: v for k, v in doc.items() if k in spec.writable or k == "name"}
+        await _flush_hook_side_effects(
+            engine,
+            ctx,
+            entity_key=entity_key,
+            document_id=document_id,
+            action="created",
+            changed=changed,
+        )
+        return document_id
+    # A concurrent first read won the race: return the winner's row.
+    winner = await engine.tx.connection.fetchrow(
+        f"SELECT id FROM {_qualified(bundle)} WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+        engine.tenant_id,
+    )
+    if winner is None:  # pragma: no cover - defensive; DELETE is blocked
+        raise errors.IntegrationError(
+            f"singleton entity {entity_key} has no document for this tenant"
+        )
+    return UUID(str(winner["id"]))
+
+
+async def load_settings_snapshot(engine: EngineHandle, entity_key: str) -> Any:
+    """Load the tenant's frozen settings snapshot without creating the row.
+
+    The snapshot overlays the stored row on the compiled defaults; a
+    tenant without a document reads the defaults. Read permission and
+    record rules apply exactly as in :func:`read_document`.
+    """
+    compiled, etag = await _require_singleton(engine, entity_key)
+    model = get_settings_model(str(engine.tenant_id), entity_key, compiled, etag)
+    schema, table = _split_table(compiled.table)
+    spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
+    bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    row = await engine.tx.connection.fetchrow(
+        f"SELECT id FROM {_qualified(bundle)} WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+        engine.tenant_id,
+    )
+    if row is None:
+        return snapshot_from_stored(model, compiled, {})
+    document = await read_document(engine, entity_key, UUID(str(row["id"])))
+    return snapshot_from_stored(model, compiled, document)
 
 
 # ---------------------------------------------------------------------------
