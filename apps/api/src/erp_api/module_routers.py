@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import os
 from collections.abc import Collection
 from typing import Any
 from uuid import UUID
@@ -148,8 +149,14 @@ def collect_module_entries(group: str = "erp.modules") -> dict[str, ModuleEntry]
     manifest copy) pairs with a minimal manifest carrying its entry-point
     name; the dependency resolver orders by what the instances declare.
     The platform never special-cases a business module here (§9.11).
+    ``JUSTERP_DEV_MODULES`` (set by ``erp dev --modules/--without``) restricts
+    collection to the selected session modules; it is never set in images.
     """
     instances = discover_modules(group)
+    selected = os.environ.get("JUSTERP_DEV_MODULES", "")
+    if selected.strip():
+        wanted = {item.strip() for item in selected.split(",") if item.strip()}
+        instances = {name: module for name, module in instances.items() if name in wanted}
     directory = _modules_dir()
     manifests = load_repo_manifests(directory) if directory is not None else {}
     entries: dict[str, ModuleEntry] = {}

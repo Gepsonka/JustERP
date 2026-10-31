@@ -7,7 +7,7 @@ import { CustomizeButton, CustomizeDialog } from "./CustomizeDialog.js";
 import { renderWithProviders } from "../test/render.js";
 import { server } from "../test/msw/server.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 const tierField: CustomField = {
   name: "loyalty_tier",

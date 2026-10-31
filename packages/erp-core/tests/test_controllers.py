@@ -220,7 +220,7 @@ def test_mixin_without_declared_dependency_raises() -> None:
         registry.build(
             "sales.SalesOrder",
             module_order=["sales", "rogue"],
-            dependencies={"rogue": ["crm"]},
+            dependencies={"rogue": ["test"]},
         )
 
 
@@ -356,22 +356,22 @@ def test_freeze_builds_everything_and_locks_registration() -> None:
     registry = ControllerRegistry()
     registry.register_owner("sales.SalesOrder", SalesOrderOwner, module="sales")
     registry.register_mixin("sales.SalesOrder", DiscountMixin, module="discounts")
-    registry.register_owner("crm.Customer", CustomerOwner, module="crm")
+    registry.register_owner("test.Widget", CustomerOwner, module="test")
 
     controllers = registry.freeze(
-        module_order=["crm", "sales", "discounts"],
+        module_order=["test", "sales", "discounts"],
         dependencies={"discounts": ["sales"]},
     )
 
-    assert set(controllers) == {"sales.SalesOrder", "crm.Customer"}
+    assert set(controllers) == {"sales.SalesOrder", "test.Widget"}
     assert issubclass(controllers["sales.SalesOrder"], DiscountMixin)
     assert registry.get("sales.SalesOrder") is controllers["sales.SalesOrder"]
     assert registry.get("unknown.Thing") is None
 
     with pytest.raises(ControllerRegistryError, match="frozen"):
-        registry.register_owner("crm.Customer", CustomerOwner, module="crm")
+        registry.register_owner("test.Widget", CustomerOwner, module="test")
     with pytest.raises(ControllerRegistryError, match="frozen"):
-        registry.register_mixin("crm.Customer", DiscountMixin, module="discounts")
+        registry.register_mixin("test.Widget", DiscountMixin, module="discounts")
 
 
 def test_registries_are_isolated() -> None:

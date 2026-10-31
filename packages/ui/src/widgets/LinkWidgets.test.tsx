@@ -19,7 +19,7 @@ function def(overrides: Partial<FieldDef> = {}): FieldDef {
     name: "customer",
     type: "link",
     label: "Customer",
-    options: { target: "crm.Customer" },
+    options: { target: "test.Customer" },
     ...overrides,
   };
 }
@@ -283,14 +283,14 @@ describe("LinkWidget", () => {
 
 describe("DynamicLinkWidget", () => {
   const targets = [
-    { key: "crm.Customer", label: "Customer" },
-    { key: "crm.Supplier", label: "Supplier" },
+    { key: "test.Customer", label: "Customer" },
+    { key: "test.Supplier", label: "Supplier" },
   ];
 
   it("switches entity, clears the value, searches within it", async () => {
     const onSearchTarget = vi.fn(async (target: string) => {
       await Promise.resolve();
-      return target === "crm.Customer" ? customers : [{ id: "s1", label: "Initech" }];
+      return target === "test.Customer" ? customers : [{ id: "s1", label: "Initech" }];
     });
     const onChange = vi.fn();
     const user = userEvent.setup();
@@ -314,37 +314,37 @@ describe("DynamicLinkWidget", () => {
     await user.click(screen.getByRole("combobox", { name: "Entity for Party" }));
     await user.click(await screen.findByRole("option", { name: "Supplier" }));
     // Switching entity clears the document: ids are only unique per entity.
-    expect(onChange).toHaveBeenLastCalledWith({ target: "crm.Supplier", id: "" });
+    expect(onChange).toHaveBeenLastCalledWith({ target: "test.Supplier", id: "" });
     await user.click(screen.getByRole("combobox", { name: "Party" }));
     const box = screen.getByRole("combobox", { name: "Search Party" });
     await user.type(box, "ini");
     await waitFor(() =>
       expect(onSearchTarget).toHaveBeenCalledWith(
-        "crm.Supplier",
+        "test.Supplier",
         expect.any(String),
         expect.any(AbortSignal),
       ),
     );
     await user.click(await screen.findByRole("option", { name: "Initech" }));
-    expect(onChange).toHaveBeenLastCalledWith({ target: "crm.Supplier", id: "s1" });
+    expect(onChange).toHaveBeenLastCalledWith({ target: "test.Supplier", id: "s1" });
   });
 
   it("resolves the stored title within the selected entity", async () => {
     const loadLabelTarget = vi.fn(async (target: string, id: string) => {
       await Promise.resolve();
-      return target === "crm.Supplier" && id === "s1" ? "Initech" : null;
+      return target === "test.Supplier" && id === "s1" ? "Initech" : null;
     });
     render(
       <DynamicLinkWidget
         def={{ name: "party", type: "dynamic_link", label: "Party" }}
-        value={{ target: "crm.Supplier", id: "s1" }}
+        value={{ target: "test.Supplier", id: "s1" }}
         onChange={() => {}}
         targets={targets}
         loadLabelTarget={loadLabelTarget}
       />,
     );
     expect(await screen.findByRole("combobox", { name: "Party" })).toHaveTextContent("Initech");
-    expect(loadLabelTarget).toHaveBeenCalledWith("crm.Supplier", "s1", expect.any(AbortSignal));
+    expect(loadLabelTarget).toHaveBeenCalledWith("test.Supplier", "s1", expect.any(AbortSignal));
   });
 
   it("announces errors and disables both controls when locked", () => {

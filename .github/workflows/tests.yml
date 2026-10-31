@@ -33,6 +33,11 @@ on:
           Run the docs site build (broken links and anchors fail it)
         type: boolean
         default: false
+      minimal:
+        description: >
+          Run the core-only distribution gate (no non-core content)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -254,6 +259,23 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: docs build (broken links and anchors fail it)
         run: pnpm --filter @justerp/docs build
+
+  minimal:
+    if: inputs.minimal
+    name: minimal distribution (core-only gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: build core-only distribution (offline)
+        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/minimal-build
+      - name: assert no non-core module content
+        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build
 
   licenses:
     if: inputs.licenses

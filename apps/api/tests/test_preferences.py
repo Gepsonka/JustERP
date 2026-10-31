@@ -27,6 +27,7 @@ from erp_core.db import engine_transaction_for
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
 from fastapi import FastAPI
+from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -34,7 +35,7 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-ENTITY = "crm.Customer"
+ENTITY = "t99.Widget"
 VIEW = "form"
 PATH = f"/api/v1/meta/{ENTITY}/views/{VIEW}/preferences"
 
@@ -84,8 +85,11 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a")
     tenant_b = await _make_member(admin, "b")
+    await enable_modules(admin, tenant_a["tenant_id"])
+    await enable_modules(admin, tenant_b["tenant_id"])
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
     finally:
@@ -111,7 +115,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await disable_modules(admin, tenant["tenant_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -152,11 +158,11 @@ async def _meta_etag(app: FastAPI) -> str | None:
 
 def _body() -> dict[str, Any]:
     return {
-        "columns": ["customer_name", "email"],
+        "columns": ["widget_name", "email"],
         "saved_filters": [
-            {"name": "Mine", "filter": {"field": "customer_name", "op": "=", "value": "x"}}
+            {"name": "Mine", "filter": {"field": "widget_name", "op": "=", "value": "x"}}
         ],
-        "default_sort": {"field": "customer_name", "direction": "asc"},
+        "default_sort": {"field": "widget_name", "direction": "asc"},
     }
 
 
@@ -170,9 +176,9 @@ async def test_write_then_read_roundtrip(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     put = await _request(app, "PUT", PATH, json=_body())
     assert put.status_code == 200, put.text
-    assert put.json()["columns"] == ["customer_name", "email"]
+    assert put.json()["columns"] == ["widget_name", "email"]
     assert put.json()["saved_filters"][0]["name"] == "Mine"
-    assert put.json()["default_sort"] == {"field": "customer_name", "direction": "asc"}
+    assert put.json()["default_sort"] == {"field": "widget_name", "direction": "asc"}
     got = await _request(app, "GET", PATH)
     assert got.status_code == 200, got.text
     assert got.json() == put.json()
@@ -193,7 +199,7 @@ async def test_settings_are_caller_only(seed: dict[str, Any]) -> None:
     assert put_b.status_code == 200, put_b.text
     again_a = await _request(app_a, "GET", PATH)
     assert again_a.status_code == 200, again_a.text
-    assert again_a.json()["columns"] == ["customer_name", "email"]
+    assert again_a.json()["columns"] == ["widget_name", "email"]
 
 
 async def test_rejects_unknown_field_column_sort_and_view(seed: dict[str, Any]) -> None:
@@ -210,7 +216,7 @@ async def test_rejects_unknown_field_column_sort_and_view(seed: dict[str, Any]) 
     )
     assert bad_view.status_code == 404, bad_view.text
     bad_entity = await _request(
-        app, "PUT", "/api/v1/meta/crm.NoSuch/views/form/preferences", json=_body()
+        app, "PUT", "/api/v1/meta/t99.NoSuch/views/form/preferences", json=_body()
     )
     assert bad_entity.status_code == 404, bad_entity.text
 
@@ -227,7 +233,7 @@ async def test_rejects_bad_filter_dsl(seed: dict[str, Any]) -> None:
     bad_op = dict(
         _body(),
         saved_filters=[
-            {"name": "Bad", "filter": {"field": "customer_name", "op": "~~", "value": "x"}}
+            {"name": "Bad", "filter": {"field": "widget_name", "op": "~~", "value": "x"}}
         ],
     )
     response = await _request(app, "PUT", PATH, json=bad_op)
@@ -236,13 +242,13 @@ async def test_rejects_bad_filter_dsl(seed: dict[str, Any]) -> None:
 
 async def test_rejects_oversized_payloads(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
-    too_many = dict(_body(), columns=["customer_name"] * 101)
+    too_many = dict(_body(), columns=["widget_name"] * 101)
     response = await _request(app, "PUT", PATH, json=too_many)
     assert response.status_code == 400, response.text
     too_many_filters = dict(
         _body(),
         saved_filters=[
-            {"name": f"f{i}", "filter": {"field": "customer_name", "op": "=", "value": "x"}}
+            {"name": f"f{i}", "filter": {"field": "widget_name", "op": "=", "value": "x"}}
             for i in range(21)
         ],
     )
@@ -267,5 +273,5 @@ async def test_compiled_entity_lists_filterable_fields(seed: dict[str, Any]) -> 
         document, _etag = await get_compiled_entity(
             tx, tenant_id=member["tenant_id"], entity_key=ENTITY
         )
-    assert {field.name for field in document.fields} >= {"customer_name", "email"}
+    assert {field.name for field in document.fields} >= {"widget_name", "email"}
     assert json.loads(json.dumps(document.model_dump(mode="json")))["key"] == ENTITY

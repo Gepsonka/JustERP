@@ -42,7 +42,7 @@ def check_view_patch(patch: dict[str, Any]) -> dict[str, Any]:
 
 def check_operations(operations: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Validate a bare operations list (tenant customization shape)."""
-    _VALIDATOR.validate({"target": "crm.Customer.form", "operations": operations})
+    _VALIDATOR.validate({"target": "test.Widget.form", "operations": operations})
     return operations
 
 
@@ -50,8 +50,8 @@ def make_customer_entity() -> dict[str, Any]:
     """Fresh base entity; builders return new dicts so tests cannot leak state."""
     return {
         "entity": "Customer",
-        "module": "crm",
-        "table": "crm.customer",
+        "module": "test",
+        "table": "test.widget",
         "label": "Customer",
         "fields": [
             {"name": "customer_name", "type": "text", "required": True, "in_list_view": True},
@@ -71,7 +71,7 @@ def make_customer_form_view() -> dict[str, Any]:
     """Fresh base view mirroring ARCHITECTURE.md §7.4 plus §10.2 targets."""
     return {
         "view": "Customer.form",
-        "entity": "crm.Customer",
+        "entity": "test.Widget",
         "type": "form",
         "layout": [
             {
@@ -215,7 +215,7 @@ def test_arch_loyalty_entity_patch() -> None:
     """Acceptance: §10.1 adds a column field and tightens email to required."""
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "add_fields": [
                 {
                     "name": "loyalty_tier",
@@ -241,7 +241,7 @@ def test_arch_loyalty_view_patch() -> None:
     """Acceptance: §10.2 inserts a field, a loyalty section, collapses and hides."""
     patch = check_view_patch(
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [
                 {
                     "op": "insert_after",
@@ -288,7 +288,7 @@ def test_add_field_appends_and_leaves_base_untouched() -> None:
     snapshot = copy.deepcopy(entity)
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "add_fields": [{"name": "loyalty_tier", "type": "text", "label": "Loyalty tier"}],
         }
     )
@@ -306,7 +306,7 @@ def test_add_field_appends_and_leaves_base_untouched() -> None:
 
 def test_add_field_rejects_duplicate_of_base_field() -> None:
     patch = check_entity_patch(
-        {"target": "crm.Customer", "add_fields": [{"name": "email", "type": "text"}]}
+        {"target": "test.Widget", "add_fields": [{"name": "email", "type": "text"}]}
     )
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), patch, source="loyalty:customer.yaml")
@@ -318,7 +318,7 @@ def test_add_field_rejects_duplicate_of_base_field() -> None:
 def test_add_field_rejects_duplicate_within_one_patch() -> None:
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "add_fields": [
                 {"name": "loyalty_tier", "type": "text"},
                 {"name": "loyalty_tier", "type": "text"},
@@ -335,18 +335,18 @@ def test_add_field_rejects_missing_name_and_unknown_type() -> None:
     # Bypasses schema validation on purpose: the schema already rejects this
     # (see test_schema_rejects_malformed_patches); here the engine's own
     # defense-in-depth is under test.
-    no_name = {"target": "crm.Customer", "add_fields": [{"type": "text"}]}
+    no_name = {"target": "test.Widget", "add_fields": [{"type": "text"}]}
     with pytest.raises(PatchError):
         apply_entity_patch(make_customer_entity(), no_name, source="loyalty:customer.yaml")
 
-    bad_type = {"target": "crm.Customer", "add_fields": [{"name": "x", "type": "txet"}]}
+    bad_type = {"target": "test.Widget", "add_fields": [{"name": "x", "type": "txet"}]}
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), bad_type, source="loyalty:customer.yaml")
     assert exc_info.value.ref == "x"
 
 
 def test_add_field_rejects_unknown_patch_keys() -> None:
-    patch = {"target": "crm.Customer", "add_field": [{"name": "x", "type": "text"}]}
+    patch = {"target": "test.Widget", "add_field": [{"name": "x", "type": "text"}]}
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), patch, source="loyalty:customer.yaml")
     assert "add_field" in str(exc_info.value)
@@ -355,7 +355,7 @@ def test_add_field_rejects_unknown_patch_keys() -> None:
 def test_empty_entity_patch_is_rejected() -> None:
     with pytest.raises(PatchError):
         apply_entity_patch(
-            make_customer_entity(), {"target": "crm.Customer"}, source="loyalty:customer.yaml"
+            make_customer_entity(), {"target": "test.Widget"}, source="loyalty:customer.yaml"
         )
 
 
@@ -366,7 +366,7 @@ def test_empty_entity_patch_is_rejected() -> None:
 
 def test_modify_may_require_optional_field() -> None:
     patch = check_entity_patch(
-        {"target": "crm.Customer", "modify_fields": [{"name": "email", "required": True}]}
+        {"target": "test.Widget", "modify_fields": [{"name": "email", "required": True}]}
     )
     compiled = apply_entity_patch(make_customer_entity(), patch, source="loyalty:customer.yaml")
     assert field_by_name(compiled, "email")["required"] is True
@@ -374,7 +374,7 @@ def test_modify_may_require_optional_field() -> None:
 
 def test_modify_may_not_make_required_field_optional() -> None:
     patch = check_entity_patch(
-        {"target": "crm.Customer", "modify_fields": [{"name": "customer_name", "required": False}]}
+        {"target": "test.Widget", "modify_fields": [{"name": "customer_name", "required": False}]}
     )
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), patch, source="loyalty:customer.yaml")
@@ -386,7 +386,7 @@ def test_modify_may_not_make_required_field_optional() -> None:
 def test_modify_may_change_labels_and_list_flags_both_ways() -> None:
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [
                 {
                     "name": "country",
@@ -406,13 +406,13 @@ def test_modify_may_change_labels_and_list_flags_both_ways() -> None:
 
 def test_modify_may_set_read_only_but_never_unset_it() -> None:
     patch = check_entity_patch(
-        {"target": "crm.Customer", "modify_fields": [{"name": "email", "read_only": True}]}
+        {"target": "test.Widget", "modify_fields": [{"name": "email", "read_only": True}]}
     )
     compiled = apply_entity_patch(make_customer_entity(), patch, source="loyalty:customer.yaml")
     assert field_by_name(compiled, "email")["read_only"] is True
 
     loosening = check_entity_patch(
-        {"target": "crm.Customer", "modify_fields": [{"name": "status", "read_only": False}]}
+        {"target": "test.Widget", "modify_fields": [{"name": "status", "read_only": False}]}
     )
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), loosening, source="loyalty:customer.yaml")
@@ -422,7 +422,7 @@ def test_modify_may_set_read_only_but_never_unset_it() -> None:
 def test_modify_may_narrow_select_choices_but_never_widen_them() -> None:
     narrowing = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [{"name": "status", "options": {"choices": ["Active", "Inactive"]}}],
         }
     )
@@ -431,7 +431,7 @@ def test_modify_may_narrow_select_choices_but_never_widen_them() -> None:
 
     widening = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [{"name": "status", "options": {"choices": ["Active", "Prospect"]}}],
         }
     )
@@ -443,7 +443,7 @@ def test_modify_may_narrow_select_choices_but_never_widen_them() -> None:
 def test_modify_may_not_narrow_choices_the_base_field_lacks() -> None:
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [{"name": "country", "options": {"choices": ["HU"]}}],
         }
     )
@@ -452,10 +452,10 @@ def test_modify_may_not_narrow_choices_the_base_field_lacks() -> None:
 
 
 def test_modify_may_not_change_type_or_target() -> None:
-    for key, value in (("type", "int"), ("target", "crm.Other")):
+    for key, value in (("type", "int"), ("target", "test.Other")):
         entity = make_customer_entity()
         field_by_name(entity, "email")["type"] = "text"
-        patch = {"target": "crm.Customer", "modify_fields": [{"name": "email", key: value}]}
+        patch = {"target": "test.Widget", "modify_fields": [{"name": "email", key: value}]}
         with pytest.raises(PatchError) as exc_info:
             apply_entity_patch(entity, patch, source="t:patch.yaml")
         assert exc_info.value.ref == "email"
@@ -466,7 +466,7 @@ def test_modify_accepts_type_and_target_restated_unchanged() -> None:
     field_by_name(entity, "email")["type"] = "text"
     patch = check_entity_patch(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [{"name": "email", "type": "text", "label": "E-mail"}],
         }
     )
@@ -476,14 +476,14 @@ def test_modify_accepts_type_and_target_restated_unchanged() -> None:
 
 def test_modify_rejects_unknown_field_and_unknown_keys() -> None:
     unknown_field = check_entity_patch(
-        {"target": "crm.Customer", "modify_fields": [{"name": "nope", "required": True}]}
+        {"target": "test.Widget", "modify_fields": [{"name": "nope", "required": True}]}
     )
     with pytest.raises(PatchError) as exc_info:
         apply_entity_patch(make_customer_entity(), unknown_field, source="t:patch.yaml")
     assert exc_info.value.ref == "nope"
 
     unknown_key = {
-        "target": "crm.Customer",
+        "target": "test.Widget",
         "modify_fields": [{"name": "email", "default": "x@y.z"}],
     }
     with pytest.raises(PatchError):
@@ -492,7 +492,7 @@ def test_modify_rejects_unknown_field_and_unknown_keys() -> None:
 
 def test_modify_rejects_non_boolean_flags() -> None:
     patch = {
-        "target": "crm.Customer",
+        "target": "test.Widget",
         "modify_fields": [{"name": "email", "required": "yes"}],
     }
     with pytest.raises(PatchError):
@@ -505,7 +505,7 @@ def test_modify_field_added_by_earlier_patch_in_sequence() -> None:
         make_customer_entity(),
         check_entity_patch(
             {
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "add_fields": [{"name": "loyalty_tier", "type": "text"}],
             }
         ),
@@ -515,7 +515,7 @@ def test_modify_field_added_by_earlier_patch_in_sequence() -> None:
         step_a,
         check_entity_patch(
             {
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "modify_fields": [{"name": "loyalty_tier", "required": True}],
             }
         ),
@@ -529,7 +529,7 @@ def test_entity_error_in_second_patch_names_second_source() -> None:
         make_customer_entity(),
         check_entity_patch(
             {
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "add_fields": [{"name": "x", "type": "text", "required": True}],
             }
         ),
@@ -539,7 +539,7 @@ def test_entity_error_in_second_patch_names_second_source() -> None:
         apply_entity_patch(
             step_a,
             check_entity_patch(
-                {"target": "crm.Customer", "modify_fields": [{"name": "x", "required": False}]}
+                {"target": "test.Widget", "modify_fields": [{"name": "x", "required": False}]}
             ),
             source="module_b:customer.yaml",
         )
@@ -946,7 +946,7 @@ def test_tenant_operations_list_shape_uses_same_engine() -> None:
 def test_sequential_patches_where_b_targets_an_element_a_inserted() -> None:
     patch_a = check_view_patch(
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [
                 {
                     "op": "insert_into",
@@ -969,7 +969,7 @@ def test_sequential_patches_where_b_targets_an_element_a_inserted() -> None:
 
     patch_b = check_view_patch(
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [
                 {
                     "op": "insert_after",
@@ -990,7 +990,7 @@ def test_error_in_second_patch_names_second_source() -> None:
         make_customer_form_view(),
         check_view_patch(
             {
-                "target": "crm.Customer.form",
+                "target": "test.Widget.form",
                 "operations": [{"op": "hide", "ref": "f_fax"}],
             }
         ),
@@ -1015,14 +1015,14 @@ def test_error_in_second_patch_names_second_source() -> None:
 def test_schema_accepts_arch_entity_and_view_patches() -> None:
     _VALIDATOR.validate(
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "add_fields": [{"name": "loyalty_tier", "type": "select"}],
             "modify_fields": [{"name": "email", "required": True}],
         }
     )
     _VALIDATOR.validate(
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [
                 {
                     "op": "insert_after",
@@ -1039,22 +1039,22 @@ def test_schema_rejects_malformed_patches() -> None:
     bad_patches = [
         # Unknown op.
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [{"op": "teleport", "ref": "f_email"}],
         },
         # Missing ref.
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [{"op": "hide"}],
         },
         # Position of the wrong type.
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [{"op": "insert_into", "ref": "tab_details", "position": "middle"}],
         },
         # Move position valid only for siblings is rejected on insert_into.
         {
-            "target": "crm.Customer.form",
+            "target": "test.Widget.form",
             "operations": [
                 {
                     "op": "insert_into",
@@ -1065,15 +1065,15 @@ def test_schema_rejects_malformed_patches() -> None:
             ],
         },
         # Entity patch with neither add_fields nor modify_fields.
-        {"target": "crm.Customer"},
+        {"target": "test.Widget"},
         # modify_fields with an unsupported key.
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "modify_fields": [{"name": "email", "default": "x@y.z"}],
         },
         # Unknown field type.
         {
-            "target": "crm.Customer",
+            "target": "test.Widget",
             "add_fields": [{"name": "x", "type": "txet"}],
         },
     ]

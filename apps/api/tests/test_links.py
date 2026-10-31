@@ -32,6 +32,13 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import (
+    delete_widget_rows,
+    disable_modules,
+    drop_widget,
+    enable_modules,
+    ensure_widget,
+)
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -40,25 +47,25 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 COMPANY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
-#: Link under test: Customer.primary_company -> core.Company (custom link).
-CUSTOMER_LINK = {
+#: Link under test: Widget.primary_company -> core.Company (custom link).
+WIDGET_LINK = {
     "name": "primary_company",
     "type": "link",
     "label": "Primary Company",
     "target": COMPANY,
 }
 
-#: Second hop for the two-level tests: Company.hq_contact -> crm.Customer.
+#: Second hop for the two-level tests: Company.hq_contact -> t99.Widget.
 COMPANY_LINK = {
     "name": "hq_contact",
     "type": "link",
     "label": "HQ Contact",
-    "target": CUSTOMER,
+    "target": WIDGET,
 }
 
-#: Dynamic link under test: Customer.party + Customer.party_type.
+#: Dynamic link under test: Widget.party + Widget.party_type.
 PARTY_TYPE_FIELD = {
     "name": "party_type",
     "type": "data",
@@ -141,9 +148,12 @@ async def _add_user(
 async def shop() -> AsyncIterator[dict[str, Any]]:
     """Tenant A (admin + seller) and tenant B (admin); cleaned up after."""
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a", ["Tenant Admin"])
     seller_a = await _add_user(admin, tenant_a["tenant_id"], "seller", "Sales User")
     tenant_b = await _make_member(admin, "b", ["Tenant Admin"])
+    await enable_modules(admin, tenant_a["tenant_id"])
+    await enable_modules(admin, tenant_b["tenant_id"])
     state = {"tenant_a": tenant_a, "seller_a": seller_a, "tenant_b": tenant_b}
     try:
         yield state
@@ -151,7 +161,7 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
         try:
             await admin.execute("DELETE FROM meta.record_rule WHERE module = '__test__'")
             for tenant in (tenant_a, tenant_b):
-                for target in (COMPANY, CUSTOMER):
+                for target in (COMPANY, WIDGET):
                     await admin.execute(
                         "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
                         target,
@@ -161,9 +171,7 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
-                await admin.execute(
-                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
-                )
+                await delete_widget_rows(admin, tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1",
                     tenant["tenant_id"],
@@ -196,7 +204,10 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
                 tenant_b["user_id"],
             ):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+            for tenant in (tenant_a, tenant_b):
+                await disable_modules(admin, tenant["tenant_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -259,8 +270,8 @@ async def _create_company(app: FastAPI, name: str) -> dict[str, Any]:
     return dict(created.json())
 
 
-async def _create_customer(app: FastAPI, body: dict[str, Any]) -> dict[str, Any]:
-    created = await _request(app, "POST", f"/api/v1/resource/{CUSTOMER}", json=body)
+async def _create_widget(app: FastAPI, body: dict[str, Any]) -> dict[str, Any]:
+    created = await _request(app, "POST", f"/api/v1/resource/{WIDGET}", json=body)
     assert created.status_code == 201, created.text
     return dict(created.json())
 
@@ -269,7 +280,7 @@ async def test_cross_tenant_link_rejected_on_create(shop: dict[str, Any]) -> Non
     """Linking to another tenant's record fails on create (acceptance)."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         app_b = _app_for(shop["tenant_b"])
         company_b = await _create_company(app_b, "Foreign Co")
@@ -278,9 +289,9 @@ async def test_cross_tenant_link_rejected_on_create(shop: dict[str, Any]) -> Non
         bad = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "Cross Tenant",
+                "widget_name": "Cross Tenant",
                 "status": "Lead",
                 "primary_company": company_b["id"],
             },
@@ -293,9 +304,9 @@ async def test_cross_tenant_link_rejected_on_create(shop: dict[str, Any]) -> Non
         good = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "Own Tenant",
+                "widget_name": "Own Tenant",
                 "status": "Lead",
                 "primary_company": company_a["id"],
             },
@@ -310,15 +321,15 @@ async def test_cross_tenant_link_rejected_on_update(shop: dict[str, Any]) -> Non
     """Linking to another tenant's record fails on update (acceptance)."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         app_b = _app_for(shop["tenant_b"])
         company_b = await _create_company(app_b, "Foreign Co")
         company_a = await _create_company(app_a, "Local Co")
-        customer = await _create_customer(
+        customer = await _create_widget(
             app_a,
             {
-                "customer_name": "Switch Me",
+                "widget_name": "Switch Me",
                 "status": "Lead",
                 "primary_company": company_a["id"],
             },
@@ -327,7 +338,7 @@ async def test_cross_tenant_link_rejected_on_update(shop: dict[str, Any]) -> Non
         bad = await _request(
             app_a,
             "PATCH",
-            f"/api/v1/resource/{CUSTOMER}/{customer['id']}",
+            f"/api/v1/resource/{WIDGET}/{customer['id']}",
             json={"version": customer["version"], "primary_company": company_b["id"]},
         )
         assert bad.status_code == 400, bad.text
@@ -335,7 +346,7 @@ async def test_cross_tenant_link_rejected_on_update(shop: dict[str, Any]) -> Non
             error.get("field") == "primary_company" for error in bad.json().get("errors", [])
         ), bad.text
 
-        reread = await _request(app_a, "GET", f"/api/v1/resource/{CUSTOMER}/{customer['id']}")
+        reread = await _request(app_a, "GET", f"/api/v1/resource/{WIDGET}/{customer['id']}")
         assert reread.status_code == 200
         assert reread.json()["primary_company"] == company_a["id"]
     finally:
@@ -350,7 +361,7 @@ async def test_link_to_record_without_grant_is_rejected(shop: dict[str, Any]) ->
     """
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         seller_app = _app_for({**shop["seller_a"], "roles": ["Sales User"]})
         company = await _create_company(app_a, "Gated Co")
@@ -360,9 +371,9 @@ async def test_link_to_record_without_grant_is_rejected(shop: dict[str, Any]) ->
         denied = await _request(
             seller_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "No Grant",
+                "widget_name": "No Grant",
                 "status": "Lead",
                 "primary_company": company["id"],
             },
@@ -379,7 +390,7 @@ async def test_link_hidden_by_record_rule_is_rejected(shop: dict[str, Any]) -> N
     """A record the caller's record rules hide cannot be linked to."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         hidden = await _create_company(app_a, "Hidden Co")
         visible = await _create_company(app_a, "Visible Co")
@@ -397,9 +408,9 @@ async def test_link_hidden_by_record_rule_is_rejected(shop: dict[str, Any]) -> N
         bad = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "Hidden Link",
+                "widget_name": "Hidden Link",
                 "status": "Lead",
                 "primary_company": hidden["id"],
             },
@@ -409,9 +420,9 @@ async def test_link_hidden_by_record_rule_is_rejected(shop: dict[str, Any]) -> N
         good = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "Visible Link",
+                "widget_name": "Visible Link",
                 "status": "Lead",
                 "primary_company": visible["id"],
             },
@@ -427,23 +438,23 @@ async def test_dot_path_filter_and_order(shop: dict[str, Any]) -> None:
     """One-level dot paths filter and sort through a declared link field."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         acme = await _create_company(app_a, "Acme")
         globex = await _create_company(app_a, "Globex")
-        await _create_customer(
+        await _create_widget(
             app_a,
-            {"customer_name": "Beta", "status": "Lead", "primary_company": globex["id"]},
+            {"widget_name": "Beta", "status": "Lead", "primary_company": globex["id"]},
         )
-        await _create_customer(
+        await _create_widget(
             app_a,
-            {"customer_name": "Alpha", "status": "Lead", "primary_company": acme["id"]},
+            {"widget_name": "Alpha", "status": "Lead", "primary_company": acme["id"]},
         )
 
         filtered = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={
                 "filters": json.dumps(
                     {"field": "primary_company.company_name", "op": "=", "value": "Acme"}
@@ -452,23 +463,23 @@ async def test_dot_path_filter_and_order(shop: dict[str, Any]) -> None:
         )
         assert filtered.status_code == 200, filtered.text
         items = filtered.json()["items"]
-        assert [item["customer_name"] for item in items] == ["Alpha"], items
+        assert [item["widget_name"] for item in items] == ["Alpha"], items
 
         ordered = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={"order_by": "primary_company.company_name", "limit": 1},
         )
         assert ordered.status_code == 200, ordered.text
         first = ordered.json()
-        assert [item["customer_name"] for item in first["items"]] == ["Alpha"]
+        assert [item["widget_name"] for item in first["items"]] == ["Alpha"]
         assert first["next_cursor"], first
 
         second = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={
                 "order_by": "primary_company.company_name",
                 "limit": 1,
@@ -476,7 +487,7 @@ async def test_dot_path_filter_and_order(shop: dict[str, Any]) -> None:
             },
         )
         assert second.status_code == 200, second.text
-        assert [item["customer_name"] for item in second.json()["items"]] == ["Beta"]
+        assert [item["widget_name"] for item in second.json()["items"]] == ["Beta"]
     finally:
         await admin.close()
 
@@ -485,10 +496,10 @@ async def test_two_level_dot_path_filter(shop: dict[str, Any]) -> None:
     """Two-level dot paths follow two declared links."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], COMPANY, COMPANY_LINK)
         app_a = _app_for(shop["tenant_a"])
-        contact = await _create_customer(app_a, {"customer_name": "Contact", "status": "Lead"})
+        contact = await _create_widget(app_a, {"widget_name": "Contact", "status": "Lead"})
         home = await _create_company(app_a, "Home Co")
         patched_home = await _request(
             app_a,
@@ -497,10 +508,10 @@ async def test_two_level_dot_path_filter(shop: dict[str, Any]) -> None:
             json={"version": home["version"], "hq_contact": contact["id"]},
         )
         assert patched_home.status_code == 200, patched_home.text
-        await _create_customer(
+        await _create_widget(
             app_a,
             {
-                "customer_name": "Linked",
+                "widget_name": "Linked",
                 "status": "Lead",
                 "primary_company": home["id"],
             },
@@ -509,11 +520,11 @@ async def test_two_level_dot_path_filter(shop: dict[str, Any]) -> None:
         filtered = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={
                 "filters": json.dumps(
                     {
-                        "field": "primary_company.hq_contact.customer_name",
+                        "field": "primary_company.hq_contact.widget_name",
                         "op": "=",
                         "value": "Contact",
                     }
@@ -522,7 +533,7 @@ async def test_two_level_dot_path_filter(shop: dict[str, Any]) -> None:
         )
         assert filtered.status_code == 200, filtered.text
         items = filtered.json()["items"]
-        assert [item["customer_name"] for item in items] == ["Linked"], items
+        assert [item["widget_name"] for item in items] == ["Linked"], items
     finally:
         await admin.close()
 
@@ -531,13 +542,13 @@ async def test_dot_path_rejects_unreadable_field(shop: dict[str, Any]) -> None:
     """A dot-path filter on a field above the caller's permlevel is a 400."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         company = await _create_company(app_a, "Secret Co")
-        await _create_customer(
+        await _create_widget(
             app_a,
             {
-                "customer_name": "Secret Customer",
+                "widget_name": "Secret Customer",
                 "status": "Lead",
                 "primary_company": company["id"],
             },
@@ -552,7 +563,7 @@ async def test_dot_path_rejects_unreadable_field(shop: dict[str, Any]) -> None:
         denied = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={
                 "filters": json.dumps(
                     {
@@ -578,7 +589,7 @@ async def test_dot_path_rejects_identifier_injection(shop: dict[str, Any]) -> No
     """Hostile dot-path segments are 400s and change nothing."""
     admin = await _admin()
     try:
-        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], CUSTOMER, CUSTOMER_LINK)
+        await _add_custom_field(admin, shop["tenant_a"]["tenant_id"], WIDGET, WIDGET_LINK)
         app_a = _app_for(shop["tenant_a"])
         hostile_filters = [
             "primary_company.company_name; DROP TABLE core.company",
@@ -592,7 +603,7 @@ async def test_dot_path_rejects_identifier_injection(shop: dict[str, Any]) -> No
             denied = await _request(
                 app_a,
                 "GET",
-                f"/api/v1/resource/{CUSTOMER}",
+                f"/api/v1/resource/{WIDGET}",
                 params={"filters": json.dumps({"field": hostile, "op": "=", "value": "x"})},
             )
             assert denied.status_code == 400, hostile
@@ -600,12 +611,12 @@ async def test_dot_path_rejects_identifier_injection(shop: dict[str, Any]) -> No
         denied_order = await _request(
             app_a,
             "GET",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             params={"order_by": "primary_company.company_name;DROP"},
         )
         assert denied_order.status_code == 400, denied_order.text
 
-        intact = await _request(app_a, "GET", f"/api/v1/resource/{CUSTOMER}")
+        intact = await _request(app_a, "GET", f"/api/v1/resource/{WIDGET}")
         assert intact.status_code == 200, intact.text
     finally:
         await admin.close()
@@ -616,15 +627,15 @@ async def test_dynamic_link_resolves_entity_key(shop: dict[str, Any]) -> None:
     admin = await _admin()
     try:
         tenant_id = shop["tenant_a"]["tenant_id"]
-        await _add_custom_field(admin, tenant_id, CUSTOMER, PARTY_TYPE_FIELD)
-        await _add_custom_field(admin, tenant_id, CUSTOMER, PARTY_FIELD)
+        await _add_custom_field(admin, tenant_id, WIDGET, PARTY_TYPE_FIELD)
+        await _add_custom_field(admin, tenant_id, WIDGET, PARTY_FIELD)
         app_a = _app_for(shop["tenant_a"])
         company = await _create_company(app_a, "Party Co")
 
-        good = await _create_customer(
+        good = await _create_widget(
             app_a,
             {
-                "customer_name": "Party Customer",
+                "widget_name": "Party Customer",
                 "status": "Lead",
                 "party_type": COMPANY,
                 "party": company["id"],
@@ -633,13 +644,13 @@ async def test_dynamic_link_resolves_entity_key(shop: dict[str, Any]) -> None:
         assert good["party"] == company["id"]
         assert good["party_type"] == COMPANY
 
-        for bad_type in ("crm.Ghost", "not-an-entity", ""):
+        for bad_type in ("nope.Ghost", "not-an-entity", ""):
             bad = await _request(
                 app_a,
                 "POST",
-                f"/api/v1/resource/{CUSTOMER}",
+                f"/api/v1/resource/{WIDGET}",
                 json={
-                    "customer_name": "Bad Party",
+                    "widget_name": "Bad Party",
                     "status": "Lead",
                     "party_type": bad_type,
                     "party": company["id"],
@@ -650,9 +661,9 @@ async def test_dynamic_link_resolves_entity_key(shop: dict[str, Any]) -> None:
         missing_sibling = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "No Sibling",
+                "widget_name": "No Sibling",
                 "status": "Lead",
                 "party": company["id"],
             },
@@ -667,8 +678,8 @@ async def test_dynamic_link_rejects_disabled_entity(shop: dict[str, Any]) -> Non
     admin = await _admin()
     try:
         tenant_id = shop["tenant_a"]["tenant_id"]
-        await _add_custom_field(admin, tenant_id, CUSTOMER, PARTY_TYPE_FIELD)
-        await _add_custom_field(admin, tenant_id, CUSTOMER, PARTY_FIELD)
+        await _add_custom_field(admin, tenant_id, WIDGET, PARTY_TYPE_FIELD)
+        await _add_custom_field(admin, tenant_id, WIDGET, PARTY_FIELD)
         app_a = _app_for(shop["tenant_a"])
         company = await _create_company(app_a, "Party Co")
         await admin.execute("UPDATE meta.entity SET is_active = false WHERE key = $1", COMPANY)
@@ -677,9 +688,9 @@ async def test_dynamic_link_rejects_disabled_entity(shop: dict[str, Any]) -> Non
         bad = await _request(
             app_a,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
+            f"/api/v1/resource/{WIDGET}",
             json={
-                "customer_name": "Disabled Party",
+                "widget_name": "Disabled Party",
                 "status": "Lead",
                 "party_type": COMPANY,
                 "party": company["id"],
@@ -698,35 +709,35 @@ async def test_search_returns_only_readable_fields(shop: dict[str, Any]) -> None
     try:
         app_a = _app_for(shop["tenant_a"])
         app_b = _app_for(shop["tenant_b"])
-        await _create_customer(
+        await _create_widget(
             app_a,
             {
-                "customer_name": "Acme Searchable",
+                "widget_name": "Acme Searchable",
                 "status": "Lead",
                 "email": "a@test.example",
             },
         )
-        await _create_customer(
+        await _create_widget(
             app_b,
             {
-                "customer_name": "Acme Searchable",
+                "widget_name": "Acme Searchable",
                 "status": "Lead",
                 "email": "b@test.example",
             },
         )
 
         found = await _request(
-            app_a, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "Acme"}
+            app_a, "GET", f"/api/v1/resource/{WIDGET}/search", params={"q": "Acme"}
         )
         assert found.status_code == 200, found.text
         items = found.json()["items"]
         assert len(items) == 1, items
-        assert items[0]["customer_name"] == "Acme Searchable"
+        assert items[0]["widget_name"] == "Acme Searchable"
         assert items[0]["email"] == "a@test.example"
-        assert set(items[0]) <= {"id", "name", "customer_name", "email"}, items
+        assert set(items[0]) <= {"id", "name", "widget_name", "email"}, items
 
         empty = await _request(
-            app_a, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "  "}
+            app_a, "GET", f"/api/v1/resource/{WIDGET}/search", params={"q": "  "}
         )
         assert empty.status_code == 200, empty.text
         assert empty.json() == {"items": []}

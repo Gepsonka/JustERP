@@ -35,6 +35,13 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import (
+    delete_widget_rows,
+    disable_modules,
+    drop_widget,
+    enable_modules,
+    ensure_widget,
+)
 from settings_scratch import (
     SETTINGS,
     create_tables,
@@ -51,24 +58,24 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 COMPANY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
 #: Entities the resource scenarios run against. The resource routes are
 #: generic — one handler serves every entity — so two representative
-#: entities (one per module) prove the handler; the pgTAP suite covers
-#: every table individually.
-ENTITIES: tuple[str, ...] = (COMPANY, CUSTOMER)
+#: entities (core.Company and the scratch t99.Widget) prove the handler;
+#: the pgTAP suite covers every table individually.
+ENTITIES: tuple[str, ...] = (COMPANY, WIDGET)
 
 #: Fresh minimal create body per entity (required fields only).
 _BODY_FOR: dict[str, dict[str, Any]] = {
     COMPANY: {"company_name": "Iso Co"},
-    CUSTOMER: {"customer_name": "Iso Customer", "status": "Lead"},
+    WIDGET: {"widget_name": "Iso Widget", "status": "Lead"},
 }
 
 #: Physical table per entity, for the admin-leg assertions.
 _TABLE_FOR: dict[str, tuple[str, str]] = {
     COMPANY: ("core", "company"),
-    CUSTOMER: ("crm", "customer"),
+    WIDGET: ("t99", "widget"),
 }
 
 #: Route key ("METHOD path") -> isolation scenario test functions that
@@ -243,8 +250,11 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a")
     tenant_b = await _make_member(admin, "b")
+    await enable_modules(admin, tenant_a["tenant_id"])
+    await enable_modules(admin, tenant_b["tenant_id"])
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
     finally:
@@ -252,7 +262,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             # Tenant-scoped (unlike the older global-target deletes): two
             # suites sharing one database must never wipe each other's rows.
             for tenant in (tenant_a, tenant_b):
-                for target in (COMPANY, CUSTOMER):
+                for target in (COMPANY, WIDGET):
                     await admin.execute(
                         "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
                         target,
@@ -265,9 +275,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
-                await admin.execute(
-                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
-                )
+                await delete_widget_rows(admin, tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -285,11 +293,13 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
+                await disable_modules(admin, tenant["tenant_id"])
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -701,13 +711,13 @@ async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> No
     created = await _request(
         app_a,
         "POST",
-        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        f"/api/v1/meta/{WIDGET}/custom-fields",
         json={"name": "vip_code", "type": "data", "label": "VIP"},
     )
     assert created.status_code == 201, created.text
 
     # B's list is empty: A's field never leaks.
-    listed_b = await _request(app_b, "GET", f"/api/v1/meta/{CUSTOMER}/custom-fields")
+    listed_b = await _request(app_b, "GET", f"/api/v1/meta/{WIDGET}/custom-fields")
     assert listed_b.status_code == 200, listed_b.text
     assert listed_b.json() == []
 
@@ -716,23 +726,23 @@ async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> No
         await _request(
             app_b,
             "PATCH",
-            f"/api/v1/meta/{CUSTOMER}/custom-fields/vip_code",
+            f"/api/v1/meta/{WIDGET}/custom-fields/vip_code",
             json={"label": "Cross"},
         )
     ).status_code == 404
     assert (
-        await _request(app_b, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/vip_code")
+        await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/custom-fields/vip_code")
     ).status_code == 404
 
     # The same name is free in B's own namespace; A's field is unchanged.
     other = await _request(
         app_b,
         "POST",
-        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        f"/api/v1/meta/{WIDGET}/custom-fields",
         json={"name": "vip_code", "type": "data", "label": "B VIP"},
     )
     assert other.status_code == 201, other.text
-    listed_a = await _request(app_a, "GET", f"/api/v1/meta/{CUSTOMER}/custom-fields")
+    listed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/custom-fields")
     assert listed_a.status_code == 200, listed_a.text
     assert [item["name"] for item in listed_a.json()] == ["vip_code"]
     assert listed_a.json()[0]["label"] == "VIP"
@@ -743,9 +753,9 @@ async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) ->
     admin = await _admin()
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
-    path = f"/api/v1/meta/{CUSTOMER}/views/form/preferences"
+    path = f"/api/v1/meta/{WIDGET}/views/form/preferences"
     try:
-        created = await _request(app_a, "PUT", path, json={"columns": ["customer_name", "email"]})
+        created = await _request(app_a, "PUT", path, json={"columns": ["widget_name", "email"]})
         assert created.status_code == 200, created.text
 
         # B reads defaults: A's settings never leak across tenants.
@@ -758,7 +768,7 @@ async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) ->
         assert other.status_code == 200, other.text
         listed_a = await _request(app_a, "GET", path)
         assert listed_a.status_code == 200, listed_a.text
-        assert listed_a.json()["columns"] == ["customer_name", "email"]
+        assert listed_a.json()["columns"] == ["widget_name", "email"]
     finally:
         for tenant in (seed["tenant_a"], seed["tenant_b"]):
             await admin.execute(
@@ -955,22 +965,22 @@ async def test_search_returns_only_own_rows(seed: dict[str, Any]) -> None:
         created = await _request(
             app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Iso Searchable", "status": "Lead"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Iso Searchable", "status": "Lead"},
         )
         assert created.status_code == 201, created.text
 
     found_a = await _request(
-        app_a, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "Iso Search"}
+        app_a, "GET", f"/api/v1/resource/{WIDGET}/search", params={"q": "Iso Search"}
     )
     assert found_a.status_code == 200, found_a.text
     items_a = found_a.json()["items"]
     assert len(items_a) == 1, items_a
-    assert items_a[0]["customer_name"] == "Iso Searchable"
-    assert set(items_a[0]) <= {"id", "name", "customer_name", "email"}, items_a
+    assert items_a[0]["widget_name"] == "Iso Searchable"
+    assert set(items_a[0]) <= {"id", "name", "widget_name", "email"}, items_a
 
     found_b = await _request(
-        app_b, "GET", f"/api/v1/resource/{CUSTOMER}/search", params={"q": "Iso Search"}
+        app_b, "GET", f"/api/v1/resource/{WIDGET}/search", params={"q": "Iso Search"}
     )
     assert found_b.status_code == 200, found_b.text
     items_b = found_b.json()["items"]
@@ -986,22 +996,22 @@ async def test_aggregate_returns_only_own_rows(seed: dict[str, Any]) -> None:
     created_a = await _request(
         app_a,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Iso Agg A", "status": "Active"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Iso Agg A", "email": "iso-agg-a@example.test", "status": "Active"},
     )
     assert created_a.status_code == 201, created_a.text
     created_b = await _request(
         app_b,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Iso Agg B", "status": "Lead"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Iso Agg B", "email": "iso-agg-b@example.test", "status": "Lead"},
     )
     assert created_b.status_code == 201, created_b.text
 
     agg_a = await _request(
         app_a,
         "GET",
-        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        f"/api/v1/resource/{WIDGET}/aggregate",
         params={"group_by": "status", "measure": "count"},
     )
     assert agg_a.status_code == 200, agg_a.text
@@ -1012,7 +1022,7 @@ async def test_aggregate_returns_only_own_rows(seed: dict[str, Any]) -> None:
     agg_b = await _request(
         app_b,
         "GET",
-        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        f"/api/v1/resource/{WIDGET}/aggregate",
         params={"group_by": "status", "measure": "count"},
     )
     assert agg_b.status_code == 200, agg_b.text
@@ -1128,10 +1138,10 @@ async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:
         assert isinstance(body["navigation"], list)
         assert {entry["path"] for entry in body["navigation"]} >= {
             f"/app/{COMPANY}",
-            f"/app/{CUSTOMER}",
+            f"/app/{WIDGET}",
         }
         assert all(entry["section"] and entry["label"] for entry in body["navigation"])
-        assert set(body["enabled_modules"]) >= {"core", "crm"}
+        assert set(body["enabled_modules"]) >= {"core", "t99"}
         dumped = json.dumps(body)
         assert str(seed["tenant_a"]["tenant_id"]) not in dumped
         assert str(seed["tenant_b"]["tenant_id"]) not in dumped
@@ -1198,7 +1208,7 @@ async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, An
     created = await _request(
         app_a,
         "POST",
-        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        f"/api/v1/meta/{WIDGET}/custom-fields",
         json={"name": "loyalty_tier", "type": "data", "label": "Loyalty tier"},
     )
     assert created.status_code == 201, created.text
@@ -1209,18 +1219,18 @@ async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, An
     assert doc_b.status_code == 200, doc_b.text
     schemas_a = doc_a.json()["components"]["schemas"]
     schemas_b = doc_b.json()["components"]["schemas"]
-    for schema in ("CrmCustomerCreate", "CrmCustomerUpdate", "CrmCustomer"):
+    for schema in ("T99WidgetCreate", "T99WidgetUpdate", "T99Widget"):
         assert "loyalty_tier" in schemas_a[schema]["properties"], schema
         assert "loyalty_tier" not in schemas_b[schema]["properties"], schema
 
-    deleted = await _request(app_a, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/loyalty_tier")
+    deleted = await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/custom-fields/loyalty_tier")
     assert deleted.status_code == 204, deleted.text
 
     reread = await _request(app_a, "GET", "/api/v1/openapi.json")
     assert reread.status_code == 200, reread.text
     assert reread.headers["etag"] != doc_a.headers["etag"]
     schemas_reread = reread.json()["components"]["schemas"]
-    for schema in ("CrmCustomerCreate", "CrmCustomerUpdate", "CrmCustomer"):
+    for schema in ("T99WidgetCreate", "T99WidgetUpdate", "T99Widget"):
         assert "loyalty_tier" not in schemas_reread[schema]["properties"], schema
 
 

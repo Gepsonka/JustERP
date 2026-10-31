@@ -40,7 +40,7 @@ vi.mock("./app/supabaseClient.js", () => {
   return { getSupabase: () => ({ channel: () => stubChannel() }) };
 });
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function useBackend() {
   server.use(

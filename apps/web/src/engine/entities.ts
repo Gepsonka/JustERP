@@ -5,4 +5,4 @@
  * this single list is the only place that names entities. Nothing else in
  * the app may hard-code an entity key.
  */
-export const TEMP_ENTITY_LIST: readonly string[] = ["crm.Customer", "core.Company"];
+export const TEMP_ENTITY_LIST: readonly string[] = ["test.Customer", "core.Company"];

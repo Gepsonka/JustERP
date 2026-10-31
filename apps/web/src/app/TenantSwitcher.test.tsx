@@ -11,7 +11,7 @@ import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 const fakeAuth = {
   refreshSession: vi.fn(async () => ({

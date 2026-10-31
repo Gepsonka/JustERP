@@ -83,6 +83,19 @@ paths = ["tools/ci/**"]
 src = "tools/ci"
 tests = "tools/ci/tests"
 
+[scopes.minimal]
+kind = "minimal"
+# Core-only distribution gate (issue #177): runs when the build pipeline,
+# the core-only example, or the platform core module changes. Business
+# module changes must NOT trigger it (asserted in test_scopes.py).
+paths = [
+  "examples/core-only/**",
+  "tools/erp-cli/**",
+  "tools/ci/check_minimal_distribution.py",
+  "schemas/justerp.deploy.schema.json",
+  "modules/core/**",
+]
+
 # --- Frontend packages --------------------------------------------------------------------
 
 [scopes.engine]

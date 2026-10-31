@@ -9,7 +9,7 @@ export type FieldChoice = string | { value: string; label?: string };
 export interface FieldOptions {
   /** Select / multi-select choices. */
   choices?: FieldChoice[];
-  /** Link target entity, e.g. `crm.Customer`. */
+  /** Link target entity, e.g. `test.Customer`. */
   target?: string;
   /** Dynamic-link candidate entities. */
   targets?: string[];
@@ -46,7 +46,7 @@ export interface FieldDef {
   module?: string;
   unique?: boolean;
   default?: unknown;
-  /** Link target entity, e.g. `crm.Customer` (mirrors `options.target`). */
+  /** Link target entity, e.g. `test.Customer` (mirrors `options.target`). */
   target?: string | null;
   permlevel?: number;
   in_list_view?: boolean;
@@ -73,7 +73,7 @@ export interface CompiledView {
 }
 
 export interface EntityMeta {
-  /** Entity key, e.g. `crm.Customer`. */
+  /** Entity key, e.g. `test.Customer`. */
   key: string;
   /** Deprecated alias of `key`; new code uses `key`. */
   entity?: string;

@@ -272,7 +272,7 @@ def test_hook_without_declared_dependency_raises_at_freeze() -> None:
     with pytest.raises(HookDependencyError, match="does not declare a dependency"):
         registry.freeze(
             module_order=["sales", "rogue"],
-            dependencies={"rogue": ["crm"]},
+            dependencies={"rogue": ["test"]},
         )
 
 
@@ -484,10 +484,10 @@ async def test_hooks_receive_permission_aware_ctx() -> None:
     """Hooks read and write through ctx.get/insert/emit like ARCH section 10.3."""
     registry = HookRegistry()
     ctx = FakeHookContext()
-    ctx.seed("crm.Customer", "CUST-1", SaleDoc(name="CUST-1", total=60_000))
+    ctx.seed("test.Widget", "CUST-1", SaleDoc(name="CUST-1", total=60_000))
 
     async def award_points(doc: SaleDoc, ctx: HookContext) -> None:
-        customer = await ctx.get("crm.Customer", "CUST-1")
+        customer = await ctx.get("test.Widget", "CUST-1")
         points = int(customer.total // 100)
         await ctx.insert("loyalty.PointEntry", {"points": points, "source": doc.name})
 
@@ -498,7 +498,7 @@ async def test_hooks_receive_permission_aware_ctx() -> None:
     )
     await registry.dispatch("sales.SalesInvoice", "on_submit", SaleDoc(), ctx)
 
-    assert ctx.got == [("crm.Customer", "CUST-1")]
+    assert ctx.got == [("test.Widget", "CUST-1")]
     assert ctx.inserted == [("loyalty.PointEntry", {"points": 600, "source": "SO-001"})]
 
 

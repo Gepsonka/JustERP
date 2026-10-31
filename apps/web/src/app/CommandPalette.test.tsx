@@ -8,7 +8,7 @@ import { navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
 import { CommandPalette, paletteItems } from "./CommandPalette.js";
 
 const ENTRIES = [
-  { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+  { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
   { section: "Sales", label: "Orders", path: "/app/sales.Order" },
   { section: "Help", label: "About", path: "/about" },
 ];
@@ -38,7 +38,7 @@ function renderPalette(): void {
       {
         name: "Sales",
         items: [
-          { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+          { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
           { section: "Sales", label: "Orders", path: "/app/sales.Order" },
         ],
       },
@@ -53,7 +53,7 @@ function renderPalette(): void {
   function Wrapper({ children }: { children: ReactNode }): JSX.Element {
     return (
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/app/crm.Customer"]}>
+        <MemoryRouter initialEntries={["/app/test.Customer"]}>
           <Routes>
             <Route path="*" element={<LocationProbe />} />
           </Routes>
@@ -69,17 +69,17 @@ describe("paletteItems", () => {
   it("adds a New item for entity pages and keeps plain links as-is", () => {
     expect(paletteItems(ENTRIES)).toEqual([
       {
-        key: "/app/crm.Customer",
+        key: "/app/test.Customer",
         label: "Sales / Customers",
-        hint: "/app/crm.Customer",
-        path: "/app/crm.Customer",
+        hint: "/app/test.Customer",
+        path: "/app/test.Customer",
         icon: "Users",
       },
       {
-        key: "/app/crm.Customer/new",
+        key: "/app/test.Customer/new",
         label: "Sales / New Customer",
-        hint: "/app/crm.Customer/new",
-        path: "/app/crm.Customer/new",
+        hint: "/app/test.Customer/new",
+        path: "/app/test.Customer/new",
         icon: "Users",
       },
       {
@@ -104,7 +104,7 @@ describe("paletteItems", () => {
 
   it("carries the entry icon through to the page and New items", () => {
     const items = paletteItems([
-      { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+      { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
     ]);
     expect(items.map((item) => item.icon)).toEqual(["Users", "Users"]);
   });
@@ -152,7 +152,7 @@ describe("CommandPalette", () => {
     await user.hover(option);
     await user.click(option);
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/app/crm.Customer/new"),
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/test.Customer/new"),
     );
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
@@ -165,7 +165,7 @@ describe("CommandPalette", () => {
     await user.type(screen.getByRole("combobox"), "new customer");
     await user.click(screen.getByRole("option", { name: /New Customer/ }));
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent("/app/crm.Customer/new"),
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/test.Customer/new"),
     );
   });
 

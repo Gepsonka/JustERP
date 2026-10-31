@@ -24,6 +24,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -32,7 +33,7 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 COMPANY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
@@ -101,11 +102,14 @@ async def _add_user(
 @pytest_asyncio.fixture
 async def tenants() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a", ["Tenant Admin"])
     tenant_b = await _make_member(admin, "b", ["Tenant Admin"])
     shop = await _make_member(admin, "shop", ["Tenant Admin"])
     seller = await _add_user(admin, shop["tenant_id"], "seller", "Sales User")
     visitor = await _add_user(admin, shop["tenant_id"], "visitor", "Visitor")
+    for tenant_id in (tenant_a["tenant_id"], tenant_b["tenant_id"], shop["tenant_id"]):
+        await enable_modules(admin, tenant_id)
     try:
         yield {"a": tenant_a, "b": tenant_b, "shop": shop, "seller": seller, "visitor": visitor}
     finally:
@@ -113,7 +117,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
             for tenant_id in (tenant_a["tenant_id"], tenant_b["tenant_id"], shop["tenant_id"]):
                 for table in (
                     "core.company",
-                    "crm.customer",
+                    "t99.widget",
                     "core.naming_counter",
                     "events.outbox",
                     "core.user_role",
@@ -124,7 +128,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
             await admin.execute(
                 "DELETE FROM meta.customization WHERE target IN ($1, $2)",
                 COMPANY,
-                CUSTOMER,
+                WIDGET,
             )
             for uid in (
                 tenant_a["user_id"],
@@ -144,7 +148,10 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
                 visitor["user_id"],
             ):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+            for tenant_id in (tenant_a["tenant_id"], tenant_b["tenant_id"], shop["tenant_id"]):
+                await disable_modules(admin, tenant_id)
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -236,17 +243,17 @@ async def test_document_honours_grants(tenants: dict[str, Any]) -> None:
     visitor_paths = set(visitor_doc.json()["paths"])
 
     assert f"/api/v1/resource/{COMPANY}" in admin_paths
-    assert f"/api/v1/resource/{CUSTOMER}" in admin_paths
-    # Sales User holds crm.Customer but no core.Company grant.
-    assert f"/api/v1/resource/{CUSTOMER}" in seller_paths
+    assert f"/api/v1/resource/{WIDGET}" in admin_paths
+    # Sales User holds t99.Widget but no core.Company grant.
+    assert f"/api/v1/resource/{WIDGET}" in seller_paths
     assert f"/api/v1/resource/{COMPANY}" not in seller_paths
     assert f"/api/v1/resource/{COMPANY}/bulk" not in seller_paths
-    assert f"/api/v1/resource/{CUSTOMER}/bulk" in seller_paths
+    assert f"/api/v1/resource/{WIDGET}/bulk" in seller_paths
     # Comments ride on the read grant: visible wherever the document is.
     assert f"/api/v1/resource/{COMPANY}/{{document_id}}/comments" in admin_paths
-    assert f"/api/v1/resource/{CUSTOMER}/{{document_id}}/comments" in seller_paths
+    assert f"/api/v1/resource/{WIDGET}/{{document_id}}/comments" in seller_paths
     assert "/api/v1/resource/{document_id}/comments" not in visitor_paths
-    assert f"/api/v1/resource/{CUSTOMER}/{{document_id}}/comments/{{comment_id}}" in seller_paths
+    assert f"/api/v1/resource/{WIDGET}/{{document_id}}/comments/{{comment_id}}" in seller_paths
     # Visitor holds nothing: no resource or meta entity paths leak.
     assert not any(path.startswith("/api/v1/resource/") for path in visitor_paths)
     assert not any(path.startswith("/api/v1/meta/core.") for path in visitor_paths)
