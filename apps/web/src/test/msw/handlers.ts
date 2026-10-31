@@ -8,9 +8,22 @@ export interface FakeBackendOptions {
   records?: Record<string, unknown>[];
   etag?: string;
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
-  navigation?: { section: string; label: string; path: string; icon?: string }[];
+  navigation?: {
+    section: string;
+    label: string;
+    path: string;
+    icon?: string;
+    singleton?: boolean;
+  }[];
   /** Memberships for `GET /session/tenants` (defaults to two tenants). */
   tenants?: TenantMembership[];
+  /**
+   * Singleton settings document backing `GET/PATCH /api/v1/settings/{entity}`
+   * (issue #180). Registered only when present, so record-entity fixtures
+   * stay untouched. `conflictOnce` makes the next PATCH answer 409 after
+   * applying a server-side change, mirroring the crud e2e helper.
+   */
+  settings?: { record: Record<string, unknown>; conflictOnce?: boolean };
 }
 
 interface Condition {
@@ -139,6 +152,37 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
     http.get("/api/v1/me", () => {
       return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" });
     }),
+    ...(options.settings !== undefined
+      ? [
+          http.get(`/api/v1/settings/${entity}`, () => {
+            return HttpResponse.json(options.settings?.record);
+          }),
+          http.patch(`/api/v1/settings/${entity}`, async ({ request }) => {
+            const body = (await request.json()) as Record<string, unknown>;
+            const current = options.settings?.record as Record<string, unknown>;
+            if (options.settings?.conflictOnce === true) {
+              options.settings.conflictOnce = false;
+              options.settings.record = { ...current, version: 2 };
+              return HttpResponse.json(
+                { title: "modified concurrently", details: { current_version: 2 } },
+                { status: 409 },
+              );
+            }
+            if (body["version"] !== current["version"]) {
+              return HttpResponse.json(
+                {
+                  title: "modified concurrently",
+                  details: { current_version: current["version"] },
+                },
+                { status: 409 },
+              );
+            }
+            const next = { ...current, ...body, version: (current["version"] as number) + 1 };
+            if (options.settings !== undefined) options.settings.record = next;
+            return HttpResponse.json(next);
+          }),
+        ]
+      : []),
     http.get("/api/v1/meta/navigation", () => {
       return HttpResponse.json({
         navigation: options.navigation ?? [

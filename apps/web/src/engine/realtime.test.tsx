@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import type { JSX, ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
-import { resourceKeys, useSessionStore } from "@justerp/engine";
+import { resourceKeys, settingsKeys, useSessionStore } from "@justerp/engine";
 import { useDocumentList } from "./metadata.js";
 import {
   applyRealtimeHint,
@@ -67,7 +67,9 @@ describe("applyRealtimeHint", () => {
       null,
     );
     expect(invalidate).toHaveBeenCalledWith(resourceKeys.lists(ENTITY));
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    // Singleton settings documents live under their own key (issue 180).
+    expect(invalidate).toHaveBeenCalledWith(settingsKeys.document(ENTITY));
+    expect(invalidate).toHaveBeenCalledTimes(2);
   });
 
   it("also invalidates the open document when the hint targets it", () => {
@@ -88,7 +90,9 @@ describe("applyRealtimeHint", () => {
       { entity: ENTITY, id: "rec-1", version: 2, event: "upsert" },
       "rec-9",
     );
-    expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith(resourceKeys.lists(ENTITY));
+    expect(invalidate).toHaveBeenCalledWith(settingsKeys.document(ENTITY));
+    expect(invalidate).toHaveBeenCalledTimes(2);
   });
 });
 

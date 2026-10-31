@@ -97,6 +97,12 @@ export interface FrontendNavigationEntry {
   path: string;
   /** Lucide icon name, e.g. `Gift`. */
   icon?: string;
+  /**
+   * Singleton settings rows (issue #180) set `true` and link to
+   * `/app/settings/{entity}`; the shell renders them in its Settings
+   * area instead of under the app's regular navigation.
+   */
+  singleton?: boolean;
 }
 
 /**

@@ -108,6 +108,18 @@ describe("paletteItems", () => {
     ]);
     expect(items.map((item) => item.icon)).toEqual(["Users", "Users"]);
   });
+
+  it("links singleton settings entries directly with no New item", () => {
+    const items = paletteItems([
+      { section: "Test", label: "Settings", path: "/app/settings/test.Settings", singleton: true },
+      { section: "Test", label: "Legacy", path: "/app/test.Legacy", singleton: true },
+    ]);
+    expect(items.map((item) => item.path)).toEqual([
+      "/app/settings/test.Settings",
+      "/app/test.Legacy",
+    ]);
+    expect(items.some((item) => item.label.includes("New"))).toBe(false);
+  });
 });
 
 describe("CommandPalette", () => {

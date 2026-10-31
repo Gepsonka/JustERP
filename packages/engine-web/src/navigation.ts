@@ -23,6 +23,10 @@ export const navigationEntrySchema = z.object({
     .describe(
       'Lucide icon name (PascalCase like "Gift", or kebab-case like "shopping-cart") rendered by the shared Icon component; unknown names fall back to a neutral icon.',
     ),
+  // Singleton settings entities (issue #180): the backend sets `true` and
+  // links straight to `/app/settings/{entity}`. Absent for every other
+  // row so older payloads keep validating.
+  singleton: z.boolean().optional(),
 });
 
 export const navigationResponseSchema = z.object({
@@ -61,6 +65,31 @@ export function parseNavigationResponse(payload: unknown): NavigationResponse {
 export interface NavigationSection {
   name: string;
   items: FrontendNavigationEntry[];
+}
+
+/** Prefix every singleton settings form lives under (issue #180). */
+export const SETTINGS_PATH_PREFIX = "/app/settings/";
+
+/** Form path for one entity's settings page, e.g. `/app/settings/test.Settings`. */
+export function settingsPathFor(entity: string): string {
+  return `${SETTINGS_PATH_PREFIX}${entity}`;
+}
+
+/** Entity key from a settings path, or `null` for any other path. */
+export function entityFromSettingsPath(path: string): string | null {
+  if (!path.startsWith(SETTINGS_PATH_PREFIX)) return null;
+  const entity = path.slice(SETTINGS_PATH_PREFIX.length);
+  return entity.length > 0 && !entity.includes("/") ? entity : null;
+}
+
+/**
+ * True when the entry is a singleton settings row (issue #180): flagged
+ * by the backend, or already pointing at a settings path (registry
+ * entries from older backends). The shell renders these in its Settings
+ * area instead of under the app's regular navigation.
+ */
+export function isSettingsEntry(entry: FrontendNavigationEntry): boolean {
+  return entry.singleton === true || entityFromSettingsPath(entry.path) !== null;
 }
 
 /**

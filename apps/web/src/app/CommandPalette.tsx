@@ -35,7 +35,9 @@ function entityLabel(entity: string): string {
 /**
  * Flatten navigation entries into palette items: every entry links to its
  * page, and every `/app/{entity}` entry additionally offers a \"New …\"
- * item. Pure over the entries so tests cover the mapping without routing.
+ * item — except singleton settings entries (issue 180), which open
+ * their form directly and have no new-record page. Pure over the entries
+ * so tests cover the mapping without routing.
  */
 export function paletteItems(entries: readonly FrontendNavigationEntry[]): PaletteItem[] {
   const items: PaletteItem[] = [];
@@ -47,6 +49,10 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
       path: entry.path,
       icon: entry.icon,
     });
+    // Singletons never offer New: settings-path entries would not match
+    // the regex below anyway, but a flagged `/app/{entity}` entry
+    // (registry fallback) must be excluded explicitly.
+    if (entry.singleton === true) continue;
     const entity = entityFromAppPath(entry.path);
     if (entity !== null) {
       items.push({
