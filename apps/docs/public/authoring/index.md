@@ -1,0 +1,743 @@
+---
+title: "Build a module"
+sidebar_position: 1
+---
+
+# Build a module
+
+This guide builds, packages and ships a real module — **quality**, a small
+quality-inspection tracker — from an empty directory to a deployed
+distribution. Follow it top to bottom: every file is shown in full and every
+command is copy-pasteable. The example is deliberately small, but it touches
+every extension point a partner module needs: metadata (entity, views,
+permissions), a migration, a lifecycle hook, a module router, a scheduled
+job, and a frontend widget.
+
+The guide is written against what the platform does today. Where the
+architecture describes something that does not exist yet, the page says so
+instead of documenting the plan — see [Not yet supported](#not-yet-supported).
+
+## Prerequisites
+
+- The JustERP repository checked out with its Python and Node toolchains
+  installed (`uv sync`, `pnpm install`).
+- A running local stack (`supabase start` plus the API), because installing
+  a module writes to the database. The commands below use the shared local
+  database; nothing here touches production.
+- The conventions in `ARCHITECTURE.md` §9 (modules), §10 (extension
+  mechanisms) and §25 (the worked example this guide is based on).
+
+Work in a scratch directory **outside** `modules/` while authoring — the
+`modules/` folder is reserved for modules that ship with the platform:
+
+```bash
+mkdir -p ~/quality-guide && cd ~/quality-guide
+```
+
+## 1. Layout
+
+A module is a directory with a fixed shape. The CRM module
+(`modules/crm`) is the reference implementation:
+
+```text
+quality/
+  module.yaml                  # manifest: name, version, dependencies
+  metadata/
+    entities/quality_check.yaml
+    views/quality_check.form.yaml
+    views/quality_check.list.yaml
+    permissions.yaml
+  migrations/0001_init.sql      # forward-only; never edit after release
+  demo/quality_checks.yaml      # optional sample rows (loaded with --with-sample-data)
+  backend/                     # installable Python package (entry point)
+    pyproject.toml
+    src/erp_quality/__init__.py
+    src/erp_quality/api.py
+  frontend/                    # optional UI package
+    package.json
+    src/index.ts
+```
+
+`metadata/entities`, `metadata/views`, `metadata/permissions.yaml` (and the
+optional `metadata/record_rules.yaml`) are the authoring format the
+metadata compiler reads (`packages/erp-core/src/erp_core/metadata/sync.py`).
+Views are structurally checked; entities validate against
+`schemas/entity.schema.json`, permissions and record rules against
+`schemas/permissions.schema.json` and `schemas/record_rules.schema.json`.
+
+## 2. The manifest
+
+`module.yaml` declares identity, versioning and dependencies. The schema is
+`schemas/module.schema.json` — the fields below are the ones a partner
+module needs:
+
+```yaml
+name: quality
+title: Quality inspections
+version: 0.1.0
+license: Apache-2.0
+python_package: erp_quality
+frontend_package: "@justerp/module-quality"
+depends:
+  - core >=0.1
+category: Operations
+summary: Track quality inspections and inspection results.
+description: >
+  Records quality checks against received goods, with a validation hook
+  that requires notes when a check is put on hold, plus a summary endpoint
+  and a nightly reminder job.
+icon: ClipboardCheck
+navigation:
+  - section: Operations
+    label: Quality checks
+    path: /quality/checks
+    icon: ClipboardCheck
+```
+
+Rules that matter:
+
+- `name` must match `^[a-z][a-z0-9_]*$` and is the module's identity
+  everywhere: directory name, entry-point name, table-schema prefix,
+  URL prefix `/api/v1/m/quality`.
+- `version` is a free-form string, but upgrades are forward-only (see
+  [Versions and upgrades](#versions-and-upgrades)): bump it for every
+  change you ship.
+- `depends` entries are PEP 440 requirements against other module names.
+  Depending on `core` gives you naming series, audit fields and the base
+  roles. Depending on `crm` (for example) would let your hooks and routers
+  read `crm.Customer` — but every dependency must be installed before your
+  module, so depend only on what you use.
+- `python_package` / `frontend_package` are optional until you ship a
+  backend / frontend package; `erp build` and the web discovery use them to
+  find your code.
+- `navigation` entries use Lucide icon names (`icon: ClipboardCheck`);
+  the icon must exist in `lucide-react`.
+
+Validate the manifest offline before going further:
+
+```bash
+uv run --all-packages --all-groups python - <<'EOF'
+import yaml, jsonschema, json
+manifest = yaml.safe_load(open("quality/module.yaml"))
+schema = json.load(open("schemas/module.schema.json"))
+jsonschema.validate(manifest, schema)
+print("module.yaml is valid")
+EOF
+```
+
+(Paths are relative to the repository root.)
+
+## 3. The entity
+
+`metadata/entities/quality_check.yaml`:
+
+```yaml
+entity: QualityCheck
+module: quality
+table: quality.check
+label: Quality check
+submittable: true
+naming:
+  series: "QC-.#####"
+title_field: title
+search_fields: [title, result]
+fields:
+  - name: title
+    type: data
+    label: Title
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: inspection_date
+    type: date
+    label: Inspection date
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: result
+    type: select
+    label: Result
+    required: true
+    options: { choices: [pass, fail, hold] }
+    in_list_view: true
+    in_filter: true
+  - name: notes
+    type: long_text
+    label: Notes
+```
+
+- `entity` is the document type; the platform addresses it as the entity
+  key `quality.QualityCheck` (`Module.Entity`).
+- `table` is the physical table as `schema.table`. The schema is
+  conventionally the module name; the migration creates it.
+- `naming` is the naming series object: `series` is dot-separated parts
+  with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date
+  tokens, and `{field}` interpolation (see
+  `packages/erp-core/src/erp_core/naming.py`); `gap_free` is optional.
+- `submittable: true` enables the draft → submitted lifecycle
+  (`submit` / `cancel` actions with optimistic locking).
+- Field types are the platform vocabulary from
+  `packages/erp-core/src/erp_core/metadata/patches.py`: `data`, `text`,
+  `long_text`, `rich_text`, `int`, `decimal`, `currency`, `percent`,
+  `quantity`, `check`, `date`, `datetime`, `time`, `select`,
+  `multi_select`, `link`, `dynamic_link`, `table`, `attachment`, `image`,
+  `json`, `computed`. Use `select` with `options: { choices: [...] }` for
+  a fixed vocabulary like the result above. See the
+  [module definition reference](definition.md) for every field flag
+  (`required`, `read_only`, `unique`, `default`, `depends_on`,
+  `permlevel`, `allow_on_submit`, `in_list_view`, `in_filter`).
+
+Tenant admins can add their own custom fields to this entity later without
+any code change (the customization layer); your YAML is the base they
+extend. Custom fields appear in the per-tenant API document, not in your
+module.
+
+## 4. Views
+
+One form and one list view, in `metadata/views/`. View types are `form`,
+`list`, `kanban`, `calendar` and `report`. View keys read `Entity.type`
+(`QualityCheck.form`); the sync prefixes the module. Layouts are lists
+of container elements (`tab` → `section` → `field` on forms;
+`table` → `column` on lists) with stable ids — never rename an element
+id in place, because patches and customizations target it:
+
+`metadata/views/quality_check.form.yaml`:
+
+```yaml
+view: QualityCheck.form
+entity: quality.QualityCheck
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_title, field: title }
+          - field: { id: f_inspection_date, field: inspection_date }
+          - field: { id: f_result, field: result }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_notes, field: notes }
+```
+
+`metadata/views/quality_check.list.yaml`:
+
+```yaml
+view: QualityCheck.list
+entity: quality.QualityCheck
+type: list
+layout:
+  - table:
+      id: tbl_quality_checks
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_title, field: title }
+      - column: { id: c_inspection_date, field: inspection_date }
+      - column: { id: c_result, field: result }
+```
+
+The web app renders these views from metadata — no frontend code is needed
+for standard CRUD. Write a frontend package only when you need custom
+widgets, slots or actions (see [step 8](#8-the-frontend-optional-but-recommended)).
+
+## 5. Permissions
+
+`metadata/permissions.yaml` grants the entity rights to roles. Every
+right is a flat boolean on the permission (`create`, `read`, `write`,
+`delete`, `submit`, `cancel`, `export`, `print`, plus `if_owner` to scope
+row rights to owned rows). Omitted rights are denied:
+
+```yaml
+permissions:
+  - entity: quality.QualityCheck
+    role: Tenant Admin
+    permlevel: 0
+    create: true
+    read: true
+    write: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: quality.QualityCheck
+    role: Quality Manager
+    permlevel: 0
+    create: true
+    read: true
+    write: true
+    delete: true
+    submit: true
+    cancel: true
+  - entity: quality.QualityCheck
+    role: Quality Inspector
+    permlevel: 0
+    create: true
+    read: true
+    write: true
+    submit: true
+```
+
+Keep grants minimal: every right is a flat boolean on the permission
+(`create`, `read`, `write`, `delete`, `submit`, `cancel`, `export`,
+`print`, plus `if_owner` to scope row rights to owned rows). Omitted
+rights are denied. The generic API enforces them on every request, and
+the per-tenant OpenAPI document only lists operations the caller's roles
+allow. Users with no grant on the entity do not see it at all.
+
+## 6. The migration
+
+`migrations/0001_init.sql` creates the schema and table. Migrations are
+forward-only: once a migration has shipped, never edit it — add a new
+numbered file. The platform records a SHA-256 checksum per migration and
+refuses to run a changed file:
+
+```sql
+-- 0001_init.sql: quality check table.
+create schema if not exists quality;
+
+SELECT core.create_entity_table('quality', 'check', false);
+
+ALTER TABLE quality.check
+  ADD COLUMN title text NOT NULL,
+  ADD COLUMN inspection_date date NOT NULL,
+  ADD COLUMN result text NOT NULL,
+  ADD COLUMN notes text;
+```
+
+`core.create_entity_table(schema, table, is_child)` creates the table with
+the platform columns (id, name, owner, tenant, version, docstatus,
+timestamps). Your migration only adds business columns. Keep the
+expand/contract discipline for later changes: first add the new
+column/table (expand), migrate data, then remove the old one in a later
+migration (contract) — never rename or drop in the same migration that
+adds its replacement.
+
+## 7. The backend package
+
+Backend code is an installable Python package that exposes the module
+through the `erp.modules` entry-point group (exactly like `modules/crm`;
+see its `pyproject.toml` and `src/erp_crm/__init__.py`).
+
+`backend/pyproject.toml`:
+
+```toml
+[project]
+name = "justerp-module-quality"
+version = "0.1.0"
+description = "JustERP quality module: inspection tracking"
+requires-python = ">=3.12"
+# No runtime dependencies: a module backend runs inside the platform
+# virtualenv, and image builds cannot resolve workspace packages from an index.
+dependencies = []
+
+[project.entry-points."erp.modules"]
+quality = "erp_quality:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_quality"]
+```
+
+`backend/src/erp_quality/__init__.py` — register a hook, a router and a
+scheduled job:
+
+```python
+"""Quality module: inspection tracking."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from erp_core.errors import ValidationError
+from erp_core.hooks import HookContext
+from erp_core.jobs import scheduled
+from erp_core.modules.registration import Module, RegistrationContext
+
+from erp_quality.api import router
+
+__all__ = ["QualityModule", "module", "require_notes_on_hold"]
+
+
+async def require_notes_on_hold(doc: dict[str, Any], ctx: HookContext) -> None:
+    """Hold results must explain why: block submit without notes."""
+    if doc.get("result") == "hold" and not (doc.get("notes") or "").strip():
+        raise ValidationError(
+            "notes are required when a check is put on hold",
+            field_errors=[{"field": "notes", "message": "required for hold"}],
+        )
+
+
+@scheduled("0 6 * * *", name="quality.nightly_reminder")
+async def nightly_reminder(ctx: object) -> None:
+    """Remind quality managers about open checks (runs daily 06:00)."""
+
+
+class QualityModule(Module):
+    """Quality module: registers hooks, routers and jobs."""
+
+    name = "quality"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        # Production wiring goes through ctx: the engine dispatches from
+        # the frozen registry built here, not from global decorators.
+        ctx.hooks.register(
+            "quality.QualityCheck",
+            "validate",
+            require_notes_on_hold,
+            priority=100,
+        )
+        ctx.routers.add(router)
+
+
+module = QualityModule()
+```
+
+Notes on this file, because the signatures are exact:
+
+- `ctx.hooks.register(entity, event, fn, priority=...)` is the production
+  wiring: the engine dispatches from the frozen registry built by
+  `register()`. The `@hook` decorator targets the global registry used
+  in unit tests — decorating without registering leaves the hook
+  silently inactive at runtime. Lower `priority` runs first; hooks on
+  the same event chain until one raises, which blocks the transition.
+  Hook functions are async — the platform calls them as
+  `await fn(doc, ctx)`. A hook receives the document dict and raises to
+  block the transition: raise `erp_core.errors.ValidationError` (mapped
+  to HTTP 400 with the `errors` envelope) — any other exception escapes
+  as a 500, so never raise bare `ValueError`.
+- `@scheduled(cron, name=...)` takes the cron expression positionally
+  and parses it eagerly — an invalid expression fails at import time.
+- `ctx.routers.add(router)` without a prefix mounts the router at
+  `/api/v1/m/quality`; pass `prefix="/v2"` for a versioned sub-path.
+
+`backend/src/erp_quality/api.py` — a module router. Routers mount with
+router-level auth, tenant, rate-limit and enablement guards, so each route
+only declares its own grant:
+
+```python
+"""Quality module routers: ``GET /api/v1/m/quality/summary``."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+from uuid import UUID
+
+from erp_api.resource.common import _filter_fields, _offset_placeholders, _split_table
+from erp_api.resource.compiled import _read_spec
+from erp_core.deps import RequestContext, TransactionContext
+from erp_core.filters import compile_filter, compile_to_sql
+from erp_core.permissions import PermissionStore, record_filter, require_permission
+from fastapi import APIRouter, Depends
+from pydantic import BaseModel, Field
+
+QUALITY_CHECK = "quality.QualityCheck"
+
+
+class QualitySummary(BaseModel):
+    """Open quality checks per result for the caller's tenant."""
+
+    counts: dict[str, int] = Field(description="Documents per result value")
+    total: int = Field(description="Documents visible to the caller")
+
+
+router = APIRouter()
+
+
+@router.get(
+    "/summary",
+    response_model=QualitySummary,
+    summary="Open quality checks per result",
+    operation_id="quality_check_summary",
+)
+async def quality_summary(
+    ctx: Annotated[RequestContext, Depends(require_permission(QUALITY_CHECK, "read"))],
+    tx: TransactionContext,
+) -> QualitySummary:
+    """Count visible checks per result (tenant-scoped, record rules apply)."""
+    tenant_id = UUID(ctx.tenant_id)
+    bundle, _select_list = await _read_spec(tx, tenant_id, QUALITY_CHECK)
+    grants = await PermissionStore().for_entity(
+        tx.connection, tenant_id=tenant_id, entity_key=QUALITY_CHECK
+    )
+    node = record_filter(
+        grants,
+        roles=ctx.roles,
+        user_id=ctx.user_id,
+        tenant_id=ctx.tenant_id,
+        entity_key=QUALITY_CHECK,
+        right="read",
+    )
+    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
+    params: list[Any] = [tenant_id]
+    if node is not None:
+        # Same compilation as ``compiled._record_clause``: hidden rows are
+        # excluded before aggregation, not after.
+        predicate = compile_filter(node, fields=_filter_fields(bundle.spec))
+        if predicate is not None:
+            sql, bound = compile_to_sql(predicate)
+            clauses.append(f"({_offset_placeholders(sql, len(params))})")
+            params.extend(bound.values())
+    schema, table = _split_table(bundle.entity.table)
+    rows = await tx.connection.fetch(
+        f'SELECT result, COUNT(*) AS n FROM "{schema}"."{table}"'
+        f" WHERE {' AND '.join(clauses)} GROUP BY result",
+        *params,
+    )
+    counts = {str(row["result"]): int(row["n"]) for row in rows}
+    return QualitySummary(counts=counts, total=sum(counts.values()))
+```
+
+This mirrors `modules/crm/src/erp_crm/api.py`, the reference router.
+`require_permission(entity, right)` rejects callers without the grant
+(403); the tenant comes from the authenticated session, never from the
+request body.
+
+## 8. The frontend (optional but recommended)
+
+The metadata renderer already covers CRUD. Add a frontend package when you
+need a custom widget, a slot component, or a row action. The web app
+discovers frontends by scanning `modules/*/frontend/package.json`
+(`apps/web/scripts/generate-modules.ts`), so the package must sit at
+`frontend/` in the module directory:
+
+`frontend/package.json`:
+
+```json
+{
+  "name": "@justerp/module-quality",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "peerDependencies": {
+    "@justerp/engine": "workspace:*"
+  }
+}
+```
+
+`frontend/src/index.ts` (typed exactly like this — the registry
+rejects unknown slot names at startup, and the web typecheck rejects
+untyped components):
+
+```ts
+import { defineFrontendModule } from "@justerp/engine";
+import type { SlotProps, WidgetProps } from "@justerp/engine";
+
+function ResultWidget({ value, onChange, readOnly }: WidgetProps): null {
+  void value;
+  void onChange;
+  void readOnly;
+  return null;
+}
+
+function QualityHeaderTip(_props: SlotProps): null {
+  return null;
+}
+
+export default defineFrontendModule({
+  name: "quality",
+  widgets: {
+    // Custom widget for the result field on quality forms.
+    "quality.QualityCheck.result": ResultWidget,
+  },
+  slots: {
+    // Extra panel under the quality check form header.
+    "quality.QualityCheck.form.header": QualityHeaderTip,
+  },
+  navigation: [
+    {
+      section: "Operations",
+      label: "Quality checks",
+      path: "/quality/checks",
+      icon: "ClipboardCheck",
+    },
+  ],
+});
+```
+
+Widget keys are `module.Entity.field`; slot names carry the full entity
+key (`quality.QualityCheck.form.header`), following
+`{entity}.form.header|sidebar|footer|tab:{tabId}`,
+`{entity}.list.toolbar|row_actions`, `app.dashboard.widgets` and
+`app.navbar.right`. Row actions receive the document, a visibility
+predicate and a `run(doc, api)` callback whose `api` only offers
+`openDialog` and `notify` — there is no generic POST helper (see
+[Not yet supported](#not-yet-supported)).
+
+After adding or changing a frontend package, install it into the web
+app so the import resolves, then regenerate the web index and check it
+in:
+
+```bash
+pnpm --filter @justerp/web add <published-frontend-package>
+# local development loop against this checkout:
+# pnpm --filter @justerp/web add file:../../modules/quality/frontend
+pnpm --filter @justerp/web build:modules
+pnpm --filter @justerp/web build:modules --check
+```
+
+## 9. Install, enable, call
+
+Author outside `modules/`; install into a checkout that has the module
+under `modules/quality` (copy the directory there — the metadata compiler
+reads it from the repository tree) and install the backend package into
+the platform virtualenv:
+
+```bash
+cp -r ~/quality-guide/quality <repo>/modules/quality
+uv pip install -e <repo>/modules/quality/backend --python <repo>/.venv/bin/python
+```
+
+Install the module (applies `migrations/*.sql` in order, records
+checksums, syncs metadata), then enable it for a tenant:
+
+```bash
+uv run erp modules install quality
+uv run erp tenant enable <tenant-slug> quality
+```
+
+`erp modules install` verifies every migration before applying any of
+them; `erp tenant enable` flips the module on for one tenant without
+touching others. Check what is installed:
+
+```bash
+uv run erp modules list
+uv run erp metadata compile --check
+```
+
+`metadata compile --check` recompiles every module's YAML and fails on
+drift — run it after every metadata edit.
+
+Create a tenant first if you do not have one (local Supabase):
+
+```bash
+export SUPABASE_URL=http://127.0.0.1:54321
+export SUPABASE_SERVICE_ROLE_KEY=<service-role-key>
+export DATABASE_URL=<owner-database-url>
+export ENGINE_DATABASE_URL=<engine-database-url>
+uv run erp tenant create <tenant-slug> --admin-email admin@example.com \
+  --password-stdin --modules quality <<<"<admin-password>"
+```
+
+Without `--password-stdin` the CLI generates a password and prints it
+once. `metadata compile --check` below reads `ENGINE_DATABASE_URL`
+(the engine connection string), not `DATABASE_URL`.
+
+Then call the API with a Supabase Auth JWT for a member of that tenant
+(the `Authorization: Bearer <jwt>` header; the tenant comes from the
+session, switch with `POST /api/v1/session/switch-tenant`):
+
+```bash
+curl -H "Authorization: Bearer <jwt>" \
+  http://localhost:8000/api/v1/m/quality/summary
+```
+
+and the generic endpoints work for the new entity immediately:
+
+```bash
+curl -H "Authorization: Bearer <jwt>" -H 'Content-Type: application/json' \
+  -d '{"title":"Incoming inspection","inspection_date":"2026-11-02","result":"pass"}' \
+  http://localhost:8000/api/v1/resource/quality.QualityCheck
+```
+
+## 10. Test the module
+
+There is no `erp test`. Modules are tested the way the platform tests
+itself — with pytest:
+
+- **Offline metadata tests** (no database): validate the manifest against
+  `schemas/module.schema.json`, load the entity YAML through
+  `load_module_metadata`, compile it with `compile_module`, and assert on
+  fields, views and permissions. The CRM module's
+  `test_customer_meta.py` is the pattern to copy.
+- **Database tests** (`pytest -m db`): install the module against the test
+  database, exercise hooks, routers and jobs end to end, then uninstall.
+  The CRM module's `test_crm_api.py` / `test_crm_customer.py` show the
+  harness; keep database tests in the module's own `tests/` directory.
+
+At minimum, assert that your entity compiles, your hook rejects the case
+it guards, and your router is mounted under `/api/v1/m/<module>`.
+
+## 11. Ship it
+
+A distribution is a `justerp.deploy.yaml` file plus container images.
+List the module with a source — the local path for development, a git
+URL or a package for partners:
+
+```yaml
+apiVersion: justerp/v1
+kind: Distribution
+name: acme-quality
+version: 0.1.0
+platform: ">=0.1,<0.2"
+modules:
+  - name: core
+    source: builtin
+  - name: quality
+    source:
+      git: https://github.com/acme/justerp-module-quality.git
+      ref: v0.1.0
+defaults:
+  enabled_for_new_tenants: [core, quality]
+image:
+  registry: ghcr.io/acme
+  name: acme-erp
+  platforms: [linux/amd64, linux/arm64]
+```
+
+Build and verify:
+
+```bash
+uv run erp build --manifest justerp.deploy.yaml --out dist/
+```
+
+`erp build` resolves each source, installs the backend package into the
+image, and bundles the metadata, migrations and frontend. `ref` should be
+a tag, never a branch: a distribution must rebuild byte-identically.
+
+## Versions and upgrades
+
+- Bump `version` in `module.yaml` (and the backend `pyproject.toml`) for
+  every change you ship.
+- Schema changes are new numbered migrations (`0002_*.sql`, ...). Never
+  edit a shipped migration: the checksum ledger rejects changed files,
+  and existing installations already applied the old content.
+- Metadata-only changes (fields, views, permissions) need no migration —
+  `erp modules upgrade quality` re-syncs them. Metadata sync is
+  authoritative: entities, views or permissions removed from YAML are
+  deactivated for every tenant.
+- `depends` ranges (`core >=0.1`) are resolved at install time; widen a
+  range only after testing against the newer dependency.
+
+## Not yet supported
+
+Honest limits you will hit, so you can plan around them instead of
+discovering them late:
+
+- **No module patches from YAML.** You can extend another module's
+  entity or view with the patch engine, but today the only authoring path
+  is inserting rows into `meta.patch` with SQL; modules cannot ship
+  `patches.yaml` files yet. Cross-module logic (hooks, routers, jobs on
+  another module's entity) works fine — metadata patching does not.
+- **Remote modules are not installable yet.** The deploy manifest accepts
+  `remote_modules: [{url}]` and the SDK validates manifests and webhook
+  signatures, but there is no `register-remote` flow, no validation
+  webhooks and no managed entities — see
+  [Remote modules](../remote-modules/index.md).
+- **No tenant-authored server scripts.** Sandboxed server scripts are a
+  later phase (`ARCHITECTURE.md` §10.8); all logic ships in your backend
+  package.
+- **The frontend action API is minimal.** Row actions get `openDialog`
+  and `notify` only — no generic REST helper and no toasts.
+- **`@computed` fields are reserved.** The decorator exists but nothing
+  reads it yet; compute derived values in a `before_validate` hook or in
+  the router instead.

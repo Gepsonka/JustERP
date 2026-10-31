@@ -15,6 +15,36 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "modules/optional-modules" },
       items: ["modules/optional-modules"],
     },
+    {
+      type: "category",
+      label: "Module authoring",
+      link: { type: "doc", id: "authoring/index" },
+      items: ["authoring/index", "authoring/definition"],
+    },
+    {
+      type: "category",
+      label: "Extensions",
+      link: { type: "doc", id: "extensions/index" },
+      items: ["extensions/index"],
+    },
+    {
+      type: "category",
+      label: "API",
+      link: { type: "doc", id: "api/index" },
+      items: ["api/index", "api-reference/index", "api-reference/paths", "api-reference/schemas"],
+    },
+    {
+      type: "category",
+      label: "Remote modules",
+      link: { type: "doc", id: "remote-modules/index" },
+      items: ["remote-modules/index"],
+    },
+    {
+      type: "category",
+      label: "Frontend",
+      link: { type: "doc", id: "frontend/index" },
+      items: ["frontend/index"],
+    },
   ],
 };
 
