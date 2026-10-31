@@ -66,7 +66,7 @@ test belongs in the bridge module.
 
 Master data (currencies, units, countries) is the one optional module
 many apps want but none may require — a build without it must still
-work. Declare an *optional* dependency and degrade when it is absent:
+work. Declare an _optional_ dependency and degrade when it is absent:
 
 ```yaml
 # modules/sales/module.yaml

@@ -15,14 +15,14 @@ Record names are assigned automatically (`CURR-00001`, `FX-2026-00001`,
 
 ## Currencies
 
-| Field          | Meaning                                                                          |
-| -------------- | -------------------------------------------------------------------------------- |
-| Code           | ISO 4217 code (`USD`, `EUR`, `JPY`). Stored uppercase; the business key.         |
-| Currency name  | `US Dollar`.                                                                     |
-| Symbol         | `$`, `€`, `¥` — empty where no single standard sign exists.                      |
-| Decimal places | ISO minor units (`2` for USD, `0` for JPY, `3` for BHD).                         |
-| Rounding rule  | `half_up` (default), `half_even`, `up` (away from zero), `down` (toward zero).   |
-| Active         | Inactive currencies stay in history but are hidden from pickers.                 |
+| Field          | Meaning                                                                        |
+| -------------- | ------------------------------------------------------------------------------ |
+| Code           | ISO 4217 code (`USD`, `EUR`, `JPY`). Stored uppercase; the business key.       |
+| Currency name  | `US Dollar`.                                                                   |
+| Symbol         | `$`, `€`, `¥` — empty where no single standard sign exists.                    |
+| Decimal places | ISO minor units (`2` for USD, `0` for JPY, `3` for BHD).                       |
+| Rounding rule  | `half_up` (default), `half_even`, `up` (away from zero), `down` (toward zero). |
+| Active         | Inactive currencies stay in history but are hidden from pickers.               |
 
 The installation ships every active ISO 4217 currency with its ISO minor
 units, so a new tenant starts with USD, EUR, JPY and 160 others ready.
@@ -39,12 +39,12 @@ a stored USD → EUR quote also answers EUR → USD with its inverse.
 
 ## Units of measure
 
-| Field    | Meaning                                                      |
-| -------- | ------------------------------------------------------------ |
-| Unit name| `Kilogram`.                                                  |
-| Symbol   | `kg` — the business key. Case matters (`m` is not `M`).      |
-| Category | `Count`, `Mass`, `Volume`, `Length` or `Time`.               |
-| Active   | Inactive units stay in history but are hidden from pickers.  |
+| Field     | Meaning                                                     |
+| --------- | ----------------------------------------------------------- |
+| Unit name | `Kilogram`.                                                 |
+| Symbol    | `kg` — the business key. Case matters (`m` is not `M`).     |
+| Category  | `Count`, `Mass`, `Volume`, `Length` or `Time`.              |
+| Active    | Inactive units stay in history but are hidden from pickers. |
 
 The installation ships a standard set — unit, piece, dozen, kg, g,
 tonne, litre, millilitre, metre, centimetre, kilometre, hour, day —
@@ -104,8 +104,11 @@ except UnknownServiceError:
 
 if currency is not None:
     total = await currency.convert(
-        connection, tenant_id=tenant_id, amount=amount,
-        from_currency=order.currency_id, to_currency=base.id,
+        connection,
+        tenant_id=tenant_id,
+        amount=amount,
+        from_currency=order.currency_id,
+        to_currency=base.id,
         on_date=order.posting_date,
     )
 ```
@@ -121,7 +124,7 @@ Depending on master data is optional by design:
   hide or skip the feature instead of failing the request. See
   [Optional modules](optional-modules.md) for the rules.
 - Money stays `Decimal`: `round_currency(amount, decimal_places,
-  rounding)` for per-currency rounding, `convert_currency(...)` for the
+rounding)` for per-currency rounding, `convert_currency(...)` for the
   rate-table lookup, `convert_uom(...)` for chained unit conversion.
 - In tests, seed a tenant with `ensure_fixtures(connection, tenant_id)`
   (idempotent) instead of hand-writing ISO rows.
