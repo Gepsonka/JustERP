@@ -25,6 +25,13 @@ from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import (
+    delete_widget_rows,
+    disable_modules,
+    drop_widget,
+    enable_modules,
+    ensure_widget,
+)
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -32,7 +39,7 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-ENTITY = "crm.Customer"
+ENTITY = "t99.Widget"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
@@ -80,8 +87,11 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a")
     tenant_b = await _make_member(admin, "b")
+    await enable_modules(admin, tenant_a["tenant_id"])
+    await enable_modules(admin, tenant_b["tenant_id"])
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
     finally:
@@ -89,9 +99,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM meta.customization WHERE target = $1", ENTITY)
             await admin.execute("DELETE FROM meta.entity WHERE key = $1", "test.ChildDoc")
             for tenant in (tenant_a, tenant_b):
-                await admin.execute(
-                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
-                )
+                await delete_widget_rows(admin, tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1",
                     tenant["tenant_id"],
@@ -112,7 +120,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await disable_modules(admin, tenant["tenant_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -220,7 +230,7 @@ async def test_writes_require_tenant_admin(seed: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["Bad", "1abc", "a", "name", "custom", "customer_name", "has space", "has-dash"],
+    ["Bad", "1abc", "a", "name", "custom", "widget_name", "has space", "has-dash"],
 )
 async def test_invalid_and_clashing_names_rejected(seed: dict[str, Any], name: str) -> None:
     app = _app_for(seed["tenant_a"])
@@ -356,7 +366,7 @@ async def test_delete_deactivates_but_keeps_values(seed: dict[str, Any]) -> None
             app,
             "POST",
             f"/api/v1/resource/{ENTITY}",
-            json={"customer_name": "Keeps", "loyalty_tier": "Gold"},
+            json={"widget_name": "Keeps", "loyalty_tier": "Gold"},
         )
     ).json()
 
@@ -367,7 +377,7 @@ async def test_delete_deactivates_but_keeps_values(seed: dict[str, Any]) -> None
     admin = await _admin(seed["tenant_a"]["tenant_id"])
     try:
         stored = await admin.fetchrow(
-            "SELECT custom FROM crm.customer WHERE tenant_id = $1 AND id = $2",
+            "SELECT custom FROM t99.widget WHERE tenant_id = $1 AND id = $2",
             seed["tenant_a"]["tenant_id"],
             UUID(document["id"]),
         )
@@ -434,7 +444,7 @@ async def test_custom_values_validated_server_side(seed: dict[str, Any]) -> None
     assert tier.status_code == 201, tier.text
 
     missing_required = await _request(
-        app, "POST", f"/api/v1/resource/{ENTITY}", json={"customer_name": "No VIP"}
+        app, "POST", f"/api/v1/resource/{ENTITY}", json={"widget_name": "No VIP"}
     )
     assert missing_required.status_code == 400, missing_required.text
     assert any(error["field"] == "vip_code" for error in missing_required.json()["errors"])
@@ -443,7 +453,7 @@ async def test_custom_values_validated_server_side(seed: dict[str, Any]) -> None
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        json={"customer_name": "Bad", "vip_code": "v1", "loyalty_tier": "Diamond"},
+        json={"widget_name": "Bad", "vip_code": "v1", "loyalty_tier": "Diamond"},
     )
     assert bad_choice.status_code == 400, bad_choice.text
 
@@ -451,7 +461,7 @@ async def test_custom_values_validated_server_side(seed: dict[str, Any]) -> None
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        json={"customer_name": "Unknown", "vip_code": "v1", "nope": "x"},
+        json={"widget_name": "Unknown", "vip_code": "v1", "nope": "x"},
     )
     assert unknown_key.status_code == 400, unknown_key.text
 
@@ -459,7 +469,7 @@ async def test_custom_values_validated_server_side(seed: dict[str, Any]) -> None
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        json={"customer_name": "Fine", "vip_code": "v1", "loyalty_tier": "Silver"},
+        json={"widget_name": "Fine", "vip_code": "v1", "loyalty_tier": "Silver"},
     )
     assert ok.status_code == 201, ok.text
     assert ok.json()["loyalty_tier"] == "Silver"
@@ -489,7 +499,7 @@ async def test_int_type_coerced_and_validated(seed: dict[str, Any]) -> None:
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        json={"customer_name": "Bad int", "visit_count": "many"},
+        json={"widget_name": "Bad int", "visit_count": "many"},
     )
     assert bad.status_code == 400, bad.text
 
@@ -497,7 +507,7 @@ async def test_int_type_coerced_and_validated(seed: dict[str, Any]) -> None:
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        json={"customer_name": "Counted", "visit_count": 3},
+        json={"widget_name": "Counted", "visit_count": 3},
     )
     assert ok.status_code == 201, ok.text
     assert ok.json()["visit_count"] == 3

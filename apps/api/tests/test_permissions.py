@@ -29,7 +29,6 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
-from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
