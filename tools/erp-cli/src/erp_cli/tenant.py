@@ -30,11 +30,11 @@ import yaml
 from erp_core import naming
 from erp_core.db import EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.modules.activation import plan_disable, plan_enable
+from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
-from erp_core.modules.resolver import resolve_auto_install
 
 from erp_cli.common import (
-    closure,
     manifests_or_error,
     ordered_for,
     repo_root,
@@ -162,21 +162,30 @@ def _enable_plan(
     requested: list[str],
     manifests: dict[str, ModuleManifest],
     installed: set[str],
+    already_enabled: set[str] | None = None,
 ) -> list[str]:
-    """Dependency-ordered enable list: deps first, then auto-install bridges."""
+    """Dependency-ordered enable list: core, deps, then auto-install bridges.
+
+    Bridges trigger on the tenant's enabled set plus this request (so
+    enabling ``inventory`` when ``sales`` is already enabled auto-enables
+    ``sales_inventory``); modules the tenant already has are skipped.
+    """
     for name in requested:
         validate_module_name(name)
         if name not in manifests:
             raise typer.BadParameter(f"unknown module: {name!r}")
-    ordered = ordered_for(requested, manifests)
-    bridges = resolve_auto_install(set(ordered), manifests)
-    full = ordered_for(sorted(set(ordered) | bridges), manifests)
-    missing = [name for name in full if name not in installed]
+    try:
+        plan = plan_enable(set(requested), already_enabled or set(), manifests)
+    except ModuleActivationError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    full = [*plan.to_enable, *plan.already_enabled]
+    ordered = ordered_for(sorted(set(full)), manifests)
+    missing = [name for name in ordered if name not in installed]
     if missing:
         raise typer.BadParameter(
             f"module(s) not installed (run `erp modules install` first): {', '.join(missing)}"
         )
-    return full
+    return [name for name in ordered if name in set(plan.to_enable)]
 
 
 async def _installed_names(conn: asyncpg.Connection) -> set[str]:
@@ -516,6 +525,11 @@ async def _load_sample(
 def enable(
     tenant: str = typer.Argument(..., help="Tenant slug"),
     module: str = typer.Argument(..., help="Module name, e.g. crm"),
+    preview: bool = typer.Option(
+        False,
+        "--preview",
+        help="Show which modules would be enabled, changing nothing",
+    ),
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
@@ -524,20 +538,34 @@ def enable(
     _validate_slug(tenant)
     validate_module_name(module)
     url = resolve_database_url(database_url)
-    plan, newly = asyncio.run(_enable_flow(url, tenant, [module]))
+    plan, newly = asyncio.run(_enable_flow(url, tenant, [module], preview=preview))
     for name in plan:
         state = "enabled" if name in newly else "already enabled"
         typer.echo(f"tenant {tenant!r}: module {name} {state}")
 
 
-async def _enable_flow(url: str, slug: str, requested: list[str]) -> tuple[list[str], list[str]]:
+async def _enabled_names(conn: asyncpg.Connection, tenant_id: UUID) -> set[str]:
+    """Modules the tenant already has enabled (bridge triggers read this)."""
+    rows = await conn.fetch(
+        "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
+        tenant_id,
+    )
+    return {str(r["module"]) for r in rows}
+
+
+async def _enable_flow(
+    url: str, slug: str, requested: list[str], *, preview: bool = False
+) -> tuple[list[str], list[str]]:
     conn = await asyncpg.connect(url)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
             raise typer.BadParameter(f"unknown tenant: {slug!r}")
         installed = await _installed_names(conn)
-        plan = _enable_plan(requested, manifests_or_error(repo_root()), installed)
+        already = await _enabled_names(conn, tenant_id)
+        plan = _enable_plan(requested, manifests_or_error(repo_root()), installed, already)
+        if preview:
+            return plan, []
         newly = await _enable_modules(conn, tenant_id, plan)
         return plan, newly
     finally:
@@ -548,66 +576,71 @@ async def _enable_flow(url: str, slug: str, requested: list[str]) -> tuple[list[
 def disable(
     tenant: str = typer.Argument(..., help="Tenant slug"),
     module: str = typer.Argument(..., help="Module name, e.g. crm"),
+    preview: bool = typer.Option(
+        False,
+        "--preview",
+        help="Show which enabled modules would also be disabled, changing nothing",
+    ),
+    force: bool = typer.Option(
+        False,
+        "--force",
+        help="Also disable dependents and bridges that need this module",
+    ),
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
 ) -> None:
-    """Disable a module for a tenant (data is kept, the module can be re-enabled)."""
+    """Disable a module for a tenant (data is kept, the module can be re-enabled).
+
+    Disabling previews every enabled module that would also be disabled
+    (dependents plus ``auto_install`` bridges whose triggers break) and
+    needs ``--force`` to proceed while others are affected; ``core`` is
+    always enabled and cannot be disabled.
+    """
     _validate_slug(tenant)
     validate_module_name(module)
     url = resolve_database_url(database_url)
-    asyncio.run(_disable_flow(url, tenant, module))
+    asyncio.run(_disable_flow(url, tenant, module, preview=preview, force=force))
 
 
-async def _disable_flow(url: str, slug: str, module: str) -> None:
+async def _disable_flow(url: str, slug: str, module: str, *, preview: bool, force: bool) -> None:
     conn = await asyncpg.connect(url)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
             raise typer.BadParameter(f"unknown tenant: {slug!r}")
-        row = await conn.fetchrow(
-            "select state from meta.tenant_module where tenant_id = $1 and module = $2",
-            tenant_id,
-            module,
-        )
-        if row is None or str(row["state"]) != "enabled":
+        enabled = await _enabled_names(conn, tenant_id)
+        if module not in enabled:
             typer.echo(f"tenant {slug!r}: module {module} already disabled")
             return
-        dependents = await _dependents(conn, tenant_id, module)
-        if dependents:
-            typer.echo(
-                f"warning: still-enabled module(s) depend on {module}: {', '.join(dependents)}"
+        try:
+            plan = plan_disable(module, enabled, manifests_or_error(repo_root()))
+        except ModuleActivationError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        extra = [name for name in plan.to_disable if name != module]
+        if preview or (extra and not force):
+            cascade = ", ".join(extra) if extra else "(nothing else)"
+            unaffected = ", ".join(plan.unaffected) if plan.unaffected else "(none)"
+            typer.echo(f"tenant {slug!r}: disabling {module} would also disable: {cascade}")
+            typer.echo(f"unaffected: {unaffected}")
+            if preview:
+                return
+            raise typer.BadParameter(
+                f"refusing to disable {module!r} while {', '.join(extra)} need it;"
+                " re-run with --force to disable them too (data is kept)"
             )
-        await conn.execute(
-            "update meta.tenant_module set state = 'disabled', updated_at = now()"
-            " where tenant_id = $1 and module = $2",
-            tenant_id,
-            module,
-        )
+        for name in plan.to_disable:
+            await conn.execute(
+                "update meta.tenant_module set state = 'disabled', updated_at = now()"
+                " where tenant_id = $1 and module = $2",
+                tenant_id,
+                name,
+            )
         typer.echo(f"tenant {slug!r}: module {module} disabled (data kept)")
+        for name in extra:
+            typer.echo(f"tenant {slug!r}: module {name} disabled (needed {module})")
     finally:
         await conn.close()
-
-
-async def _dependents(conn: asyncpg.Connection, tenant_id: UUID, module: str) -> list[str]:
-    """Enabled modules whose dependency closure contains ``module``."""
-    rows = await conn.fetch(
-        "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
-        tenant_id,
-    )
-    manifests = manifests_or_error(repo_root())
-    found: list[str] = []
-    for record in rows:
-        other = str(record["module"])
-        if other == module or other not in manifests:
-            continue
-        try:
-            needs = closure(other, manifests)
-        except typer.BadParameter:
-            continue
-        if module in needs:
-            found.append(other)
-    return sorted(found)
 
 
 @tenant_app.command("list")
