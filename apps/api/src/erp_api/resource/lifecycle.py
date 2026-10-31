@@ -101,7 +101,9 @@ async def _load_for_action(
         raise errors.NotFound(f"Unknown entity {entity_key!r}") from None
     grants = await _bundle_for(engine, entity_key)
     for right in rights:
-        await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
+        await _ensure_any_grant(
+            grants, engine=engine, entity_key=entity_key, right=right, document_id=document_id
+        )
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)

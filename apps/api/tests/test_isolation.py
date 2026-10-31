@@ -158,6 +158,10 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/modules/{name}": ("test_module_catalog_is_tenant_scoped",),
     "POST /api/v1/modules/{name}/enable": ("test_module_enable_disable_are_tenant_scoped",),
     "POST /api/v1/modules/{name}/disable": ("test_module_enable_disable_are_tenant_scoped",),
+    "POST /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "GET /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "DELETE /api/v1/shares/{share_id}": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "GET /api/v1/permissions/inspect": ("test_inspector_cross_tenant_user_is_404",),
 }
 
 #: Route key -> why it carries no tenant data and needs no scenario.
@@ -278,6 +282,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
                     "DELETE FROM core.comment WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.doc_share WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
@@ -1060,6 +1067,73 @@ async def test_tenants_lists_only_own_memberships(seed: dict[str, Any]) -> None:
     assert [row["id"] for row in rows_a] == [str(seed["tenant_a"]["tenant_id"])]
     assert all(row["current"] is True for row in rows_a)
     assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(rows_a)
+
+
+async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) -> None:
+    """Tenant B can neither share A's documents nor see or revoke A's shares."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    created = await _request(
+        app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET)
+    )
+    assert created.status_code == 201, created.text
+    document_id = created.json()["id"]
+
+    # B holds no share right on the entity (403); even with one, the read
+    # check on A's document would 404. Either way nothing leaks.
+    foreign_share = await _request(
+        app_b,
+        "POST",
+        "/api/v1/shares",
+        json={
+            "entity_key": WIDGET,
+            "document_id": document_id,
+            "shared_with_user_id": str(seed["tenant_b"]["user_id"]),
+        },
+    )
+    assert foreign_share.status_code in (403, 404), foreign_share.text
+
+    foreign_list = await _request(
+        app_b,
+        "GET",
+        "/api/v1/shares",
+        params={"entity_key": WIDGET, "document_id": document_id},
+    )
+    assert foreign_list.status_code == 403, foreign_list.text
+
+    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
+    assert foreign_revoke.status_code == 404, foreign_revoke.text
+
+
+async def test_inspector_cross_tenant_user_is_404(seed: dict[str, Any]) -> None:
+    """The inspector never resolves another tenant's users, and explains own."""
+    app_a = _app_for(seed["tenant_a"])
+    foreign = await _request(
+        app_a,
+        "GET",
+        "/api/v1/permissions/inspect",
+        params={
+            "user_id": str(seed["tenant_b"]["user_id"]),
+            "entity_key": WIDGET,
+            "right": "read",
+        },
+    )
+    assert foreign.status_code == 404, foreign.text
+
+    own = await _request(
+        app_a,
+        "GET",
+        "/api/v1/permissions/inspect",
+        params={
+            "user_id": str(seed["tenant_a"]["user_id"]),
+            "entity_key": WIDGET,
+            "right": "read",
+        },
+    )
+    assert own.status_code == 200, own.text
+    body = own.json()
+    assert body["allowed"] is True
+    assert body["user_id"] == str(seed["tenant_a"]["user_id"])
 
 
 async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:

@@ -39,6 +39,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 
 __all__ = [
     "RIGHTS",
+    "DocumentShareRow",
     "PermissionBundle",
     "PermissionRow",
     "RecordRule",
@@ -53,6 +54,7 @@ __all__ = [
     "record_filter",
     "require_permission",
     "resolve_user_variables",
+    "share_allows",
     "user_permission_defaults",
     "user_permission_filter",
     "writable_fields",
@@ -140,6 +142,22 @@ class UserPermissionRow:
     apply_to_all: bool = True
     entities: tuple[str, ...] = ()
     is_default: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentShareRow:
+    """One document shared with one user (``core.doc_share``).
+
+    ``document_id`` names the shared document of ``entity_key``. Read is
+    implied; the flags carry the extra rights. Everyone-shares (a null
+    recipient) load alongside user-specific ones.
+    """
+
+    entity_key: str
+    document_id: str
+    can_write: bool = False
+    can_submit: bool = False
+    can_share: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -364,8 +382,7 @@ def user_permission_filter(
         values = [
             row.value
             for row in rows
-            if row.entity_key == target
-            and (row.apply_to_all or entity_key in row.entities)
+            if row.entity_key == target and (row.apply_to_all or entity_key in row.entities)
         ]
         if not values:
             continue
@@ -373,8 +390,7 @@ def user_permission_filter(
     own_values = [
         row.value
         for row in rows
-        if row.entity_key == entity_key
-        and (row.apply_to_all or entity_key in row.entities)
+        if row.entity_key == entity_key and (row.apply_to_all or entity_key in row.entities)
     ]
     if own_values:
         clauses.append({"field": "id", "op": "in", "value": sorted(set(own_values))})
@@ -551,6 +567,9 @@ class PermissionStore:
         default_factory=dict
     )
     _blocked_modules: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
+    _document_shares: dict[tuple[str, str, str], tuple[DocumentShareRow, ...]] = field(
+        default_factory=dict
+    )
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -676,6 +695,34 @@ class PermissionStore:
         self._blocked_modules[cache_key] = blocked
         return blocked
 
+    async def for_document_shares(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID, entity_key: str
+    ) -> tuple[DocumentShareRow, ...]:
+        """Load (and cache) one user's shares of one entity (issue #92)."""
+        cache_key = (f"shares:{tenant_id}", str(user_id), entity_key)
+        cached = self._document_shares.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = tuple(
+            DocumentShareRow(
+                entity_key=entity_key,
+                document_id=str(record["document_id"]),
+                can_write=bool(record["can_write"]),
+                can_submit=bool(record["can_submit"]),
+                can_share=bool(record["can_share"]),
+            )
+            for record in await connection.fetch(
+                "SELECT document_id, can_write, can_submit, can_share"
+                " FROM core.doc_share WHERE tenant_id = $1 AND entity_key = $2"
+                " AND (shared_with_user_id = $3 OR shared_with_user_id IS NULL)",
+                tenant_id,
+                entity_key,
+                user_id,
+            )
+        )
+        self._document_shares[cache_key] = rows
+        return rows
+
 
 _RIGHT_COLUMNS: Final = (
     ("read", "can_read"),
@@ -709,6 +756,48 @@ def _coerce_json(value: Any) -> Any:
     return value if value is not None else {}
 
 
+_SHARE_RIGHT_COLUMNS: Final = {
+    "write": "can_write",
+    "submit": "can_submit",
+    "share": "can_share",
+}
+
+
+async def share_allows(
+    store: PermissionStore,
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    entity_key: str,
+    right: str,
+    document_id: UUID | str | None = None,
+) -> bool:
+    """True when a document share grants ``right`` outside the caller's roles.
+
+    Read is implied by any share row; the other shareable rights map to
+    their flag columns. With ``document_id`` the check is per-document;
+    without it, any share of the entity with the right opens the gate
+    (the query layer still narrows rows to the shared documents).
+    """
+    if right == "read":
+        wanted_column: str | None = None
+    else:
+        wanted_column = _SHARE_RIGHT_COLUMNS.get(right)
+        if wanted_column is None:
+            return False
+    rows = await store.for_document_shares(
+        connection, tenant_id=tenant_id, user_id=user_id, entity_key=entity_key
+    )
+    wanted_document = None if document_id is None else str(document_id)
+    for row in rows:
+        if wanted_document is not None and row.document_id != wanted_document:
+            continue
+        if wanted_column is None or getattr(row, wanted_column):
+            return True
+    return False
+
+
 async def require_module_allowed(
     tx: TransactionContext,
     store: PermissionStore,
@@ -722,9 +811,7 @@ async def require_module_allowed(
     The blocked set loads once per request; compiled metadata loads only
     when the set is non-empty, so unrestricted tenants pay nothing.
     """
-    blocked = await store.for_blocked_modules(
-        tx.connection, tenant_id=tenant_id, user_id=user_id
-    )
+    blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     if not blocked:
         return
     from erp_core.metadata.compiler import get_compiled_entity

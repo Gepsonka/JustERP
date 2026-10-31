@@ -209,21 +209,17 @@ async def up_seed() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("SET session_replication_role = 'replica'")
             try:
                 for tid in (tenant_id, outsider["tenant_id"]):
-                    await admin.execute("DELETE FROM core.user_permission WHERE tenant_id = $1", tid)
+                    await admin.execute(
+                        "DELETE FROM core.user_permission WHERE tenant_id = $1", tid
+                    )
                     await admin.execute("DELETE FROM t92.updoc WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM t92.uporg WHERE tenant_id = $1", tid)
-                    await admin.execute(
-                        "DELETE FROM core.naming_counter WHERE tenant_id = $1", tid
-                    )
-                    await admin.execute(
-                        "DELETE FROM audit.change_log WHERE tenant_id = $1", tid
-                    )
+                    await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tid)
+                    await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tid)
-                    await admin.execute(
-                        "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tid
-                    )
+                    await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tid)
                 for uid in (member["user_id"], clerk["user_id"], outsider["user_id"]):
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
                 for tid in (tenant_id, outsider["tenant_id"]):
@@ -236,9 +232,7 @@ async def up_seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM meta.permission WHERE entity_key IN ($1, $2)", ORG, DOC
                 )
-                await admin.execute(
-                    "DELETE FROM meta.field WHERE entity_key IN ($1, $2)", ORG, DOC
-                )
+                await admin.execute("DELETE FROM meta.field WHERE entity_key IN ($1, $2)", ORG, DOC)
                 await admin.execute("DELETE FROM meta.entity WHERE key IN ($1, $2)", ORG, DOC)
             finally:
                 await admin.execute("RESET session_replication_role")
@@ -319,7 +313,12 @@ async def _seed_orgs_and_docs(app: FastAPI) -> dict[str, Any]:
         json={"title": "Doc B", "org": org_b.json()["id"]},
     )
     assert doc_b.status_code == 201, doc_b.text
-    return {"org_a": org_a.json(), "org_b": org_b.json(), "doc_a": doc_a.json(), "doc_b": doc_b.json()}
+    return {
+        "org_a": org_a.json(),
+        "org_b": org_b.json(),
+        "doc_a": doc_a.json(),
+        "doc_b": doc_b.json(),
+    }
 
 
 async def test_list_get_and_search_filtered(up_seed: dict[str, Any]) -> None:
@@ -401,7 +400,9 @@ async def test_create_blocked_patch_blocked_default_applied(up_seed: dict[str, A
     )
     assert refused.status_code == 403, refused.text
 
-    defaulted = await _request(clerk_app, "POST", f"/api/v1/resource/{DOC}", json={"title": "Plain"})
+    defaulted = await _request(
+        clerk_app, "POST", f"/api/v1/resource/{DOC}", json={"title": "Plain"}
+    )
     assert defaulted.status_code == 201, defaulted.text
     assert defaulted.json()["org"] == seeded["org_a"]["id"], defaulted.json()
 
@@ -522,7 +523,5 @@ async def test_other_tenant_unaffected(up_seed: dict[str, Any]) -> None:
 
     listed = await _request(clerk_app, "GET", f"/api/v1/resource/{DOC}")
     assert [row["title"] for row in listed.json()["items"]] == ["Doc A"]
-    missing = await _request(
-        clerk_app, "GET", f"/api/v1/resource/{DOC}/{foreign_doc.json()['id']}"
-    )
+    missing = await _request(clerk_app, "GET", f"/api/v1/resource/{DOC}/{foreign_doc.json()['id']}")
     assert missing.status_code == 404, missing.text

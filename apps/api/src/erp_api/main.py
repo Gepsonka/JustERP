@@ -15,6 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from erp_api.customization import router as customization_router
+from erp_api.inspector import router as inspector_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.modules import router as modules_router
@@ -32,6 +33,7 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
+from erp_api.shares import router as shares_router
 
 
 @asynccontextmanager
@@ -108,12 +110,14 @@ def create_app(
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
     app.include_router(customization_router)
+    app.include_router(inspector_router)
     app.include_router(preferences_router)
     app.include_router(meta_router)
     app.include_router(modules_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
+    app.include_router(shares_router)
     app.include_router(settings_router)
     if module_routers is None:
         module_routers = get_module_router_registrations()

@@ -159,8 +159,7 @@ def _validate_custom_field(payload: Any, *, source: str) -> dict[str, Any]:
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise _fail(source, f"custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter",
-                 "ignore_user_permissions"):
+    for flag in ("required", "read_only", "in_list_view", "in_filter", "ignore_user_permissions"):
         if flag in payload and type(payload[flag]) is not bool:
             raise _fail(source, f"custom_field {name!r} {flag!r} must be true or false")
     return dict(payload)
@@ -199,8 +198,14 @@ def _validate_property_override(payload: Any, *, source: str) -> dict[str, Any]:
 
 def validate_property_override_value(prop: str, value: Any, *, source: str) -> None:
     """Check one override value's shape (tightening needs the base row too)."""
-    if prop in ("required", "read_only", "in_list_view", "in_filter", "unique",
-                "ignore_user_permissions"):
+    if prop in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "unique",
+        "ignore_user_permissions",
+    ):
         if type(value) is not bool:
             raise _fail(source, f"property_override {prop!r} must be true or false")
     elif prop == "permlevel":

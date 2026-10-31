@@ -12,6 +12,49 @@ them through the web app or the API. If a check fails you get a 403
 naming the missing right, for example when opening a list you may not
 read.
 
+## User Permissions (record scoping)
+
+A **User Permission** restricts a user to specific records of a linked
+record type — for example `Company = Acme GmbH`. The restriction applies
+automatically everywhere that record type is linked: lists, reads,
+link search, aggregates, and writes (creating or pointing at any other
+record is rejected with 403). Each rule can apply to all record types or
+only selected ones, and one rule per record type may be marked the
+**default**, pre-filling new documents. A link field can opt out with
+`ignore_user_permissions: true` in its metadata, for links that must stay
+global (such as a currency table).
+
+## Role Profiles and Module Profiles
+
+A **Role Profile** is a named bundle of roles (for example "Warehouse
+Staff"). Assigning the profile to users keeps their roles in sync: when
+the profile changes, every assigned user's roles update on their next
+request (role claims in the sign-in token are only a hint; the engine
+reads current roles every time).
+
+A **Module Profile** lists blocked modules for a user. Blocked modules
+disappear from navigation and every API call to their record types
+returns 403, whatever the user's roles allow. This is independent of
+tenant module enablement, which switches modules off for everyone.
+
+## Document sharing
+
+Any document can be shared with one user — or with everyone in the
+tenant — granting read, and optionally write, submit, or re-share rights
+outside the recipient's roles. Sharing needs the `share` right on the
+record type, and (unless you are a System Manager) you can only grant
+rights you hold yourself. Shares are audited and revocable, and shared
+documents appear in the recipient's lists automatically.
+
+## Permission inspector
+
+`GET /api/v1/permissions/inspect` answers "can user X do action Y on
+document Z, and why". It returns the verdict plus one entry per layer —
+module profile, role rights, if-owner, permlevel, record rules, user
+permissions, shares, and the final document-visibility check — naming
+which layer allowed or denied. Only tenant admins may call it, and only
+for users of their own tenant.
+
 ## The roles that exist today
 
 | Role          | Scope                           | What it can do                                                  |

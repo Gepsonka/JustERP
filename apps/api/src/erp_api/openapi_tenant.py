@@ -282,9 +282,7 @@ async def build_tenant_openapi(
         "SELECT key FROM meta.entity WHERE is_active AND NOT is_child"
     )
     store = PermissionStore()
-    blocked = await store.for_blocked_modules(
-        tx.connection, tenant_id=tenant_id, user_id=user_id
-    )
+    blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     role_set = set(roles)
     paths: dict[str, Any] = {}
     schemas: dict[str, Any] = {}

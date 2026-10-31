@@ -102,8 +102,7 @@ async def setup() -> AsyncIterator[dict[str, Any]]:
         ["t99"],
     )
     await admin.execute(
-        "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id)"
-        " VALUES ($1, $2, $3)",
+        "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
         tenant_a["tenant_id"],
         tenant_a["seller_id"],
         profile_id,
@@ -122,9 +121,7 @@ async def setup() -> AsyncIterator[dict[str, Any]]:
             for tenant in (tenant_a, tenant_b):
                 tenant_id = tenant["tenant_id"]
                 await admin.execute("DELETE FROM t99.widget WHERE tenant_id = $1", tenant_id)
-                await admin.execute(
-                    "DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id
-                )
+                await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
                 await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
                 await disable_modules(admin, tenant_id)
                 for uid in (tenant["admin_id"], tenant["seller_id"]):

@@ -131,9 +131,7 @@ def test_self_filter_combines_with_link_clauses() -> None:
 
 def test_scoped_row_does_not_self_filter_unlisted_entity() -> None:
     rows = [UserPermissionRow(entity_key=ORG, value=A, apply_to_all=False, entities=(DOC,))]
-    assert (
-        user_permission_filter(rows, entity_key=ORG, link_fields=[], right="read") is None
-    )
+    assert user_permission_filter(rows, entity_key=ORG, link_fields=[], right="read") is None
 
 
 def test_defaults_prefer_is_default_then_first() -> None:

@@ -147,9 +147,7 @@ async def build_navigation(
     by_key = {str(row["key"]): row for row in entity_rows}
 
     store = PermissionStore()
-    blocked = await store.for_blocked_modules(
-        tx.connection, tenant_id=tenant_id, user_id=user_id
-    )
+    blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     bundles: dict[str, PermissionBundle] = {}
     for key in by_key:
         bundles[key] = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)

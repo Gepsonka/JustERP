@@ -233,9 +233,7 @@ def _response_to_payload(
     return payload
 
 
-async def _require_admin(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
-) -> None:
+async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
     if _ADMIN_ROLE not in ctx.roles:
         raise forbidden(entity, "write")
     # Admin rights stop at blocked modules too (issue #92).
@@ -272,9 +270,7 @@ async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext
         user_id=UUID(ctx.user_id),
         entity_key=entity,
     )
-    bundle = await store.for_entity(
-        tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity
-    )
+    bundle = await store.for_entity(tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
     if not can(
         bundle,
         roles=ctx.roles,

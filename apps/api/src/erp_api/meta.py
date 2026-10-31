@@ -49,9 +49,7 @@ async def _compiled_for_request(
         user_id=UUID(ctx.user_id),
         entity_key=entity,
     )
-    bundle = await store.for_entity(
-        tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity
-    )
+    bundle = await store.for_entity(tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
     if not any(row.role in set(ctx.roles) and "read" in row.rights for row in bundle.permissions):
         raise forbidden(entity, "read")
     allowed = set(
