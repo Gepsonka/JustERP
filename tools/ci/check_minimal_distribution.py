@@ -117,8 +117,8 @@ def check_build(
 ) -> list[str]:
     """Return failures (empty when the build contains only the distribution).
 
-    ``minimal`` asserts nothing of any module exists; any other named
-distribution asserts only its listed modules (plus the kernel) do.
+        ``minimal`` asserts nothing of any module exists; any other named
+    distribution asserts only its listed modules (plus the kernel) do.
     """
     root = repo_root or Path(__file__).resolve().parents[2]
     allowed = allowed_modules(distribution, root)
@@ -208,9 +208,7 @@ distribution asserts only its listed modules (plus the kernel) do.
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):
-                    failures.append(
-                        f"backend requirements mention forbidden module {forbidden!r}"
-                    )
+                    failures.append(f"backend requirements mention forbidden module {forbidden!r}")
                     break
     helm_text = _read(helm)
     if distribution == "minimal":
