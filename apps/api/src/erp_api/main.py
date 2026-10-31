@@ -18,6 +18,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from erp_api.access import router as access_router
 from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.inspector import router as inspector_router
@@ -160,6 +161,7 @@ def create_app(
     app.include_router(navigation_router)
     app.include_router(config_router)
     app.include_router(customization_router)
+    app.include_router(access_router)
     app.include_router(inspector_router)
     app.include_router(preferences_router)
     app.include_router(theme_router)
