@@ -64,6 +64,7 @@ export class FrontendRegistry {
   private navigationOwners = new Map<string, string>();
   private typeDefaults = new Map<string, WidgetComponent>();
   private enabled: Set<string> | null = null;
+  private availableFeatures: Set<string> | null = null;
   private version = 0;
   private listeners = new Set<() => void>();
 
@@ -237,6 +238,37 @@ export class FrontendRegistry {
     return this.enabled === null || this.enabled.has(name);
   }
 
+  /**
+   * Limit feature-gated contributions to the given feature ids. Pass
+   * `null` (the default) when every feature is available — e.g. before
+   * `GET /api/v1/meta/features` answers. Contributions without a
+   * `feature` are never filtered. Unknown ids match nothing.
+   */
+  setAvailableFeatures(ids: readonly string[] | null): void {
+    const next = ids === null ? null : new Set(ids);
+    if (next === null && this.availableFeatures === null) return;
+    if (
+      next !== null &&
+      this.availableFeatures !== null &&
+      next.size === this.availableFeatures.size &&
+      [...next].every((id) => (this.availableFeatures as Set<string>).has(id))
+    ) {
+      return;
+    }
+    this.availableFeatures = next;
+    this.bump();
+  }
+
+  /** Available feature ids, or `null` when every feature is available. */
+  getAvailableFeatures(): string[] | null {
+    return this.availableFeatures === null ? null : [...this.availableFeatures];
+  }
+
+  isFeatureAvailable(feature: string | undefined): boolean {
+    if (feature === undefined) return true;
+    return this.availableFeatures === null || this.availableFeatures.has(feature);
+  }
+
   /** Names of all registered modules, in registration (dependency) order. */
   getModuleNames(): string[] {
     return this.modules.map((mod) => mod.name);
@@ -269,11 +301,17 @@ export class FrontendRegistry {
     return entries;
   }
 
-  /** Routes of all enabled modules, in module registration order. */
+  /**
+   * Routes of all enabled modules with an available feature, in module
+   * registration order. Slot contributions need no feature filter:
+   * they already come only from modules present in the build and
+   * enabled for the tenant (§9.12).
+   */
   getRoutes(): FrontendRoute[] {
     return this.modules
       .filter((mod) => this.isEnabled(mod.name))
-      .flatMap((mod) => mod.routes ?? []);
+      .flatMap((mod) => mod.routes ?? [])
+      .filter((route) => this.isFeatureAvailable(route.feature));
   }
 
   /**
@@ -284,6 +322,7 @@ export class FrontendRegistry {
     return this.modules
       .filter((mod) => this.isEnabled(mod.name))
       .flatMap((mod) => mod.actions ?? [])
+      .filter((action) => this.isFeatureAvailable(action.feature))
       .filter(
         (action) =>
           (entity === undefined || action.entity === entity) &&
@@ -291,11 +330,12 @@ export class FrontendRegistry {
       );
   }
 
-  /** Navigation entries of all enabled modules, in module order. */
+  /** Navigation entries of enabled modules with an available feature, in module order. */
   getNavigation(): FrontendNavigationEntry[] {
     return this.modules
       .filter((mod) => this.isEnabled(mod.name))
-      .flatMap((mod) => mod.navigation ?? []);
+      .flatMap((mod) => mod.navigation ?? [])
+      .filter((entry) => this.isFeatureAvailable(entry.feature));
   }
 }
 

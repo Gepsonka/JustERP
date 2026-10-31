@@ -44,6 +44,7 @@ import { getApi } from "./api.js";
 import { useTenantTheme } from "../theme/tenantTheme.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
+import { useFeaturesQuery } from "../engine/features.js";
 import { useNavigation } from "../engine/navigation.js";
 import { useDocument, useEntityMeta } from "../engine/metadata.js";
 import { useModuleDetail } from "../catalog/useModules.js";
@@ -201,6 +202,9 @@ export function AppShell(): JSX.Element {
   const navigate = useNavigate();
   const location = useLocation();
   const navigation = useNavigation();
+  // Feature verdicts for `useFeature` / `<IfFeature>` gating (§9.12):
+  // hidden, not broken, while they load.
+  useFeaturesQuery();
   const storeToasts = useUiStore((state) => state.toasts);
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);

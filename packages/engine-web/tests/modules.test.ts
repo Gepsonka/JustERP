@@ -21,6 +21,7 @@ function row(overrides: Partial<ModuleSummary> = {}): ModuleSummary {
     installed: true,
     enabled: false,
     dependents: [],
+    unmet_uses: [],
     ...overrides,
   };
 }

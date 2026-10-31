@@ -57,3 +57,8 @@ export const moduleKeys = {
   list: () => [...moduleKeys.all, "list"] as const,
   detail: (name: string) => [...moduleKeys.all, "detail", name] as const,
 };
+
+/** Feature verdict cache keys (`GET /api/v1/meta/features`, §9.12). */
+export const featureKeys = {
+  all: ["features"] as const,
+};
