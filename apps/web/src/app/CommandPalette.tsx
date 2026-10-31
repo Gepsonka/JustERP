@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { useUiStore, type FrontendNavigationEntry } from "@justerp/engine";
+import { useIsTenantAdmin, useUiStore, type FrontendNavigationEntry } from "@justerp/engine";
 import {
   CommandDialog,
   CommandEmpty,
@@ -67,6 +67,23 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
   return items;
 }
 
+/**
+ * Static palette item for the Apps catalog (issue #84): a shell entry,
+ * not a navigation response entry, visible to tenant admins only.
+ * Exported for tests.
+ */
+export function catalogPaletteItems(isAdmin: boolean): PaletteItem[] {
+  if (!isAdmin) return [];
+  return [
+    {
+      key: "/apps",
+      label: "Administration / Apps catalog",
+      hint: "/apps",
+      path: "/apps",
+    },
+  ];
+}
+
 function matches(item: PaletteItem, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (needle === "") return true;
@@ -85,9 +102,10 @@ export function CommandPalette(): JSX.Element {
   const setOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const navigation = useNavigation();
   const navigate = useNavigate();
+  const isAdmin = useIsTenantAdmin();
   const [query, setQuery] = useState("");
 
-  const items = paletteItems(navigation.data?.entries ?? []);
+  const items = [...paletteItems(navigation.data?.entries ?? []), ...catalogPaletteItems(isAdmin)];
   const visible = items.filter((item) => matches(item, query));
 
   function onOpenChange(next: boolean): void {

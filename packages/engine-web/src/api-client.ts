@@ -1,5 +1,6 @@
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
+import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
 import type {
   CompiledView,
   ConflictDetails,
@@ -731,6 +732,59 @@ export function createApiClient(opts: ApiClientOptions) {
         { signal: params?.signal },
       );
     },
+
+    /**
+     * Apps catalog rows with per-tenant state (`ARCHITECTURE.md` §9.7,
+     * issue #84). Readable by any tenant member; the backend stays the
+     * authority for tenant scoping.
+     */
+    listModules: (options?: RequestOptions): Promise<ModuleSummary[]> =>
+      request<ModuleSummary[]>("/api/v1/modules", { signal: options?.signal }),
+
+    /** One module's manifest metadata plus per-tenant state. */
+    getModule: (name: string, options?: RequestOptions): Promise<ModuleDetail> =>
+      request<ModuleDetail>(`/api/v1/modules/${name}`, { signal: options?.signal }),
+
+    /**
+     * Preview enabling a module: resolves `to_enable` (the module plus
+     * its disabled dependencies) and `already_enabled` without applying
+     * anything (`applied` is false). Needs the Tenant Admin role — a 403
+     * surfaces as `ApiError` for the UI to explain.
+     */
+    previewEnable: (name: string): Promise<EnableResult> =>
+      request<EnableResult>(`/api/v1/modules/${name}/enable`, {
+        method: "POST",
+        body: JSON.stringify({ preview: true }),
+      }),
+
+    /** Enable a module and its disabled dependencies. */
+    enableModule: (name: string): Promise<EnableResult> =>
+      request<EnableResult>(`/api/v1/modules/${name}/enable`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /**
+     * Preview disabling a module: resolves the `to_disable` cascade
+     * (the target plus enabled dependents) without applying anything.
+     * Disabling with enabled dependents needs an explicit confirmation,
+     * applied via `force` on `disableModule`.
+     */
+    previewDisable: (name: string): Promise<DisableResult> =>
+      request<DisableResult>(`/api/v1/modules/${name}/disable`, {
+        method: "POST",
+        body: JSON.stringify({ preview: true }),
+      }),
+
+    /**
+     * Disable a module. Pass `force: true` only after the user confirmed
+     * the previewed cascade over enabled dependents.
+     */
+    disableModule: (name: string, options?: { force?: boolean }): Promise<DisableResult> =>
+      request<DisableResult>(`/api/v1/modules/${name}/disable`, {
+        method: "POST",
+        body: JSON.stringify({ force: options?.force ?? false }),
+      }),
   };
 }
 

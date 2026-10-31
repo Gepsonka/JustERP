@@ -9,9 +9,11 @@ export type {
   Document,
   EntityMeta,
   FieldChoice,
+  CalendarConfig,
   FieldDef,
   FieldOptions,
   FieldValidationError,
+  KanbanConfig,
   LayoutNode,
   ListResponse,
   PropertyOverride,
@@ -70,6 +72,7 @@ export {
   activityKeys,
   resourceKeys,
   metaKeys,
+  moduleKeys,
   navigationKeys,
   settingsKeys,
 } from "./query-keys.js";
@@ -110,3 +113,19 @@ export type {
 } from "./api-client.js";
 export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";
+export {
+  UNCATEGORIZED,
+  canDisable,
+  canEnable,
+  filterModules,
+  moduleCategories,
+  moduleCategory,
+  moduleStateLabel,
+} from "./modules.js";
+export type {
+  DisableResult,
+  EnableResult,
+  ModuleDetail,
+  ModuleFilter,
+  ModuleSummary,
+} from "./modules.js";
