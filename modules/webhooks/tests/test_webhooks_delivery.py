@@ -28,10 +28,10 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import WorkerEvent
-from erp_core.webhooks import delivery as webhooks
-from erp_core.webhooks.config import get_webhook_settings
-from erp_core.webhooks.delivery import MAX_ATTEMPTS
-from erp_core.webhooks.signing import parse_signature_header
+from erp_webhooks import delivery as webhooks
+from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.delivery import MAX_ATTEMPTS
+from erp_webhooks.signing import parse_signature_header
 from erp_worker.runner import HandlerContext, process_message
 
 ADMIN_DSN = os.environ.get(
@@ -138,7 +138,7 @@ async def seed(
     finally:
         get_webhook_settings.cache_clear()
         for tenant_id in state["tenants"]:
-            await admin.execute("DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM webhooks.delivery_log WHERE tenant_id = $1", tenant_id)
             await admin.execute(
                 "DELETE FROM pgmq.q_webhooks WHERE message->>'tenant_id' = $1",
                 str(tenant_id),
@@ -151,9 +151,9 @@ async def seed(
                 "DELETE FROM events.handler_deliveries WHERE tenant_id = $1", tenant_id
             )
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM webhooks.webhook_secret WHERE tenant_id = $1", tenant_id)
             await admin.execute(
-                "DELETE FROM core.webhook_subscription WHERE tenant_id = $1", tenant_id
+                "DELETE FROM webhooks.webhook_subscription WHERE tenant_id = $1", tenant_id
             )
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         await admin.close()
@@ -176,7 +176,7 @@ async def _make_subscription(
     )
     subscription_id = uuid.uuid4()
     await admin.execute(
-        "INSERT INTO core.webhook_subscription"
+        "INSERT INTO webhooks.webhook_subscription"
         " (id, tenant_id, name, title, target_url, event_types, active)"
         " VALUES ($1, $2, $3, $4, $5, $6, true)",
         subscription_id,
@@ -188,7 +188,7 @@ async def _make_subscription(
     )
     cipher = Fernet(seed["key"]).encrypt(secret).decode()
     await admin.execute(
-        "INSERT INTO core.webhook_secret (tenant_id, subscription_id, secret_cipher)"
+        "INSERT INTO webhooks.webhook_secret (tenant_id, subscription_id, secret_cipher)"
         " VALUES ($1, $2, $3)",
         tenant_id,
         subscription_id,
@@ -211,7 +211,7 @@ async def _queue_messages(
 async def _delivery(admin: asyncpg.Connection, tenant_id: UUID) -> asyncpg.Record:
     row = await admin.fetchrow(
         "SELECT status, attempts, last_status_code, last_error, last_response"
-        " FROM events.delivery_log WHERE tenant_id = $1",
+        " FROM webhooks.delivery_log WHERE tenant_id = $1",
         tenant_id,
     )
     assert row is not None
