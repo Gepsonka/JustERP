@@ -55,6 +55,24 @@ Never poll in a loop. Wait for the background-task notification.
 
 A run that makes no progress (its session and log stop growing) for 20 minutes is killed and retried once in a fresh session (`ORCH_STALL_SECONDS`). Even so, check `status.sh` whenever no notification has arrived for a long time.
 
+## Private Supabase stack per branch
+
+Every ticket gets its own local Supabase stack (database with the real auth schema, Auth, the REST gateway and realtime; about 400 MB) on private ports, so a branch's migrations, pgTAP, API and UI can be tested without touching the shared dev stack or another ticket. `scripts/branch-stack.sh` manages it:
+
+```bash
+.claude/skills/orchestrate/scripts/branch-stack.sh up <issue> [--demo]   # start or reuse, apply new migrations, install modules; --demo adds a demo tenant and login
+.claude/skills/orchestrate/scripts/branch-stack.sh test <issue>          # pgTAP against it (all of it, including the auth hook test)
+.claude/skills/orchestrate/scripts/branch-stack.sh status [<issue>]
+.claude/skills/orchestrate/scripts/branch-stack.sh down <issue>          # stop and delete its data
+```
+
+- `dispatch.sh` starts it before the agent runs and tells the agent to load `<worktree>/.stack.env` (database, Auth and API URLs); set `ORCH_STACK=0` to skip it.
+- `review.sh --db` uses it (migrations from scratch on first start, pgTAP, modules) instead of the shared database.
+- `serve.sh <issue>` runs the ticket's API and web app against it and prints where the demo login is (`.orchestrator/issue-<n>/stack-demo.env`, mode 600; never print or paste the password).
+- `cleanup.sh` removes it after the merge.
+- Ports: ten per issue from 56000 (`56000 + (issue % 300) * 10`: API first, database second). Tokens from one stack are rejected by every other one (different issuer), which is how isolation shows.
+- The shared dev stack (`supabase start` in the main checkout, ports 54321/54322) is for the orchestrator's own `erp dev` only.
+
 ## 3. Review
 
 When an agent finishes, read its final report at the end of `.orchestrator/issue-<n>/round-<k>.log`, then run the checks:
