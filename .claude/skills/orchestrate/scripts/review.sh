@@ -83,6 +83,16 @@ check "ruff" uv run --all-packages --all-groups ruff check .
 check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
 check "mypy" uv run --all-packages --all-groups mypy packages apps tools
 check "private database (all migrations from scratch + modules install)" setup_review_db
+if [[ "$DB" == "--db" ]]; then
+  # The branch's own stack first: pytest then also runs the storage integration tests against the stack's private
+  # RustFS (S3_TEST_ENDPOINT). Never another project's S3 on this machine.
+  check "branch stack up (migrations applied, modules installed, private RustFS)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
+  if [[ -f "$STATE/stack.env" ]]; then
+    while IFS='=' read -r key value; do
+      case "$key" in S3_ENDPOINT_URL|S3_TEST_ENDPOINT|S3_BUCKET|S3_ACCESS_KEY|S3_SECRET_KEY|S3_REGION) export "$key=$value" ;; esac
+    done < "$STATE/stack.env"
+  fi
+fi
 check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests apps/worker/tests tools/erp-cli/tests tools/ci -q
 check "typecheck" pnpm typecheck
 check "unit tests" pnpm test:unit
@@ -101,7 +111,6 @@ if [[ "$DB" == "--db" ]]; then
   # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
   # start and incrementally afterwards, the modules are installed, and pgTAP runs against a real auth schema.
   # The shared dev stack is never touched.
-  check "branch stack up (migrations applied, modules installed)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
   check "pgTAP (branch stack)" "$SKILL_DIR/scripts/branch-stack.sh" test "$ISSUE"
 fi
 
