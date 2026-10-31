@@ -355,9 +355,14 @@ async def _validate_customization(
     entity_key, orphan_reason = _liveness(catalog, kind=kind, target=target, payload=normalized)
     if orphan_reason is not None:
         return orphan_reason
-    assert entity_key is not None
+    if entity_key is None:
+        # Only entity-independent kinds reach here with no orphan reason
+        # (``theme`` is tenant-scoped, never entity-bound); every other
+        # kind reports a reason when its entity is gone.
+        assert kind == "theme", f"config apply ({kind} on {target!r}) lost its entity"
     if kind == "custom_field":
         assert isinstance(normalized, Mapping)
+        assert entity_key is not None  # entity-bound kinds always resolve above
         document = await _base_document(ctx, catalog, entity_key)
         names = {item.name for item in document.fields}
         if str(normalized["name"]) in names:
@@ -367,6 +372,7 @@ async def _validate_customization(
             )
     elif kind == "property_override":
         assert isinstance(normalized, Mapping)
+        assert entity_key is not None  # entity-bound kinds always resolve above
         document = await _base_document(ctx, catalog, entity_key)
         prop = str(normalized["property"])
         value = normalized["value"]
@@ -412,6 +418,7 @@ async def _validate_customization(
                 field_errors=[{"field": "operations", "message": "must be a non-empty list"}],
             )
         operations: list[dict[str, Any]] = [dict(op) for op in raw_operations]
+        assert entity_key is not None  # entity-bound kinds always resolve above
         view = next(
             (
                 item
@@ -445,6 +452,7 @@ async def _validate_customization(
             naming_rule = validate_naming_rule(normalized, source=source)
         except errors.ValidationError as exc:
             raise errors.ValidationError(str(exc), field_errors=exc.field_errors) from exc
+        assert entity_key is not None  # entity-bound kinds always resolve above
         field_names = {
             item.name for item in (await _base_document(ctx, catalog, entity_key)).fields
         }
@@ -877,11 +885,17 @@ async def _apply_module_profile(ctx: ApplyContext, data: Mapping[str, Any], acti
 # ---------------------------------------------------------------------------
 
 #: Columns every entity table owns that never count as configuration:
-#: identity, tenancy, lifecycle state and audit trail (§6.2).
+#: identity, tenancy, lifecycle state and audit trail (§6.2). ``name`` is
+#: excluded too: singleton names are deterministic (the fixed naming
+#: series), so apply re-derives the name from the compiled naming rule
+#: instead of copying it.
 _SETTINGS_VOLATILE_COLUMNS: Final = frozenset(
     {
         "id",
         "tenant_id",
+        "name",
+        "docstatus",
+        "workflow_state",
         "owner_id",
         "created_at",
         "created_by",
@@ -937,25 +951,35 @@ async def _export_settings(connection: EngineConnection, tenant_id: UUID) -> lis
     for singleton in await _singleton_tables(connection):
         schema, table = _split_table(singleton["table"])
         columns = await connection.fetch(
-            "select column_name from information_schema.columns"
+            "select column_name, data_type from information_schema.columns"
             " where table_schema = $1 and table_name = $2",
             schema,
             table,
         )
-        names = [str(row["column_name"]) for row in columns]
-        if "tenant_id" not in names:
+        types = {str(row["column_name"]): str(row["data_type"]) for row in columns}
+        if "tenant_id" not in types:
             continue
-        quoted = ", ".join(f'"{name}"' for name in names)
+        quoted = ", ".join(f'"{name}"' for name in types)
         row = await connection.fetchrow(
             f'select {quoted} from "{schema}"."{table}" where tenant_id = $1', tenant_id
         )
         if row is None:
             continue  # lazily created on first read (§20): defaults need no export
-        values = {
-            name: _normalize_setting_value(row[name])
-            for name in names
-            if name not in _SETTINGS_VOLATILE_COLUMNS
-        }
+        values = {}
+        for name in types:
+            if name in _SETTINGS_VOLATILE_COLUMNS:
+                continue
+            raw = row[name]
+            # asyncpg returns JSONB as text without a codec: parse jsonb
+            # columns back into mappings so exports round-trip as mappings.
+            if types[name] == "jsonb" and isinstance(raw, str):
+                try:
+                    raw = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise errors.IntegrationError(
+                        f"Stored settings column {name!r} is not valid JSON"
+                    ) from exc
+            values[name] = _normalize_setting_value(raw)
         items.append({"entity": singleton["key"], "values": values})
     return items
 
@@ -1167,6 +1191,11 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
     document, _etag = await get_compiled_entity(
         EngineTransaction(ctx.connection), tenant_id=ctx.tenant_id, entity_key=entity_key
     )
+    naming = document.naming if isinstance(document.naming, dict) else {}
+    series = naming.get("series")
+    document_name = (
+        str(series) if isinstance(series, str) and series.strip() else entity_key.replace(".", "-")
+    )
     by_name = {item.name: item for item in document.fields}
     for name, value in values.items():
         compiled = by_name.get(str(name))
@@ -1237,6 +1266,7 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
         assignments[str(name)] = _column_for_value(
             column_types=column_types, column=str(name), value=value, source=source
         )
+    assignments["name"] = document_name
     names = sorted(assignments)
     columns_sql = ", ".join(f'"{name}"' for name in names)
     placeholders = ", ".join(f"${index}" for index in range(2, 2 + len(names)))
