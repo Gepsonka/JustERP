@@ -178,20 +178,22 @@ async def _validate_row_preview(
     engine: EngineHandle, entity_key: str, values: dict[str, Any]
 ) -> list[dict[str, str]]:
     """Replay the pre-insert half of the create lifecycle, without writes."""
+    # The create gate runs before the try: PermissionDenied is a DomainError,
+    # so raising it inside would collapse a 403 into a per-row problem.
+    grants = await _bundle_for(engine, entity_key)
+    if not can(
+        grants,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=entity_key,
+        right="create",
+        for_create=True,
+    ):
+        raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
     try:
         compiled, etag = await get_compiled_entity(
             engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
         )
-        grants = await _bundle_for(engine, entity_key)
-        if not can(
-            grants,
-            roles=engine.roles,
-            user_id=str(engine.user_id),
-            entity_key=entity_key,
-            right="create",
-            for_create=True,
-        ):
-            raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
         spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
         validated = validate_write_values(entity_key, spec, dict(values))
         await _validate_link_values(
@@ -245,7 +247,10 @@ async def run_import(
     job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
     if job is None or job["kind"] != "import":
         raise errors.NotFound(f"Unknown import {job_id}")
-    if job["status"] not in ("preview", "failed"):
+    # "running" is retryable: runs are synchronous, so it can only be left
+    # behind by a previous attempt that raised (which rolled its own writes
+    # back, including its status update).
+    if job["status"] not in ("preview", "failed", "running"):
         raise errors.ValidationError(
             f"Import {job_id} already ran (status {job['status']})",
             field_errors=[{"field": "job", "message": "this import already ran"}],
@@ -286,6 +291,19 @@ async def run_import(
             f"Atomic import of {len(parsed.rows)} rows exceeds the cap of {limits.ATOMIC_MAX_ROWS}",
             field_errors=[{"field": "atomic", "message": "too many rows for an atomic import"}],
         )
+    # Upfront gate (same hoisting rule as the preview): without any write
+    # right at all the run is a 403, not per-row failures.
+    grants = await _bundle_for(engine, entity_key)
+    needed = "create" if mode == "create" else "write"
+    if not can(
+        grants,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=entity_key,
+        right=needed,
+        for_create=mode == "create",
+    ):
+        raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
     if atomic:
         on_error = "fail"
     await tables.update_job(
@@ -352,18 +370,12 @@ async def run_import(
             else:
                 created += 1
     except _ImportFailed as exc:
-        await tables.update_job(
-            engine.tx.connection,
-            job_id=job_id,
-            status="failed",
-            done_rows=created + updated,
-            failed_rows=failed,
-            summary={"created": created, "updated": updated, "failed": failed, "error": str(exc)},
-        )
-        if atomic:
-            raise
+        # Raising rolls the request transaction back: no row from this run
+        # persists (atomic and on_error=fail both abort the whole import),
+        # the job row reverts to its pre-run status so the run stays
+        # retryable, and the 400 below carries the row-level detail.
         raise errors.ValidationError(
-            str(exc),
+            f"Import {job_id} stopped: {exc}",
             field_errors=[
                 {
                     "field": f"row_{item['row']}",
@@ -481,7 +493,7 @@ async def _find_by_key(
         engine,
         entity_key,
         filters=json.dumps({"field": key_field, "op": "=", "value": _jsonable_key(key_value)}),
-        fields="id",
+        fields="id,version",
         order_by=None,
         limit=2,
         cursor=None,
@@ -611,8 +623,8 @@ def _export_cell(value: Any) -> str:
     return str(value)
 
 
-def _expiry() -> str:
-    return (datetime.now(UTC) + timedelta(days=limits.RESULT_TTL_DAYS)).isoformat()
+def _expiry() -> datetime:
+    return datetime.now(UTC) + timedelta(days=limits.RESULT_TTL_DAYS)
 
 
 # ---------------------------------------------------------------------------
