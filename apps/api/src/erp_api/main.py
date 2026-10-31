@@ -44,7 +44,6 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.theme import router as theme_router
 from erp_api.transfer import router as transfer_router
-from erp_api.webhooks import router as webhooks_router
 
 logger = logging.getLogger(__name__)
 
@@ -173,9 +172,9 @@ def create_app(
     app.include_router(session_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
-    # Outbound webhooks (issue #55): Tenant Admin endpoints for the
-    # subscription admin UI (event types, secret, test, deliveries).
-    app.include_router(webhooks_router)
+    # Optional modules (webhooks, CRM, ...) mount below: a module that
+    # declares `api_prefix` additionally serves its stable paths (issue
+    # #222, ARCHITECTURE.md §9.11). The kernel owns no module routes.
     if module_routers is None:
         module_routers = get_module_router_registrations()
     mount_module_routers(app, module_routers)

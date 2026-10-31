@@ -9,6 +9,13 @@ author forgets it, still opened by the enablement guard below), the rate
 limit buckets, and the per-tenant enablement check. A request for a module
 the tenant has not enabled is a bare ``404`` identical to an unknown path.
 
+A module manifest may additionally declare a stable top-level ``api_prefix``
+(issue #222, ``ARCHITECTURE.md`` §9.11; ticket #221 formalizes it with
+build-time collision checks and per-module snapshots): its routers then
+also mount there with the same guards, so the paths the web client uses
+never change. Alias mounts stay in the static OpenAPI schema; the default
+``/api/v1/m/{module}`` mounts stay out of it (per-tenant document only).
+
 The per-tenant enablement set is cached for a few seconds: ``register``
 runs once per process while ``tenant_module`` changes at runtime, so a
 short TTL keeps the lookup to indexed queries without a cross-ticket
@@ -85,6 +92,41 @@ def require_module_enabled(module: str):  # type: ignore[no-untyped-def]
     return _guard
 
 
+def _manifest_api_prefixes() -> dict[str, str]:
+    """Stable ``api_prefix`` per module from the repo manifests (issue #222).
+
+    Empty when the checkout ships no manifests (an image without them, or
+    tests passing synthetic registrations): those routers mount under
+    ``/api/v1/m/{module}`` only. Ticket #221 moves this into the build
+    with full collision checks; the mount below only guards duplicates
+    and kernel overlaps.
+    """
+    directory = _modules_dir()
+    if directory is None:
+        return {}
+    try:
+        manifests = load_repo_manifests(directory)
+    except Exception:
+        return {}
+    return {
+        name: str(manifest.api_prefix)
+        for name, manifest in manifests.items()
+        if manifest.api_prefix is not None
+    }
+
+
+def _module_route_keys(prefix: str, router: APIRouter) -> set[str]:
+    """``"METHOD full-path"`` keys for every route of ``router`` at ``prefix``."""
+    keys: set[str] = set()
+    for route in router.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in sorted(route.methods or ()):
+            if method.upper() in _HTTP_METHODS:
+                keys.add(f"{method.upper()} {prefix}{route.path}")
+    return keys
+
+
 def mount_module_routers(
     app: FastAPI, registrations: tuple[RouterRegistration, ...] | list[RouterRegistration]
 ) -> None:
@@ -93,20 +135,63 @@ def mount_module_routers(
     Routers stay out of the global ``/openapi.json`` (``include_in_schema``)
     — the per-tenant document gains them selectively in
     :mod:`erp_api.openapi_tenant` — and every route is tagged with its
-    module name.
+    module name. Routers of a module declaring ``api_prefix`` additionally
+    mount there (in schema, same guards); ticket #221 formalizes that
+    prefix with build-time checks and per-module snapshots.
+
+    Every mounted module route is recorded on ``app.state.module_route_paths``
+    (``"METHOD path"`` strings, both mounts), so the isolation coverage
+    gate in ``apps/api/tests/test_isolation.py`` can attribute module
+    routes to their owning module instead of the kernel.
     """
+    api_prefixes = _manifest_api_prefixes()
+    seen_prefixes: dict[str, str] = {}
+    module_paths: set[str] = set()
     for registration in registrations:
+        guards = [
+            Depends(require_rate_limit),
+            Depends(require_module_enabled(registration.module)),
+        ]
+        module_prefix = f"/api/v1/m/{registration.module}{registration.prefix}"
         app.include_router(
             registration.router,
-            prefix=f"/api/v1/m/{registration.module}{registration.prefix}",
+            prefix=module_prefix,
             tags=[registration.module, *registration.tags],
-            dependencies=[
-                Depends(require_rate_limit),
-                Depends(require_module_enabled(registration.module)),
-            ],
+            dependencies=guards,
             include_in_schema=False,
         )
+        module_paths.update(_module_route_keys(module_prefix, registration.router))
+        api_prefix = api_prefixes.get(registration.module)
+        if api_prefix:
+            owner = seen_prefixes.get(api_prefix)
+            if owner is not None:
+                raise ValueError(
+                    f"api_prefix {api_prefix!r} is claimed by both {owner!r} and"
+                    f" {registration.module!r}: each stable prefix needs one owner"
+                    " (ticket #221 formalizes this check at build time)."
+                )
+            for route in app.routes:
+                if (
+                    isinstance(route, APIRoute)
+                    and route.path
+                    and (route.path == api_prefix or route.path.startswith(api_prefix + "/"))
+                ):
+                    raise ValueError(
+                        f"api_prefix {api_prefix!r} of module {registration.module!r}"
+                        f" collides with the kernel route {sorted(route.methods or ())} {route.path}"
+                        " (ticket #221 formalizes this check at build time)."
+                    )
+            seen_prefixes[api_prefix] = registration.module
+            app.include_router(
+                registration.router,
+                prefix=api_prefix,
+                tags=[registration.module, *registration.tags],
+                dependencies=guards,
+                include_in_schema=True,
+            )
+            module_paths.update(_module_route_keys(api_prefix, registration.router))
     app.state.module_routers = tuple(registrations)
+    app.state.module_route_paths = frozenset(module_paths)
 
 
 def module_openapi_paths(

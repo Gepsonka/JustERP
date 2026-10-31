@@ -82,6 +82,12 @@ class ModuleManifest:
     demo: tuple[str, ...] = ()
     provides_entities: tuple[str, ...] = ()
     provides_roles: tuple[str, ...] = ()
+    #: Stable top-level API prefix (``ARCHITECTURE.md`` §9.11, issue #222).
+    #: Provisional until ticket #221 formalizes it with build-time collision
+    #: checks and per-module snapshots: ``None`` (the default) mounts only
+    #: under ``/api/v1/m/<module>``; a value like ``"/api/v1/webhooks"``
+    #: additionally mounts the module's routers there.
+    api_prefix: str | None = None
     trust: Trust | None = None
     navigation: tuple[NavigationEntry, ...] = ()
 
@@ -233,6 +239,7 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         provides_roles=_string_tuple(provides, "roles", source),
         trust=_trust(data.get("trust"), source),
         navigation=_navigation(data.get("navigation"), source),
+        api_prefix=_api_prefix(data.get("api_prefix"), source),
     )
 
 
@@ -268,6 +275,22 @@ def _navigation(value: object, source: Path) -> tuple[NavigationEntry, ...]:
             NavigationEntry(label=label, icon=icon, entity=entity, path=path, section=section)
         )
     return tuple(entries)
+
+
+def _api_prefix(value: object, source: Path) -> str | None:
+    """Parse the optional stable ``api_prefix:`` mount (issue #222, §9.11)."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.startswith("/api/v1/"):
+        raise ManifestError(
+            f"Manifest {source}: 'api_prefix' must be a path under '/api/v1/',"
+            f" got {value!r} (e.g. '/api/v1/webhooks')."
+        )
+    if value != "/api/v1" and value.endswith("/"):
+        raise ManifestError(
+            f"Manifest {source}: 'api_prefix' must not end with a slash, got {value!r}."
+        )
+    return value
 
 
 def _require_string(data: dict[str, object], field_name: str, source: Path) -> str:

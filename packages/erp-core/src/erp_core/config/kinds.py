@@ -10,7 +10,7 @@ Kinds that exist today (issue #106, dispatch scope):
 | ``module_profiles``| ``core.module_profile``                 | profile name                   |
 | ``customizations``| ``meta.customization`` (every kind)      | target + kind + natural key    |
 | ``settings``      | singleton entity documents               | entity key                     |
-| ``webhooks``      | ``core.webhook_subscription`` (no secret)| subscription name              |
+| ``webhooks``      | ``webhooks.webhook_subscription`` (no secret)| subscription name              |
 
 Deliberately **excluded** (data, not configuration): user assignments —
 ``core.user_role``, ``core.user_role_profile``,
@@ -1298,12 +1298,32 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
 # ---------------------------------------------------------------------------
 # Kind: webhooks (subscriptions without secrets; secrets by reference).
 # ---------------------------------------------------------------------------
+#
+# The subscriptions themselves moved to the optional `webhooks` module
+# (issue #222): the tables below live in schema `webhooks`. This kind
+# stays kernel-owned config plumbing until ticket #224 extracts
+# config-as-code — it degrades when the module is absent (export is
+# empty, apply fails with an install hint) and it never imports the
+# module: validation here is syntactic (shape, not DNS), the full SSRF
+# check runs on the module's API write path and again at delivery time,
+# and secrets are encrypted with the engine-held key read straight from
+# the environment (canonical crypto lives in the module).
+
+_WEBHOOKS_NOT_INSTALLED = (
+    "install the optional 'webhooks' module first"
+    " (`erp modules install webhooks` and enable it for the tenant)"
+)
 
 
 async def _export_webhooks(connection: EngineConnection, tenant_id: UUID) -> list[dict[str, Any]]:
+    installed = await connection.fetchval(
+        "select to_regclass('webhooks.webhook_subscription')"
+    )
+    if installed is None:
+        return []
     rows = await connection.fetch(
         "select name, title, target_url, event_types, active"
-        " from core.webhook_subscription where tenant_id = $1 order by name",
+        " from webhooks.webhook_subscription where tenant_id = $1 order by name",
         tenant_id,
     )
     return [
@@ -1331,9 +1351,120 @@ def _fingerprint_webhook(data: Mapping[str, Any]) -> str:
     )
 
 
+#: Syntactic shape of a subscribable event type (mirrors the module's
+#: canonical catalog in `erp_webhooks.catalog`: ``*`` or ``{entity}.{kind}``).
+_WEBHOOK_EVENT_TYPE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][\w.]*$")
+
+#: Upper bound on subscribed event types per subscription (mirrors the
+#: module's SSRF guard; the canonical value lives in the module).
+_WEBHOOK_MAX_EVENT_TYPES = 50
+
+#: Refuse syntactically absurd URLs before anything else (mirrors the
+#: module's SSRF guard).
+_WEBHOOK_MAX_URL_LENGTH = 2048
+
+
+def _validate_webhook_target_url(target_url: str) -> None:
+    """Syntactic URL check for config-applied subscriptions (no DNS, no network).
+
+    The module owns the full SSRF validation (resolved-IP range block): it
+    runs on the module's API write path and again at delivery time, so an
+    unsafe URL stored through config-as-code is still never called. This
+    check only rejects malformed URLs early (wrong scheme, credentials,
+    absurd length) without importing the module.
+    """
+    from urllib.parse import urlsplit
+
+    if not target_url or len(target_url) > _WEBHOOK_MAX_URL_LENGTH:
+        raise errors.ValidationError(
+            f"Invalid target_url: URL must be 1..{_WEBHOOK_MAX_URL_LENGTH} characters",
+            field_errors=[{"field": "target_url", "message": "must be a valid URL"}],
+        )
+    try:
+        parts = urlsplit(target_url)
+    except ValueError as exc:
+        raise errors.ValidationError(
+            f"Invalid target_url: {exc}",
+            field_errors=[{"field": "target_url", "message": str(exc)}],
+        ) from exc
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise errors.ValidationError(
+            "Invalid target_url: must be an absolute http(s) URL",
+            field_errors=[{"field": "target_url", "message": "must be an absolute http(s) URL"}],
+        )
+    if parts.username is not None or parts.password is not None:
+        raise errors.ValidationError(
+            "Invalid target_url: credentials in the URL are never allowed",
+            field_errors=[{"field": "target_url", "message": "credentials are never allowed"}],
+        )
+
+
+def _validate_webhook_event_types(event_types: object) -> list[str]:
+    """Shape check mirroring the module's canonical catalog (no network)."""
+    if not isinstance(event_types, list):
+        raise errors.ValidationError(
+            "Invalid event_types: must be a list of event type names",
+            field_errors=[{"field": "event_types", "message": "must be a list"}],
+        )
+    if not event_types:
+        raise errors.ValidationError(
+            "Invalid event_types: must name at least one event type",
+            field_errors=[{"field": "event_types", "message": "must not be empty"}],
+        )
+    if len(event_types) > _WEBHOOK_MAX_EVENT_TYPES:
+        raise errors.ValidationError(
+            f"Invalid event_types: holds at most {_WEBHOOK_MAX_EVENT_TYPES} entries",
+            field_errors=[{"field": "event_types", "message": "too many entries"}],
+        )
+    normalized: list[str] = []
+    for entry in event_types:
+        if (
+            not isinstance(entry, str)
+            or not entry
+            or (entry != "*" and _WEBHOOK_EVENT_TYPE_PATTERN.match(entry) is None)
+        ):
+            raise errors.ValidationError(
+                f"Invalid event_types: {entry!r} must be '*' or '{{entity}}.{{kind}}' shaped",
+                field_errors=[{"field": "event_types", "message": "must be event type names"}],
+            )
+        normalized.append(entry)
+    if len(set(normalized)) != len(normalized):
+        raise errors.ValidationError(
+            "Invalid event_types: must not repeat entries",
+            field_errors=[{"field": "event_types", "message": "must not repeat entries"}],
+        )
+    return normalized
+
+
+def _encrypt_webhook_secret(plaintext: str) -> str:
+    """Encrypt a subscription secret with the engine-held key (config apply).
+
+    Same wire format as the module's canonical ``erp_webhooks.secrets``
+    (Fernet over ``JUSTERP_WEBHOOK_SECRET_KEY``): the module decrypts
+    these rows at delivery time. Kept here so config-as-code never
+    imports the optional module.
+    """
+    from cryptography.fernet import Fernet
+
+    raw = os.environ.get("JUSTERP_WEBHOOK_SECRET_KEY")
+    if not raw:
+        raise RuntimeError(
+            "JUSTERP_WEBHOOK_SECRET_KEY is not set: refusing to handle "
+            "subscription secrets without the engine-held key."
+        )
+    try:
+        token: bytes = Fernet(raw.encode("ascii")).encrypt(plaintext.encode("utf-8"))
+    except (ValueError, TypeError) as exc:
+        raise RuntimeError(
+            "JUSTERP_WEBHOOK_SECRET_KEY is not a valid Fernet key "
+            "(generate one with `python -c 'from cryptography.fernet import "
+            "Fernet; print(Fernet.generate_key().decode())'`)."
+        ) from exc
+    return token.decode("ascii")
+
+
 def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
     """Shape checks mirroring the subscription endpoints (no network, no secrets)."""
-    from erp_core.webhooks.hooks import validate_subscription_doc
 
     name = data.get("name")
     if not isinstance(name, str) or not name or len(name) > 200:
@@ -1358,16 +1489,15 @@ def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
             field_errors=[{"field": "active", "message": "must be true or false"}],
         )
     try:
-        validate_subscription_doc(
-            {"target_url": data.get("target_url"), "event_types": data.get("event_types")}
-        )
+        _validate_webhook_target_url(str(data.get("target_url")))
+        event_types = _validate_webhook_event_types(data.get("event_types"))
     except errors.ValidationError as exc:
         raise errors.ValidationError(str(exc), field_errors=exc.field_errors) from exc
     return {
         "name": name,
         "title": title.strip(),
         "target_url": str(data.get("target_url")),
-        "event_types": sorted(str(item) for item in (data.get("event_types") or [])),
+        "event_types": sorted(str(item) for item in event_types),
         "active": bool(data.get("active")),
     }
 
@@ -1375,9 +1505,17 @@ def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
 async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
     validated = _validate_webhook_data(data)
     name = validated["name"]
+    installed = await ctx.connection.fetchval(
+        "select to_regclass('webhooks.webhook_subscription')"
+    )
+    if installed is None:
+        raise errors.ValidationError(
+            f"webhook {name!r} cannot be applied: {_WEBHOOKS_NOT_INSTALLED}",
+            field_errors=[{"field": "name", "message": "webhooks module is not installed"}],
+        )
     if action == "delete":
         deleted = await ctx.connection.execute(
-            "delete from core.webhook_subscription where tenant_id = $1 and name = $2",
+            "delete from webhooks.webhook_subscription where tenant_id = $1 and name = $2",
             ctx.tenant_id,
             name,
         )
@@ -1392,7 +1530,7 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             field_errors=[{"field": "secret_ref", "message": "a secret reference is required"}],
         )
     row = await ctx.connection.fetchrow(
-        "select id from core.webhook_subscription where tenant_id = $1 and name = $2",
+        "select id from webhooks.webhook_subscription where tenant_id = $1 and name = $2",
         ctx.tenant_id,
         name,
     )
@@ -1408,7 +1546,7 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
                 field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
             )
         created = await ctx.connection.fetchrow(
-            "insert into core.webhook_subscription"
+            "insert into webhooks.webhook_subscription"
             " (tenant_id, name, title, target_url, event_types, active, created_by)"
             " values ($1, $2, $3, $4, $5, $6, $7) returning id",
             ctx.tenant_id,
@@ -1420,21 +1558,18 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
             ctx.actor,
         )
         assert created is not None
-        from erp_core.webhooks.config import get_webhook_settings
-        from erp_core.webhooks.secrets import encrypt_secret
-
         await ctx.connection.execute(
-            "insert into core.webhook_secret (subscription_id, tenant_id, secret_cipher)"
+            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
             " values ($1, $2, $3) on conflict (subscription_id) do update"
             " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
             " rotated_at = now()",
             created["id"],
             ctx.tenant_id,
-            encrypt_secret(plaintext, get_webhook_settings()),
+            _encrypt_webhook_secret(plaintext),
         )
         return "created"
     await ctx.connection.execute(
-        "update core.webhook_subscription set title = $1, target_url = $2,"
+        "update webhooks.webhook_subscription set title = $1, target_url = $2,"
         " event_types = $3, active = $4, modified_at = now(), version = version + 1"
         " where id = $5",
         validated["title"],
@@ -1444,7 +1579,7 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
         row["id"],
     )
     has_secret = await ctx.connection.fetchval(
-        "select exists (select 1 from core.webhook_secret where subscription_id = $1)",
+        "select exists (select 1 from webhooks.webhook_secret where subscription_id = $1)",
         row["id"],
     )
     if not bool(has_secret):
@@ -1456,17 +1591,14 @@ async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str
                 f"webhook {name!r} has no secret and {ref!r} cannot be resolved",
                 field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
             )
-        from erp_core.webhooks.config import get_webhook_settings
-        from erp_core.webhooks.secrets import encrypt_secret
-
         await ctx.connection.execute(
-            "insert into core.webhook_secret (subscription_id, tenant_id, secret_cipher)"
+            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
             " values ($1, $2, $3) on conflict (subscription_id) do update"
             " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
             " rotated_at = now()",
             row["id"],
             ctx.tenant_id,
-            encrypt_secret(plaintext, get_webhook_settings()),
+            _encrypt_webhook_secret(plaintext),
         )
         return "updated (secret adopted)"
     return "updated (secret kept)"
