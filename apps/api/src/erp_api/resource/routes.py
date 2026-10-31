@@ -638,9 +638,7 @@ async def read_document_attachment(
 ) -> JSONResponse:
     """One attachment with a fresh download URL (needs read; §20)."""
     wanted = _attachment_id_or_404(entity, attachment_id)
-    result = await download_attachment(
-        _engine(ctx, tx, registries), entity, wanted, store=store
-    )
+    result = await download_attachment(_engine(ctx, tx, registries), entity, wanted, store=store)
     return JSONResponse(content=result)
 
 

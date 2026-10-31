@@ -947,9 +947,9 @@ def compile_entity_document(
     except errors.ValidationError as exc:
         raise MetadataCompileError(str(exc), entity_key=entity_key, layer="naming") from exc
     search_fields = entity.get("search_fields") or []
-    has_attachments = bool(definition.get("attachments", False)) if isinstance(
-        definition, Mapping
-    ) else False
+    has_attachments = (
+        bool(definition.get("attachments", False)) if isinstance(definition, Mapping) else False
+    )
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),

@@ -414,9 +414,7 @@ async def create_document(
     if spec.attachment_fields:
         # Bind claimed uploads to the new document (§20); misuse (another
         # tenant's id, an attached row) fails the whole write (400/404).
-        claims = parse_attachment_claims(
-            validated, set(spec.attachment_fields), spec.field_types
-        )
+        claims = parse_attachment_claims(validated, set(spec.attachment_fields), spec.field_types)
         await claim_attachment_fields(
             engine, entity_key=entity_key, document_id=document_id, claims=claims
         )

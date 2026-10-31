@@ -277,7 +277,9 @@ def _attachment_item(attachment: attachments.Attachment, *, entity_key: str) -> 
         "checksum_sha256": attachment.checksum_sha256,
         "status": attachment.status,
         "uploaded_by": str(attachment.uploaded_by) if attachment.uploaded_by is not None else None,
-        "attached_at": attachment.attached_at.isoformat() if attachment.attached_at is not None else None,
+        "attached_at": attachment.attached_at.isoformat()
+        if attachment.attached_at is not None
+        else None,
     }
 
 
@@ -323,7 +325,7 @@ async def list_attachments(
         # storage_key stays server-side: it mints the URL but never
         # enters the Attachment item returned to the client.
         payload = dict(row)
-        key = payload.pop("storage_key")
+        payload.pop("storage_key")
         attachment = attachments.Attachment(**payload)
         item = _attachment_item(attachment, entity_key=entity_key)
         item["download_url"] = presigned_get_url(
