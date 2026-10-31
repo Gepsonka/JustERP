@@ -112,3 +112,24 @@ async def drop_widget(admin: asyncpg.Connection) -> None:
 async def delete_widget_rows(admin: asyncpg.Connection, tenant_id: object) -> None:
     """Delete one tenant's widget rows (per-test teardown)."""
     await admin.execute("DELETE FROM t99.widget WHERE tenant_id = $1", tenant_id)
+
+
+async def enable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
+    """Flag ``core`` + ``t99`` as enabled for the tenant.
+
+    Resource routes are unguarded, but navigation, tenant OpenAPI, and the
+    module routers only expose enabled modules — without these rows the
+    scratch entity is invisible there, exactly like a non-enabled module.
+    """
+    for module in ("core", "t99"):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, $2, 'enabled')",
+            tenant_id,
+            module,
+        )
+
+
+async def disable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
+    """Remove the tenant's module flags (per-test teardown)."""
+    await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
