@@ -1,0 +1,76 @@
+"""Per-tenant custom-field index maintenance (issue #173, ADR 0006).
+
+A daily ``@scheduled`` job: proposes custom-field index candidates for big
+tables (rows in ``core.custom_field_index_proposal`` for an admin to approve)
+and drops engine-managed indexes whose tenant or field is gone. The job never
+creates an index: creation stays an explicit admin action through
+``core.ensure_custom_field_index``.
+
+The work is global, not per tenant — every scheduler fan-out converges on
+the same proposals and orphans (like ``audit_maintenance``) — and runs on
+its own short-lived worker-role connection through SECURITY DEFINER helpers
+granted only to ``erp_worker``.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from typing import Any
+
+import asyncpg
+from erp_core.jobs import scheduled
+from erp_core.metadata.indexes import (
+    PROPOSAL_ROW_THRESHOLD,
+    drop_orphan_custom_field_indexes,
+    propose_custom_field_indexes,
+)
+
+from erp_worker.runner import HandlerContext, RunnerSettings
+
+logger = logging.getLogger(__name__)
+
+THRESHOLD_ENV_VAR = "CUSTOM_FIELD_INDEX_ROW_THRESHOLD"
+SCHEDULE_CRON = "0 4 * * *"
+SCHEDULE_NAME = "core.custom_field_index_maintenance"
+
+
+def proposal_row_threshold() -> int:
+    """Estimated table rows above which the job proposes candidates."""
+    try:
+        return max(0, int(os.environ.get(THRESHOLD_ENV_VAR, "").strip() or PROPOSAL_ROW_THRESHOLD))
+    except ValueError:
+        return PROPOSAL_ROW_THRESHOLD
+
+
+async def _worker_connection() -> asyncpg.Connection:
+    """One short-lived worker-role connection for the privileged calls."""
+    settings = RunnerSettings()
+    return await asyncpg.connect(settings.database_url.get_secret_value())
+
+
+@scheduled(
+    SCHEDULE_CRON,
+    name=SCHEDULE_NAME,
+    queue="default",
+    timeout=600.0,
+    retries=1,
+)
+async def custom_field_index_maintenance(ctx: HandlerContext) -> dict[str, Any]:
+    """Propose custom-field index candidates, then drop orphaned indexes."""
+    threshold = proposal_row_threshold()
+    connection = await _worker_connection()
+    try:
+        proposed = await propose_custom_field_indexes(connection, threshold)
+        dropped = await drop_orphan_custom_field_indexes(connection)
+    finally:
+        await connection.close()
+    logger.info(
+        "custom-field index maintenance proposed %d candidate(s), dropped %d orphan(s)"
+        " (threshold=%d) for tenant %s",
+        proposed,
+        len(dropped),
+        threshold,
+        ctx.tenant_id,
+    )
+    return {"proposed": proposed, "dropped": dropped, "threshold": threshold}
