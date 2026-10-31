@@ -186,6 +186,42 @@ export interface MentionableItem {
   label: string;
 }
 
+/**
+ * One file on a document (`ARCHITECTURE.md` §20). Responses never carry
+ * storage keys, bucket names or internal URLs — only short-lived presigned
+ * URLs minted per request. `attached_at` is the finalize time (ISO).
+ */
+export interface AttachmentItem {
+  id: string;
+  entity: string;
+  parent_id: string | null;
+  field_name: string | null;
+  filename: string;
+  content_type: string;
+  size: number;
+  checksum_sha256: string | null;
+  status: string;
+  uploaded_by: string | null;
+  attached_at: string | null;
+  /** Present on list/get responses; fresh per request. */
+  download_url?: string;
+  /** Seconds the URLs stay valid. */
+  expires_in?: number;
+}
+
+export interface AttachmentListResponse {
+  items: AttachmentItem[];
+}
+
+/** Created by `requestAttachmentUpload`: id plus the browser's PUT target. */
+export interface RequestUploadResponse {
+  id: string;
+  status: string;
+  upload_url: string;
+  expires_in: number;
+  filename: string;
+}
+
 export interface SearchLinksOptions {
   /** Search text (`q`). Empty or blank returns no rows. */
   query?: string;
@@ -713,6 +749,73 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
+    /**
+     * Document attachments (`ARCHITECTURE.md` §20). Uploads go straight
+     * to storage: `requestAttachmentUpload` returns a `pending` id plus a
+     * presigned PUT, the browser PUTs the bytes, then `finalize` verifies
+     * size/checksum (and image magic bytes) and marks the row `attached`.
+     * Pass `documentId: null` for a document being created; the write
+     * claims the ids. Permission model: upload needs write on the parent
+     * (or create for a new document), list/download need read, delete
+     * needs write — another tenant's id reads as 404.
+     */
+    requestAttachmentUpload: (
+      entity: string,
+      documentId: string | null,
+      payload: { filename: string; size: number; content_type: string; field_name?: string },
+    ): Promise<RequestUploadResponse> => {
+      const path =
+        documentId === null
+          ? `/api/v1/resource/${entity}/attachments/uploads`
+          : `/api/v1/resource/${entity}/${documentId}/attachments/uploads`;
+      return request<RequestUploadResponse>(path, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /** Verify the stored object and mark the upload `attached`. */
+    finalizeAttachmentUpload: (
+      entity: string,
+      attachmentId: string,
+      payload: { checksum_sha256?: string },
+    ): Promise<AttachmentItem> =>
+      request<AttachmentItem>(`/api/v1/resource/${entity}/attachments/${attachmentId}/finalize`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** A document's attached files, newest first, with fresh download URLs. */
+    listAttachments: (
+      entity: string,
+      documentId: string,
+      params?: { limit?: number; field_name?: string; signal?: AbortSignal },
+    ): Promise<AttachmentListResponse> => {
+      const query = new URLSearchParams();
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      if (params?.field_name !== undefined) query.set("field_name", params.field_name);
+      const suffix = query.toString();
+      return request<AttachmentListResponse>(
+        `/api/v1/resource/${entity}/${documentId}/attachments${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** One attached file with a fresh download URL (read on the parent). */
+    getAttachment: (
+      entity: string,
+      attachmentId: string,
+      options?: RequestOptions,
+    ): Promise<AttachmentItem> =>
+      request<AttachmentItem>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
+        signal: options?.signal,
+      }),
+
+    /** Soft-delete one file (write on the parent); the cleanup job purges it. */
+    deleteAttachment: (entity: string, attachmentId: string): Promise<void> =>
+      request<void>(`/api/v1/resource/${entity}/attachments/${attachmentId}`, {
+        method: "DELETE",
+      }),
     /**
      * Tenant members who may read the document, for @mentions (§20).
      * At most `limit` (default 20, max 20) `{ id, label }` rows, keyed

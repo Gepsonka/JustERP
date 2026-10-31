@@ -66,6 +66,46 @@ describe("AttachmentWidget", () => {
     expect(onChange).toHaveBeenLastCalledWith([stored]);
   });
 
+  it("links stored files for download and shows size with date", () => {
+    const onChange = vi.fn();
+    render(
+      <AttachmentWidget
+        def={def()}
+        value={[
+          {
+            id: "0193d5a0-0000-7000-8000-000000000001",
+            name: "report.pdf",
+            url: "https://files.example/report.pdf?sig=abc",
+            size: 2048,
+            type: "application/pdf",
+            attachedAt: "2026-10-26T10:00:00+00:00",
+          },
+        ]}
+        onChange={onChange}
+      />,
+    );
+    // Stored files download under their own name; the list shows size and date.
+    const link = screen.getByRole("link", { name: "Download report.pdf" });
+    expect(link).toHaveAttribute("href", "https://files.example/report.pdf?sig=abc");
+    expect(link).toHaveAttribute("download", "report.pdf");
+    expect(screen.getByText("(2.0 KB, 2026-10-26)", { exact: false })).toBeInTheDocument();
+  });
+
+  it("announces a failed upload and keeps the previous files", async () => {
+    const onUpload = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<AttachmentWidget def={def()} value={[]} onChange={onChange} onUpload={onUpload} />);
+    await user.upload(
+      screen.getByLabelText(/Choose files/),
+      new File(["x"], "bad.bin", { type: "application/octet-stream" }),
+    );
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Upload failed/);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it("hides the picker when locked and announces errors", () => {
     const onChange = vi.fn();
     render(

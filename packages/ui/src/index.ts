@@ -158,7 +158,7 @@ export * from "./theme/index.js";
 export { HideFieldLabels } from "./widgets/field.js";
 export { registerDefaultWidgets } from "./widgets/defaults.js";
 export { AttachmentWidget, ImageWidget } from "./widgets/AttachmentWidget.js";
-export type { AttachmentRef } from "./widgets/AttachmentWidget.js";
+export type { AttachmentRef, AttachmentWidgetExtra } from "./widgets/AttachmentWidget.js";
 export { CheckWidget } from "./widgets/CheckWidget.js";
 export { ComputedWidget } from "./widgets/ComputedWidget.js";
 export { DataWidget } from "./widgets/DataWidget.js";
