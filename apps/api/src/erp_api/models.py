@@ -138,6 +138,13 @@ class WriteSpec:
         #: writable but live in the child table, never in a parent column.
         self.child_targets: dict[str, str] = {}
         self.is_child: bool = entity.is_child
+        #: Column fields flagged ``in_list_view``: the metadata sync keeps a
+        #: ``(tenant_id, column, id)`` access-path index for each (ADR 0006),
+        #: so these are the non-standard fields keyset paging can rely on.
+        self.in_list_view: set[str] = set()
+        #: Entity ``search_fields`` from metadata (may name standard columns
+        #: like ``name`` or the title field).
+        self.search_fields: list[str] = list(entity.search_fields or [])
         for item in entity.fields:
             if item.read_only or item.type == "computed":
                 self.read_only.add(item.name)
@@ -167,6 +174,8 @@ class WriteSpec:
                 self.custom_fields.append(item.name)
             else:
                 self.column_fields.append(item.name)
+                if item.in_list_view:
+                    self.in_list_view.add(item.name)
         self.model = create_model(
             f"{entity.key.replace('.', '_')}Write",
             __config__=ConfigDict(extra="forbid"),
