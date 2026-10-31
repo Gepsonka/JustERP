@@ -70,6 +70,9 @@ export { buildZodSchema } from "./schema.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient } from "./api-client.js";
 export type {
+  AggregateGroup,
+  AggregateParams,
+  AggregateResponse,
   ApiClient,
   ApiClientOptions,
   CommentItem,

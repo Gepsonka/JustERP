@@ -985,6 +985,9 @@ def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:
     builder, _, runtime = backend.partition("AS runtime")
     assert "COPY modules ./modules" in builder
     assert "COPY modules ./modules" not in runtime
+    web_builder, _, web_runtime = web.partition("AS runtime")
+    assert "COPY modules ./modules" in web_builder
+    assert "COPY modules ./modules" not in web_runtime
     for name in ("core", "alpha", "beta"):
         assert f"COPY --from=builder /src/modules/{name} ./modules/{name}" in runtime
     index = (written["frontend_index"]).read_text(encoding="utf-8")

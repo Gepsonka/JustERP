@@ -36,6 +36,22 @@ describe("default theme", () => {
     expect(checkContrast(theme, base.contrast)).toEqual([]);
   });
 
+  // Issue #178: chart series marks must stay distinguishable from the
+  // card surface in both modes (marks carry labels too, never colour
+  // alone — this ratio is the floor, not the encoding).
+  it.each([1, 2, 3, 4, 5, 6])("chart-%i meets 3:1 on card in both modes", (series) => {
+    for (const mode of ["light", "dark"] as const) {
+      // Chart and card tokens are required theme keys; the cast only
+      // satisfies `noUncheckedIndexedAccess` for the record lookup.
+      const mark = theme.colors[mode][`chart-${series}`] as string;
+      const card = theme.colors[mode].card as string;
+      expect(
+        contrastRatio(mark, card),
+        `chart-${series} on card (${mode}): ${mark} vs ${card}`,
+      ).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   it("resolves aliases to hex values", () => {
     expect(theme.colors.light.ring).toBe(base.colors.primary?.light);
     expect(theme.colors.dark["card-foreground"]).toBe(base.colors.foreground?.dark);

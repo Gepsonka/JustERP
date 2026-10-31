@@ -95,6 +95,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_resource_get_and_patch_cross_tenant_are_404_and_unchanged",
     ),
     "GET /api/v1/resource/{entity}/search": ("test_search_returns_only_own_rows",),
+    "GET /api/v1/resource/{entity}/aggregate": ("test_aggregate_returns_only_own_rows",),
     "POST /api/v1/resource/{entity}/{document_id}/actions/{action}": (
         "test_lifecycle_actions_cross_tenant_are_404_and_unchanged",
     ),
@@ -985,6 +986,49 @@ async def test_search_returns_only_own_rows(seed: dict[str, Any]) -> None:
     items_b = found_b.json()["items"]
     assert len(items_b) == 1, items_b
     assert items_b[0]["id"] != items_a[0]["id"]
+
+
+async def test_aggregate_returns_only_own_rows(seed: dict[str, Any]) -> None:
+    """The aggregate endpoint groups only the caller's own tenant rows."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created_a = await _request(
+        app_a,
+        "POST",
+        f"/api/v1/resource/{CUSTOMER}",
+        json={"customer_name": "Iso Agg A", "status": "Active"},
+    )
+    assert created_a.status_code == 201, created_a.text
+    created_b = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/resource/{CUSTOMER}",
+        json={"customer_name": "Iso Agg B", "status": "Lead"},
+    )
+    assert created_b.status_code == 201, created_b.text
+
+    agg_a = await _request(
+        app_a,
+        "GET",
+        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        params={"group_by": "status", "measure": "count"},
+    )
+    assert agg_a.status_code == 200, agg_a.text
+    groups_a = {group["key"]: group["value"] for group in agg_a.json()["groups"]}
+    assert groups_a == {"Active": 1}, groups_a
+    assert agg_a.json()["total"] == 1
+
+    agg_b = await _request(
+        app_b,
+        "GET",
+        f"/api/v1/resource/{CUSTOMER}/aggregate",
+        params={"group_by": "status", "measure": "count"},
+    )
+    assert agg_b.status_code == 200, agg_b.text
+    groups_b = {group["key"]: group["value"] for group in agg_b.json()["groups"]}
+    assert groups_b == {"Lead": 1}, groups_b
+    assert agg_b.json()["total"] == 1
 
 
 async def test_me_returns_only_own_identity(seed: dict[str, Any]) -> None:

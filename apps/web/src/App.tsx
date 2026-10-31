@@ -2,6 +2,7 @@ import type { JSX } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AuthProvider, RequireAuth } from "./app/auth.js";
 import { AppShell } from "./app/AppShell.js";
+import { HomePage } from "./app/HomePage.js";
 import { LoginPage } from "./app/LoginPage.js";
 import { FormPage, ListPage } from "./views/pages.js";
 import { WidgetGallery } from "./gallery.js";
@@ -18,7 +19,7 @@ export function AppRoutes(): JSX.Element {
           </RequireAuth>
         }
       >
-        <Route path="/" element={<Navigate to="/app/core.Company" replace />} />
+        <Route path="/" element={<HomePage />} />
         <Route path="/app/:entity" element={<ListPage />} />
         <Route path="/app/:entity/new" element={<FormPage />} />
         <Route path="/app/:entity/:id" element={<FormPage />} />

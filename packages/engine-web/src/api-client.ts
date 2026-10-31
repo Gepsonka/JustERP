@@ -80,6 +80,32 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/** Grouped aggregation (`GET /api/v1/resource/{entity}/aggregate`, #178). */
+export interface AggregateParams {
+  group_by: string;
+  measure?: "count" | "sum" | "avg" | "min" | "max";
+  field?: string;
+  bucket?: "day" | "week" | "month" | "year";
+  limit?: number;
+  filters?: Record<string, unknown> | string;
+  signal?: AbortSignal;
+}
+
+/** One aggregate group: raw key, display label and reduced value. */
+export interface AggregateGroup {
+  key: string | null;
+  label: string;
+  value: number;
+  /** True only for the folded tail group (`key` `"__other__"`). */
+  other?: boolean;
+}
+
+/** Aggregate response: ordered groups plus the whole-query total. */
+export interface AggregateResponse {
+  groups: AggregateGroup[];
+  total: number;
+}
+
 /** One row of the link autocomplete (`GET /api/v1/resource/{entity}/search`). */
 export interface LinkSearchItem {
   id: string;
@@ -433,6 +459,34 @@ export function createApiClient(opts: ApiClientOptions) {
       request<ListResponse>(`/api/v1/resource/${entity}${searchParams(params ?? {})}`, {
         signal: params?.signal,
       }),
+
+    /**
+     * Grouped aggregation for dashboard charts (`ARCHITECTURE.md` §12,
+     * #178): groups rows by a readable select/check/link/date field and
+     * reduces one numeric field per group. Server caps value-ordered groups
+     * at 50 and folds the tail into a marked `__other__` group
+     * (`"other": true`); date buckets stay chronological, keep the most
+     * recent `limit` buckets and never fold. Unknown or unreadable fields
+     * 400 and missing read grants 403/404 like the list endpoint.
+     */
+    aggregateDocuments: (entity: string, params: AggregateParams): Promise<AggregateResponse> => {
+      const query = new URLSearchParams();
+      query.set("group_by", params.group_by);
+      if (params.measure !== undefined) query.set("measure", params.measure);
+      if (params.field !== undefined) query.set("field", params.field);
+      if (params.bucket !== undefined) query.set("bucket", params.bucket);
+      if (params.limit !== undefined) query.set("limit", String(params.limit));
+      if (params.filters !== undefined) {
+        query.set(
+          "filters",
+          typeof params.filters === "string" ? params.filters : JSON.stringify(params.filters),
+        );
+      }
+      return request<AggregateResponse>(
+        `/api/v1/resource/${entity}/aggregate?${query.toString()}`,
+        { signal: params.signal },
+      );
+    },
 
     /**
      * Link autocomplete (`ARCHITECTURE.md` §12): returns only `id`, `name`
