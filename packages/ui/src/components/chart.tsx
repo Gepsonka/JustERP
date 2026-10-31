@@ -178,8 +178,10 @@ export function ChartTooltipContent({
       {labelText !== "" && <div className="mb-1 font-medium text-popover-foreground">{labelText}</div>}
       <div className="grid gap-1">
         {payload.map((entry, index) => {
-          const key = String(entry.dataKey ?? entry.name ?? index);
-          const series = config[key];
+          // Recharts repeats one dataKey across Pie legend entries, so the
+          // index keeps sibling keys unique.
+          const key = `${String(entry.dataKey ?? entry.name ?? "series")}-${index}`;
+          const series = config[String(entry.dataKey ?? entry.name ?? key)];
           const name = series?.label ?? entry.name ?? key;
           const Icon = series?.icon;
           return (
@@ -224,8 +226,10 @@ export function ChartLegendContent({
   return (
     <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 pt-2 text-xs text-muted-foreground">
       {payload.map((entry, index) => {
-        const key = String(entry.dataKey ?? entry.value ?? index);
-        const series = config[key];
+        // Recharts repeats one dataKey across Pie legend entries, so the
+        // index keeps sibling keys unique.
+        const key = `${String(entry.dataKey ?? entry.value ?? "series")}-${index}`;
+        const series = config[String(entry.dataKey ?? entry.value ?? key)];
         const name = series?.label ?? entry.value ?? key;
         const Icon = series?.icon;
         return (
