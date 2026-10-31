@@ -276,7 +276,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
 #: Route key -> why it carries no tenant data and needs no scenario.
 ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /health": "liveness probe: no auth, no tenant data",
-    "GET /docs": "Swagger UI page: no auth, no tenant data",
+    "GET /docs": "ReDoc page: no auth, no tenant data",
     "GET /openapi.json": "OpenAPI schema: route shapes only, no tenant data",
     "GET /api/v1/me": "returns only the caller's own identity (see test below)",
     "GET /api/v1/session/tenants": (
@@ -1884,7 +1884,7 @@ async def test_config_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
 
 async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:
     """The allowlisted docs routes answer without auth and leak no tenant ids."""
-    for path in ("/docs", "/openapi.json"):
+    for path in ("/docs", "/docs/tenant", "/openapi.json"):
         response = await _request(create_app(), "GET", path)
         assert response.status_code == 200, path
         body = response.text

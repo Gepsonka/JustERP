@@ -25,6 +25,9 @@ filters DSL, bulk and aggregate stay in the [API guide](index.md).
   _OpenAPI contract_ in the internal docs).
 - One major version at a time: while `v2` is in development, `v1` keeps
   serving unchanged.
+- Browse the document at `/docs` (self-hosted ReDoc, no sign-in) and the
+  per-tenant document at `/docs/tenant` (paste a bearer token). Both
+  pages load only first-party assets and work offline.
 
 ## Deprecation policy
 

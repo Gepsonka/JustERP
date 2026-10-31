@@ -246,7 +246,8 @@ authentication are the supported protection:
 | `RATE_LIMIT_IP_WINDOW_SECONDS`     | `60`    | Per-client-address window (only when enabled)  |
 
 Over the limit answers `429` with a `Retry-After` header. `GET /health`,
-`/docs`, `/redoc`, `/openapi.json` and `GET /api/v1/openapi.json` are
+`/docs` (plus `/docs/tenant` and its self-hosted bundle), `/redoc`
+(redirect), `/openapi.json` and `GET /api/v1/openapi.json` are
 exempt. Limitation: counters are in process memory, so each API replica
 enforces its own budget — a shared store (Redis) arrives in a later ticket
 and does not change this contract.
