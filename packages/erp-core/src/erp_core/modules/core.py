@@ -28,6 +28,18 @@ class CoreModule(Module):
         ctx.hooks.register(
             "core.WebhookSubscription", "validate", webhook_hooks.validate_subscription
         )
+        ctx.hooks.register(
+            "core.WebhookSubscription", "before_insert", webhook_hooks.before_subscription_stored
+        )
+        ctx.hooks.register(
+            "core.WebhookSubscription", "before_update", webhook_hooks.before_subscription_stored
+        )
+        ctx.hooks.register(
+            "core.WebhookSubscription", "after_insert", webhook_hooks.after_subscription_stored
+        )
+        ctx.hooks.register(
+            "core.WebhookSubscription", "after_update", webhook_hooks.after_subscription_stored
+        )
 
 
 module = CoreModule()
