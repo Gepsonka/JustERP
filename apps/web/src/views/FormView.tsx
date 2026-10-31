@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
@@ -14,6 +14,7 @@ import {
   useSessionStore,
   useUiStore,
   useWidget,
+  type AttachmentItem,
   type Document,
   type EntityMeta,
   type FieldDef,
@@ -21,7 +22,13 @@ import {
   type LayoutNode,
   type WidgetProps,
 } from "@justerp/engine";
-import type { DynamicLinkWidgetExtra, LinkOption, LinkWidgetExtra } from "@justerp/ui";
+import type {
+  AttachmentRef,
+  AttachmentWidgetExtra,
+  DynamicLinkWidgetExtra,
+  LinkOption,
+  LinkWidgetExtra,
+} from "@justerp/ui";
 import {
   Button,
   buttonVariants,
@@ -34,6 +41,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   ErrorBoundary,
+  AttachmentWidget,
   HideFieldLabels,
   LINK_LABEL_TTL_MS,
   Skeleton,
@@ -58,7 +66,10 @@ import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPa
 import { reportError } from "../app/reportError.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
-type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
+type ExtraWidgetProps = WidgetProps &
+  Partial<LinkWidgetExtra> &
+  Partial<DynamicLinkWidgetExtra> &
+  Partial<AttachmentWidgetExtra>;
 
 /** Surface the server message (notably 403 titles) in the error path. */
 function queryErrorMessage(error: unknown): string {
@@ -152,6 +163,10 @@ function documentValues(meta: EntityMeta, doc: Document): Record<string, unknown
  * Unset fields are omitted, not sent as `null`: the resource API rejects
  * explicit `null` for plain columns on create (400), while PATCH already
  * strips `null`s server-side — so omission behaves identically there.
+ *
+ * Attachment widgets hold stored references (`AttachmentRef`), but the API
+ * speaks id lists: `attachment` fields submit `string[]`, `image` fields
+ * one id (or nothing when cleared).
  */
 function submitPayload(meta: EntityMeta, values: Record<string, unknown>): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
@@ -159,6 +174,16 @@ function submitPayload(meta: EntityMeta, values: Record<string, unknown>): Recor
     if (!isEditable(field)) continue;
     const value: unknown = values[field.name];
     if (value === null || value === undefined) continue;
+    if (field.type === "attachment") {
+      const ids = storedIds(value);
+      if (ids.length > 0) payload[field.name] = ids;
+      continue;
+    }
+    if (field.type === "image") {
+      const ids = storedIds(value);
+      if (ids.length > 0) payload[field.name] = ids[0];
+      continue;
+    }
     payload[field.name] = value;
   }
   return payload;
@@ -381,6 +406,68 @@ function FormBody({
     reset,
     formState: { isDirty, isSubmitting },
   } = form;
+  // Attachment fields resolve stored ids to widget references (§20): the
+  // read embeds `files: [ids]`, but the widget renders references with
+  // download URLs. Hydration swaps raw ids in place without dirtying the
+  // form; when it fails (offline, forbidden) the ids stay and the save
+  // mapping still works, so the form never depends on the extra request.
+  const [hydrateNonce, setHydrateNonce] = useState(0);
+  const hydratedKey = useRef<string | null>(null);
+  useEffect(() => {
+    if (settingsMode || documentId === null) return;
+    const names = meta.fields
+      .filter((field) => field.type === "attachment" || field.type === "image")
+      .map((field) => field.name);
+    if (names.length === 0) return;
+    const key = `${entity}:${documentId}:${currentVersion ?? 0}:${hydrateNonce}`;
+    if (hydratedKey.current === key) return;
+    let cancelled = false;
+    void (async () => {
+      const current = form.getValues();
+      const needs = names.filter((name) => {
+        const value: unknown = current[name];
+        return Array.isArray(value)
+          ? value.some((item) => typeof item === "string")
+          : typeof value === "string";
+      });
+      if (needs.length === 0) {
+        hydratedKey.current = key;
+        return;
+      }
+      try {
+        const { items } = await getApi().listAttachments(entity, documentId);
+        if (cancelled) return;
+        const byField = new Map<string, AttachmentItem[]>();
+        for (const item of items) {
+          if (item.field_name === null) continue;
+          const list = byField.get(item.field_name) ?? [];
+          list.push(item);
+          byField.set(item.field_name, list);
+        }
+        for (const name of needs) {
+          if (cancelled) return;
+          const rows = byField.get(name) ?? [];
+          const field = meta.fields.find((candidate) => candidate.name === name);
+          const latest = rows.length > 0 ? rows[rows.length - 1] : undefined;
+          form.setValue(
+            name,
+            field?.type === "image"
+              ? latest !== undefined
+                ? attachmentRefFromItem(latest)
+                : null
+              : rows.map(attachmentRefFromItem),
+            { shouldDirty: false, shouldValidate: false },
+          );
+        }
+      } catch {
+        // Raw ids stay visible as-is; the submit mapping still resolves them.
+      }
+      if (!cancelled) hydratedKey.current = key;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [entity, documentId, currentVersion, hydrateNonce, meta, settingsMode, form]);
 
   async function onSubmit(values: Record<string, unknown>): Promise<void> {
     setServerError(null);
@@ -448,6 +535,8 @@ function FormBody({
       reset(documentValues(meta, data));
       const nextVersion: unknown = data["version"];
       setCurrentVersion(typeof nextVersion === "number" ? nextVersion : null);
+      // A reload resets attachment fields to raw ids; rehydrate them.
+      setHydrateNonce((nonce) => nonce + 1);
     }
   }
 
@@ -590,7 +679,14 @@ function FormBody({
                 nodes={layout}
                 saving={isSubmitting}
                 form={form}
+                documentId={settingsMode ? null : documentId}
               />
+              {/* Plain (non-field) attachments (§20): the entity opts in
+                  with `attachments: true`, and the section lists every
+                  file on the document — field-bound or not. */}
+              {!settingsMode && documentId !== null && meta.has_attachments === true ? (
+                <DocumentAttachments entity={entity} documentId={documentId} />
+              ) : null}
             </form>
           </FormProvider>
         </div>
@@ -654,6 +750,8 @@ interface FormNodesProps {
   nodes: LayoutNode[];
   saving: boolean;
   form: FormHandle;
+  /** Owning document, or `null` on a new form (uploads stay pending). */
+  documentId: string | null;
 }
 
 /** A tenant `view_patch` hid this element (`hidden: true` is reversible, #41). */
@@ -666,7 +764,7 @@ function isHiddenNode(node: LayoutNode): boolean {
   return false;
 }
 
-function FormNodes({ entity, meta, nodes, saving, form }: FormNodesProps): JSX.Element {
+function FormNodes({ entity, meta, nodes, saving, form, documentId }: FormNodesProps): JSX.Element {
   return (
     <>
       {nodes
@@ -680,6 +778,7 @@ function FormNodes({ entity, meta, nodes, saving, form }: FormNodesProps): JSX.E
             node={node}
             saving={saving}
             form={form}
+            documentId={documentId}
           />
         ))}
     </>
@@ -702,6 +801,8 @@ interface LayoutNodeViewProps {
   node: LayoutNode;
   saving: boolean;
   form: FormHandle;
+  /** Owning document, or `null` on a new form (uploads stay pending). */
+  documentId: string | null;
 }
 
 function LayoutNodeView({
@@ -710,12 +811,31 @@ function LayoutNodeView({
   node,
   saving,
   form,
+  documentId,
 }: LayoutNodeViewProps): JSX.Element | null {
   if ("tab" in node) {
-    return <TabSet entity={entity} meta={meta} node={node} saving={saving} form={form} />;
+    return (
+      <TabSet
+        entity={entity}
+        meta={meta}
+        node={node}
+        saving={saving}
+        form={form}
+        documentId={documentId}
+      />
+    );
   }
   if ("section" in node) {
-    return <SectionView entity={entity} meta={meta} node={node} saving={saving} form={form} />;
+    return (
+      <SectionView
+        entity={entity}
+        meta={meta}
+        node={node}
+        saving={saving}
+        form={form}
+        documentId={documentId}
+      />
+    );
   }
   if ("field" in node) {
     const def = meta.fields.find((field) => field.name === node.field.field);
@@ -723,7 +843,7 @@ function LayoutNodeView({
     // A tenant layout rename (`set_props { label }`, #41) wins over the
     // field definition, like the list renderer already does for columns.
     const labelled = node.field.label !== undefined ? { ...def, label: node.field.label } : def;
-    return <FieldControl entity={entity} def={labelled} saving={saving} />;
+    return <FieldControl entity={entity} def={labelled} saving={saving} documentId={documentId} />;
   }
   return null;
 }
@@ -734,9 +854,11 @@ interface TabSetProps {
   node: Extract<LayoutNode, { tab: unknown }>;
   saving: boolean;
   form: FormHandle;
+  /** Owning document, or `null` on a new form (uploads stay pending). */
+  documentId: string | null;
 }
 
-function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element {
+function TabSet({ entity, meta, node, saving, form, documentId }: TabSetProps): JSX.Element {
   const tabs = (node.children ?? []).filter(
     (child): child is Extract<LayoutNode, { tab: unknown }> => "tab" in child,
   );
@@ -749,6 +871,7 @@ function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element 
         nodes={node.children ?? []}
         saving={saving}
         form={form}
+        documentId={documentId}
       />
     );
   }
@@ -770,6 +893,7 @@ function TabSet({ entity, meta, node, saving, form }: TabSetProps): JSX.Element 
             nodes={current.children ?? []}
             saving={saving}
             form={form}
+            documentId={documentId}
           />
         </TabsContent>
       )}
@@ -783,6 +907,8 @@ interface SectionViewProps {
   node: Extract<LayoutNode, { section: unknown }>;
   saving: boolean;
   form: FormHandle;
+  /** Owning document, or `null` on a new form (uploads stay pending). */
+  documentId: string | null;
 }
 
 /**
@@ -801,7 +927,14 @@ function isRedundantLabel(meta: EntityMeta, node: SectionViewProps["node"]): boo
   return fieldLabel(def).trim().toLowerCase() === title;
 }
 
-function SectionView({ entity, meta, node, saving, form }: SectionViewProps): JSX.Element {
+function SectionView({
+  entity,
+  meta,
+  node,
+  saving,
+  form,
+  documentId,
+}: SectionViewProps): JSX.Element {
   const hideLabel = isRedundantLabel(meta, node);
   const fields = (
     <FormNodes
@@ -810,6 +943,7 @@ function SectionView({ entity, meta, node, saving, form }: SectionViewProps): JS
       nodes={node.children ?? []}
       saving={saving}
       form={form}
+      documentId={documentId}
     />
   );
   return (
@@ -832,9 +966,11 @@ interface FieldControlProps {
   entity: string;
   def: FieldDef;
   saving: boolean;
+  /** Owning document, or `null` on a new form (uploads stay pending). */
+  documentId: string | null;
 }
 
-function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element | null {
+function FieldControl({ entity, def, saving, documentId }: FieldControlProps): JSX.Element | null {
   const boundary = `field:${def.name}`;
   return (
     // One failing field widget degrades to an inline alert — the other
@@ -854,12 +990,17 @@ function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element |
         </div>
       )}
     >
-      <FieldControlInner entity={entity} def={def} saving={saving} />
+      <FieldControlInner entity={entity} def={def} saving={saving} documentId={documentId} />
     </ErrorBoundary>
   );
 }
 
-function FieldControlInner({ entity, def, saving }: FieldControlProps): JSX.Element | null {
+function FieldControlInner({
+  entity,
+  def,
+  saving,
+  documentId,
+}: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
@@ -908,11 +1049,22 @@ function FieldControlInner({ entity, def, saving }: FieldControlProps): JSX.Elem
           <Resolved
             def={def}
             value={field.value ?? null}
-            onChange={field.onChange}
+            onChange={(next) => {
+              // Only stored-file removal confirms: every other field type
+              // writes straight through (jsdom has no `confirm`, and a
+              // text keystroke must never open a dialog).
+              if (def.type !== "attachment" && def.type !== "image") {
+                field.onChange(next);
+                return;
+              }
+              const confirmed = confirmStoredRemoval(field.value, next, def.label ?? def.name);
+              if (confirmed !== undefined) field.onChange(confirmed);
+            }}
             readOnly={def.read_only}
             disabled={saving}
             error={fieldState.error?.message}
             {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+            {...attachmentExtras(def, entity, documentId)}
           />
         );
       }}
@@ -1073,4 +1225,197 @@ function linkExtras(
     };
   }
   return {};
+}
+
+/**
+ * The upload target comes from our own API as a presigned storage URL;
+ * only `http(s)` targets are fetched so a compromised response cannot
+ * turn the browser into a request relay (§20).
+ */
+function attachmentUploadUrl(raw: string): string {
+  const target = new URL(raw);
+  if (target.protocol !== "http:" && target.protocol !== "https:") {
+    throw new Error("Upload failed (bad URL).");
+  }
+  return target.toString();
+}
+
+/** Stored ids inside a widget value: raw id strings plus references. */
+function storedIds(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : [value];
+  const ids: string[] = [];
+  for (const item of list) {
+    if (typeof item === "string" && item !== "") ids.push(item);
+    else if (typeof item === "object" && item !== null) {
+      const id: unknown = (item as { id?: unknown }).id;
+      if (typeof id === "string" && id !== "") ids.push(id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Confirm before an already-stored file leaves the value. Returns the
+ * value to write, or `undefined` when the user cancels (the controlled
+ * widget then keeps showing the file). Local-only picks have no id yet
+ * and go through untouched.
+ */
+function confirmStoredRemoval(
+  previous: unknown,
+  next: unknown,
+  label: string,
+): unknown | undefined {
+  const before = new Set(storedIds(previous));
+  const after = new Set(storedIds(next));
+  const removed = [...before].filter((id) => !after.has(id));
+  if (removed.length === 0) return next;
+  const files = removed.length === 1 ? "1 file" : `${removed.length} files`;
+  if (!window.confirm(`Remove ${files} from ${label}? The file is deleted when you save.`)) {
+    return undefined;
+  }
+  return next;
+}
+
+/** Widget reference for one listed attachment (fresh download URL). */
+function attachmentRefFromItem(item: AttachmentItem): AttachmentRef {
+  return {
+    id: item.id,
+    name: item.filename,
+    url: item.download_url,
+    size: item.size,
+    type: item.content_type,
+    ...(item.attached_at !== null ? { attachedAt: item.attached_at } : {}),
+  };
+}
+
+/**
+ * Upload one file straight to storage and return its reference (§20): the
+ * API mints a presigned PUT, the browser PUTs the bytes, finalize
+ * verifies them, and a fresh GET supplies the download URL. The PUT must
+ * send the declared content type — the presigned URL signs it.
+ */
+async function uploadAttachmentFile(
+  entity: string,
+  documentId: string | null,
+  fieldName: string | null,
+  file: File,
+  signal: AbortSignal,
+): Promise<AttachmentRef> {
+  const contentType = file.type !== "" ? file.type : "application/octet-stream";
+  const started = await getApi().requestAttachmentUpload(entity, documentId, {
+    filename: file.name,
+    size: file.size,
+    content_type: contentType,
+    ...(fieldName !== null ? { field_name: fieldName } : {}),
+  });
+  const put = await fetch(attachmentUploadUrl(started.upload_url), {
+    method: "PUT",
+    headers: { "Content-Type": contentType },
+    body: file,
+    signal,
+  });
+  if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
+  const done = await getApi().finalizeAttachmentUpload(entity, started.id, {});
+  const full = await getApi().getAttachment(entity, done.id);
+  return attachmentRefFromItem(full);
+}
+
+/**
+ * `onUpload` for `attachment`/`image` fields, mirroring `linkExtras`: the
+ * widget stays presentational while the form owns the storage round trip.
+ * `documentId` is `null` on a new form — the upload stays pending and the
+ * create claims its id.
+ */
+function attachmentExtras(
+  def: FieldDef,
+  entity: string,
+  documentId: string | null,
+): Partial<AttachmentWidgetExtra> {
+  if (def.type !== "attachment" && def.type !== "image") return {};
+  return {
+    onUpload: (file: File, signal: AbortSignal) =>
+      uploadAttachmentFile(entity, documentId, def.name, file, signal),
+  };
+}
+
+/**
+ * Plain (non-field) attachments for one document (`ARCHITECTURE.md` §20).
+ * Lists every file — field-bound or not — with upload, download and
+ * delete. Removing a stored file confirms first and deletes immediately
+ * (there is no draft value to drop, unlike field widgets); uploads and
+ * deletions reload the list so every URL stays fresh.
+ */
+function DocumentAttachments({
+  entity,
+  documentId,
+}: {
+  entity: string;
+  documentId: string;
+}): JSX.Element {
+  const [refs, setRefs] = useState<AttachmentRef[]>([]);
+  const [loadError, setLoadError] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    setLoadError(false);
+    getApi()
+      .listAttachments(entity, documentId)
+      .then(
+        ({ items }) => {
+          if (!cancelled) setRefs(items.map(attachmentRefFromItem));
+        },
+        () => {
+          if (!cancelled) setLoadError(true);
+        },
+      );
+    return () => {
+      cancelled = true;
+    };
+  }, [entity, documentId]);
+
+  async function handleChange(next: unknown): Promise<void> {
+    const incoming = Array.isArray(next) ? (next as AttachmentRef[]) : [];
+    const after = new Set(storedIds(incoming));
+    const removed = refs.filter((ref) => ref.id !== undefined && !after.has(ref.id));
+    if (removed.length === 0) {
+      setRefs(incoming);
+      return;
+    }
+    const files = removed.length === 1 ? "1 file" : `${removed.length} files`;
+    if (!window.confirm(`Delete ${files}? This removes the file immediately.`)) return;
+    setBusy(true);
+    try {
+      await Promise.all(removed.map((ref) => getApi().deleteAttachment(entity, ref.id as string)));
+      const { items } = await getApi().listAttachments(entity, documentId);
+      setRefs(items.map(attachmentRefFromItem));
+    } catch {
+      setLoadError(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Card aria-label="Attachments">
+      <CardHeader className="border-b border-border pb-3">
+        <CardTitle className="text-[15px]">Attachments</CardTitle>
+      </CardHeader>
+      <CardContent className="pt-4">
+        {loadError ? (
+          <p role="alert" className="mb-2 text-sm text-destructive">
+            Attachments are unavailable right now. Your files are safe — try reloading.
+          </p>
+        ) : null}
+        <AttachmentWidget
+          def={{ name: "attachments", type: "attachment", label: "Attachments" }}
+          value={refs}
+          onChange={(next) => void handleChange(next)}
+          onUpload={(file: File, signal: AbortSignal) =>
+            uploadAttachmentFile(entity, documentId, null, file, signal)
+          }
+          disabled={busy}
+        />
+      </CardContent>
+    </Card>
+  );
 }

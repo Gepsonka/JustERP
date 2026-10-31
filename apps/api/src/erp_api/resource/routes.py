@@ -27,6 +27,14 @@ from erp_api.idempotency import (
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.aggregate import aggregate_documents
+from erp_api.resource.attachments import (
+    AttachmentStore,
+    delete_attachment,
+    download_attachment,
+    finalize_attachment_upload,
+    list_attachments,
+    request_attachment_upload,
+)
 from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
 from erp_api.resource.comments import (
     create_comment,
@@ -570,3 +578,166 @@ async def patch_resource(
     body = apply_if_match(body, parse_if_match(if_match))
     document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
     return JSONResponse(content=document, headers={"ETag": entity_etag(int(document["version"]))})
+
+
+def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:
+    """Parse an attachment id; malformed ids read as 404 (no existence leak)."""
+    try:
+        return UUID(attachment_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown attachment {attachment_id!r} on {entity}") from exc
+
+
+@router.post(
+    "/{entity}/attachments/uploads",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def request_parentless_attachment_upload(
+    entity: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Start an upload for a document being created (§20).
+
+    Returns a ``pending`` attachment id plus a presigned PUT; the document
+    write claims the id, and unclaimed rows are purged after the TTL.
+    """
+    body = await _json_body(request)
+    result = await request_attachment_upload(
+        _engine(ctx, tx, registries), entity, None, body, store=store
+    )
+    return JSONResponse(status_code=201, content=result)
+
+
+@router.post(
+    "/{entity}/{document_id}/attachments/uploads",
+    status_code=201,
+    responses={
+        400: {"description": "Validation failed"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def request_document_attachment_upload(
+    entity: str,
+    document_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Start an upload on an existing document (needs write; §20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    body = await _json_body(request)
+    result = await request_attachment_upload(
+        _engine(ctx, tx, registries), entity, wanted, body, store=store
+    )
+    return JSONResponse(status_code=201, content=result)
+
+
+@router.post(
+    "/{entity}/attachments/{attachment_id}/finalize",
+    responses={
+        400: {"description": "Validation failed or missing object"},
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def finalize_document_attachment_upload(
+    entity: str,
+    attachment_id: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """Verify the stored object and mark the upload ``attached`` (§20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    # The checksum is optional, so an empty body finalizes as-is.
+    body = await _json_body(request) if await request.body() else {}
+    result = await finalize_attachment_upload(
+        _engine(ctx, tx, registries), entity, wanted, body, store=store
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}/attachments",
+    responses={
+        400: {"description": "Bad limit"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_document_attachments(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+    field_name: str | None = None,
+    limit: int = 100,
+) -> JSONResponse:
+    """A document's attached files with fresh download URLs (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_attachments(
+        _engine(ctx, tx, registries),
+        entity,
+        wanted,
+        store=store,
+        field_name=field_name,
+        limit=limit,
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/attachments/{attachment_id}",
+    responses={
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def read_document_attachment(
+    entity: str,
+    attachment_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    store: AttachmentStore,
+) -> JSONResponse:
+    """One attachment with a fresh download URL (needs read; §20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    result = await download_attachment(_engine(ctx, tx, registries), entity, wanted, store=store)
+    return JSONResponse(content=result)
+
+
+@router.delete(
+    "/{entity}/attachments/{attachment_id}",
+    responses={
+        404: {"description": "Unknown entity or attachment"},
+    },
+)
+async def remove_document_attachment(
+    entity: str,
+    attachment_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Soft-delete one attachment; the parent must be writable (§20)."""
+    wanted = _attachment_id_or_404(entity, attachment_id)
+    await delete_attachment(_engine(ctx, tx, registries), entity, wanted)
+    return Response(status_code=204)

@@ -5,8 +5,9 @@ import type { EntityMeta } from "./types.js";
  * Runtime Zod schema built from compiled field metadata (`ARCHITECTURE.md`
  * §17.2). Covers every field type in `meta.field`: text-like types are
  * strings, numbers stay numbers, checks are booleans, dates and links travel
- * as ISO/UUID strings, and structural types (`table`, `json`, `computed`,
- * `attachment`, `image`) pass through as unknown so the renderer never
+ * as ISO/UUID strings, `attachment` fields are id/reference arrays, `image`
+ * fields hold one reference (or null), and structural types (`table`,
+ * `json`, `computed`) pass through as unknown so the renderer never
  * blocks a field it cannot validate.
  *
  * Required text-like fields reject the empty string; optional fields accept
@@ -58,8 +59,12 @@ function buildFieldSchema(f: EntityMeta["fields"][number]): z.ZodTypeAny {
       break;
     }
     case "attachment":
-    case "image":
+      // Many files: the widget holds stored references, submitted as id lists.
       field = z.array(z.unknown());
+      break;
+    case "image":
+      // One image: a single stored reference (or null), submitted as one id.
+      field = z.unknown();
       break;
     case "json":
     case "computed":

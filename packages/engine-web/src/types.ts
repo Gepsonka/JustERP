@@ -140,6 +140,12 @@ export interface EntityMeta {
   metadata_version: number;
   fields: FieldDef[];
   views: Record<string, CompiledView>;
+  /**
+   * Plain (non-field) attachments section (`ARCHITECTURE.md` §20): when
+   * true the form shows an attachments section even with no
+   * `attachment`/`image` field. Absent on older backends (falsy).
+   */
+  has_attachments?: boolean;
 }
 
 /** A stored document: standard columns plus metadata fields, all flattened. */

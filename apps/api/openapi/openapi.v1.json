@@ -1,6 +1,20 @@
 {
   "components": {
     "schemas": {
+      "Body_preview_import_file_api_v1_import__entity__post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_preview_import_file_api_v1_import__entity__post",
+        "type": "object"
+      },
       "CompiledEntity": {
         "additionalProperties": false,
         "description": "The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5).",
@@ -11,6 +25,11 @@
             },
             "title": "Fields",
             "type": "array"
+          },
+          "has_attachments": {
+            "default": false,
+            "title": "Has Attachments",
+            "type": "boolean"
           },
           "is_child": {
             "default": false,
@@ -1735,6 +1754,421 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/export/{entity}": {
+      "post": {
+        "description": "Export the list's current view as a finished-file job (§18).",
+        "operationId": "start_export_job_api_v1_export__entity__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad columns, filters, format or limit"
+          },
+          "404": {
+            "description": "Unknown entity"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start Export Job",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/export/{entity}/{job_id}": {
+      "get": {
+        "description": "Poll one export job (done carries the row count and truncation flag).",
+        "operationId": "export_job_status_api_v1_export__entity___job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown export"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Job Status",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/export/{entity}/{job_id}/download": {
+      "get": {
+        "description": "Download a finished export (the requester or a Tenant Admin only).",
+        "operationId": "export_download_api_v1_export__entity___job_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown export, not finished, or expired"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export Download",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/import/{entity}": {
+      "post": {
+        "description": "Store one CSV/XLSX upload and return its validation preview (§20).",
+        "operationId": "preview_import_file_api_v1_import__entity__post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_preview_import_file_api_v1_import__entity__post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unreadable file, too large, or unknown entity"
+          },
+          "404": {
+            "description": "Unknown entity"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Import File",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/import/{entity}/{job_id}": {
+      "get": {
+        "description": "Poll one import job (progress rows while running, summary when done).",
+        "operationId": "import_job_status_api_v1_import__entity___job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown import"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Job Status",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/import/{entity}/{job_id}/errors": {
+      "get": {
+        "description": "Download the failed-rows CSV (original values plus row/field/message).",
+        "operationId": "import_error_report_api_v1_import__entity___job_id__errors_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown import or no error report"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Import Error Report",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
+    "/api/v1/import/{entity}/{job_id}/run": {
+      "post": {
+        "description": "Run the confirmed import through the single write path (§20).",
+        "operationId": "run_import_job_api_v1_import__entity___job_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad mapping, options, or the import already ran"
+          },
+          "404": {
+            "description": "Unknown import"
+          },
+          "409": {
+            "description": "A row conflicts (atomic import)"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run Import Job",
+        "tags": [
+          "transfer"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "operationId": "me_api_v1_me_get",
@@ -3850,6 +4284,233 @@
         ]
       }
     },
+    "/api/v1/resource/{entity}/attachments/uploads": {
+      "post": {
+        "description": "Start an upload for a document being created (§20).\n\nReturns a ``pending`` attachment id plus a presigned PUT; the document\nwrite claims the id, and unclaimed rows are purged after the TTL.",
+        "operationId": "request_parentless_attachment_upload_api_v1_resource__entity__attachments_uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "404": {
+            "description": "Unknown entity"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Parentless Attachment Upload",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/attachments/{attachment_id}": {
+      "delete": {
+        "description": "Soft-delete one attachment; the parent must be writable (§20).",
+        "operationId": "remove_document_attachment_api_v1_resource__entity__attachments__attachment_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entity or attachment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove Document Attachment",
+        "tags": [
+          "resource"
+        ]
+      },
+      "get": {
+        "description": "One attachment with a fresh download URL (needs read; §20).",
+        "operationId": "read_document_attachment_api_v1_resource__entity__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entity or attachment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Document Attachment",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/attachments/{attachment_id}/finalize": {
+      "post": {
+        "description": "Verify the stored object and mark the upload ``attached`` (§20).",
+        "operationId": "finalize_document_attachment_upload_api_v1_resource__entity__attachments__attachment_id__finalize_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "attachment_id",
+            "required": true,
+            "schema": {
+              "title": "Attachment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation failed or missing object"
+          },
+          "404": {
+            "description": "Unknown entity or attachment"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Finalize Document Attachment Upload",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}/bulk": {
       "post": {
         "description": "Create or update up to 200 documents in one request (§12).\n\nBody: ``{\"mode\": \"create\"|\"update\", \"items\": [...]}``; update\nitems carry their ``id`` and current ``version``. ``?atomic=false``\nreturns per-item results (207 when some items fail) instead of\nrolling everything back. Accepts ``Idempotency-Key`` (issue #104).",
@@ -4290,6 +4951,154 @@
           }
         ],
         "summary": "Run Lifecycle Action",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/attachments": {
+      "get": {
+        "description": "A document's attached files with fresh download URLs (§20).",
+        "operationId": "list_document_attachments_api_v1_resource__entity___document_id__attachments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "field_name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Field Name"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad limit"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Document Attachments",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/attachments/uploads": {
+      "post": {
+        "description": "Start an upload on an existing document (needs write; §20).",
+        "operationId": "request_document_attachment_upload_api_v1_resource__entity___document_id__attachments_uploads_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Validation failed"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Request Document Attachment Upload",
         "tags": [
           "resource"
         ]

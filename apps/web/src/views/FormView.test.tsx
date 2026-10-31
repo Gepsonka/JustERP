@@ -1,9 +1,10 @@
 import { http, HttpResponse } from "msw";
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { getApi } from "../app/api.js";
 import { useUiStore } from "@justerp/engine";
+import type { CompiledView, EntityMeta } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import {
@@ -409,5 +410,249 @@ describe("<FormView>", () => {
     expect(
       page.items.some((item) => item["customer_name"] === "Initech" && item["x_region"] === "EMEA"),
     ).toBe(true);
+  });
+});
+
+/**
+ * Attachments (`ARCHITECTURE.md` §20): the read embeds id lists, the
+ * widgets render stored references, and the submit maps back to ids.
+ * `test.Ticket` stands in for any entity with `attachment`/`image`
+ * fields, like the calendar tests use `test.Task`.
+ */
+describe("<FormView> attachments", () => {
+  const TICKET = "test.Ticket";
+  const ATT_ID = "0193d5a0-0000-7000-8000-000000000001";
+  const PHOTO_ID = "0193d5a0-0000-7000-8000-000000000002";
+
+  const ticketMeta: EntityMeta = {
+    key: TICKET,
+    module: "test",
+    table: "test.ticket",
+    label: "Ticket",
+    title_field: "title",
+    search_fields: ["title"],
+    metadata_version: 1,
+    has_attachments: true,
+    fields: [
+      { name: "title", type: "data", label: "Title", required: true },
+      { name: "files", type: "attachment", label: "Files" },
+      { name: "photo", type: "image", label: "Photo" },
+    ],
+    views: {},
+  };
+
+  const ticketFormView: CompiledView = {
+    key: `${TICKET}.form`,
+    view_type: "form",
+    layout: [
+      {
+        section: { id: "sec_main", label: "Main" },
+        children: [
+          { field: { id: "f_title", field: "title" } },
+          { field: { id: "f_files", field: "files" } },
+          { field: { id: "f_photo", field: "photo" } },
+        ],
+      },
+    ],
+  };
+
+  function stored(filename: string, id: string, field: string) {
+    return {
+      id,
+      entity: TICKET,
+      parent_id: "t-1",
+      field_name: field,
+      filename,
+      content_type: "application/pdf",
+      size: 2048,
+      checksum_sha256: null,
+      status: "attached",
+      uploaded_by: null,
+      attached_at: "2026-10-26T10:00:00+00:00",
+      download_url: `https://files.test/${filename}?sig=1`,
+      expires_in: 900,
+    };
+  }
+
+  function useTicketBackend(captured: { post: unknown[]; patch: unknown[]; deleted: string[] }) {
+    server.use(
+      ...fakeBackend(TICKET, {
+        meta: ticketMeta,
+        formView: ticketFormView,
+        listView: ticketFormView,
+        records: [{ id: "t-1", title: "Printer", files: [ATT_ID], photo: PHOTO_ID, version: 1 }],
+      }),
+      http.get(`/api/v1/resource/${TICKET}/t-1/attachments`, () =>
+        HttpResponse.json({
+          items: [stored("invoice.pdf", ATT_ID, "files"), stored("front.png", PHOTO_ID, "photo")],
+        }),
+      ),
+      http.post(`/api/v1/resource/${TICKET}/attachments/uploads`, async () =>
+        HttpResponse.json(
+          {
+            id: "0193d5a0-0000-7000-8000-000000000009",
+            status: "pending",
+            upload_url: "https://storage.test/put/new",
+            expires_in: 900,
+            filename: "new.pdf",
+          },
+          { status: 201 },
+        ),
+      ),
+      http.post(`/api/v1/resource/${TICKET}/:id/attachments/uploads`, async () =>
+        HttpResponse.json(
+          {
+            id: "0193d5a0-0000-7000-8000-000000000009",
+            status: "pending",
+            upload_url: "https://storage.test/put/new",
+            expires_in: 900,
+            filename: "new.pdf",
+          },
+          { status: 201 },
+        ),
+      ),
+      http.post(`/api/v1/resource/${TICKET}/attachments/:attachmentId/finalize`, () =>
+        HttpResponse.json(stored("new.pdf", "0193d5a0-0000-7000-8000-000000000009", "files")),
+      ),
+      http.get(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) =>
+        HttpResponse.json(stored("new.pdf", String(params["attachmentId"]), "files")),
+      ),
+      http.delete(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) => {
+        captured.deleted.push(String(params["attachmentId"]));
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (url.pathname === `/api/v1/resource/${TICKET}` && request.method === "POST") {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            captured.post.push(body);
+          })
+          .catch(() => undefined);
+      }
+      if (url.pathname === `/api/v1/resource/${TICKET}/t-1` && request.method === "PATCH") {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            captured.patch.push(body);
+          })
+          .catch(() => undefined);
+      }
+    });
+  }
+
+  /** The browser PUT goes to storage, not the API: answer it, pass the rest on. */
+  function stubStoragePut() {
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).startsWith("https://storage.test/")) {
+        return Promise.resolve(new Response(null, { status: 200 }));
+      }
+      return realFetch(input, init);
+    });
+  }
+
+  function renderTicket(documentId: string | null = "t-1") {
+    return renderWithProviders(
+      <>
+        <FormView entity={TICKET} documentId={documentId} />
+        <ToastProbe />
+      </>,
+    );
+  }
+
+  it("hydrates stored file ids and submits them back as id lists", async () => {
+    const captured = { post: [], patch: [], deleted: [] } as {
+      post: unknown[];
+      patch: unknown[];
+      deleted: string[];
+    };
+    useTicketBackend(captured);
+    const user = userEvent.setup();
+    renderTicket();
+
+    // Hydration swaps the raw ids for references with download links —
+    // once in the field, once in the plain attachments section.
+    const links = await screen.findAllByRole("link", { name: "Download invoice.pdf" });
+    expect(links).toHaveLength(2);
+    expect(links[0]).toHaveAttribute("download", "invoice.pdf");
+    // The opted-in entity shows the plain attachments section too.
+    expect(
+      screen.getByRole("list", { name: "Attached files for Attachments" }),
+    ).toBeInTheDocument();
+
+    await user.type(await screen.findByLabelText(/Title/), "!");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(captured.patch).toHaveLength(1);
+    });
+    // References submit as id lists; the single image submits one id.
+    const body = captured.patch[0] as Record<string, unknown>;
+    expect(body["files"]).toEqual([ATT_ID]);
+    expect(body["photo"]).toBe(PHOTO_ID);
+  });
+
+  it("uploads a picked file through the presigned flow on a new form", async () => {
+    const captured = { post: [], patch: [], deleted: [] } as {
+      post: unknown[];
+      patch: unknown[];
+      deleted: string[];
+    };
+    useTicketBackend(captured);
+    stubStoragePut();
+    const user = userEvent.setup();
+    renderTicket(null);
+
+    await user.type(await screen.findByLabelText(/Title/), "New ticket");
+    await user.upload(
+      screen.getByLabelText(/Choose files/),
+      new File(["x"], "new.pdf", { type: "application/pdf" }),
+    );
+    // The reference shows in the field (a new form has no plain section yet).
+    expect(await screen.findByRole("link", { name: "Download new.pdf" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(captured.post).toHaveLength(1);
+    });
+    // The pending upload is claimed by the create.
+    const body = captured.post[0] as Record<string, unknown>;
+    expect(body["files"]).toEqual(["0193d5a0-0000-7000-8000-000000000009"]);
+  });
+
+  it("confirms before removing a stored file", async () => {
+    const captured = { post: [], patch: [], deleted: [] } as {
+      post: unknown[];
+      patch: unknown[];
+      deleted: string[];
+    };
+    useTicketBackend(captured);
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    const user = userEvent.setup();
+    renderTicket();
+
+    await screen.findAllByRole("link", { name: "Download invoice.pdf" });
+    // Scope to the field: the section lists the same file again.
+    const fieldList = screen.getByRole("list", { name: "Attached files for Files" });
+    await user.click(within(fieldList).getByRole("button", { name: "Remove invoice.pdf" }));
+    // Cancelled: the reference stays, nothing is submitted.
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(
+      within(fieldList).getByRole("link", { name: "Download invoice.pdf" }),
+    ).toBeInTheDocument();
+
+    confirm.mockReturnValue(true);
+    await user.click(within(fieldList).getByRole("button", { name: "Remove invoice.pdf" }));
+    await waitFor(() => {
+      expect(
+        within(fieldList).queryByRole("link", { name: "Download invoice.pdf" }),
+      ).not.toBeInTheDocument();
+    });
   });
 });

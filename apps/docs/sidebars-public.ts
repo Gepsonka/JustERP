@@ -5,6 +5,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "index" },
     { type: "doc", id: "getting-started" },
     { type: "doc", id: "working-with-documents" },
+    { type: "doc", id: "import-export" },
     {
       type: "category",
       label: "Administration",

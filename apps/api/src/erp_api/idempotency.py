@@ -5,7 +5,7 @@ bulk, lifecycle actions, and comment create. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
 response in ``core.idempotency_key`` (tenant- and user-scoped, 7-day
-retention — see ``supabase/migrations/0035_idempotency_keys.sql``).
+retention — see ``supabase/migrations/0037_idempotency_keys.sql``).
 
 Contract:
 

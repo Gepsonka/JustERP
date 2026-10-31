@@ -14,6 +14,155 @@ Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant diff
 
 OpenAPI version: `3.1.0`.
 
+## `/api/v1/export/{entity}`
+
+### `POST /api/v1/export/{entity}`
+
+Start Export Job
+
+Operation ID: `start_export_job_api_v1_export__entity__post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Bad columns, filters, format or limit |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/export/{entity}/{job_id}`
+
+### `GET /api/v1/export/{entity}/{job_id}`
+
+Export Job Status
+
+Operation ID: `export_job_status_api_v1_export__entity___job_id__get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown export |
+| `422` | Validation Error |
+
+## `/api/v1/export/{entity}/{job_id}/download`
+
+### `GET /api/v1/export/{entity}/{job_id}/download`
+
+Export Download
+
+Operation ID: `export_download_api_v1_export__entity___job_id__download_get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown export, not finished, or expired |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}`
+
+### `POST /api/v1/import/{entity}`
+
+Preview Import File
+
+Operation ID: `preview_import_file_api_v1_import__entity__post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unreadable file, too large, or unknown entity |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}`
+
+### `GET /api/v1/import/{entity}/{job_id}`
+
+Import Job Status
+
+Operation ID: `import_job_status_api_v1_import__entity___job_id__get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown import |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}/errors`
+
+### `GET /api/v1/import/{entity}/{job_id}/errors`
+
+Import Error Report
+
+Operation ID: `import_error_report_api_v1_import__entity___job_id__errors_get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown import or no error report |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}/run`
+
+### `POST /api/v1/import/{entity}/{job_id}/run`
+
+Run Import Job
+
+Operation ID: `run_import_job_api_v1_import__entity___job_id__run_post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad mapping, options, or the import already ran |
+| `404` | Unknown import |
+| `409` | A row conflicts (atomic import) |
+| `422` | Validation Error |
+
 ## `/api/v1/me`
 
 ### `GET /api/v1/me`
@@ -733,6 +882,89 @@ Tags: `resource`
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
+## `/api/v1/resource/{entity}/attachments/uploads`
+
+### `POST /api/v1/resource/{entity}/attachments/uploads`
+
+Request Parentless Attachment Upload
+
+Operation ID: `request_parentless_attachment_upload_api_v1_resource__entity__attachments_uploads_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Validation failed |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/attachments/{attachment_id}`
+
+### `GET /api/v1/resource/{entity}/attachments/{attachment_id}`
+
+Read Document Attachment
+
+Operation ID: `read_document_attachment_api_v1_resource__entity__attachments__attachment_id__get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/resource/{entity}/attachments/{attachment_id}`
+
+Remove Document Attachment
+
+Operation ID: `remove_document_attachment_api_v1_resource__entity__attachments__attachment_id__delete`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/attachments/{attachment_id}/finalize`
+
+### `POST /api/v1/resource/{entity}/attachments/{attachment_id}/finalize`
+
+Finalize Document Attachment Upload
+
+Operation ID: `finalize_document_attachment_upload_api_v1_resource__entity__attachments__attachment_id__finalize_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Validation failed or missing object |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}/bulk`
 
 ### `POST /api/v1/resource/{entity}/bulk`
@@ -870,6 +1102,52 @@ Tags: `resource`
 | `404` | Unknown entity, document or action |
 | `409` | Stale version or name clash on amend |
 | `422` | Idempotency key reused with a different body |
+
+## `/api/v1/resource/{entity}/{document_id}/attachments`
+
+### `GET /api/v1/resource/{entity}/{document_id}/attachments`
+
+List Document Attachments
+
+Operation ID: `list_document_attachments_api_v1_resource__entity___document_id__attachments_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+| `field_name` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad limit |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/{document_id}/attachments/uploads`
+
+### `POST /api/v1/resource/{entity}/{document_id}/attachments/uploads`
+
+Request Document Attachment Upload
+
+Operation ID: `request_document_attachment_upload_api_v1_resource__entity___document_id__attachments_uploads_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Validation failed |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
 
 ## `/api/v1/resource/{entity}/{document_id}/comments`
 

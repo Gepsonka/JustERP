@@ -24,10 +24,10 @@ Open a record type from the sidebar or the Home tiles to see its list:
   `Enter` on it) opens that record.
 - **Empty lists.** A list with no records says **No … records found** and
   offers a **New** button to create the first one.
-- **Import and Export.** The toolbar also shows **Import** and **Export**
-  buttons, but both are disabled placeholders — hovering says “Import is
-  not available in this build” and “Export is not available in this
-  build”.
+- **Import and Export.** The toolbar also shows **Import** and
+  **Export** buttons — see [Importing and exporting](import-export.md).
+  Exports contain exactly what the list shows; imports run the same
+  validation and hooks as manual edits.
 
 Record names are assigned automatically (for example `CUST-00001`) — see
 [Record names and history](administration/naming-and-audit.md).
@@ -121,5 +121,25 @@ documented here when the first submittable document type ships; see
 
 ## Attachments
 
-There is no file attachment on records in this build. See
-[What is not available yet](not-available-yet.md).
+Record types that enable attachments show an **Attachments** section
+on the form, and some fields accept files directly (a row of many files,
+or a single picture). Uploading, downloading, and deleting a file need
+the same right as editing the record — someone who cannot read the
+record cannot fetch its files either.
+
+- **Attach a file** with the file input or by dragging files onto the
+  drop zone. The upload goes straight to file storage; a progress state
+  shows while it uploads and an error message appears if it fails.
+- **Download** a file with its **Download** link. Files always download
+  as attachments — they never open inside the app — so a malicious file
+  cannot run as the app.
+- **Remove** a file with **Remove** and confirm. Removing a file from a
+  field saves with the record; removing it from the Attachments section
+  deletes it immediately. Deleted files are kept for 30 days before
+  they are purged for good.
+
+Limits: one file may be at most 25 MB. Documents and spreadsheets,
+PDFs, archives, plain text, CSV, and PNG/JPEG/GIF/WebP images are
+accepted (picture fields accept only the raster image types); anything
+else is refused at upload. Download links expire after 15 minutes —
+bookmark the record, not the link.

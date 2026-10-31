@@ -12,6 +12,16 @@ GENERATED — do not edit by hand. Regenerate with:
 
 Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
+## `Body_preview_import_file_api_v1_import__entity__post`
+
+Type: `object`
+
+Required: `file`
+
+| Property | Type |
+| --- | --- |
+| `file` | `string` |
+
 ## `CompiledEntity`
 
 Type: `object`
@@ -21,6 +31,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | Property | Type |
 | --- | --- |
 | `fields` | `array[CompiledField]` |
+| `has_attachments` | `boolean` |
 | `is_child` | `boolean` |
 | `is_submittable` | `boolean` |
 | `key` | `string` |

@@ -15,6 +15,7 @@ from erp_core import errors
 from erp_core.filters import FieldType
 
 from erp_api.models import READABLE_STANDARD_FIELDS
+from erp_api.resource.attachments import attach_attachment_fields
 from erp_api.resource.children import _attach_child_tables
 from erp_api.resource.common import (
     _IDENTIFIER,
@@ -113,6 +114,8 @@ async def read_document(
     )
     document = _strip_unreadable(_row_to_document(row), readable=readable)
     document = await _attach_child_tables(engine, bundle, document, readable=readable)
+    # Virtual attachment/image values (§20): id lists and single ids.
+    document = await attach_attachment_fields(engine, bundle, document, readable=readable)
     return _apply_get_field_selection(document, bundle.spec, fields=fields)
 
 
