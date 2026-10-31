@@ -10,11 +10,18 @@ import {
   LogOut,
   Menu,
   Moon,
+  Palette,
   Plus,
   Search,
   Sun,
 } from "lucide-react";
-import { recordTitle, useUiStore, type NavigationSection } from "@justerp/engine";
+import {
+  recordTitle,
+  useIsTenantAdmin,
+  useSessionStore,
+  useUiStore,
+  type NavigationSection,
+} from "@justerp/engine";
 import {
   Button,
   DropdownMenu,
@@ -32,6 +39,8 @@ import {
   toast,
 } from "@justerp/ui";
 import { useAuth } from "./auth.js";
+import { getApi } from "./api.js";
+import { useTenantTheme } from "../theme/tenantTheme.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useNavigation } from "../engine/navigation.js";
@@ -44,7 +53,31 @@ function currentTheme(): ThemeMode {
   return mode === "light" || mode === "dark" ? mode : "system";
 }
 
+/** Apply a mode to `<html data-theme>` and the offline cache. Never throws. */
+function applyModeAttribute(next: ThemeMode): void {
+  try {
+    if (next === "system") {
+      delete document.documentElement.dataset.theme;
+      window.localStorage.removeItem("justerp-theme");
+    } else {
+      document.documentElement.dataset.theme = next;
+      window.localStorage.setItem("justerp-theme", next);
+    }
+  } catch {
+    // Private browsing: the attribute still applies for this session.
+    if (next === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = next;
+  }
+}
+
+/**
+ * Shell theme mode (issue #109): the `localStorage` value paints
+ * instantly (also before sign-in), then the caller's stored preference
+ * (`GET /api/v1/meta/theme/mode`) wins; cycling persists both. A failed
+ * request keeps the local mode — the toggle must never break the shell.
+ */
 function useThemeMode(): { mode: ThemeMode; cycle: () => void } {
+  const tenantId = useSessionStore((state) => state.tenantId);
   const [mode, setMode] = useState<ThemeMode>(() => {
     try {
       const stored = window.localStorage.getItem("justerp-theme");
@@ -57,22 +90,33 @@ function useThemeMode(): { mode: ThemeMode; cycle: () => void } {
     }
     return currentTheme();
   });
+  useEffect(() => {
+    if (tenantId === null) return;
+    let cancelled = false;
+    void getApi()
+      .getThemeMode()
+      .then(({ mode: stored }) => {
+        if (cancelled) return;
+        setMode(stored);
+        applyModeAttribute(stored);
+      })
+      .catch(() => {
+        // Offline: the cached (or OS) mode stays in place.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId]);
   function cycle(): void {
     const next: ThemeMode = mode === "light" ? "dark" : mode === "dark" ? "system" : "light";
     setMode(next);
-    try {
-      if (next === "system") {
-        delete document.documentElement.dataset.theme;
-        window.localStorage.removeItem("justerp-theme");
-      } else {
-        document.documentElement.dataset.theme = next;
-        window.localStorage.setItem("justerp-theme", next);
-      }
-    } catch {
-      // Private browsing: the attribute still applies for this session.
-      if (next === "system") delete document.documentElement.dataset.theme;
-      else document.documentElement.dataset.theme = next;
-    }
+    applyModeAttribute(next);
+    void getApi()
+      .putThemeMode(next)
+      .catch(() => {
+        // Offline: the local mode still applies; the server reconciles
+        // on the next sign-in.
+      });
   }
   return { mode, cycle };
 }
@@ -136,6 +180,10 @@ export function AppShell(): JSX.Element {
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const { mode, cycle } = useThemeMode();
+  const isTenantAdmin = useIsTenantAdmin();
+  // Tenant theme CSS + `<html data-brand>` (issue #109): the cached copy
+  // paints synchronously, the ETag fetch reconciles after.
+  useTenantTheme();
   // Small screens collapse the rail into a sheet so nothing is clipped at
   // 375px (the old header overflowed: sign-out unreachable).
   const [menuOpen, setMenuOpen] = useState(false);
@@ -322,6 +370,12 @@ export function AppShell(): JSX.Element {
               <DropdownMenuItem onSelect={() => setTenantOpen(true)}>
                 Switch tenant
               </DropdownMenuItem>
+              {isTenantAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate("/app/admin/theme")}>
+                  <Palette className="size-4" aria-hidden="true" />
+                  Theme
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem onSelect={() => void onSignOut()}>
                 <LogOut className="size-4" aria-hidden="true" />
                 Sign out

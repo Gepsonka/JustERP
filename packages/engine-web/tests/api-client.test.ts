@@ -294,3 +294,86 @@ describe("createApiClient", () => {
     ).rejects.toThrow();
   });
 });
+
+describe("tenant theme endpoints (issue #109)", () => {
+  const theme = {
+    id: "acme",
+    name: "Acme",
+    override: { extends: "justerp" },
+    css: ":root{}",
+    etag: '"abc"',
+  };
+
+  it("fetches the theme with the cached ETag and surfaces 304", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(theme, { etag: '"abc"' }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.getTheme({ etag: '"cached"' });
+
+    expect(result.data).toEqual(theme);
+    expect(result.etag).toBe('"abc"');
+    expect(result.notModified).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/meta/theme");
+    expect((init.headers as Record<string, string>)["if-none-match"]).toBe('"cached"');
+  });
+
+  it("reports a 304 as not modified with the cached ETag", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 304 })))
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.getTheme({ etag: '"cached"' });
+
+    expect(result.notModified).toBe(true);
+    expect(result.etag).toBe('"cached"');
+  });
+
+  it("saves the override and surfaces every 400 issue as field errors", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        { errors: [{ field: "extends", message: 'extends "acme"' }] },
+        { status: 400 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.putTheme({ extends: "acme" }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(400);
+    expect((error as ApiError).fieldErrors).toEqual([
+      { field: "extends", message: 'extends "acme"' },
+    ]);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/meta/theme");
+    expect(init.method).toBe("PUT");
+  });
+
+  it("deletes the theme with DELETE", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await api.deleteTheme();
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/meta/theme");
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("reads and persists the caller's theme mode", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ mode: "dark" }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getThemeMode()).resolves.toEqual({ mode: "dark" });
+    await expect(api.putThemeMode("light")).resolves.toEqual({ mode: "dark" });
+    const [, putInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBe(JSON.stringify({ mode: "light" }));
+  });
+});

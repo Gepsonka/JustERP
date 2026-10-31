@@ -8,6 +8,7 @@ import { LoginPage } from "./app/LoginPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
+import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
 import { WidgetGallery } from "./gallery.js";
 
 /** Route table without the browser router, so tests can mount it in memory. */
@@ -42,6 +43,14 @@ export function AppRoutes(): JSX.Element {
           element={
             <RouteBoundary name="route:settings">
               <SettingsPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/theme"
+          element={
+            <RouteBoundary name="route:theme">
+              <ThemeEditorPage />
             </RouteBoundary>
           }
         />

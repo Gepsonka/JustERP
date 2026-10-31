@@ -1,0 +1,239 @@
+import userEvent from "@testing-library/user-event";
+import { render, screen, waitFor } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { beforeEach, describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { useSessionStore } from "@justerp/engine";
+import { server } from "../test/msw/server.js";
+import { ThemeEditorPage } from "./ThemeEditorPage.js";
+
+const ADMIN = { tenantId: "tenant-1", userId: "user-1", roles: ["Tenant Admin"] as string[] };
+
+const DEFAULT_THEME = {
+  id: "justerp",
+  name: "JustERP",
+  override: null,
+  css: ":root{--color-primary:#0b6168;}",
+  etag: '"editor-v1"',
+};
+
+function stubThemeBackend(handlers?: {
+  onPut?: (body: Record<string, unknown>) => Record<string, unknown>;
+}): { seenPut: () => Record<string, unknown> | null } {
+  let seen: Record<string, unknown> | null = null;
+  server.use(
+    http.get("/api/v1/meta/theme", () => HttpResponse.json(DEFAULT_THEME)),
+    http.put("/api/v1/meta/theme", async ({ request }) => {
+      seen = (await request.json()) as Record<string, unknown>;
+      if (handlers?.onPut) return HttpResponse.json(handlers.onPut(seen));
+      return HttpResponse.json({
+        id: "acme",
+        name: "Acme",
+        override: seen,
+        css: ":root-saved{}",
+        etag: '"editor-v2"',
+      });
+    }),
+    http.delete("/api/v1/meta/theme", () => new HttpResponse(null, { status: 204 })),
+  );
+  return { seenPut: () => seen };
+}
+
+function renderEditor(): ReturnType<typeof render> {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter>
+        <ThemeEditorPage />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  document.getElementById("justerp-theme-preview")?.remove();
+});
+
+describe("ThemeEditorPage", () => {
+  it("refuses non-admin users", () => {
+    useSessionStore.getState().setSession({ tenantId: "tenant-1", userId: "user-1" });
+    renderEditor();
+
+    expect(
+      screen.getByRole("alert", { name: "Theme editor unavailable" }),
+    ).toBeInTheDocument();
+  });
+
+  it("loads the editor and previews both modes", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    renderEditor();
+
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "dark mode preview" })).toBeInTheDocument();
+  });
+
+  it("applies a primary-color change to the live preview and saves it", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    const { seenPut } = stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    const hex = screen.getByLabelText("primary light value (hex or {alias})");
+    await user.clear(hex);
+    await user.type(hex, "#8a2be2");
+
+    await waitFor(() => {
+      const preview = document.getElementById("justerp-theme-preview");
+      expect(preview?.textContent).toContain("#8a2be2");
+    });
+
+    const save = screen.getByRole("button", { name: "Save theme" });
+    expect(save).toBeEnabled();
+    await user.click(save);
+
+    await waitFor(() => expect(seenPut()).not.toBeNull());
+    expect(seenPut()).toMatchObject({
+      extends: "justerp",
+      colors: { primary: { light: "#8a2be2" } },
+    });
+  });
+
+  it("shows each grammar violation and blocks Save", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    const hex = screen.getByLabelText("primary light value (hex or {alias})");
+    await user.clear(hex);
+    await user.type(hex, "expression(alert(1))");
+
+    const issue = await screen.findByText(/colors\.primary\.light/);
+    expect(issue).toHaveAttribute("role", "alert");
+    expect(screen.getByRole("button", { name: "Save theme" })).toBeDisabled();
+  });
+
+  it("lists a failing contrast pair, suggests a fix, and unblocks Save", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    // Pale primary on pale aliased grounds fails the ring/chart pairs.
+    const hex = screen.getByLabelText("primary light value (hex or {alias})");
+    await user.clear(hex);
+    await user.type(hex, "#eeeeee");
+
+    // One suggestion button per failing pair; each fix repaints until none fail.
+    const found = await screen.findAllByRole("button", { name: /Use #/ });
+    expect(found.length).toBeGreaterThan(0);
+    expect(screen.getByRole("button", { name: "Save theme" })).toBeDisabled();
+
+    for (let i = 0; i < 10; i++) {
+      const buttons = screen.queryAllByRole("button", { name: /Use #/ });
+      if (buttons.length === 0) break;
+      const next = buttons[0];
+      if (next === undefined) break;
+      await user.click(next);
+    }
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: /Use #/ })).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
+  });
+
+  it("resets one token without touching the rest", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    const primary = screen.getByLabelText("primary light value (hex or {alias})");
+    await user.clear(primary);
+    await user.type(primary, "#8a2be2");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled(),
+    );
+
+    await user.click(screen.getByRole("button", { name: "Reset primary to the default" }));
+    expect((primary as HTMLInputElement).value).toBe("");
+    expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
+  });
+
+  it("shows server-side issues together when the save is rejected", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend({
+      onPut: () => {
+        throw HttpResponse.json(
+          {
+            errors: [
+              { field: "colors.nope", message: "rejected" },
+              { field: "extends", message: "rejected" },
+            ],
+          },
+          { status: 400 },
+        );
+      },
+    });
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save theme" }));
+
+    expect(await screen.findByRole("heading", { name: "Server validation" })).toBeInTheDocument();
+    expect(await screen.findByText(/colors\.nope/)).toBeInTheDocument();
+    expect(await screen.findByText(/^extends/)).toBeInTheDocument();
+  });
+
+  it("imports a JSON export and exports the draft back out", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    const payload = JSON.stringify({
+      id: "imported",
+      name: "Imported",
+      extends: "justerp",
+      colors: { highlight: { light: "#8a2be2" } },
+    });
+    await user.upload(
+      screen.getByLabelText("Import theme JSON"),
+      new File([payload], "theme.json", { type: "application/json" }),
+    );
+    await waitFor(() =>
+      expect(screen.getByLabelText("highlight light value (hex or {alias})")).toHaveValue(
+        "#8a2be2",
+      ),
+    );
+
+    // jsdom ships neither URL.createObjectURL nor a downloading anchor:
+    // stub both at the prototype level and record what the page asked for.
+    const clicks: { href: string; download: string }[] = [];
+    const originalClick = HTMLAnchorElement.prototype.click;
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    HTMLAnchorElement.prototype.click = function (this: HTMLAnchorElement) {
+      clicks.push({ href: this.href, download: this.download });
+    };
+    URL.createObjectURL = () => "blob:export";
+    URL.revokeObjectURL = () => {};
+    try {
+      await user.click(screen.getByRole("button", { name: "Export" }));
+    } finally {
+      HTMLAnchorElement.prototype.click = originalClick;
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+    }
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0]?.download).toMatch(/theme.*\.json/);
+  });
+});
