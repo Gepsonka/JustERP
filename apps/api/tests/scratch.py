@@ -37,9 +37,10 @@ _UNIQUE_INDEX = """CREATE UNIQUE INDEX IF NOT EXISTS uq_widget_tenant_id_email
   WHERE email IS NOT NULL AND deleted_at IS NULL"""
 
 _ENTITY_ROW = """INSERT INTO meta.entity
-  (key, module, table_name, label, is_submittable, naming_rule, title_field, definition)
+  (key, module, table_name, label, is_submittable, naming_rule, title_field,
+   search_fields, definition)
   VALUES ('t99.Widget', 't99', 't99.widget', 'Widget', FALSE,
-    $1::jsonb, 'widget_name', $2::jsonb)"""
+    $1::jsonb, 'widget_name', ARRAY['name', 'widget_name', 'email'], $2::jsonb)"""
 
 _NAMING_RULE = json.dumps({"series": "WDG-.#####"})
 _DEFINITION = json.dumps(
