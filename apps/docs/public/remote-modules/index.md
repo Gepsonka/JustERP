@@ -46,6 +46,7 @@ manifest = RemoteModuleManifest(
     base_url="https://tax.acme.example",
 )
 
+
 def on_webhook(secret: str, body: bytes, signature: str, timestamp: str) -> None:
     """Reject forged or replayed deliveries before touching business logic."""
     verify_signature(secret, body, signature, timestamp)  # raises on failure

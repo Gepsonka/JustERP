@@ -41,6 +41,7 @@ async — the platform calls them as `await fn(doc, ctx)`.
 ```python
 from erp_core.hooks import hook
 
+
 @hook("crm.Customer", event="validate", priority=100)
 async def upper_customer_name(doc: dict, ctx) -> None:
     """Normalize every customer name, whoever wrote it."""
@@ -63,6 +64,7 @@ replacing the owner — mixins run most-dependent-module first.
 ```python
 from erp_core.controllers import controller, extends
 from erp_core.errors import ValidationError
+
 
 @controller("quality.QualityCheck")
 class QualityCheckController:
@@ -111,6 +113,7 @@ from fastapi import APIRouter, Depends
 
 router = APIRouter()
 
+
 @router.get("/summary", operation_id="quality_check_summary")
 async def quality_summary(
     ctx=Depends(require_permission("quality.QualityCheck", "read")),
@@ -131,11 +134,14 @@ module backend:
 from erp_core.events import on_event
 from erp_core.jobs import job, scheduled
 
+
 @job("quality.export", queue="default", timeout=600, retries=3)
 async def export_checks(ctx: object) -> None: ...
 
+
 @scheduled("0 6 * * *", name="quality.nightly_reminder")
 async def nightly_reminder(ctx: object) -> None: ...
+
 
 @on_event("document.submitted", priority=100)
 async def notify_on_submit(event: object, ctx: object) -> None: ...
