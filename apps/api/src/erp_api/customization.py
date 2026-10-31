@@ -493,6 +493,7 @@ async def delete_custom_field(
 
 _VIEW_PATCH_KIND: Final = "view_patch"
 _PROPERTY_OVERRIDE_KIND: Final = "property_override"
+_WORKFLOW_KIND: Final = "workflow"
 
 #: Properties the field manager lets a tenant override on a module-defined
 #: field. The engine accepts a wider set (``unique``, ``permlevel``,
@@ -564,6 +565,34 @@ class PropertyOverrideResponse(BaseModel):
     orphaned: bool = False
 
 
+class WorkflowPutRequest(BaseModel):
+    """Replace the tenant's workflow for one entity (full replacement).
+
+    ``states`` and ``transitions`` follow the module YAML shape
+    (``schemas/workflow.schema.json``); the entity is the URL target.
+    Unknown fields rejected.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    workflow: str | None = None
+    states: list[dict[str, Any]]
+    transitions: list[dict[str, Any]]
+
+
+class WorkflowResponse(BaseModel):
+    """The effective workflow: module base plus the tenant override."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entity: str
+    workflow: dict[str, Any] | None
+    base: dict[str, Any] | None
+    customized: bool = False
+    orphaned: bool = False
+    orphan_reason: str | None = None
+
+
 class CustomizationItem(BaseModel):
     """One tenant customization row in entity scope (any kind)."""
 
@@ -578,10 +607,11 @@ class CustomizationItem(BaseModel):
 
 
 class CustomizationPreviewRequest(BaseModel):
-    """Preview a patch or override without persisting it.
+    """Preview a patch, override or workflow without persisting it.
 
-    ``kind`` is ``view_patch`` (needs ``view`` + ``operations``) or
-    ``property_override`` (needs ``field`` + ``property`` + ``value``).
+    ``kind`` is ``view_patch`` (needs ``view`` + ``operations``),
+    ``property_override`` (needs ``field`` + ``property`` + ``value``) or
+    ``workflow`` (needs ``workflow`` with ``states`` + ``transitions``).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -592,6 +622,7 @@ class CustomizationPreviewRequest(BaseModel):
     field: str | None = None
     property: str | None = None
     value: Any = None
+    workflow: dict[str, Any] | None = None
 
 
 class RepointRequest(BaseModel):
@@ -800,7 +831,12 @@ async def list_customizations(
     """Return this tenant's customization rows in entity scope (any kind)."""
     await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
-    if kind is not None and kind not in ("view_patch", "property_override", "custom_field"):
+    if kind is not None and kind not in (
+        "view_patch",
+        "property_override",
+        "custom_field",
+        "workflow",
+    ):
         raise _field_error("kind", f"unknown customization kind {kind!r}")
     query = (
         "select id, kind, target, payload, is_orphaned, orphan_reason"
@@ -1151,8 +1187,27 @@ async def preview_customization(
             "value": body.value,
             "compiled_field": previewed,
         }
+    if body.kind == _WORKFLOW_KIND:
+        if body.workflow is None:
+            raise _field_error("kind", "workflow preview needs 'workflow'")
+        preview_document = await _compiled_for_customization(entity, ctx, tx)
+        module_base = await _fetch_module_workflow(entity, tx)
+        candidate = {**dict(body.workflow), "entity": entity}
+        normalized = _check_workflow_candidate(
+            candidate,
+            entity=entity,
+            field_names={item.name for item in preview_document.fields},
+            base=module_base,
+            source=f"workflow preview on {entity!r}",
+        )
+        return {
+            "kind": _WORKFLOW_KIND,
+            "workflow": normalized,
+            "base": module_base,
+            "ceiling": "ok",
+        }
     raise _field_error(
-        "kind", f"unknown preview kind {body.kind!r} (view_patch, property_override)"
+        "kind", f"unknown preview kind {body.kind!r} (view_patch, property_override, workflow)"
     )
 
 
@@ -1327,3 +1382,220 @@ async def repoint_customization(
         orphaned=False,
         orphan_reason=None,
     )
+
+
+# ---------------------------------------------------------------------------
+# Tenant workflows (issue #44, ARCHITECTURE.md §16).
+#
+# One ``workflow`` customization row per entity replaces the module's
+# workflow outright (validated with the same schema and semantic rules,
+# plus the permission ceiling: a tenant may add states and roles and
+# tighten transitions but never remove a module transition, drop a
+# module state, change a state's docstatus, narrow roles, drop
+# require_comment or remove a condition). Preview dry-runs the ceiling
+# against the live module workflow before anything is persisted.
+# ---------------------------------------------------------------------------
+
+
+def _workflow_module_base(
+    module_row: Any,
+) -> dict[str, Any] | None:
+    """Parse a ``meta.workflow`` row into a normalized base (or None)."""
+    if module_row is None:
+        return None
+    import json as _json
+
+    raw = module_row["definition"]
+    definition = _json.loads(raw) if isinstance(raw, str) else raw
+    if not isinstance(definition, dict) or not definition:
+        return None
+    return dict(definition)
+
+
+async def _fetch_module_workflow(entity: str, tx: TransactionContext) -> dict[str, Any] | None:
+    """Return the module's normalized workflow for one entity (or None)."""
+    try:
+        row = await tx.connection.fetchrow(
+            "select entity_key, module, name, definition from meta.workflow"
+            " where entity_key = $1 and is_active",
+            entity,
+        )
+    except Exception:
+        return None
+    base = _workflow_module_base(row)
+    if base is None:
+        return None
+    if "entity" not in base:
+        base["entity"] = entity
+    return base
+
+
+def _check_workflow_candidate(
+    candidate: dict[str, Any],
+    *,
+    entity: str,
+    field_names: set[str],
+    base: dict[str, Any] | None,
+    source: str,
+) -> dict[str, Any]:
+    """Validate a tenant workflow payload (shape, ceiling, field refs)."""
+    from erp_core.metadata.customizations import validate_customization_payload
+    from erp_core.metadata.workflows import check_workflow_ceiling
+
+    try:
+        stored = validate_customization_payload(_WORKFLOW_KIND, candidate, source=source)
+    except errors.ValidationError as exc:
+        raise errors.ValidationError(
+            str(exc), field_errors=[{"field": "workflow", "message": str(exc)}]
+        ) from exc
+    assert isinstance(stored, dict)
+    normalized = {**dict(stored), "entity": entity}
+    if base is not None:
+        try:
+            check_workflow_ceiling(base, normalized, source=source)
+        except errors.ValidationError as exc:
+            raise errors.ValidationError(
+                str(exc), field_errors=[{"field": "workflow", "message": str(exc)}]
+            ) from exc
+    for state in normalized.get("states", []):
+        assert isinstance(state, dict)
+        for field_name in state.get("read_only", []) or []:
+            if str(field_name) not in field_names:
+                raise errors.ValidationError(
+                    f"{source}: state {state.get('name')!r} locks unknown field"
+                    f" {str(field_name)!r} on {entity!r}",
+                    field_errors=[
+                        {"field": "workflow", "message": f"unknown field {str(field_name)!r}"}
+                    ],
+                )
+    return normalized
+
+
+async def _workflow_response(
+    entity: str, ctx: CurrentContext, tx: TransactionContext
+) -> WorkflowResponse:
+    """Build the effective-workflow response (base plus tenant override)."""
+    document = await _compiled_for_customization(entity, ctx, tx)
+    base = await _fetch_module_workflow(entity, tx)
+    row = await tx.connection.fetchrow(
+        "select id, payload, is_orphaned, orphan_reason from meta.customization"
+        " where target = $1 and kind = $2 order by created_at desc limit 1",
+        entity,
+        _WORKFLOW_KIND,
+    )
+    orphaned = bool(row["is_orphaned"]) if row else False
+    orphan_reason = row["orphan_reason"] if row else None
+    effective = document.workflow if isinstance(document.workflow, dict) else None
+    return WorkflowResponse(
+        entity=entity,
+        workflow=dict(effective) if effective else None,
+        base=base,
+        customized=row is not None,
+        orphaned=orphaned,
+        orphan_reason=orphan_reason,
+    )
+
+
+@router.get(
+    "/{entity}/workflow",
+    response_model=WorkflowResponse,
+    summary="Read the effective workflow for one entity",
+    responses={
+        403: {"description": "Missing the entity read grant."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def get_workflow(
+    entity: str, ctx: CurrentContext, tx: TransactionContext
+) -> WorkflowResponse:
+    """Return the module workflow plus the tenant's override (if any)."""
+    await _compiled_for_customization(entity, ctx, tx)
+    await _require_read(entity, ctx, tx)
+    return await _workflow_response(entity, ctx, tx)
+
+
+@router.put(
+    "/{entity}/workflow",
+    response_model=WorkflowResponse,
+    summary="Replace the tenant's workflow for one entity",
+    responses={
+        400: {"description": "Invalid workflow or a ceiling violation."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def put_workflow(
+    entity: str, body: WorkflowPutRequest, ctx: CurrentContext, tx: TransactionContext
+) -> WorkflowResponse:
+    """Validate (shape, ceiling, preview) then upsert the single workflow row."""
+    await _require_admin(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx)
+    base = await _fetch_module_workflow(entity, tx)
+    candidate: dict[str, Any] = {
+        "workflow": body.workflow or f"{entity} tenant workflow",
+        "entity": entity,
+        "states": [dict(state) for state in body.states],
+        "transitions": [dict(transition) for transition in body.transitions],
+    }
+    _check_workflow_candidate(
+        candidate,
+        entity=entity,
+        field_names={item.name for item in document.fields},
+        base=base,
+        source=f"tenant workflow on {entity!r}",
+    )
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    stored = validate_customization_payload(
+        _WORKFLOW_KIND, candidate, source=f"tenant workflow on {entity!r}"
+    )
+    assert isinstance(stored, dict)
+    existing = await tx.connection.fetchrow(
+        "select id from meta.customization where target = $1 and kind = $2"
+        " order by created_at desc limit 1",
+        entity,
+        _WORKFLOW_KIND,
+    )
+    if existing is None:
+        await tx.connection.execute(
+            "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+            " values ($1::uuid, $2, $3, $4::jsonb, $5)",
+            ctx.tenant_id,
+            entity,
+            _WORKFLOW_KIND,
+            json.dumps(stored),
+            _created_by(ctx),
+        )
+    else:
+        await tx.connection.execute(
+            "update meta.customization set payload = $1::jsonb, updated_at = now(),"
+            " is_orphaned = false, orphan_reason = null, orphaned_at = null where id = $2",
+            json.dumps(stored),
+            existing["id"],
+        )
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return await _workflow_response(entity, ctx, tx)
+
+
+@router.delete(
+    "/{entity}/workflow",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Reset the workflow to the module default",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity or workflow."},
+    },
+)
+async def delete_workflow(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
+    """Delete the tenant's workflow row; the module workflow applies again."""
+    await _require_admin(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx)
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where target = $1 and kind = $2",
+        entity,
+        _WORKFLOW_KIND,
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"No tenant workflow on {entity!r}")
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return None

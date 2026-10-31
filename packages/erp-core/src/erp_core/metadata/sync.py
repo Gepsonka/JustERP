@@ -169,10 +169,10 @@ class SyncResult:
     entities: int
     fields: int
     views: int
-    workflows: int = 0
     deactivated_entities: int
     deactivated_fields: int
     deactivated_views: int
+    workflows: int = 0
     deactivated_workflows: int = 0
     permissions: int = 0
     record_rules: int = 0
@@ -383,7 +383,10 @@ def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
 
 
 def _normalize_workflow(
-    module: str, data: dict[str, Any], source: str, entity_keys: set[str],
+    module: str,
+    data: dict[str, Any],
+    source: str,
+    entity_keys: set[str],
     repo_root: Path,
 ) -> WorkflowRow:
     """Validate one workflow file against the schema plus the semantic rules."""
@@ -1078,26 +1081,26 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         )
         changed = True
 
-    desired_workflows = {item.entity_key: item for item in metadata.workflows}
+    desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
     deactivated_workflows: list[str] = []
     if has_workflow_table:
-        for item in metadata.workflows:
-            record = existing_workflows.get(item.entity_key)
+        for wflow in metadata.workflows:
+            record = existing_workflows.get(wflow.entity_key)
             if record is None:
                 await conn.execute(
                     "insert into meta.workflow (entity_key, module, name, definition,"
                     " is_active) values ($1, $2, $3, $4::jsonb, true)",
-                    item.entity_key,
-                    item.module,
-                    item.name,
-                    item.definition,
+                    wflow.entity_key,
+                    wflow.module,
+                    wflow.name,
+                    wflow.definition,
                 )
                 changed = True
             else:
                 same = (
-                    record["module"] == item.module
-                    and record["name"] == item.name
-                    and _db_json(record["definition"]) == item.definition
+                    record["module"] == wflow.module
+                    and record["name"] == wflow.name
+                    and _db_json(record["definition"]) == wflow.definition
                     and bool(record["is_active"])
                 )
                 if not same:
@@ -1105,10 +1108,10 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                         "update meta.workflow set module = $2, name = $3,"
                         " definition = $4::jsonb, is_active = true, updated_at = now()"
                         " where entity_key = $1",
-                        item.entity_key,
-                        item.module,
-                        item.name,
-                        item.definition,
+                        wflow.entity_key,
+                        wflow.module,
+                        wflow.name,
+                        wflow.definition,
                     )
                     changed = True
         deactivated_workflows = [

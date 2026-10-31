@@ -57,9 +57,13 @@ def _ensure_list_of_str(
     for item in value:
         assert isinstance(item, str)
         if not item.strip():
-            raise _fail(source, f"{field_name!r} must not contain blank strings", field_name=field_name)
+            raise _fail(
+                source, f"{field_name!r} must not contain blank strings", field_name=field_name
+            )
         if item in seen:
-            raise _fail(source, f"{field_name!r} must not list {item!r} twice", field_name=field_name)
+            raise _fail(
+                source, f"{field_name!r} must not list {item!r} twice", field_name=field_name
+            )
         seen.add(item)
     return list(value)
 
@@ -82,7 +86,9 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
         raise _fail(source, "workflow 'entity' must be a non-empty string", field_name="entity")
     state_field = data.get("state_field", "workflow_state")
     if not isinstance(state_field, str) or not state_field.strip():
-        raise _fail(source, "workflow 'state_field' must be a non-empty string", field_name="state_field")
+        raise _fail(
+            source, "workflow 'state_field' must be a non-empty string", field_name="state_field"
+        )
     if state_field != "workflow_state":
         raise _fail(
             source,
@@ -104,7 +110,11 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
             raise _fail(source, f"duplicate state {state_name!r}", field_name="states")
         seen_states.add(state_name)
         docstatus = raw.get("docstatus", 0)
-        if isinstance(docstatus, bool) or not isinstance(docstatus, int) or docstatus not in (0, 1, 2):
+        if (
+            isinstance(docstatus, bool)
+            or not isinstance(docstatus, int)
+            or docstatus not in (0, 1, 2)
+        ):
             raise _fail(
                 source, f"state {state_name!r} 'docstatus' must be 0, 1 or 2", field_name="states"
             )
@@ -129,18 +139,27 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
                 raw["read_only"], source=source, field_name="states", allow_empty=True
             )
         sla_hours: float | None = None
-        if "sla" in raw and raw["sla"] is not None or "sla_hours" in raw and raw["sla_hours"] is not None:
-            raw_sla = raw.get("sla_hours", raw.get("sla"))
-            if isinstance(raw_sla, bool) or not isinstance(raw_sla, (int, float)) or float(raw_sla) <= 0:
+        raw_sla = raw.get("sla_hours", raw.get("sla"))
+        if raw_sla is not None:
+            if (
+                isinstance(raw_sla, bool)
+                or not isinstance(raw_sla, (int, float))
+                or float(raw_sla) <= 0
+            ):
                 raise _fail(
-                    source, f"state {state_name!r} 'sla_hours' must be a positive number",
+                    source,
+                    f"state {state_name!r} 'sla_hours' must be a positive number",
                     field_name="states",
                 )
             sla_hours = float(raw_sla)
         notify_roles: list[str] = []
         if "notify_roles" in raw and raw["notify_roles"] is not None:
             if "notify" in raw:
-                raise _fail(source, f"state {state_name!r} uses 'notify_roles', not 'notify'", field_name="states")
+                raise _fail(
+                    source,
+                    f"state {state_name!r} uses 'notify_roles', not 'notify'",
+                    field_name="states",
+                )
             notify_roles = _ensure_list_of_str(
                 raw["notify_roles"], source=source, field_name="states", allow_empty=True
             )
@@ -168,7 +187,9 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
         )
     raw_transitions = data.get("transitions")
     if not isinstance(raw_transitions, list) or not raw_transitions:
-        raise _fail(source, "workflow needs a non-empty 'transitions' list", field_name="transitions")
+        raise _fail(
+            source, "workflow needs a non-empty 'transitions' list", field_name="transitions"
+        )
     by_name = {state["name"] for state in states}
     by_docstatus = {state["name"]: state["docstatus"] for state in states}
     transitions: list[dict[str, Any]] = []
@@ -178,7 +199,9 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
             raise _fail(source, f"transitions[{index}] must be a mapping", field_name="transitions")
         action = raw.get("name", raw.get("action"))
         if not isinstance(action, str) or not action.strip():
-            raise _fail(source, f"transitions[{index}] needs a non-empty 'name'", field_name="transitions")
+            raise _fail(
+                source, f"transitions[{index}] needs a non-empty 'name'", field_name="transitions"
+            )
         from_state = raw.get("from")
         to_state = raw.get("to")
         if not isinstance(from_state, str) or from_state not in by_name:
@@ -196,14 +219,20 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
         key = (from_state, action)
         if key in seen_from_name:
             raise _fail(
-                source, f"duplicate transition {action!r} from {from_state!r}",
+                source,
+                f"duplicate transition {action!r} from {from_state!r}",
                 field_name="transitions",
             )
         seen_from_name.add(key)
         roles = raw.get("roles")
-        if not isinstance(roles, list) or not roles or not all(isinstance(item, str) and item.strip() for item in roles):
+        if (
+            not isinstance(roles, list)
+            or not roles
+            or not all(isinstance(item, str) and item.strip() for item in roles)
+        ):
             raise _fail(
-                source, f"transition {action!r} needs a non-empty 'roles' list",
+                source,
+                f"transition {action!r} needs a non-empty 'roles' list",
                 field_name="transitions",
             )
         move = (by_docstatus[from_state], by_docstatus[to_state])
@@ -219,20 +248,23 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
         if condition is not None:
             if not isinstance(condition, str) or not condition.strip():
                 raise _fail(
-                    source, f"transition {action!r} 'condition' must be a non-empty string",
+                    source,
+                    f"transition {action!r} 'condition' must be a non-empty string",
                     field_name="transitions",
                 )
             _check_condition(condition, source=source, action=action)
         require_comment = bool(raw.get("require_comment", False))
         if "require_comment" in raw and not isinstance(raw["require_comment"], bool):
             raise _fail(
-                source, f"transition {action!r} 'require_comment' must be true or false",
+                source,
+                f"transition {action!r} 'require_comment' must be true or false",
                 field_name="transitions",
             )
         on_success = raw.get("on_success")
         if on_success is not None and (not isinstance(on_success, str) or not on_success.strip()):
             raise _fail(
-                source, f"transition {action!r} 'on_success' must be a non-empty string",
+                source,
+                f"transition {action!r} 'on_success' must be a non-empty string",
                 field_name="transitions",
             )
         transitions.append(
@@ -287,14 +319,16 @@ def _check_condition(expression: str, *, source: str, action: str) -> None:
 
     if len(expression) > 2000:
         raise _fail(
-            source, f"transition {action!r} 'condition' is too long (max 2000 chars)",
+            source,
+            f"transition {action!r} 'condition' is too long (max 2000 chars)",
             field_name="transitions",
         )
     try:
         parse(expression)
     except ExpressionSyntaxError as exc:
         raise _fail(
-            source, f"transition {action!r} has an invalid condition: {exc}",
+            source,
+            f"transition {action!r} has an invalid condition: {exc}",
             field_name="transitions",
         ) from exc
 
@@ -312,7 +346,9 @@ def evaluate_transition_condition(
     from erp_core.expressions import evaluate, is_truthy
 
     context: dict[str, Any] = {"doc": dict(doc), "user": dict(user or {})}
-    context["today"] = today.isoformat() if isinstance(today, date) else (today or date.today().isoformat())
+    context["today"] = (
+        today.isoformat() if isinstance(today, date) else (today or date.today().isoformat())
+    )
     try:
         return bool(is_truthy(evaluate(condition, context)))
     except Exception:
@@ -342,9 +378,12 @@ def find_available_transitions(
         if role_set.isdisjoint(set(allowed)):
             continue
         condition = transition.get("condition")
-        if isinstance(condition, str) and condition.strip():
-            if not evaluate_transition_condition(condition, doc=doc, user=user):
-                continue
+        if (
+            isinstance(condition, str)
+            and condition.strip()
+            and not evaluate_transition_condition(condition, doc=doc, user=user)
+        ):
+            continue
         available.append(dict(transition))
     return available
 
@@ -362,8 +401,12 @@ def check_workflow_ceiling(
     base_transitions = base.get("transitions")
     tenant_transitions = tenant.get("transitions")
     assert isinstance(base_transitions, list) and isinstance(tenant_transitions, list)
-    base_states = {state["name"]: state for state in base.get("states", []) if isinstance(state, Mapping)}
-    tenant_states = {state["name"]: state for state in tenant.get("states", []) if isinstance(state, Mapping)}
+    base_states = {
+        state["name"]: state for state in base.get("states", []) if isinstance(state, Mapping)
+    }
+    tenant_states = {
+        state["name"]: state for state in tenant.get("states", []) if isinstance(state, Mapping)
+    }
     for missing in sorted(set(base_states) - set(tenant_states)):
         raise _fail(source, f"tenant workflow may not remove module state {missing!r}")
     for state_name, base_state in base_states.items():
@@ -374,38 +417,50 @@ def check_workflow_ceiling(
                 source,
                 f"tenant workflow may not change docstatus of module state {state_name!r}",
             )
-    base_by_key = {(item["from"], item["name"]): item for item in base_transitions if isinstance(item, Mapping)}
-    tenant_by_key = {(item["from"], item["name"]): item for item in tenant_transitions if isinstance(item, Mapping)}
+    base_by_key = {
+        (item["from"], item["name"]): item for item in base_transitions if isinstance(item, Mapping)
+    }
+    tenant_by_key = {
+        (item["from"], item["name"]): item
+        for item in tenant_transitions
+        if isinstance(item, Mapping)
+    }
     for key, base_item in sorted(base_by_key.items()):
         assert isinstance(base_item, Mapping)
         tenant_item = tenant_by_key.get(key)
         if tenant_item is None:
+            action_name = base_item["name"]
+            from_name = base_item["from"]
             raise _fail(
                 source,
-                f"tenant workflow may not remove module transition {base_item['name']!r} "
-                f"from {base_item['from']!r}",
+                f"tenant workflow may not remove module transition {action_name!r} "
+                f"from {from_name!r}",
             )
         assert isinstance(tenant_item, Mapping)
         if tenant_item.get("to") != base_item.get("to"):
+            action_name = base_item["name"]
             raise _fail(
                 source,
-                f"tenant workflow may not retarget module transition {base_item['name']!r}",
+                f"tenant workflow may not retarget module transition {action_name!r}",
             )
         base_roles = set(base_item.get("roles") or [])
         tenant_roles = set(tenant_item.get("roles") or [])
         if not base_roles.issubset(tenant_roles):
+            action_name = base_item["name"]
             raise _fail(
                 source,
-                f"tenant workflow may not narrow roles of module transition {base_item['name']!r} "
-                "(may only add roles)",
+                f"tenant workflow may not narrow roles of module transition"
+                f" {action_name!r} (may only add roles)",
             )
         if base_item.get("require_comment") and not tenant_item.get("require_comment"):
+            action_name = base_item["name"]
             raise _fail(
                 source,
-                f"tenant workflow may not drop require_comment of module transition {base_item['name']!r}",
+                f"tenant workflow may not drop require_comment of transition {action_name!r}",
             )
         if base_item.get("condition") and not tenant_item.get("condition"):
+            action_name = base_item["name"]
             raise _fail(
                 source,
-                f"tenant workflow may not remove the condition of module transition {base_item['name']!r}",
+                f"tenant workflow may not remove the condition of transition {action_name!r}",
             )

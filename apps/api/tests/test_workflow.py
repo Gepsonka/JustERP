@@ -9,6 +9,7 @@ there is no purchasing module in v0 — neutral ``test.*`` entities only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import uuid
@@ -40,7 +41,7 @@ pytestmark = pytest.mark.db
 
 WIDGET = "t99.Widget"
 
-WORKFLOW = {
+WORKFLOW: dict[str, Any] = {
     "workflow": "Widget Approval",
     "entity": WIDGET,
     "states": [
@@ -270,21 +271,15 @@ async def _scrub_leftovers(admin: asyncpg.Connection) -> None:
                 "core.user_role",
                 "core.role",
             ):
-                try:
-                    await admin.execute(
-                        f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id
-                    )
-                except Exception:
-                    pass
+                with contextlib.suppress(Exception):
+                    await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
             await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         await admin.execute("DELETE FROM auth.users WHERE email LIKE 'wf44api-%'")
         await admin.execute("DELETE FROM meta.workflow WHERE entity_key = $1", WIDGET)
-        try:
+        with contextlib.suppress(Exception):
             await drop_widget(admin)
-        except Exception:
-            pass
     finally:
         await admin.execute("RESET session_replication_role")
     invalidate_all_cached()
@@ -376,18 +371,14 @@ async def test_happy_path_submit_approve_cancel(members: dict[str, Any]) -> None
         events = await _outbox(admin, members["tenant_id"], doc["id"])
         assert f"{WIDGET}.workflow.Pending Approval" in events
         assert f"{WIDGET}.workflow.transition" in events
-        approved = await _transition(
-            manager, doc["id"], "Approve", pending.json()["version"]
-        )
+        approved = await _transition(manager, doc["id"], "Approve", pending.json()["version"])
         assert approved.status_code == 200, approved.text
         assert approved.json()["workflow_state"] == "Approved"
         assert approved.json()["docstatus"] == 1
         events = await _outbox(admin, members["tenant_id"], doc["id"])
         assert f"{WIDGET}.workflow.Approved" in events
         assert f"{WIDGET}.submitted" in events
-        cancelled = await _transition(
-            manager, doc["id"], "Cancel", approved.json()["version"]
-        )
+        cancelled = await _transition(manager, doc["id"], "Cancel", approved.json()["version"])
         assert cancelled.status_code == 200, cancelled.text
         assert cancelled.json()["workflow_state"] == "Cancelled"
         assert cancelled.json()["docstatus"] == 2
@@ -403,9 +394,7 @@ async def test_role_denied(members: dict[str, Any]) -> None:
     doc = await _create_widget(purchaser, phone="010-123")
     pending = await _transition(purchaser, doc["id"], "Submit for Approval", doc["version"])
     assert pending.status_code == 200, pending.text
-    refused = await _transition(
-        purchaser, doc["id"], "Approve", pending.json()["version"]
-    )
+    refused = await _transition(purchaser, doc["id"], "Approve", pending.json()["version"])
     assert refused.status_code == 403, refused.text
     reread = await _request(purchaser, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")
     assert reread.json()["workflow_state"] == "Pending Approval"
@@ -437,9 +426,7 @@ async def test_require_comment(members: dict[str, Any]) -> None:
     )
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["workflow_state"] == "Rejected"
-    listed = await _request(
-        manager, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}/comments"
-    )
+    listed = await _request(manager, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}/comments")
     assert listed.status_code == 200, listed.text
     assert any("Too expensive" in item["body"] for item in listed.json()["items"])
 
@@ -482,7 +469,10 @@ async def test_direct_workflow_state_write_rejected(members: dict[str, Any]) -> 
     assert patched.status_code == 400, patched.text
     assert "workflow_state" in patched.text
     created = await _request(
-        purchaser, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": "X", "workflow_state": "Approved"}
+        purchaser,
+        "POST",
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "X", "workflow_state": "Approved"},
     )
     assert created.status_code == 400, created.text
     assert "workflow_state" in created.text
@@ -508,7 +498,9 @@ async def test_edit_rights_per_state(members: dict[str, Any]) -> None:
         json={"version": doc["version"], "notes": "hello"},
     )
     assert noted.status_code == 200, noted.text
-    pending = await _transition(purchaser, doc["id"], "Submit for Approval", noted.json()["version"])
+    pending = await _transition(
+        purchaser, doc["id"], "Submit for Approval", noted.json()["version"]
+    )
     assert pending.status_code == 200, pending.text
     frozen = await _request(
         manager,
@@ -606,9 +598,7 @@ async def test_workflow_customization_endpoints(members: dict[str, Any]) -> None
             },
         ],
     }
-    saved = await _request(
-        admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=replacement
-    )
+    saved = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=replacement)
     assert saved.status_code == 200, saved.text
     assert saved.json()["customized"] is True
     assert any(s["name"] == "On Hold" for s in saved.json()["workflow"]["states"])
@@ -638,8 +628,7 @@ async def test_sla_breach_emits_once(members: dict[str, Any]) -> None:
         await engine.execute("SET session_replication_role = 'replica'")
         try:
             await engine.execute(
-                "UPDATE t99.widget SET modified_at = now() - interval '6 hours'"
-                " WHERE id = $1",
+                "UPDATE t99.widget SET modified_at = now() - interval '6 hours' WHERE id = $1",
                 UUID(doc["id"]),
             )
         finally:

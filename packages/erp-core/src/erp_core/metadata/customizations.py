@@ -491,11 +491,7 @@ def find_orphan_reason(
             if not isinstance(item, Mapping):
                 continue
             for endpoint in (item.get("from"), item.get("to")):
-                if (
-                    isinstance(endpoint, str)
-                    and state_names
-                    and endpoint not in state_names
-                ):
+                if isinstance(endpoint, str) and state_names and endpoint not in state_names:
                     return (
                         f"workflow transition {item.get('name', '?')!r} uses state"
                         f" {endpoint!r} which {target!r} no longer has"

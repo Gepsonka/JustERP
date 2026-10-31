@@ -46,8 +46,9 @@ which coincides with the resolver tie-break.
 Permissions are **not** part of the document: the effective grants stay
 resolved per request by `PermissionStore.for_entity` (module rows plus
 the tenant's `permission_rule`/`record_rule` customizations,
-tighten-only). There is no workflow metadata table today — the document
-carries `is_submittable` plus the `workflow_state` field.
+tighten-only). Workflows **are** part of the document: the module row in
+`meta.workflow` plus the tenant's `workflow` customization compile into
+`CompiledEntity.workflow` (see [Workflow engine](workflows.md)).
 
 ## Derived artifacts
 
@@ -105,15 +106,16 @@ Every row names a `kind` from an explicit registry; writing an unknown
 kind or a malformed payload is rejected at write time with an error
 naming the kind and the property — never at compile time.
 
-| Kind                                                        | What it does                                                    | Consumer                                  |
-| ----------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
-| `custom_field`                                              | Adds a field stored in `custom` JSONB                           | Compiler layer 3                          |
-| `property_override`                                         | Changes one property of an existing field (or the entity label) | Compiler layer 3, via the patch engine    |
-| `view_patch`                                                | Moves, hides, inserts, or regroups layout elements              | Compiler layer 3                          |
-| `naming_override`                                           | Replaces the naming series                                      | Compiler (`naming`)                       |
-| `permission_rule`                                           | Narrows role grants (subset of the module grant)                | `PermissionStore.for_entity`, per request |
-| `record_rule`                                               | Adds a row-level filter, ANDed with module rules                | `PermissionStore.for_entity`, per request |
-| `workflow`, `print_format`, `report`, `automation`, `theme` | Stored, listed, never applied yet                               | None (reserved)                           |
+| Kind                                            | What it does                                                    | Consumer                                  |
+| ----------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------- |
+| `custom_field`                                  | Adds a field stored in `custom` JSONB                           | Compiler layer 3                          |
+| `property_override`                             | Changes one property of an existing field (or the entity label) | Compiler layer 3, via the patch engine    |
+| `view_patch`                                    | Moves, hides, inserts, or regroups layout elements              | Compiler layer 3                          |
+| `naming_override`                               | Replaces the naming series                                      | Compiler (`naming`)                       |
+| `permission_rule`                               | Narrows role grants (subset of the module grant)                | `PermissionStore.for_entity`, per request |
+| `record_rule`                                   | Adds a row-level filter, ANDed with module rules                | `PermissionStore.for_entity`, per request |
+| `workflow`                                      | Replaces the module approval flow (ceiling-checked)             | Compiler layer 3 (`workflow`)             |
+| `print_format`, `report`, `automation`, `theme` | Stored, listed, never applied yet                               | None (reserved)                           |
 
 ### Tighten-only table
 

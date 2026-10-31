@@ -609,9 +609,7 @@ async def run_workflow_transition(
         )
     allowed_roles = set(transition.get("roles") or [])
     if allowed_roles.isdisjoint(set(engine.roles)):
-        raise errors.PermissionDenied(
-            f"Requires one of {sorted(allowed_roles)} on {entity_key}"
-        )
+        raise errors.PermissionDenied(f"Requires one of {sorted(allowed_roles)} on {entity_key}")
     expected = _require_action_version(body, entity_key=entity_key, action=action)
     if int(current["version"]) != expected:
         conflict = errors.ConflictError(
@@ -633,9 +631,7 @@ async def run_workflow_transition(
                 field_errors=[{"field": "action", "message": "condition not met"}],
             )
     comment = body.get("comment")
-    if transition.get("require_comment") and (
-        not isinstance(comment, str) or not comment.strip()
-    ):
+    if transition.get("require_comment") and (not isinstance(comment, str) or not comment.strip()):
         raise errors.ValidationError(
             f"{entity_key} transition {action!r} needs a comment",
             field_errors=[{"field": "comment", "message": "this transition needs a comment"}],
@@ -696,9 +692,7 @@ async def run_workflow_transition(
     if isinstance(comment, str) and comment.strip():
         from erp_api.resource.comments import create_comment as _create_comment
 
-        await _create_comment(
-            engine, entity_key, document_id, {"body": comment.strip()}
-        )
+        await _create_comment(engine, entity_key, document_id, {"body": comment.strip()})
     if ctx.document_id is None:
         ctx.document_id = document_id
     await _flush_hook_side_effects(

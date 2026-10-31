@@ -49,6 +49,7 @@ const sidebars: SidebarsConfig = {
         "api/access",
         "custom-fields",
         "theme",
+        "workflows",
       ],
     },
     {

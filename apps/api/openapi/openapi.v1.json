@@ -104,6 +104,20 @@
             },
             "title": "Views",
             "type": "object"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "$ref": "#/components/schemas/JsonValue"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
           }
         },
         "required": [
@@ -528,7 +542,7 @@
       },
       "CustomizationPreviewRequest": {
         "additionalProperties": false,
-        "description": "Preview a patch or override without persisting it.\n\n``kind`` is ``view_patch`` (needs ``view`` + ``operations``) or\n``property_override`` (needs ``field`` + ``property`` + ``value``).",
+        "description": "Preview a patch, override or workflow without persisting it.\n\n``kind`` is ``view_patch`` (needs ``view`` + ``operations``),\n``property_override`` (needs ``field`` + ``property`` + ``value``) or\n``workflow`` (needs ``workflow`` with ``states`` + ``transitions``).",
         "properties": {
           "field": {
             "anyOf": [
@@ -584,6 +598,18 @@
               }
             ],
             "title": "View"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
           }
         },
         "required": [
@@ -2621,6 +2647,107 @@
           "operations"
         ],
         "title": "ViewPatchUpdate",
+        "type": "object"
+      },
+      "WorkflowPutRequest": {
+        "additionalProperties": false,
+        "description": "Replace the tenant's workflow for one entity (full replacement).\n\n``states`` and ``transitions`` follow the module YAML shape\n(``schemas/workflow.schema.json``); the entity is the URL target.\nUnknown fields rejected.",
+        "properties": {
+          "states": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "States",
+            "type": "array"
+          },
+          "transitions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Transitions",
+            "type": "array"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "required": [
+          "states",
+          "transitions"
+        ],
+        "title": "WorkflowPutRequest",
+        "type": "object"
+      },
+      "WorkflowResponse": {
+        "additionalProperties": false,
+        "description": "The effective workflow: module base plus the tenant override.",
+        "properties": {
+          "base": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Base"
+          },
+          "customized": {
+            "default": false,
+            "title": "Customized",
+            "type": "boolean"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "orphan_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Orphan Reason"
+          },
+          "orphaned": {
+            "default": false,
+            "title": "Orphaned",
+            "type": "boolean"
+          },
+          "workflow": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow"
+          }
+        },
+        "required": [
+          "entity",
+          "workflow",
+          "base"
+        ],
+        "title": "WorkflowResponse",
         "type": "object"
       }
     },
@@ -6091,6 +6218,170 @@
         ]
       }
     },
+    "/api/v1/meta/{entity}/workflow": {
+      "delete": {
+        "description": "Delete the tenant's workflow row; the module workflow applies again.",
+        "operationId": "delete_workflow_api_v1_meta__entity__workflow_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown entity or workflow."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset the workflow to the module default",
+        "tags": [
+          "customization"
+        ]
+      },
+      "get": {
+        "description": "Return the module workflow plus the tenant's override (if any).",
+        "operationId": "get_workflow_api_v1_meta__entity__workflow_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the entity read grant."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read the effective workflow for one entity",
+        "tags": [
+          "customization"
+        ]
+      },
+      "put": {
+        "description": "Validate (shape, ceiling, preview) then upsert the single workflow row.",
+        "operationId": "put_workflow_api_v1_meta__entity__workflow_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowPutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid workflow or a ceiling violation."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace the tenant's workflow for one entity",
+        "tags": [
+          "customization"
+        ]
+      }
+    },
     "/api/v1/modules": {
       "get": {
         "description": "Catalog every module in the distribution with both states (§9.2).",
@@ -7892,7 +8183,7 @@
     },
     "/api/v1/resource/{entity}/{document_id}/actions/{action}": {
       "post": {
-        "description": "Run a lifecycle action: ``submit``, ``cancel`` or ``amend`` (§11, §12).\n\nAccepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after\na timeout replays instead of double-submitting.",
+        "description": "Run a lifecycle action: ``submit``, ``cancel``, ``amend`` (§11) or a\nworkflow transition (§16).\n\nWorkflow transitions match by transition name; they check the caller's\nroles, the condition, the optimistic lock and ``require_comment``.\nAccepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after\na timeout replays instead of double-submitting.",
         "operationId": "run_lifecycle_action_api_v1_resource__entity___document_id__actions__action__post",
         "parameters": [
           {

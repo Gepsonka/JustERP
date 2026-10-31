@@ -1146,9 +1146,7 @@ def _compile_workflow(
                 source=source,
             )
             assert isinstance(payload, dict)
-            override = normalize_workflow(
-                {**dict(payload), "entity": entity_key}, source=source
-            )
+            override = normalize_workflow({**dict(payload), "entity": entity_key}, source=source)
         except errors.ValidationError as exc:
             raise MetadataCompileError(
                 str(exc), entity_key=entity_key, layer="customization:workflow"

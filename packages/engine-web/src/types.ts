@@ -146,6 +146,12 @@ export interface EntityMeta {
    * `attachment`/`image` field. Absent on older backends (falsy).
    */
   has_attachments?: boolean;
+  /**
+   * Effective workflow (`ARCHITECTURE.md` §16, issue #44): module
+   * definition plus the tenant's `workflow` customization, or absent
+   * when the entity has no approval flow.
+   */
+  workflow?: WorkflowDefinition | null;
 }
 
 /** A stored document: standard columns plus metadata fields, all flattened. */
@@ -295,10 +301,64 @@ export interface PropertyOverridePreview {
   compiled_field: Record<string, unknown>;
 }
 
-export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview;
+export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview | WorkflowPreview;
 
-/** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */
-export interface TenantMembership {
+/** One workflow state (issue #44, `ARCHITECTURE.md` §16). */
+export interface WorkflowState {
+  name: string;
+  docstatus: 0 | 1 | 2;
+  style?: "neutral" | "info" | "success" | "warning" | "danger";
+  /** Roles that may edit in this state; omitted means no workflow
+   * restriction, an empty list locks the state to transitions only. */
+  edit_roles?: string[] | null;
+  /** Fields locked read-only while in this state. */
+  read_only?: string[];
+  /** Hours before `workflow.sla_breached` fires for a stuck document. */
+  sla_hours?: number | null;
+  /** Roles notified on entry (consumed by the notifications module). */
+  notify_roles?: string[];
+}
+
+/** One workflow transition: `POST .../actions/{name}` (issue #44). */
+export interface WorkflowTransition {
+  name: string;
+  from: string;
+  to: string;
+  roles: string[];
+  condition?: string | null;
+  require_comment?: boolean;
+  on_success?: string | null;
+}
+
+/** Effective workflow compiled into entity metadata (issue #44). */
+export interface WorkflowDefinition {
+  workflow: string;
+  entity?: string | null;
+  state_field: "workflow_state";
+  states: WorkflowState[];
+  transitions: WorkflowTransition[];
+  initial_state: string;
+}
+
+/** Tenant workflow response (`GET/PUT /api/v1/meta/{entity}/workflow`). */
+export interface WorkflowResponse {
+  entity: string;
+  workflow: WorkflowDefinition | null;
+  base: WorkflowDefinition | null;
+  customized: boolean;
+  orphaned: boolean;
+  orphan_reason: string | null;
+}
+
+/** Preview of a tenant workflow (`POST .../customizations/preview`). */
+export interface WorkflowPreview {
+  kind: "workflow";
+  workflow: WorkflowDefinition;
+  base: WorkflowDefinition | null;
+  ceiling: string;
+}
+
+/** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */ export interface TenantMembership {
   id: string;
   name: string;
   slug: string;

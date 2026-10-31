@@ -25,8 +25,21 @@ export type {
   ViewPatchCreate,
   ViewPatchPreview,
   ViewPatchUpdate,
+  WorkflowDefinition,
+  WorkflowPreview,
+  WorkflowResponse,
+  WorkflowState,
+  WorkflowTransition,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
+export {
+  availableTransitions,
+  canEditInState,
+  lockedFieldsForState,
+  satisfiesCondition,
+  stateStyleTone,
+  workflowStateDef,
+} from "./workflows.js";
 export type {
   FrontendAction,
   FrontendActionApi,

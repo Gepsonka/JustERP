@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
 from erp_core import errors
 from erp_core.metadata.workflows import (
@@ -12,7 +14,7 @@ from erp_core.metadata.workflows import (
 )
 
 
-def _base() -> dict:
+def _base() -> dict[str, Any]:
     return {
         "workflow": "PO Approval",
         "entity": "test.PO",
@@ -151,18 +153,9 @@ def test_available_transitions_filter_roles_and_conditions() -> None:
 
 def test_condition_evaluation_uses_doc_user_today() -> None:
     assert evaluate_transition_condition(None, doc={}) is True
-    assert (
-        evaluate_transition_condition("doc.total > 100", doc={"total": 150}) is True
-    )
-    assert (
-        evaluate_transition_condition("doc.total > 100", doc={"total": 50}) is False
-    )
-    assert (
-        evaluate_transition_condition(
-            "user.roles = 'x'", doc={}, user={"roles": "x"}
-        )
-        is False
-    )
+    assert evaluate_transition_condition("doc.total > 100", doc={"total": 150}) is True
+    assert evaluate_transition_condition("doc.total > 100", doc={"total": 50}) is False
+    assert evaluate_transition_condition("user.roles = 'x'", doc={}, user={"roles": "x"}) is False
 
 
 def test_ceiling_forbids_removing_module_transition() -> None:
@@ -180,9 +173,7 @@ def test_ceiling_forbids_narrowing_roles_and_dropping_comment() -> None:
         if transition["name"] == "Approve":
             transition["roles"] = []
     with pytest.raises(errors.ValidationError):
-        check_workflow_ceiling(
-            base, normalize_workflow(payload, source="t"), source="t"
-        )
+        check_workflow_ceiling(base, normalize_workflow(payload, source="t"), source="t")
     payload = _base()
     for transition in payload["transitions"]:
         if transition["name"] == "Reject":
