@@ -44,6 +44,9 @@ jobs:
       docs: true
       minimal: true
       upgrade: true
+      openapi: true
+      base: ''
+      head: ''
 
   result:
     name: Release result

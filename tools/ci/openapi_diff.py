@@ -286,9 +286,18 @@ def _diff_operation(
             )
     elif (base_body is None) != (head_body is None):
         if head_body is not None:
-            result.non_breaking.append(
-                Change(False, "request_body_added", f"{location}: request body documented")
-            )
+            if isinstance(head_body, dict) and head_body.get("required", False):
+                result.breaking.append(
+                    Change(
+                        True,
+                        "request_body_became_required",
+                        f"{location}: required body added",
+                    )
+                )
+            else:
+                result.non_breaking.append(
+                    Change(False, "request_body_added", f"{location}: request body documented")
+                )
         else:
             result.breaking.append(
                 Change(True, "request_body_removed", f"{location}: request body removed")

@@ -157,6 +157,23 @@ kind = "upgrade"
 paths = ["supabase/**"]
 deps = ["erp-core", "erp-cli"]
 
+[scopes.openapi-contract]
+kind = "openapi"
+# The versioned public API contract (issue #104, slice 1): the committed
+# static snapshot, its changelog and UI allowlist, the dump script, the
+# breaking-change diff tool, and the snapshot/contract tests. Runs the
+# dedicated `openapi` CI job (snapshot --check plus the version-bump gate);
+# API changes re-run it via `deps` so a route change without a regenerated
+# snapshot fails fast (regenerating is one command, see the scope docs).
+paths = [
+  "apps/api/openapi/**",
+  "apps/api/scripts/**",
+  "apps/api/tests/test_openapi_snapshot.py",
+  "apps/api/tests/test_ui_api_contract.py",
+  "tools/ci/openapi_diff.py",
+]
+deps = ["api"]
+
 [scopes.e2e]
 kind = "e2e"
 paths = []
