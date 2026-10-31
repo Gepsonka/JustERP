@@ -25,14 +25,12 @@ import {
   TableHeader,
   TableRow,
   ThemeError,
-  bestForeground,
   checkContrast,
   resolveTheme,
   themeToCss,
   toast,
   type ContrastFailure,
   type Mode,
-  type PerMode,
   type ResolvedTheme,
   type ThemeConfig,
   type ThemeIssue,
@@ -42,13 +40,23 @@ import { Download, Info, RotateCcw, Save, TriangleAlert, Upload } from "lucide-r
 import baseThemeJson from "@justerp/ui/themes/justerp.theme.json";
 import { getApi } from "../app/api.js";
 import { applyTenantTheme, brandForTheme, writeCachedTheme } from "./tenantTheme.js";
+import {
+  SHADOW_PRESETS,
+  applyShadowPreset,
+  baseShadowKeys,
+  draftFromServer,
+  emptyDraft,
+  perModeOf,
+  suggestFix,
+  toColorInput,
+} from "./themeDraft.js";
 
 const BASE_THEME = baseThemeJson as ThemeConfig;
 
 /** Style element carrying the draft CSS; after the tenant style, so it wins. */
 const PREVIEW_STYLE_ID = "justerp-theme-preview";
 
-/** Brand color tokens the editor exposes (issue #109 §17.6). */
+/** Brand color tokens the editor exposes (issue 109, section 17.6). */
 const COLOR_TOKENS = [
   "primary",
   "highlight",
@@ -86,75 +94,9 @@ const RADIUS_PRESETS: { label: string; values: Record<string, string> | null }[]
   },
 ];
 
-/** Shadow presets: None / Soft / Default (= base) / Strong. */
-const SHADOW_PRESETS: {
-  label: string;
-  values: Record<string, PerMode> | null;
-}[] = [
-  {
-    label: "None",
-    values: {
-      "shadow-xs": "none",
-      "shadow-sm": "none",
-      "shadow-md": "none",
-      "shadow-lg": "none",
-    },
-  },
-  {
-    label: "Soft",
-    values: {
-      "shadow-xs": { light: "0 1px 1px #00000008", dark: "0 1px 1px #00000033" },
-      "shadow-sm": { light: "0 1px 2px #0000000a", dark: "0 1px 3px #0000004d" },
-      "shadow-md": { light: "0 2px 4px -2px #0000000d", dark: "0 3px 6px -2px #00000059" },
-      "shadow-lg": { light: "0 6px 12px -4px #00000012", dark: "0 8px 16px -4px #00000066" },
-    },
-  },
-  { label: "Default", values: null },
-  {
-    label: "Strong",
-    values: {
-      "shadow-xs": { light: "0 1px 2px #00000014", dark: "0 1px 2px #00000099" },
-      "shadow-sm": { light: "0 2px 4px #00000024", dark: "0 2px 4px #000000b3" },
-      "shadow-md": { light: "0 8px 16px -2px #00000029", dark: "0 8px 16px -2px #000000cc" },
-      "shadow-lg": { light: "0 20px 40px -4px #00000033", dark: "0 20px 40px -4px #000000e6" },
-    },
-  },
-];
-
-function emptyDraft(): ThemeOverride {
-  return { id: "custom", name: "Custom theme", extends: "justerp" };
-}
-
-/** Seed the draft from the stored override; unknown shapes fall back to empty. */
-function draftFromServer(override: Record<string, unknown> | null): ThemeOverride {
-  if (override === null || typeof override !== "object") return emptyDraft();
-  return { ...emptyDraft(), ...override } as ThemeOverride;
-}
-
-function perModeOf(value: PerMode | undefined): { light?: string; dark?: string } {
-  if (typeof value === "string") return { light: value, dark: value };
-  return value ?? {};
-}
-
-/** Expand `#rgb` for the native color input, which needs `#rrggbb`. */
-function toColorInput(hex: string): string {
-  if (/^#[0-9a-fA-F]{3}$/.test(hex)) {
-    const [, r, g, b] = hex;
-    return `#${r}${r}${g}${g}${b}${b}`;
-  }
-  return /^#[0-9a-fA-F]{6}$/.test(hex) ? hex : "#000000";
-}
-
 function failureLabel(failure: ContrastFailure): string {
   const ratio = Math.round(failure.ratio * 100) / 100;
   return `${failure.mode}: ${failure.text} on ${failure.on} — ${ratio}:1 (needs ${failure.min}:1)`;
-}
-
-/** Best readable candidate for a failing pair (always meets the minimum). */
-function suggestFix(failure: ContrastFailure, resolved: ResolvedTheme): string {
-  const ground = resolved.colors[failure.mode]?.[failure.on] ?? "#ffffff";
-  const current = resolved.colors[failure.mode]?.[failure.text] ?? "#000000";
-  return bestForeground(ground, [current, "#ffffff", "#000000"]);
 }
 
 function exportJson(draft: ThemeOverride): void {
@@ -261,8 +203,9 @@ function ThemePreview({ brand }: { brand: string }): JSX.Element {
 }
 
 /**
- * Tenant theme editor (issue #109 §17.6): brand color pickers, radius
- * and shadow presets, live preview in both modes, contrast warnings
+ * Tenant theme editor (issue 109, section 17.6): brand color pickers,
+ * corner-radius and elevation presets, live preview in both modes,
+ * contrast warnings with one-click fixes, import/export, and save/reset
  * with one-click fixes, per-token reset, import/export. Save stays
  * disabled while any grammar or contrast rule fails — the server
  * re-validates with the same rules before persisting.
@@ -422,7 +365,9 @@ export function ThemeEditorPage(): JSX.Element {
     });
   }
 
-  function resetToken(group: "colors" | "radius" | "shadow", token: string): void {
+  // Elevation tokens reset through the Default preset (applyShadowPreset
+  // with null values), so only colors and radii need per-token reset here.
+  function resetToken(group: "colors" | "radius", token: string): void {
     setDraft((current) => {
       if (current === null) return current;
       if (group === "colors") {
@@ -430,14 +375,9 @@ export function ThemeEditorPage(): JSX.Element {
         delete colors[token];
         return { ...current, colors };
       }
-      if (group === "radius") {
-        const radius = { ...(current.radius ?? {}) };
-        delete radius[token];
-        return { ...current, radius };
-      }
-      const shadow = { ...(current.shadow ?? {}) };
-      delete shadow[token];
-      return { ...current, shadow };
+      const radius = { ...(current.radius ?? {}) };
+      delete radius[token];
+      return { ...current, radius };
     });
   }
 
@@ -500,7 +440,7 @@ export function ThemeEditorPage(): JSX.Element {
         <div>
           <h1 className="text-xl font-semibold">Theme</h1>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            Brand this tenant: colors, corner radius and shadows. The preview shows the draft in
+            Brand this tenant: colors, corner radius and elevation. The preview shows the draft in
             both modes; saving applies it to every user of this tenant without a deploy.
           </p>
         </div>
@@ -613,7 +553,7 @@ export function ThemeEditorPage(): JSX.Element {
                         <input
                           id={`theme-${token}-${mode}`}
                           type="color"
-                          className="size-9 shrink-0 cursor-pointer rounded border border-input bg-background"
+                          className="size-9 shrink-0 cursor-pointer rounded-md border border-input bg-background"
                           value={toColorInput(effective === "" ? raw : effective)}
                           onChange={(event) => setColorValue(token, mode, event.target.value)}
                         />
@@ -677,8 +617,8 @@ export function ThemeEditorPage(): JSX.Element {
             </p>
           </section>
 
-          <section aria-labelledby="theme-shadow" className="flex flex-col gap-2">
-            <h2 id="theme-shadow" className="text-sm font-semibold">
+          <section aria-labelledby="theme-elevation" className="flex flex-col gap-2">
+            <h2 id="theme-elevation" className="text-sm font-semibold">
               Shadows
             </h2>
             <div className="flex flex-wrap gap-2" role="group" aria-label="Shadow presets">
@@ -690,10 +630,11 @@ export function ThemeEditorPage(): JSX.Element {
                   onClick={() =>
                     setDraft((current) => {
                       if (current === null) return current;
-                      const shadow = { ...(current.shadow ?? {}) };
-                      for (const key of Object.keys(BASE_THEME.shadow)) delete shadow[key];
-                      if (preset.values !== null) Object.assign(shadow, preset.values);
-                      return { ...current, shadow };
+                      return applyShadowPreset(
+                        current,
+                        preset.values,
+                        baseShadowKeys(BASE_THEME),
+                      );
                     })
                   }
                 >

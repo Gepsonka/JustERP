@@ -141,6 +141,11 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_custom_field_routes_are_tenant_scoped",
     ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
+    "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
+    "PUT /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
     "GET /api/v1/openapi.json": (
         "test_tenant_openapi_never_leaks_custom_fields",
         "test_tenant_openapi_reflects_custom_field_lifecycle",
@@ -783,6 +788,79 @@ async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) ->
                 tenant["tenant_id"],
             )
         invalidate_all_cached()
+        await admin.close()
+
+
+async def test_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """One tenant's theme never reaches another tenant (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    theme_a = {"extends": "justerp", "radius": {"radius-md": "13px"}}
+    theme_b = {"extends": "justerp", "radius": {"radius-md": "15px"}}
+    try:
+        saved_a = await _request(app_a, "PUT", "/api/v1/meta/theme", json=theme_a)
+        assert saved_a.status_code == 200, saved_a.text
+
+        # B still sees the built-in default, with no trace of A's override.
+        default_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert default_b.status_code == 200, default_b.text
+        assert default_b.json()["id"] == "justerp"
+        assert default_b.json()["override"] is None
+        assert "13px" not in json.dumps(default_b.json())
+
+        # Each tenant's own write lands in its own row; ETags differ.
+        saved_b = await _request(app_b, "PUT", "/api/v1/meta/theme", json=theme_b)
+        assert saved_b.status_code == 200, saved_b.text
+        got_a = await _request(app_a, "GET", "/api/v1/meta/theme")
+        got_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert got_a.json()["override"] == theme_a
+        assert got_b.json()["override"] == theme_b
+        assert got_a.headers.get("etag") != got_b.headers.get("etag")
+
+        # A's reset returns A to the default and leaves B's theme alone.
+        reset = await _request(app_a, "DELETE", "/api/v1/meta/theme")
+        assert reset.status_code == 204, reset.text
+        again_a = await _request(app_a, "GET", "/api/v1/meta/theme")
+        assert again_a.json()["id"] == "justerp"
+        again_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert again_b.json()["override"] == theme_b
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE target = 'theme' AND tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_theme_mode_is_caller_and_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Theme mode preferences never cross tenants (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    try:
+        first = await _request(app_a, "GET", "/api/v1/meta/theme/mode")
+        assert first.status_code == 200, first.text
+        assert first.json() == {"mode": "system"}
+
+        saved = await _request(app_a, "PUT", "/api/v1/meta/theme/mode", json={"mode": "dark"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"mode": "dark"}
+
+        other = await _request(app_b, "GET", "/api/v1/meta/theme/mode")
+        assert other.status_code == 200, other.text
+        assert other.json() == {"mode": "system"}
+
+        again = await _request(app_a, "GET", "/api/v1/meta/theme/mode")
+        assert again.json() == {"mode": "dark"}
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM core.user_view_settings WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
         await admin.close()
 
 

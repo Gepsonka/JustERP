@@ -71,7 +71,7 @@ function applyModeAttribute(next: ThemeMode): void {
 }
 
 /**
- * Shell theme mode (issue #109): the `localStorage` value paints
+ * Shell theme mode (issue 109): the `localStorage` value paints
  * instantly (also before sign-in), then the caller's stored preference
  * (`GET /api/v1/meta/theme/mode`) wins; cycling persists both. A failed
  * request keeps the local mode — the toggle must never break the shell.
@@ -181,7 +181,7 @@ export function AppShell(): JSX.Element {
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const { mode, cycle } = useThemeMode();
   const isTenantAdmin = useIsTenantAdmin();
-  // Tenant theme CSS + `<html data-brand>` (issue #109): the cached copy
+  // Tenant theme CSS + `<html data-brand>` (issue 109): the cached copy
   // paints synchronously, the ETag fetch reconciles after.
   useTenantTheme();
   // Small screens collapse the rail into a sheet so nothing is clipped at
