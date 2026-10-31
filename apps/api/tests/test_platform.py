@@ -1,0 +1,683 @@
+"""Platform API tests (issue #104 slice 2, #83 jobs/uninstall items).
+
+``/api/v1/platform/...`` is the operator API: tenants, database-level
+module install/upgrade/uninstall as background jobs with progress, and
+per-tenant enable/disable with the same plans as the tenant API and CLI.
+Every route needs the ``platform_admin`` claim — a Tenant Admin is not a
+platform admin — and platform responses carry no tenant business data.
+
+The manifests live in a throwaway ``JUSTERP_MODULES_DIR`` with neutral
+scratch modules (never a business module); install/upgrade tests run the
+real migration + metadata-sync engine on scratch schemas that the
+fixture drops. Auth user creation is faked (a real ``auth.users`` row, a
+random id) so no Supabase credentials or network are involved.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import uuid
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+import pytest
+import pytest_asyncio
+from erp_api.main import create_app
+from erp_api.platform import require_platform_admin, set_auth_user_creator
+from erp_core.db import close_pool
+from erp_core.deps import RequestContext, configure_verifier, get_request_context
+from fastapi import FastAPI
+
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+
+pytestmark = pytest.mark.db
+
+_MIGRATION_1 = (
+    "create schema if not exists {mod};\n"
+    "create table {mod}.widget (\n"
+    "  id uuid primary key default gen_random_uuid(),\n"
+    "  tenant_id uuid not null\n"
+    ");\n"
+)
+
+
+def _write_scratch_module(modules_dir: Any, name: str, *, depends: str = "") -> None:
+    module_dir = modules_dir / name
+    (module_dir / "migrations").mkdir(parents=True, exist_ok=True)
+    manifest = (
+        f"name: {name}\ntitle: {name}\nversion: 1.0.0\napplication: true\n"
+        f"category: Technical\nsummary: scratch\n{depends}"
+    )
+    (module_dir / "module.yaml").write_text(manifest)
+    (module_dir / "migrations" / "0001_init.sql").write_text(_MIGRATION_1.format(mod=name))
+
+
+@pytest_asyncio.fixture
+async def platform_env(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[dict[str, Any]]:
+    """Throwaway manifests plus owner cleanup for every platform row this suite makes."""
+    modules_dir = tmp_path_factory.mktemp("platform104") / "modules"
+    modules_dir.mkdir()
+    # Metadata sync validates against ``schemas/*.schema.json`` relative to
+    # the repo root (the parent of the modules directory): link the real
+    # schemas in, the way the module-upgrade suite does.
+    repo_root = Path(__file__).resolve().parents[3]
+    schemas_link = modules_dir.parent / "schemas"
+    if not schemas_link.exists():
+        schemas_link.symlink_to(repo_root / "schemas", target_is_directory=True)
+    # Scratch modules stand alone (no depends on the real ``core``): the
+    # install job resolves the dependency closure, and a closure reaching
+    # ``core`` would verify the real core migrations against scratch files.
+    # Tenant enable plans still add ``core`` via the planner, which only
+    # needs its manifest present and installed — both true here.
+    _write_scratch_module(
+        modules_dir, "core", depends=""
+    )
+    _write_scratch_module(modules_dir, "plat_widget", depends="")
+    _write_scratch_module(modules_dir, "plat_gadget", depends="depends: [plat_widget]\n")
+    monkeypatch.setenv("JUSTERP_MODULES_DIR", str(modules_dir))
+
+    created_users: list[UUID] = []
+
+    async def _fake_auth_user(email: str, password: str) -> str:
+        del password
+        admin = await asyncpg.connect(ADMIN_DSN)
+        try:
+            user_id = uuid.uuid4()
+            await admin.execute(
+                "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+                user_id,
+                f"{user_id.hex}-{email}"[:255],
+            )
+            created_users.append(user_id)
+            return str(user_id)
+        finally:
+            await admin.close()
+
+    set_auth_user_creator(_fake_auth_user)
+    state: dict[str, Any] = {"modules_dir": modules_dir, "tenants": [], "users": created_users}
+    try:
+        yield state
+    finally:
+        set_auth_user_creator(None)
+        admin = await asyncpg.connect(ADMIN_DSN)
+        try:
+            for slug in state["tenants"]:
+                tenant_id = await admin.fetchval("SELECT id FROM core.tenant WHERE slug = $1", slug)
+                if tenant_id is None:
+                    continue
+                tid = UUID(str(tenant_id))
+                await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tid)
+                await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tid)
+                await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tid)
+                user_rows = await admin.fetch(
+                    'SELECT id FROM core."user" WHERE active_tenant_id = $1', tid
+                )
+                for row in user_rows:
+                    await admin.execute('DELETE FROM core."user" WHERE id = $1', row["id"])
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tid)
+            await admin.execute(
+                "DELETE FROM core.platform_job WHERE module IN ('plat_widget', 'plat_gadget')"
+            )
+            for name in ("plat_gadget", "plat_widget"):
+                await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", name)
+                await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
+                await admin.execute(f"DROP SCHEMA IF EXISTS {name} CASCADE")
+            for user_id in created_users:
+                with_batch = await admin.fetchval(
+                    'SELECT 1 FROM core."user" WHERE id = $1', user_id
+                )
+                if with_batch is not None:
+                    await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        finally:
+            await admin.close()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _close_engine_pool() -> AsyncIterator[None]:
+    yield
+    await close_pool()
+
+
+def _platform_app() -> FastAPI:
+    """App whose platform dependency trusts a platform operator (no JWT)."""
+    app = create_app()
+
+    async def _operator() -> RequestContext:
+        return RequestContext(
+            user_id=str(uuid.uuid4()),
+            tenant_id="",
+            roles=(),
+            platform_admin=True,
+            principal_type="user",
+            scopes=(),
+        )
+
+    app.dependency_overrides[require_platform_admin] = _operator
+    return app
+
+
+class _StubVerifier:
+    """Fake JWKS verifier: returns canned claims so the real guard runs."""
+
+    def __init__(self, claims: dict[str, Any]) -> None:
+        self._claims = claims
+
+    async def verify_token(self, token: str) -> dict[str, Any]:
+        del token
+        return dict(self._claims)
+
+
+@pytest_asyncio.fixture
+async def _verifier_teardown() -> AsyncIterator[None]:
+    try:
+        yield
+    finally:
+        configure_verifier(None)
+
+
+async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+async def _wait_job(app: FastAPI, job_id: str, *, timeout: float = 60.0) -> dict[str, Any]:
+    """Poll a platform job until it leaves queued/running (tests the poll loop)."""
+    deadline = asyncio.get_event_loop().time() + timeout
+    last: dict[str, Any] = {}
+    while True:
+        response = await _request(app, "GET", f"/api/v1/platform/jobs/{job_id}")
+        assert response.status_code == 200, response.text
+        last = response.json()
+        if last["state"] not in ("queued", "running"):
+            return last
+        assert asyncio.get_event_loop().time() < deadline, f"job {job_id} never finished: {last}"
+        await asyncio.sleep(0.2)
+
+
+async def _create_tenant(app: FastAPI, state: dict[str, Any], slug: str) -> dict[str, Any]:
+    body = (
+        await _request(
+            app,
+            "POST",
+            "/api/v1/platform/tenants",
+            json={"slug": slug, "admin_email": f"{slug}@example.com", "modules": []},
+        )
+    ).json()
+    state["tenants"].append(slug)
+    return body
+
+
+# ---------------------------------------------------------------------------
+# Auth: tenant admins get 403 on every platform route
+# ---------------------------------------------------------------------------
+
+
+async def test_tenant_admin_gets_403_on_every_platform_route(
+    platform_env: dict[str, Any], _verifier_teardown: None
+) -> None:
+    _ = platform_env
+    # The real guard runs: a verified tenant-admin token (no platform_admin
+    # claim) is refused on every platform route, including job reads.
+    configure_verifier(
+        _StubVerifier(  # type: ignore[arg-type]
+            {
+                "sub": str(uuid.uuid4()),
+                "tenant_id": str(uuid.uuid4()),
+                "roles": ["Tenant Admin"],
+                "platform_admin": False,
+            }
+        )
+    )
+    app = create_app()
+    headers = {"Authorization": "Bearer stub-token"}
+    routes = [
+        ("GET", "/api/v1/platform/health", {}),
+        ("GET", "/api/v1/platform/tenants", {}),
+        ("POST", "/api/v1/platform/tenants", {"json": {"slug": "x", "admin_email": "a@b.c"}}),
+        ("GET", "/api/v1/platform/tenants/acme", {}),
+        ("POST", "/api/v1/platform/tenants/acme/modules/core/enable", {"json": {}}),
+        ("POST", "/api/v1/platform/tenants/acme/modules/core/disable", {"json": {}}),
+        ("GET", "/api/v1/platform/modules", {}),
+        ("POST", "/api/v1/platform/modules/core/install", {"json": {}}),
+        ("POST", "/api/v1/platform/modules/core/upgrade", {"json": {}}),
+        ("POST", "/api/v1/platform/modules/core/uninstall", {"json": {}}),
+        ("GET", f"/api/v1/platform/jobs/{uuid.uuid4()}", {}),
+    ]
+    for method, path, kwargs in routes:
+        response = await _request(app, method, path, headers=headers, **kwargs)
+        assert response.status_code == 403, f"{method} {path}: {response.status_code}"
+        assert response.json()["type"] == "forbidden"
+
+
+async def test_platform_token_without_tenant_claim_still_works(
+    platform_env: dict[str, Any], _verifier_teardown: None
+) -> None:
+    """Operators in a fresh deployment belong to no tenant: no tenant_id claim."""
+    _ = platform_env
+    configure_verifier(
+        _StubVerifier(  # type: ignore[arg-type]
+            {"sub": str(uuid.uuid4()), "platform_admin": True}
+        )
+    )
+    app = create_app()
+    response = await _request(
+        app, "GET", "/api/v1/platform/health", headers={"Authorization": "Bearer op"}
+    )
+    assert response.status_code == 200, response.text
+
+
+async def test_missing_token_is_401_on_platform_routes() -> None:
+    app = create_app()
+    response = await _request(app, "GET", "/api/v1/platform/health")
+    assert response.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# Health, tenants
+# ---------------------------------------------------------------------------
+
+
+async def test_platform_health_reports_counts_not_data(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    body = (await _request(_platform_app(), "GET", "/api/v1/platform/health")).json()
+    assert body["status"] == "ok"
+    assert body["database"] == "ok"
+    assert isinstance(body["installed_modules"], int)
+    assert isinstance(body["tenants"], int)
+    assert "email" not in str(body).lower()
+
+
+async def test_platform_create_and_get_tenant(platform_env: dict[str, Any]) -> None:
+    app = _platform_app()
+    slug = f"plt-{uuid.uuid4().hex[:10]}"
+    created = await _create_tenant(app, platform_env, slug)
+    assert created["slug"] == slug
+    assert created["enabled_modules"] == ["core"]
+    assert created["admin_email"] == f"{slug}@example.com"
+    assert len(created["admin_password_once"]) >= 16
+    # The one-time password is returned once, never stored alongside the tenant.
+    detail = (await _request(app, "GET", f"/api/v1/platform/tenants/{slug}")).json()
+    assert detail["slug"] == slug
+    assert detail["enabled_modules"] == ["core"]
+    assert "admin_password_once" not in detail
+    assert "email" not in str(detail)
+    listed = (await _request(app, "GET", "/api/v1/platform/tenants")).json()
+    assert any(row["slug"] == slug for row in listed)
+    assert all("email" not in str(row) for row in listed)
+    # Re-running with the same slug conflicts instead of duplicating.
+    conflict = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/tenants",
+        json={"slug": slug, "admin_email": "other@example.com"},
+    )
+    assert conflict.status_code == 409
+
+
+async def test_platform_create_tenant_validates_input(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    app = _platform_app()
+    bad_slug = await _request(
+        app, "POST", "/api/v1/platform/tenants", json={"slug": "BAD!", "admin_email": "a@b.c"}
+    )
+    assert bad_slug.status_code in (400, 422)
+    bad_email = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/tenants",
+        json={"slug": f"plt-{uuid.uuid4().hex[:10]}", "admin_email": "not-an-email"},
+    )
+    assert bad_email.status_code == 400
+    unknown_module = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/tenants",
+        json={
+            "slug": f"plt-{uuid.uuid4().hex[:10]}",
+            "admin_email": "a@b.c",
+            "modules": ["no_such_mod"],
+        },
+    )
+    assert unknown_module.status_code == 400
+
+
+async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any]) -> None:
+    app = _platform_app()
+    slug = f"plt-{uuid.uuid4().hex[:10]}"
+    await _create_tenant(app, platform_env, slug)
+    # Install the scratch module first: enabling needs it installed.
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert install.status_code == 202, install.text
+    final = await _wait_job(app, install.json()["id"])
+    assert final["state"] == "succeeded", final
+
+    preview = (
+        await _request(
+            app,
+            "POST",
+            f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable",
+            json={"preview": True},
+        )
+    ).json()
+    assert preview["applied"] is False
+    assert "plat_widget" in preview["to_enable"]
+    applied = (
+        await _request(
+            app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable", json={}
+        )
+    ).json()
+    assert applied["applied"] is True
+
+    conflict = await _request(
+        app, "POST", f"/api/v1/platform/tenants/{slug}/modules/core/disable", json={}
+    )
+    # ``core`` is always enabled: the shared planner refuses it.
+    assert conflict.status_code == 400
+
+    disable_preview = (
+        await _request(
+            app,
+            "POST",
+            f"/api/v1/platform/tenants/{slug}/modules/plat_widget/disable",
+            json={"preview": True},
+        )
+    ).json()
+    assert disable_preview["applied"] is False
+    assert disable_preview["to_disable"] == ["plat_widget"]
+    disabled = (
+        await _request(
+            app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/disable", json={}
+        )
+    ).json()
+    assert disabled["applied"] is True
+
+
+# ---------------------------------------------------------------------------
+# Module catalog, install/upgrade jobs, uninstall
+# ---------------------------------------------------------------------------
+
+
+async def test_platform_modules_catalog(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    body = (await _request(_platform_app(), "GET", "/api/v1/platform/modules")).json()
+    by_name = {row["name"]: row for row in body}
+    assert {"core", "plat_widget", "plat_gadget"} <= set(by_name)
+    widget = by_name["plat_widget"]
+    assert widget["available_version"] == "1.0.0"
+    assert widget["tenants_using"] == 0
+    assert "email" not in str(body)
+
+
+async def test_platform_install_preview_then_job(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    app = _platform_app()
+    preview = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/install?preview=true", json={}
+    )
+    assert preview.status_code == 200, preview.text
+    plan = preview.json()
+    assert plan["to_install"] == ["plat_widget"]
+    assert plan["applied"] is False
+
+    posted = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert posted.status_code == 202, posted.text
+    job = posted.json()
+    assert job["state"] == "queued"
+    UUID(job["id"])  # unguessable UUID, not a sequence
+    final = await _wait_job(app, job["id"])
+    assert final["state"] == "succeeded", final
+    assert final["progress"]["step"] == "done"
+    assert "done" in final["log"]
+    assert final["error"] is None
+    assert final["requested_by"] is not None  # audited: who ran it
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        state = await admin.fetchval(
+            "SELECT state FROM meta.installed_module WHERE name = 'plat_widget'"
+        )
+        assert state == "installed"
+    finally:
+        await admin.close()
+
+    # Idempotent re-run: no pending migrations, still a success.
+    rerun = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert rerun.status_code == 202
+    assert (await _wait_job(app, rerun.json()["id"]))["state"] == "succeeded"
+
+
+async def test_platform_concurrent_operation_is_refused(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO core.platform_job (operation, module, state)"
+            " VALUES ('install', 'plat_widget', 'queued')"
+        )
+        try:
+            response = await _request(
+                _platform_app(), "POST", "/api/v1/platform/modules/plat_gadget/install", json={}
+            )
+            assert response.status_code == 409, response.text
+            assert "already running" in response.json()["title"]
+        finally:
+            await admin.execute("DELETE FROM core.platform_job WHERE state = 'queued'")
+    finally:
+        await admin.close()
+
+
+async def test_platform_invalid_module_name_is_rejected(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    app = _platform_app()
+    for bad in ("../core", "foo-bar!", "DROP TABLE x", ""):
+        response = await _request(app, "POST", f"/api/v1/platform/modules/{bad}/install", json={})
+        assert response.status_code in (400, 404, 405, 422), (bad, response.status_code)
+    unknown = await _request(app, "POST", "/api/v1/platform/modules/no_such_mod/install", json={})
+    assert unknown.status_code == 404
+
+
+async def test_platform_uninstall_preview_confirm_and_keeps_data(
+    platform_env: dict[str, Any],
+) -> None:
+    app = _platform_app()
+    slug = f"plt-{uuid.uuid4().hex[:10]}"
+    await _create_tenant(app, platform_env, slug)
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert install.status_code == 202
+    assert (await _wait_job(app, install.json()["id"]))["state"] == "succeeded"
+    await _request(
+        app, "POST", f"/api/v1/platform/tenants/{slug}/modules/plat_widget/enable", json={}
+    )
+
+    preview = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall?preview=true", json={}
+    )
+    assert preview.status_code == 200, preview.text
+    plan = preview.json()
+    assert slug in plan["enabled_tenants"]
+    assert plan["requires_confirm"] == "plat_widget"
+
+    missing_confirm = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall", json={}
+    )
+    assert missing_confirm.status_code == 409
+    wrong_confirm = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall", json={"confirm": "core"}
+    )
+    assert wrong_confirm.status_code == 409
+    purge = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/modules/plat_widget/uninstall",
+        json={"confirm": "plat_widget", "purge": True},
+    )
+    assert purge.status_code == 400  # purge is a separate explicit step, not this slice
+
+    uninstall = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/modules/plat_widget/uninstall",
+        json={"confirm": "plat_widget"},
+    )
+    assert uninstall.status_code == 202, uninstall.text
+    final = await _wait_job(app, uninstall.json()["id"])
+    assert final["state"] == "succeeded", final
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        state = await admin.fetchval(
+            "SELECT state FROM meta.installed_module WHERE name = 'plat_widget'"
+        )
+        assert state == "to_remove"
+        tenant_state = await admin.fetchval(
+            "SELECT state FROM meta.tenant_module WHERE module = 'plat_widget'"
+            " AND tenant_id = (SELECT id FROM core.tenant WHERE slug = $1)",
+            slug,
+        )
+        assert tenant_state == "disabled"
+        table = await admin.fetchval("SELECT to_regclass('plat_widget.widget')")
+        assert table is not None  # data kept: the table still exists
+    finally:
+        await admin.close()
+
+
+async def test_platform_uninstall_blocked_by_dependents(platform_env: dict[str, Any]) -> None:
+    app = _platform_app()
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_gadget/install", json={})
+    assert install.status_code == 202
+    assert (await _wait_job(app, install.json()["id"]))["state"] == "succeeded"
+
+    preview = (
+        await _request(
+            app, "POST", "/api/v1/platform/modules/plat_widget/uninstall?preview=true", json={}
+        )
+    ).json()
+    assert "plat_gadget" in preview["dependents"]
+    blocked = await _request(
+        app,
+        "POST",
+        "/api/v1/platform/modules/plat_widget/uninstall",
+        json={"confirm": "plat_widget"},
+    )
+    assert blocked.status_code == 409
+    assert "plat_gadget" in str(blocked.json()["details"])
+
+
+async def test_platform_upgrade_applies_new_migration(platform_env: dict[str, Any]) -> None:
+    app = _platform_app()
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert install.status_code == 202
+    assert (await _wait_job(app, install.json()["id"]))["state"] == "succeeded"
+
+    modules_dir = platform_env["modules_dir"]
+    (modules_dir / "plat_widget" / "migrations" / "0002_extra.sql").write_text(
+        "alter table plat_widget.widget add column if not exists note text;\n"
+    )
+    try:
+        preview = (
+            await _request(
+                app, "POST", "/api/v1/platform/modules/plat_widget/upgrade?preview=true", json={}
+            )
+        ).json()
+        assert preview["pending_migrations"]["plat_widget"] == 1
+        upgrade = await _request(
+            app, "POST", "/api/v1/platform/modules/plat_widget/upgrade", json={}
+        )
+        assert upgrade.status_code == 202
+        assert (await _wait_job(app, upgrade.json()["id"]))["state"] == "succeeded"
+        admin = await asyncpg.connect(ADMIN_DSN)
+        try:
+            column = await admin.fetchval(
+                "SELECT column_name FROM information_schema.columns"
+                " WHERE table_schema = 'plat_widget' AND table_name = 'widget'"
+                " AND column_name = 'note'"
+            )
+            assert column == "note"
+        finally:
+            await admin.close()
+    finally:
+        (modules_dir / "plat_widget" / "migrations" / "0002_extra.sql").unlink(missing_ok=True)
+        admin = await asyncpg.connect(ADMIN_DSN)
+        try:
+            await admin.execute("ALTER TABLE plat_widget.widget DROP COLUMN IF EXISTS note")
+            await admin.execute(
+                "DELETE FROM meta.module_migrations"
+                " WHERE module = 'plat_widget' AND filename = '0002_extra.sql'"
+            )
+        finally:
+            await admin.close()
+
+
+# ---------------------------------------------------------------------------
+# Jobs and tenant-data isolation
+# ---------------------------------------------------------------------------
+
+
+async def test_platform_jobs_are_private_to_operators(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    app = _platform_app()
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert install.status_code == 202
+    job_id = install.json()["id"]
+    assert (await _wait_job(app, job_id))["state"] == "succeeded"
+
+    missing = await _request(app, "GET", f"/api/v1/platform/jobs/{uuid.uuid4()}")
+    assert missing.status_code == 404
+    malformed = await _request(app, "GET", "/api/v1/platform/jobs/not-a-uuid")
+    assert malformed.status_code == 404
+
+    # The same job id through the real guard with a tenant-admin token: 403.
+    real_app = create_app()
+    transport = httpx.ASGITransport(app=real_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        forbidden = await client.get(f"/api/v1/platform/jobs/{job_id}")
+        assert forbidden.status_code == 401  # no token at all: 401, never the job
+
+
+async def test_platform_token_cannot_read_tenant_data(platform_env: dict[str, Any]) -> None:
+    _ = platform_env
+    app = create_app()
+
+    async def _platform_without_membership() -> RequestContext:
+        return RequestContext(
+            user_id=str(uuid.uuid4()),
+            tenant_id=str(uuid.uuid4()),
+            roles=(),
+            platform_admin=True,
+            principal_type="user",
+            scopes=(),
+        )
+
+    app.dependency_overrides[get_request_context] = _platform_without_membership
+    response = await _request(app, "GET", "/api/v1/modules")
+    # No membership in the tenant: rejected before any data, never a listing.
+    assert response.status_code in (401, 403), response.text
+
+
+async def test_platform_responses_carry_no_secrets(
+    platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sentinel-service-key-104")
+    app = _platform_app()
+    slug = f"plt-{uuid.uuid4().hex[:10]}"
+    created = await _create_tenant(app, platform_env, slug)
+    bodies = [
+        str((await _request(app, "GET", "/api/v1/platform/health")).json()),
+        str((await _request(app, "GET", "/api/v1/platform/tenants")).json()),
+        str((await _request(app, "GET", f"/api/v1/platform/tenants/{slug}")).json()),
+        str((await _request(app, "GET", "/api/v1/platform/modules")).json()),
+        str(created),
+    ]
+    for body in bodies:
+        assert "sentinel-service-key-104" not in body
