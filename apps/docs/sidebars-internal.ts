@@ -35,6 +35,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "Performance",
+      link: { type: "doc", id: "performance/benchmarks" },
+      items: ["performance/benchmarks"],
+    },
+    {
+      type: "category",
       label: "Architecture",
       link: { type: "doc", id: "architecture" },
       items: [
