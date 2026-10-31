@@ -14,6 +14,7 @@ from erp_core.modules.registration import ModuleEntry, register_modules
 import erp_worker.attachments  # registers the attachment cleanup schedule
 import erp_worker.indexes  # registers the custom-field index schedule
 import erp_worker.maintenance  # noqa: F401  (registers the audit schedule)
+import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
