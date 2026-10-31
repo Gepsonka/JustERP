@@ -28,6 +28,15 @@ class PresigningClient(Protocol):
     # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
     def create_bucket(self, Bucket: str) -> dict[str, Any]: ...
 
+    # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]: ...
+
+    # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
+    def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]: ...
+
+    # ast-grep-ignore: no-ellipsis-body -- Protocol member; ... is the full definition.
+    def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]: ...
+
 
 @dataclass(frozen=True)
 class S3Settings:
@@ -84,12 +93,71 @@ def presigned_put_url(
 
 
 def presigned_get_url(
-    client: PresigningClient, bucket: str, key: str, *, expires_in: int = 3600
+    client: PresigningClient,
+    bucket: str,
+    key: str,
+    *,
+    expires_in: int = 3600,
+    content_type: str | None = None,
+    download_filename: str | None = None,
 ) -> str:
-    """URL the browser GETs bytes from (short-lived, permission-checked first)."""
-    return client.generate_presigned_url(
-        "get_object", Params={"Bucket": bucket, "Key": key}, ExpiresIn=expires_in
-    )
+    """URL the browser GETs bytes from (short-lived, permission-checked first).
+
+    Files always download as attachments (never inline): the disposition
+    forces a download and the stored bytes come from the storage origin,
+    never the app origin, so HTML/SVG uploads cannot run as our pages.
+    """
+    params: dict[str, Any] = {"Bucket": bucket, "Key": key}
+    if content_type is not None:
+        params["ResponseContentType"] = content_type
+    if download_filename is not None:
+        params["ResponseContentDisposition"] = "attachment; filename*=UTF-8''" + _quote_filename(
+            download_filename
+        )
+    else:
+        params["ResponseContentDisposition"] = "attachment"
+    return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_in)
+
+
+def _quote_filename(filename: str) -> str:
+    """RFC 5987-encode a filename for Content-Disposition (ASCII-safe)."""
+    from urllib.parse import quote
+
+    return quote(filename, safe="")
+
+
+def head_object_info(client: PresigningClient, bucket: str, key: str) -> dict[str, Any]:
+    """Metadata of a stored object (size, etag); raises when missing."""
+    return client.head_object(Bucket=bucket, Key=key)
+
+
+def get_object_bytes(client: PresigningClient, bucket: str, key: str, *, max_bytes: int) -> bytes:
+    """Read one object's bytes, bounded by ``max_bytes`` (finalize/checksum)."""
+    response = client.get_object(Bucket=bucket, Key=key)
+    body = response["Body"]
+    chunks: list[bytes] = []
+    remaining = max_bytes + 1
+    while remaining > 0:
+        chunk = body.read(min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    data = b"".join(chunks)
+    if len(data) > max_bytes:
+        raise ValueError(f"object {key!r} exceeds {max_bytes} bytes")
+    return data
+
+
+def get_object_head(client: PresigningClient, bucket: str, key: str, *, size: int) -> bytes:
+    """First ``size`` bytes of an object (magic-byte sniffing)."""
+    response = client.get_object(Bucket=bucket, Key=key, Range=f"bytes=0-{size - 1}")
+    return bytes(response["Body"].read())
+
+
+def delete_object(client: PresigningClient, bucket: str, key: str) -> None:
+    """Delete one object; idempotent (missing keys are not an error)."""
+    client.delete_object(Bucket=bucket, Key=key)
 
 
 def ensure_bucket(client: PresigningClient, bucket: str) -> None:
