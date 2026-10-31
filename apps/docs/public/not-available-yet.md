@@ -24,7 +24,8 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 - **Apps catalog UI** — tenant admins browse, enable, and disable apps
   from the in-app catalog (see [Managing modules](administration/modules.md),
   ticket #84). Installing, upgrading, and uninstalling module code has
-  no UI and stays with the platform operator.
+  no UI and stays with the platform operator, through the
+  [platform API](deployment/platform-api.md) or the `erp` CLI.
 - **Settings in the bundled apps** — the sidebar can show a Settings
   area, but it stays hidden until an enabled app provides a settings
   page, and none of the bundled apps does yet.

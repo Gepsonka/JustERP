@@ -702,6 +702,32 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HealthOut": {
+        "properties": {
+          "database": {
+            "default": "ok",
+            "title": "Database",
+            "type": "string"
+          },
+          "installed_modules": {
+            "default": 0,
+            "title": "Installed Modules",
+            "type": "integer"
+          },
+          "status": {
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          },
+          "tenants": {
+            "default": 0,
+            "title": "Tenants",
+            "type": "integer"
+          }
+        },
+        "title": "HealthOut",
+        "type": "object"
+      },
       "InspectorLayer": {
         "description": "One enforcement layer's contribution to the verdict.",
         "properties": {
@@ -774,6 +800,87 @@
           "layers"
         ],
         "title": "InspectorResult",
+        "type": "object"
+      },
+      "JobOut": {
+        "properties": {
+          "created_at": {
+            "default": "",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "log": {
+            "default": "",
+            "title": "Log",
+            "type": "string"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "operation": {
+            "title": "Operation",
+            "type": "string"
+          },
+          "progress": {
+            "additionalProperties": true,
+            "title": "Progress",
+            "type": "object"
+          },
+          "requested_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested By"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "operation",
+          "module",
+          "state"
+        ],
+        "title": "JobOut",
         "type": "object"
       },
       "JsonValue": {
@@ -1019,6 +1126,45 @@
         "title": "ModuleDetailOut",
         "type": "object"
       },
+      "ModulePlanOut": {
+        "properties": {
+          "already_installed": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Already Installed",
+            "type": "array"
+          },
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "pending_migrations": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Pending Migrations",
+            "type": "object"
+          },
+          "to_install": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Install",
+            "type": "array"
+          }
+        },
+        "required": [
+          "module"
+        ],
+        "title": "ModulePlanOut",
+        "type": "object"
+      },
       "ModuleProfileCreate": {
         "additionalProperties": false,
         "description": "Create a blocked-modules bundle (members assigned separately).",
@@ -1244,6 +1390,61 @@
           "navigation"
         ],
         "title": "NavigationResponse",
+        "type": "object"
+      },
+      "PlatformModuleOut": {
+        "properties": {
+          "application": {
+            "default": false,
+            "title": "Application",
+            "type": "boolean"
+          },
+          "available_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Version"
+          },
+          "installed_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed Version"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "default": "available",
+            "title": "State",
+            "type": "string"
+          },
+          "tenants_using": {
+            "default": 0,
+            "title": "Tenants Using",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "title"
+        ],
+        "title": "PlatformModuleOut",
         "type": "object"
       },
       "PreferencesPut": {
@@ -1814,6 +2015,123 @@
         "title": "SwitchTenantRequest",
         "type": "object"
       },
+      "TenantCreateOut": {
+        "properties": {
+          "admin_email": {
+            "title": "Admin Email",
+            "type": "string"
+          },
+          "admin_password_once": {
+            "description": "Generated one-time password: store it now, it is never stored or shown again.",
+            "title": "Admin Password Once",
+            "type": "string"
+          },
+          "enabled_modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enabled Modules",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "default": "active",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "admin_email",
+          "admin_password_once"
+        ],
+        "title": "TenantCreateOut",
+        "type": "object"
+      },
+      "TenantCreateRequest": {
+        "properties": {
+          "admin_email": {
+            "maxLength": 320,
+            "minLength": 3,
+            "title": "Admin Email",
+            "type": "string"
+          },
+          "modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slug": {
+            "maxLength": 63,
+            "minLength": 2,
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "admin_email"
+        ],
+        "title": "TenantCreateRequest",
+        "type": "object"
+      },
+      "TenantDetailOut": {
+        "properties": {
+          "enabled_modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enabled Modules",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "users": {
+            "default": 0,
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "status"
+        ],
+        "title": "TenantDetailOut",
+        "type": "object"
+      },
       "TenantMembership": {
         "additionalProperties": false,
         "description": "One tenant the calling user holds a role in (§15.1).",
@@ -1843,6 +2161,132 @@
           "current"
         ],
         "title": "TenantMembership",
+        "type": "object"
+      },
+      "TenantModuleDisableOut": {
+        "properties": {
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "to_disable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Disable",
+            "type": "array"
+          },
+          "unaffected": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unaffected",
+            "type": "array"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "TenantModuleDisableOut",
+        "type": "object"
+      },
+      "TenantModuleDisableRequest": {
+        "properties": {
+          "force": {
+            "default": false,
+            "title": "Force",
+            "type": "boolean"
+          },
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          }
+        },
+        "title": "TenantModuleDisableRequest",
+        "type": "object"
+      },
+      "TenantModuleEnableOut": {
+        "properties": {
+          "already_enabled": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Already Enabled",
+            "type": "array"
+          },
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "requested": {
+            "title": "Requested",
+            "type": "string"
+          },
+          "to_enable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "To Enable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requested"
+        ],
+        "title": "TenantModuleEnableOut",
+        "type": "object"
+      },
+      "TenantModuleEnableRequest": {
+        "properties": {
+          "preview": {
+            "default": false,
+            "title": "Preview",
+            "type": "boolean"
+          }
+        },
+        "title": "TenantModuleEnableRequest",
+        "type": "object"
+      },
+      "TenantSummaryOut": {
+        "properties": {
+          "enabled_modules": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enabled Modules",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "users": {
+            "default": 0,
+            "title": "Users",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "status"
+        ],
+        "title": "TenantSummaryOut",
         "type": "object"
       },
       "ThemeModeResponse": {
@@ -1898,6 +2342,70 @@
           "etag"
         ],
         "title": "ThemeResponse",
+        "type": "object"
+      },
+      "UninstallPreviewOut": {
+        "properties": {
+          "applied": {
+            "default": false,
+            "title": "Applied",
+            "type": "boolean"
+          },
+          "dependents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Dependents",
+            "type": "array"
+          },
+          "enabled_tenants": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Enabled Tenants",
+            "type": "array"
+          },
+          "enabled_tenants_count": {
+            "default": 0,
+            "title": "Enabled Tenants Count",
+            "type": "integer"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "requires_confirm": {
+            "default": "",
+            "title": "Requires Confirm",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module"
+        ],
+        "title": "UninstallPreviewOut",
+        "type": "object"
+      },
+      "UninstallRequest": {
+        "properties": {
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
+          },
+          "purge": {
+            "default": false,
+            "title": "Purge",
+            "type": "boolean"
+          }
+        },
+        "title": "UninstallRequest",
         "type": "object"
       },
       "UserPermissionBulk": {
@@ -5896,6 +6404,585 @@
         "summary": "Inspect Permission",
         "tags": [
           "permissions"
+        ]
+      }
+    },
+    "/api/v1/platform/health": {
+      "get": {
+        "description": "Deployment health for operators: database plus platform-level counts.",
+        "operationId": "platform_health_api_v1_platform_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Health",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/jobs/{job_id}": {
+      "get": {
+        "description": "One platform job: state, progress, safe log, and failure reason.\n\nJob ids are unguessable UUIDs; tenant admins (non-platform tokens)\nfail with 403 before any lookup, so platform jobs are never visible\noutside operators.",
+        "operationId": "platform_get_job_api_v1_platform_jobs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Get Job",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/modules": {
+      "get": {
+        "description": "Database-level catalog: available vs installed versions plus tenant counts.\n\nCounts of tenants per module are platform facts; no per-tenant\nconfiguration or personal data is returned.",
+        "operationId": "platform_list_modules_api_v1_platform_modules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlatformModuleOut"
+                  },
+                  "title": "Response Platform List Modules Api V1 Platform Modules Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform List Modules",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/modules/{name}/install": {
+      "post": {
+        "description": "Install a module at database level as a background job (202 + job id).\n\n``?preview=true`` returns the dependency-ordered plan with pending\nmigration counts and runs nothing. Otherwise a job row is created and\nthe operation runs in the background; poll ``GET /platform/jobs/{id}``.\nOne module operation runs at a time: a queued or running job elsewhere\nfails this call with 409.",
+        "operationId": "platform_install_module_api_v1_platform_modules__name__install_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ModulePlanOut"
+                    }
+                  ],
+                  "title": "Response Platform Install Module Api V1 Platform Modules  Name  Install Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Install Module",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/modules/{name}/uninstall": {
+      "post": {
+        "description": "Uninstall a module at database level as a background job (202 + job id).\n\n``?preview=true`` lists the installed dependents and the tenants that\nhave the module enabled, and runs nothing. Otherwise the body must\ncarry ``{\"confirm\": \"<module>\"}`` naming the module explicitly;\nuninstalling while installed dependents remain fails with 409\n(uninstall dependents first). Uninstall never drops data: it disables\nthe module for every tenant and marks it ``to_remove`` (hidden from\nnavigation); destroying tables is a separate ``purge`` step that this\nslice deliberately does not offer (``purge: true`` is refused).",
+        "operationId": "platform_uninstall_module_api_v1_platform_modules__name__uninstall_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UninstallRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/UninstallPreviewOut"
+                    }
+                  ],
+                  "title": "Response Platform Uninstall Module Api V1 Platform Modules  Name  Uninstall Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Uninstall Module",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/modules/{name}/upgrade": {
+      "post": {
+        "description": "Upgrade a module at database level as a background job (202 + job id).\n\nSame preview and single-operation semantics as install. The job is\nidempotent: a repeat run with no new migrations and no YAML change is\na no-op success.",
+        "operationId": "platform_upgrade_module_api_v1_platform_modules__name__upgrade_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/JobOut"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ModulePlanOut"
+                    }
+                  ],
+                  "title": "Response Platform Upgrade Module Api V1 Platform Modules  Name  Upgrade Post"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Upgrade Module",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/tenants": {
+      "get": {
+        "description": "List tenants: slugs, names, statuses, enabled modules, user counts.\n\nNo personal data: user emails and ids never appear, only the count.",
+        "operationId": "platform_list_tenants_api_v1_platform_tenants_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/TenantSummaryOut"
+                  },
+                  "title": "Response Platform List Tenants Api V1 Platform Tenants Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform List Tenants",
+        "tags": [
+          "platform"
+        ]
+      },
+      "post": {
+        "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables ``core`` plus the requested modules through the activation\nplanner, creates the admin as a Supabase Auth user through the Auth\nAdmin API, and returns the generated password **once** — it is never\nstored or logged. Re-running with the same slug fails with 409.",
+        "operationId": "platform_create_tenant_api_v1_platform_tenants_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantCreateOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Create Tenant",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/tenants/{slug}": {
+      "get": {
+        "description": "One tenant: identity, enabled modules, and user count (no personal data).",
+        "operationId": "platform_get_tenant_api_v1_platform_tenants__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantDetailOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Get Tenant",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/tenants/{slug}/modules/{module}/disable": {
+      "post": {
+        "description": "Disable a module for a tenant (data kept; same force semantics as the tenant API).",
+        "operationId": "platform_disable_tenant_module_api_v1_platform_tenants__slug__modules__module__disable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantModuleDisableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantModuleDisableOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Disable Tenant Module",
+        "tags": [
+          "platform"
+        ]
+      }
+    },
+    "/api/v1/platform/tenants/{slug}/modules/{module}/enable": {
+      "post": {
+        "description": "Enable a module for a tenant (same plan semantics as the tenant API).",
+        "operationId": "platform_enable_tenant_module_api_v1_platform_tenants__slug__modules__module__enable_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TenantModuleEnableRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantModuleEnableOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Platform Enable Tenant Module",
+        "tags": [
+          "platform"
         ]
       }
     },

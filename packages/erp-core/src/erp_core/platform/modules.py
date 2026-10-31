@@ -1,0 +1,144 @@
+"""Shared database-level module engine (install/upgrade, issue #104 slice 2).
+
+``ensure_modules`` is the forward-only engine both the CLI
+(``erp modules install|upgrade``) and the platform API jobs call: for each
+module in dependency order, verify checksums, apply pending
+``migrations/*.sql`` files (tracked in ``meta.module_migrations``), sync
+the module YAML into ``meta.*`` (which upserts ``meta.installed_module``
+to ``installed``), then refresh customization orphan flags once.
+
+``ordered_closure`` resolves the dependency order for targets plus what
+they need, ending with them — the same order the CLI prints. Both are
+idempotent: a repeat run with no new migrations and no YAML change
+applies nothing and reports the current version.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import asyncpg
+
+from erp_core.metadata.sync import MetadataError, SyncResult, sync_module_metadata
+from erp_core.modules.errors import ModuleResolutionError
+from erp_core.modules.manifest import ModuleManifest
+from erp_core.modules.migrations import (
+    apply_module_migrations,
+    verify_module_migrations,
+)
+from erp_core.modules.resolver import resolve
+from erp_core.platform import is_valid_module_name
+
+__all__ = [
+    "ModuleOutcome",
+    "PlatformModuleError",
+    "ensure_modules",
+    "ordered_closure",
+]
+
+
+class PlatformModuleError(ValueError):
+    """A module operation failed validation (unknown name, bad closure)."""
+
+
+@dataclass(frozen=True, slots=True)
+class ModuleOutcome:
+    """What ``ensure_modules`` did for one module."""
+
+    module: str
+    migrations_applied: int
+    migration_files: int
+    sync: SyncResult
+
+
+def ordered_closure(targets: Sequence[str], manifests: Mapping[str, ModuleManifest]) -> list[str]:
+    """Dependency order for ``targets`` plus everything they need.
+
+    Raises :class:`PlatformModuleError` for malformed names, unknown
+    modules, or unresolvable dependencies — before any name reaches the
+    filesystem or SQL.
+    """
+    for name in targets:
+        if not is_valid_module_name(name):
+            raise PlatformModuleError(f"invalid module name: {name!r}")
+        if name not in manifests:
+            raise PlatformModuleError(f"unknown module: {name!r}")
+    try:
+        order = resolve(manifests).order
+    except ModuleResolutionError as exc:
+        raise PlatformModuleError(f"cannot resolve module dependencies: {exc}") from exc
+    wanted: set[str] = set()
+    stack = list(targets)
+    while stack:
+        name = stack.pop()
+        if name in wanted:
+            continue
+        manifest = manifests.get(name)
+        if manifest is None:
+            raise PlatformModuleError(f"unknown module: {name!r}")
+        wanted.add(name)
+        for req in (*manifest.requirements, *manifest.optional_requirements):
+            if req.name not in manifests:
+                if any(req.name == r.name for r in manifest.requirements):
+                    raise PlatformModuleError(f"module {name!r} needs missing module {req.name!r}")
+                continue
+            if req.name not in wanted:
+                stack.append(req.name)
+    return [name for name in order if name in wanted]
+
+
+async def ensure_modules(
+    conn: asyncpg.Connection,
+    names: Sequence[str],
+    modules_dir: Path,
+) -> tuple[dict[str, ModuleOutcome], list[str]]:
+    """Apply pending migrations and sync metadata for ``names`` in order.
+
+    ``conn`` is an owner-level connection (sees every tenant, bypasses
+    RLS like the CLI). ``names`` must already be in dependency order (see
+    :func:`ordered_closure`). Returns per-module outcomes plus warning
+    lines (orphaned/revived customizations). Fail-fast: every targeted
+    module is checksum-verified before anything is applied.
+    """
+    for name in names:
+        if not is_valid_module_name(name):
+            raise PlatformModuleError(f"invalid module name: {name!r}")
+    targets = [(name, modules_dir / name / "migrations") for name in names]
+    await verify_module_migrations(conn, targets)
+    outcomes: dict[str, ModuleOutcome] = {}
+    warnings: list[str] = []
+    for name in names:
+        applied = await apply_module_migrations(conn, name, modules_dir / name / "migrations")
+        warnings.extend(applied.warnings)
+        try:
+            # ``sync_module_metadata`` resolves YAML relative to the repo
+            # root (``modules/<name>/...``), so pass the parent of the
+            # modules directory, not the directory itself.
+            result = await sync_module_metadata(name, conn=conn, repo_root=modules_dir.parent)
+        except MetadataError as exc:
+            raise PlatformModuleError(f"module {name}: {exc}") from exc
+        outcomes[name] = ModuleOutcome(
+            module=name,
+            migrations_applied=len(applied.applied),
+            migration_files=applied.total_files,
+            sync=result,
+        )
+    try:
+        from erp_core.metadata.customizations import refresh_orphan_flags
+
+        orphan_report = await refresh_orphan_flags(conn)
+    except asyncpg.UndefinedColumnError:
+        orphan_report = {"orphaned": [], "revived": []}
+    for row in orphan_report["orphaned"]:
+        warnings.append(
+            f"orphaned customization {row['tenant_id'][:8]}: "
+            f"{row['kind']} on {row['target']}: {row['reason']}"
+        )
+    for row in orphan_report["revived"]:
+        warnings.append(
+            f"revived customization {row['tenant_id'][:8]}: "
+            f"{row['kind']} on {row['target']} applies again"
+        )
+    return outcomes, warnings

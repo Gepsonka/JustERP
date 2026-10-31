@@ -1388,6 +1388,207 @@ Tags: `permissions`
 | `404` | Unknown entity or foreign user. |
 | `422` | Validation Error |
 
+## `/api/v1/platform/health`
+
+### `GET /api/v1/platform/health`
+
+Platform Health
+
+Operation ID: `platform_health_api_v1_platform_health_get`
+
+Tags: `platform`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/platform/jobs/{job_id}`
+
+### `GET /api/v1/platform/jobs/{job_id}`
+
+Platform Get Job
+
+Operation ID: `platform_get_job_api_v1_platform_jobs__job_id__get`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/modules`
+
+### `GET /api/v1/platform/modules`
+
+Platform List Modules
+
+Operation ID: `platform_list_modules_api_v1_platform_modules_get`
+
+Tags: `platform`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/platform/modules/{name}/install`
+
+### `POST /api/v1/platform/modules/{name}/install`
+
+Platform Install Module
+
+Operation ID: `platform_install_module_api_v1_platform_modules__name__install_post`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+| `preview` | query | no | `boolean` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/modules/{name}/uninstall`
+
+### `POST /api/v1/platform/modules/{name}/uninstall`
+
+Platform Uninstall Module
+
+Operation ID: `platform_uninstall_module_api_v1_platform_modules__name__uninstall_post`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+| `preview` | query | no | `boolean` |
+
+Request body: `UninstallRequest | null`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/modules/{name}/upgrade`
+
+### `POST /api/v1/platform/modules/{name}/upgrade`
+
+Platform Upgrade Module
+
+Operation ID: `platform_upgrade_module_api_v1_platform_modules__name__upgrade_post`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+| `preview` | query | no | `boolean` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/tenants`
+
+### `GET /api/v1/platform/tenants`
+
+Platform List Tenants
+
+Operation ID: `platform_list_tenants_api_v1_platform_tenants_get`
+
+Tags: `platform`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+### `POST /api/v1/platform/tenants`
+
+Platform Create Tenant
+
+Operation ID: `platform_create_tenant_api_v1_platform_tenants_post`
+
+Tags: `platform`
+
+Request body: `TenantCreateRequest`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/tenants/{slug}`
+
+### `GET /api/v1/platform/tenants/{slug}`
+
+Platform Get Tenant
+
+Operation ID: `platform_get_tenant_api_v1_platform_tenants__slug__get`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `slug` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/tenants/{slug}/modules/{module}/disable`
+
+### `POST /api/v1/platform/tenants/{slug}/modules/{module}/disable`
+
+Platform Disable Tenant Module
+
+Operation ID: `platform_disable_tenant_module_api_v1_platform_tenants__slug__modules__module__disable_post`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `slug` | path | yes | `string` |
+| `module` | path | yes | `string` |
+
+Request body: `TenantModuleDisableRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/platform/tenants/{slug}/modules/{module}/enable`
+
+### `POST /api/v1/platform/tenants/{slug}/modules/{module}/enable`
+
+Platform Enable Tenant Module
+
+Operation ID: `platform_enable_tenant_module_api_v1_platform_tenants__slug__modules__module__enable_post`
+
+Tags: `platform`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `slug` | path | yes | `string` |
+| `module` | path | yes | `string` |
+
+Request body: `TenantModuleEnableRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`

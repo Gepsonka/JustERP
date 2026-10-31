@@ -147,7 +147,11 @@ select is(
        -- Permission catalog from issue #26 (absent on branches without it;
        -- unused allowlist entries are harmless, so either merge order passes).
        ('meta', 'permission'), ('meta', 'record_rule'),
-       ('core', 'tenant'), ('core', 'user'), ('core', 'platform_admin'))),
+       ('core', 'tenant'), ('core', 'user'), ('core', 'platform_admin'),
+       -- Platform job ledger from issue #104 (platform-global by design:
+       -- no tenant column; engine access is denied by an explicit
+       -- fail-closed policy, operators use owner-level platform paths).
+       ('core', 'platform_job'))),
   0, 'every table without tenant_id is a named global-table allowlist entry');
 
 select * from finish();

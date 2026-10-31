@@ -17,11 +17,9 @@ from pathlib import Path
 
 import asyncpg
 import typer
-from erp_core.metadata.sync import MetadataError, SyncResult, sync_module_metadata
+from erp_core.metadata.sync import MetadataError, SyncResult
 from erp_core.modules.migrations import (
     MigrationChecksumError,
-    apply_module_migrations,
-    verify_module_migrations,
 )
 
 from erp_cli.common import (
@@ -60,51 +58,29 @@ async def _fetch_installed(
 async def _ensure_many(
     names: list[str], database_url: str, root: Path
 ) -> tuple[dict[str, tuple[int, int, SyncResult]], list[str]]:
-    """Apply pending migrations and sync metadata for ``names`` in order."""
+    """Apply pending migrations and sync metadata for ``names`` in order.
+
+    Shared engine: :func:`erp_core.platform.modules.ensure_modules` owns
+    the checksummed verify-then-apply loop, the metadata sync, and the
+    orphan refresh — the same function the platform API jobs call — so the
+    CLI and the API cannot diverge. The CLI keeps its direct database path
+    (it must work when the API is down); only the engine is shared.
+    """
+    from erp_core.platform.modules import PlatformModuleError, ensure_modules
+
     conn = await asyncpg.connect(database_url)
     try:
-        outcomes: dict[str, tuple[int, int, SyncResult]] = {}
-        warnings: list[str] = []
-        targets = [(name, root / "modules" / name / "migrations") for name in names]
-        # Fail fast: verify every targeted module before applying anything,
-        # so a tampered file later in dependency order blocks earlier
-        # modules' new migrations too (§9.5).
-        await verify_module_migrations(conn, targets)
-        for name in names:
-            # Thin caller: the checksummed runner in erp-core owns the
-            # ledger, the tamper check, and the installer lock (§9.5).
-            # Filename order inside the module comes from the runner;
-            # module order comes from ``ordered_for`` above.
-            applied = await apply_module_migrations(
-                conn, name, root / "modules" / name / "migrations"
-            )
-            warnings.extend(applied.warnings)
-            try:
-                result = await sync_module_metadata(name, conn=conn, repo_root=root)
-            except MetadataError as exc:
-                raise MetadataError(f"module {name}: {exc}") from exc
-            outcomes[name] = (len(applied.applied), applied.total_files, result)
-        # Orphan detection (§8): an upgrade may have removed targets that
-        # tenant customizations point at. Flag them (and revive restored
-        # ones) now, so the next compile skips them with a warning instead
-        # of crashing or silently applying them elsewhere.
         try:
-            from erp_core.metadata.customizations import refresh_orphan_flags
-
-            orphan_report = await refresh_orphan_flags(conn)
-        except asyncpg.UndefinedColumnError:
-            orphan_report = {"orphaned": [], "revived": []}
-        for row in orphan_report["orphaned"]:
-            warnings.append(
-                f"orphaned customization {row['tenant_id'][:8]}: "
-                f"{row['kind']} on {row['target']}: {row['reason']}"
-            )
-        for row in orphan_report["revived"]:
-            warnings.append(
-                f"revived customization {row['tenant_id'][:8]}: "
-                f"{row['kind']} on {row['target']} applies again"
-            )
-        return outcomes, warnings
+            shared, warnings = await ensure_modules(conn, names, root / "modules")
+        except PlatformModuleError as exc:
+            raise MetadataError(str(exc)) from exc
+        return (
+            {
+                name: (item.migrations_applied, item.migration_files, item.sync)
+                for name, item in shared.items()
+            },
+            warnings,
+        )
     finally:
         await conn.close()
 
