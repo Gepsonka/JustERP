@@ -191,8 +191,7 @@ export function useAssignRoleProfile(profileId: string) {
 export function useUnassignRoleProfile(profileId: string) {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (userId: string): Promise<void> =>
-      getApi().unassignRoleProfile(profileId, userId),
+    mutationFn: (userId: string): Promise<void> => getApi().unassignRoleProfile(profileId, userId),
     onSuccess: () => {
       invalidateAccess(queryClient);
       toastSuccess("Member unassigned.");
@@ -300,9 +299,7 @@ export function useUserPermissions(userId: string | null) {
     queryKey: accessKeys.userPermissions(userId),
     enabled: tenantId !== null,
     queryFn: ({ signal }): Promise<UserPermission[]> =>
-      getApi().listUserPermissions(
-        userId === null ? { signal } : { user_id: userId, signal },
-      ),
+      getApi().listUserPermissions(userId === null ? { signal } : { user_id: userId, signal }),
   });
 }
 
@@ -460,7 +457,8 @@ export function useShares(entity: string, documentId: string) {
   return useQuery({
     queryKey: accessKeys.shares(entity, documentId),
     enabled: tenantId !== null,
-    queryFn: ({ signal }): Promise<DocShare[]> => getApi().listShares(entity, documentId, { signal }),
+    queryFn: ({ signal }): Promise<DocShare[]> =>
+      getApi().listShares(entity, documentId, { signal }),
   });
 }
 

@@ -106,7 +106,11 @@ function ValuePicker({
             Searching…
           </p>
         )}
-        {error !== null && <p role="alert" className="text-xs text-destructive">{error}</p>}
+        {error !== null && (
+          <p role="alert" className="text-xs text-destructive">
+            {error}
+          </p>
+        )}
       </div>
       {options.length > 0 && (
         <ul aria-label="Record options" className="flex max-h-48 flex-col gap-1 overflow-y-auto">
@@ -175,7 +179,14 @@ function RestrictionDialog({
     setError(null);
     const scoped = applyToAll
       ? []
-      : [...new Set(scope.split(",").map((item) => item.trim()).filter((item) => item !== ""))];
+      : [
+          ...new Set(
+            scope
+              .split(",")
+              .map((item) => item.trim())
+              .filter((item) => item !== ""),
+          ),
+        ];
     const payload = {
       entity_key: entity,
       value: value ?? "",
@@ -209,8 +220,8 @@ function RestrictionDialog({
         <DialogHeader>
           <DialogTitle>Add User Permission</DialogTitle>
           <DialogDescription>
-            Restrict members to one record of a linked type — it applies to every entity
-            linking to it, in lists, link search, reports and exports.
+            Restrict members to one record of a linked type — it applies to every entity linking to
+            it, in lists, link search, reports and exports.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
@@ -289,12 +300,7 @@ function RestrictionDialog({
               ))}
             </select>
           </div>
-          <ValuePicker
-            id="up-value"
-            entity={entity}
-            value={value}
-            onPick={(id) => setValue(id)}
-          />
+          <ValuePicker id="up-value" entity={entity} value={value} onPick={(id) => setValue(id)} />
           <label
             htmlFor="up-apply-all"
             className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm"
@@ -363,7 +369,11 @@ export function UserPermissionsPage(): JSX.Element {
   const [filterUser, setFilterUser] = useState("");
 
   if (membersQuery.isPending || permissionsQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading User Permissions…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading User Permissions…
+      </p>
+    );
   }
   if (membersQuery.isError || permissionsQuery.isError) {
     const forbidden =
@@ -440,7 +450,9 @@ export function UserPermissionsPage(): JSX.Element {
             <TableBody>
               {rows.map((row) => (
                 <TableRow key={row.id}>
-                  <TableCell className="font-medium">{labelOf.get(row.user_id) ?? "Someone"}</TableCell>
+                  <TableCell className="font-medium">
+                    {labelOf.get(row.user_id) ?? "Someone"}
+                  </TableCell>
                   <TableCell>
                     {row.entity_key}{" "}
                     <code className="font-mono text-xs text-muted-foreground">

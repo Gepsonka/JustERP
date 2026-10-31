@@ -94,7 +94,14 @@ function stubAccessBackend(handlers?: {
     http.get("/api/v1/access/roles", () => HttpResponse.json(ROLES)),
     http.post("/api/v1/access/roles", async ({ request }) =>
       HttpResponse.json(
-        { id: "role-new", standard: false, member_count: 0, created_at: "", desk_access: true, ...((await request.json()) as object) },
+        {
+          id: "role-new",
+          standard: false,
+          member_count: 0,
+          created_at: "",
+          desk_access: true,
+          ...((await request.json()) as object),
+        },
         { status: 201 },
       ),
     ),
@@ -161,9 +168,7 @@ describe("RolesPage", () => {
     signInAsAdmin();
 
     expect(await screen.findByText("Warehouse Staff")).toBeInTheDocument();
-    expect(
-      screen.getByLabelText("Tenant Admin is a standard role"),
-    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Tenant Admin is a standard role")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Delete Tenant Admin" })).toBeDisabled();
   });
 
@@ -242,9 +247,7 @@ describe("MatrixPage", () => {
     });
     readBox.focus();
     await user.keyboard("{ArrowRight}");
-    expect(
-      screen.getByRole("checkbox", { name: "Tenant Admin, level 0, write" }),
-    ).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "Tenant Admin, level 0, write" })).toHaveFocus();
     await user.keyboard("{ArrowLeft}");
     expect(readBox).toHaveFocus();
   });
@@ -321,9 +324,7 @@ describe("ShareDialog", () => {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(within(dialog).getByRole("button", { name: "Revoke share" }));
     await waitFor(() =>
-      expect(
-        screen.queryByRole("button", { name: "Revoke this share" }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole("button", { name: "Revoke this share" })).not.toBeInTheDocument(),
     );
   });
 });

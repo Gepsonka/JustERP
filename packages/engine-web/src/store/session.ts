@@ -47,8 +47,8 @@ export const useSessionStore = create<SessionState>()((set) => ({
  */
 export function useIsTenantAdmin(): boolean {
   return useSessionStore((state) =>
-    state.roles.some((role) =>
-      role === "Tenant Admin" || role === "Administrator" || role === "System Manager",
+    state.roles.some(
+      (role) => role === "Tenant Admin" || role === "Administrator" || role === "System Manager",
     ),
   );
 }

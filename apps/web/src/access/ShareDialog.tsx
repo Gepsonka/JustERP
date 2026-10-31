@@ -76,8 +76,8 @@ export function ShareDialog({
           <DialogTitle>Share this document</DialogTitle>
           <DialogDescription>
             Shared members read it without any role on {entity}. Sharing needs the{" "}
-            <code className="font-mono">share</code> right; you can only grant rights you
-            hold yourself unless you are a System Manager.
+            <code className="font-mono">share</code> right; you can only grant rights you hold
+            yourself unless you are a System Manager.
           </DialogDescription>
         </DialogHeader>
         <div className="flex max-h-56 flex-col gap-1 overflow-y-auto" aria-live="polite">
@@ -167,7 +167,11 @@ export function ShareDialog({
                 htmlFor={id}
                 className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm"
               >
-                <Checkbox id={id} checked={value} onCheckedChange={(checked) => set(checked === true)} />
+                <Checkbox
+                  id={id}
+                  checked={value}
+                  onCheckedChange={(checked) => set(checked === true)}
+                />
                 {label}
               </label>
             ))}

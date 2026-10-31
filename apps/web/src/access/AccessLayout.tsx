@@ -28,8 +28,8 @@ export function AccessLayout(): JSX.Element {
           aria-label="Access management unavailable"
           className="mt-2 text-sm text-muted-foreground"
         >
-          Access management is limited to tenant admins (Tenant Admin, Administrator or
-          System Manager). Ask an admin for access.
+          Access management is limited to tenant admins (Tenant Admin, Administrator or System
+          Manager). Ask an admin for access.
         </p>
       </div>
     );
@@ -39,8 +39,8 @@ export function AccessLayout(): JSX.Element {
       <div>
         <h1 className="text-xl font-semibold">Access management</h1>
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-          Roles, profiles, User Permissions, shares and the permission inspector. Changes
-          apply on the next request and are written to the audit log.
+          Roles, profiles, User Permissions, shares and the permission inspector. Changes apply on
+          the next request and are written to the audit log.
         </p>
       </div>
       <nav aria-label="Access management" className="flex flex-wrap gap-1">

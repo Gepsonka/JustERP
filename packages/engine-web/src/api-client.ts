@@ -1410,13 +1410,10 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Assign one member; their next request enforces the blocked list. */
     assignModuleProfile: (profileId: string, userId: string): Promise<{ profile_id: string }> =>
-      request<{ profile_id: string }>(
-        `/api/v1/access/module-profiles/${profileId}/members`,
-        {
-          method: "POST",
-          body: JSON.stringify({ user_id: userId }),
-        },
-      ),
+      request<{ profile_id: string }>(`/api/v1/access/module-profiles/${profileId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId }),
+      }),
 
     /** Unassign one member from a module profile. */
     unassignModuleProfile: (profileId: string, userId: string): Promise<void> =>

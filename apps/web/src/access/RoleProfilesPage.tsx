@@ -86,10 +86,11 @@ function ProfileDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-label={profile === null ? "Create role profile" : "Edit role profile"}>
         <DialogHeader>
-          <DialogTitle>{profile === null ? "Create role profile" : `Edit ${profile.name}`}</DialogTitle>
+          <DialogTitle>
+            {profile === null ? "Create role profile" : `Edit ${profile.name}`}
+          </DialogTitle>
           <DialogDescription>
-            Assigning this profile keeps every member&apos;s roles in sync when the bundle
-            changes.
+            Assigning this profile keeps every member&apos;s roles in sync when the bundle changes.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
@@ -158,7 +159,11 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
   const unassign = useUnassignRoleProfile(profileId);
 
   if (detailQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading profile…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading profile…
+      </p>
+    );
   }
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
@@ -184,9 +189,7 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
           </Badge>
         ))}
       </div>
-      <h3 className="text-sm font-medium">
-        Assigned members ({profile.member_count})
-      </h3>
+      <h3 className="text-sm font-medium">Assigned members ({profile.member_count})</h3>
       {(profile.members ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">Nobody is assigned yet.</p>
       ) : (
@@ -246,7 +249,11 @@ export function RoleProfilesPage(): JSX.Element {
   const [expanded, setExpanded] = useState<string | null>(null);
 
   if (profilesQuery.isPending || rolesQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading role profiles…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading role profiles…
+      </p>
+    );
   }
   if (profilesQuery.isError || rolesQuery.isError) {
     const forbidden =
@@ -303,7 +310,9 @@ export function RoleProfilesPage(): JSX.Element {
                 variant="ghost"
                 size="sm"
                 aria-expanded={expanded === profile.id}
-                onClick={() => setExpanded((current) => (current === profile.id ? null : profile.id))}
+                onClick={() =>
+                  setExpanded((current) => (current === profile.id ? null : profile.id))
+                }
               >
                 {expanded === profile.id ? "Hide" : "Manage"}
               </Button>

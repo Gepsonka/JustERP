@@ -1,6 +1,16 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
+import {
+  Badge,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+} from "@justerp/ui";
 import { ScanSearch } from "lucide-react";
 import { useNavigation } from "../engine/navigation.js";
 import { UserPicker } from "./UserPicker.js";
@@ -38,11 +48,13 @@ export function InspectorPage(): JSX.Element {
   const [right, setRight] = useState("read");
   const [documentId, setDocumentId] = useState("");
 
-  const entities = [...new Set(
-    (navigation.data?.entries ?? [])
-      .map((entry) => /^\/app\/([^/]+)$/.exec(entry.path)?.[1])
-      .filter((name): name is string => name !== undefined),
-  )].sort();
+  const entities = [
+    ...new Set(
+      (navigation.data?.entries ?? [])
+        .map((entry) => /^\/app\/([^/]+)$/.exec(entry.path)?.[1])
+        .filter((name): name is string => name !== undefined),
+    ),
+  ].sort();
   const members = membersQuery.data ?? [];
   const labelOf = new Map(members.map((member) => [member.id, member.label]));
   const result = inspect.data ?? null;
@@ -65,8 +77,8 @@ export function InspectorPage(): JSX.Element {
         <CardHeader>
           <CardTitle>Permission inspector</CardTitle>
           <CardDescription>
-            Pick a member, an entity, a right and optionally a document. Only tenant admins
-            may inspect, and only members of their own tenant.
+            Pick a member, an entity, a right and optionally a document. Only tenant admins may
+            inspect, and only members of their own tenant.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -148,15 +160,14 @@ export function InspectorPage(): JSX.Element {
       {result !== null && (
         <Card aria-live="polite">
           <CardHeader>
-            <CardTitle>
-              Verdict: {result.allowed ? "allowed" : "denied"}
-            </CardTitle>
+            <CardTitle>Verdict: {result.allowed ? "allowed" : "denied"}</CardTitle>
             <CardDescription>
               {labelOf.get(result.user_id) ?? "Someone"} {result.allowed ? "may" : "may not"}{" "}
               {result.right} {result.entity_key}
               {result.document_id !== null && (
                 <>
-                  {" "}document <code className="font-mono">{result.document_id.slice(0, 8)}…</code>
+                  {" "}
+                  document <code className="font-mono">{result.document_id.slice(0, 8)}…</code>
                 </>
               )}
             </CardDescription>

@@ -65,10 +65,7 @@ function MatrixRow({
 
   return (
     <tr className={dirty ? "bg-accent/40" : undefined}>
-      <th
-        scope="row"
-        className="sticky left-0 min-w-36 bg-card px-2 py-1 text-left align-middle"
-      >
+      <th scope="row" className="sticky left-0 min-w-36 bg-card px-2 py-1 text-left align-middle">
         <span className="block max-w-36 truncate text-sm font-medium" title={cell.role}>
           {cell.role}
         </span>
@@ -272,8 +269,8 @@ export function MatrixPage(): JSX.Element {
           <div>
             <CardTitle>Permission matrix</CardTitle>
             <CardDescription>
-              Module defaults beside tenant overrides, per role, right and permission level.
-              Level 0 must be granted before higher levels apply.
+              Module defaults beside tenant overrides, per role, right and permission level. Level 0
+              must be granted before higher levels apply.
             </CardDescription>
           </div>
           <div className="flex min-h-[44px] items-center gap-2">
@@ -320,7 +317,10 @@ export function MatrixPage(): JSX.Element {
             <section key={level} aria-label={`Permission level ${level}`}>
               <h2 className="mb-1 text-sm font-semibold">Level {level}</h2>
               <div className="overflow-x-auto rounded-md border">
-                <table className="w-full min-w-max border-collapse" aria-label={`Rights at level ${level}`}>
+                <table
+                  className="w-full min-w-max border-collapse"
+                  aria-label={`Rights at level ${level}`}
+                >
                   <thead>
                     <tr>
                       <th
@@ -339,7 +339,10 @@ export function MatrixPage(): JSX.Element {
                           {right.slice(0, 4)}
                         </th>
                       ))}
-                      <th scope="col" className="px-2 py-1 text-left text-xs font-medium text-muted-foreground">
+                      <th
+                        scope="col"
+                        className="px-2 py-1 text-left text-xs font-medium text-muted-foreground"
+                      >
                         Save
                       </th>
                     </tr>
@@ -370,8 +373,8 @@ export function MatrixPage(): JSX.Element {
           <CardTitle>Preview ({pending.length})</CardTitle>
           <CardDescription>
             Unsaved drafts across every level. Saving writes one tenant{" "}
-            <code className="font-mono">permission_rule</code> per row; the engine tightens
-            only — rights the module never granted stay denied.
+            <code className="font-mono">permission_rule</code> per row; the engine tightens only —
+            rights the module never granted stay denied.
           </CardDescription>
         </CardHeader>
         <CardContent>

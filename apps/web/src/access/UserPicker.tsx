@@ -51,7 +51,10 @@ export function UserPicker({
         )}
       </div>
       {options.length > 0 && (
-        <ul aria-label={`${label} options`} className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+        <ul
+          aria-label={`${label} options`}
+          className="flex max-h-48 flex-col gap-1 overflow-y-auto"
+        >
           {options.slice(0, 8).map((member) => (
             <li key={member.id}>
               <Button

@@ -211,7 +211,9 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
   await page.route("**/api/v1/access/role-profiles/*", async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
-    const match = url.pathname.match(/\/api\/v1\/access\/role-profiles\/([^/]+)(?:\/members(?:\/(.+))?)?$/);
+    const match = url.pathname.match(
+      /\/api\/v1\/access\/role-profiles\/([^/]+)(?:\/members(?:\/(.+))?)?$/,
+    );
     const profile = state.roleProfiles.find((item) => item.id === match?.[1]);
     if (!profile) return json(route, 404, { title: "not found" });
     if (method === "GET") {
@@ -293,7 +295,12 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     const effective =
       state.matrixTenant === null
         ? module
-        : Object.fromEntries(RIGHTS.map((right) => [right, Boolean(state.matrixTenant?.[right]) && Boolean(module[right])]));
+        : Object.fromEntries(
+            RIGHTS.map((right) => [
+              right,
+              Boolean(state.matrixTenant?.[right]) && Boolean(module[right]),
+            ]),
+          );
     return json(route, 200, {
       entity: "crm.Customer",
       rights: RIGHTS,
@@ -331,7 +338,10 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     const method = route.request().method();
     if (method === "GET") return json(route, 200, state.shares);
     const body = route.request().postDataJSON() as { shared_with_user_id?: string | null };
-    const created = { id: `share-${state.sequence++}`, shared_with_user_id: body.shared_with_user_id ?? null };
+    const created = {
+      id: `share-${state.sequence++}`,
+      shared_with_user_id: body.shared_with_user_id ?? null,
+    };
     state.shares.push(created);
     return json(route, 201, created);
   });

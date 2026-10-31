@@ -114,7 +114,10 @@ function RoleDialog({
               placeholder="What this role is for"
             />
           </div>
-          <label htmlFor="role-desk" className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm">
+          <label
+            htmlFor="role-desk"
+            className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm"
+          >
             <Checkbox
               id="role-desk"
               checked={deskAccess}
@@ -156,7 +159,11 @@ export function RolesPage(): JSX.Element {
   const [confirmDelete, setConfirmDelete] = useState<AccessRole | null>(null);
 
   if (rolesQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading roles…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading roles…
+      </p>
+    );
   }
   if (rolesQuery.isError) {
     const forbidden = rolesQuery.error instanceof ApiError && rolesQuery.error.isForbidden();

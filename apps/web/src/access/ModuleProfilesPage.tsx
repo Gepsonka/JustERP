@@ -52,7 +52,14 @@ function ModuleDialog({
   const pending = createProfile.isPending || updateProfile.isPending;
 
   function parseModules(value: string): string[] {
-    return [...new Set(value.split(",").map((item) => item.trim()).filter((item) => item !== ""))];
+    return [
+      ...new Set(
+        value
+          .split(",")
+          .map((item) => item.trim())
+          .filter((item) => item !== ""),
+      ),
+    ];
   }
 
   async function onSubmit(event: FormEvent): Promise<void> {
@@ -82,14 +89,16 @@ function ModuleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label={profile === null ? "Create module profile" : "Edit module profile"}>
+      <DialogContent
+        aria-label={profile === null ? "Create module profile" : "Edit module profile"}
+      >
         <DialogHeader>
           <DialogTitle>
             {profile === null ? "Create module profile" : `Edit ${profile.name}`}
           </DialogTitle>
           <DialogDescription>
-            Blocked modules vanish from navigation and answer 403 on every API call, whatever
-            the member&apos;s roles allow.
+            Blocked modules vanish from navigation and answer 403 on every API call, whatever the
+            member&apos;s roles allow.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
@@ -150,7 +159,11 @@ function ModuleProfileDetail({ profileId }: { profileId: string }): JSX.Element 
   const unassign = useUnassignModuleProfile(profileId);
 
   if (detailQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading profile…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading profile…
+      </p>
+    );
   }
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
@@ -166,9 +179,7 @@ function ModuleProfileDetail({ profileId }: { profileId: string }): JSX.Element 
   const memberIds = (profile.members ?? []).map((member) => member.id);
   return (
     <div className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium">
-        Assigned members ({profile.member_count})
-      </h3>
+      <h3 className="text-sm font-medium">Assigned members ({profile.member_count})</h3>
       {(profile.members ?? []).length === 0 ? (
         <p className="text-sm text-muted-foreground">Nobody is assigned yet.</p>
       ) : (
@@ -231,7 +242,11 @@ export function ModuleProfilesPage(): JSX.Element {
   const knownModules = (catalogQuery.data ?? []).filter((m) => m.enabled).map((m) => m.name);
 
   if (profilesQuery.isPending) {
-    return <p role="status" className="text-sm text-muted-foreground">Loading module profiles…</p>;
+    return (
+      <p role="status" className="text-sm text-muted-foreground">
+        Loading module profiles…
+      </p>
+    );
   }
   if (profilesQuery.isError) {
     const forbidden = profilesQuery.error instanceof ApiError && profilesQuery.error.isForbidden();
@@ -251,8 +266,8 @@ export function ModuleProfilesPage(): JSX.Element {
         <div>
           <CardTitle>Module profiles</CardTitle>
           <CardDescription>
-            {profilesQuery.data.length} profiles. Blocking a module hides it in the UI and
-            returns 403 from the API.
+            {profilesQuery.data.length} profiles. Blocking a module hides it in the UI and returns
+            403 from the API.
           </CardDescription>
         </div>
         <Button
@@ -286,7 +301,9 @@ export function ModuleProfilesPage(): JSX.Element {
                 variant="ghost"
                 size="sm"
                 aria-expanded={expanded === profile.id}
-                onClick={() => setExpanded((current) => (current === profile.id ? null : profile.id))}
+                onClick={() =>
+                  setExpanded((current) => (current === profile.id ? null : profile.id))
+                }
               >
                 {expanded === profile.id ? "Hide" : "Manage"}
               </Button>
@@ -312,7 +329,10 @@ export function ModuleProfilesPage(): JSX.Element {
             {profile.description && (
               <p className="text-xs text-muted-foreground">{profile.description}</p>
             )}
-            <div className="flex flex-wrap gap-1.5" aria-label={`Blocked modules in ${profile.name}`}>
+            <div
+              className="flex flex-wrap gap-1.5"
+              aria-label={`Blocked modules in ${profile.name}`}
+            >
               <EyeOff className="size-4 text-muted-foreground" aria-hidden="true" />
               {profile.blocked_modules.length === 0 && (
                 <span className="text-sm text-muted-foreground">Blocks nothing yet.</span>
