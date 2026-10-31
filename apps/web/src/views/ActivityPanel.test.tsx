@@ -3,14 +3,15 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { useSessionStore, type MentionableItem, type TimelineItem } from "@justerp/engine";
+import { actorDisplayName, authorDisplayName } from "../engine/activity.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import {
   ActivityPanel,
   applyMentionPick,
+  findMentionTrigger,
   formatChangeValue,
   formatRelativeTime,
-  mentionQueryBeforeCursor,
   pruneMentions,
   readActivityOpen,
   renderCommentSegments,
@@ -74,7 +75,7 @@ function useActivityStubs(stubs: ActivityStubs = {}): void {
       return HttpResponse.json(
         {
           id: "comment-1",
-          author: { id: "user-1" },
+          author: { id: "user-1", label: "Test User" },
           at: AT,
           edited: false,
           edited_at: null,
@@ -278,19 +279,92 @@ describe("<ActivityPanel>", () => {
     expect(seenPosts[0]).toEqual({ body: "Hello @Ada Lovelace", mentions: ["user-2"] });
   });
 
-  it("picks a mention with the keyboard", async () => {
+  it("drives the mention list from the textarea with ArrowDown and Enter", async () => {
     useActivityStubs({ pages: [[]] });
     const user = userEvent.setup();
     renderPanel();
 
     await screen.findByText("No activity yet.", { exact: true });
-    await user.type(screen.getByLabelText("Write a comment"), "Hi @Al");
-    await user.click(screen.getByLabelText("Search people"));
-    await user.keyboard("{Enter}");
+    const area = screen.getByLabelText("Write a comment");
+    await user.type(area, "Hi @a");
 
-    await waitFor(() =>
-      expect(screen.getByLabelText("Write a comment")).toHaveValue("Hi @Alan Turing "),
+    // Both people match; the highlight starts on the first one.
+    await screen.findByRole("option", { name: "Ada Lovelace" });
+    expect(area).toHaveAttribute("aria-activedescendant", "mention-option-user-2");
+
+    await user.keyboard("{ArrowDown}");
+    expect(area).toHaveAttribute("aria-activedescendant", "mention-option-user-3");
+    // The list owns the key: no newline lands in the textarea.
+    expect(area).toHaveValue("Hi @a");
+
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(area).toHaveValue("Hi @Alan Turing "));
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(seenPosts).toHaveLength(1));
+    expect(seenPosts[0]).toEqual({ body: "Hi @Alan Turing", mentions: ["user-3"] });
+  });
+
+  it("selects with Tab, wraps with ArrowUp, and closes with Escape", async () => {
+    useActivityStubs({ pages: [[]] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await screen.findByText("No activity yet.", { exact: true });
+    const area = screen.getByLabelText("Write a comment");
+    await user.type(area, "Hi @a");
+    await screen.findByRole("option", { name: "Ada Lovelace" });
+
+    // ArrowUp from the first candidate wraps to the last one.
+    await user.keyboard("{ArrowUp}");
+    expect(area).toHaveAttribute("aria-activedescendant", "mention-option-user-3");
+    await user.keyboard("{Tab}");
+    await waitFor(() => expect(area).toHaveValue("Hi @Alan Turing "));
+
+    // Escape closes the list and leaves the text alone. Type at the end
+    // of the draft: user.type clicks first, which moves the caret, so
+    // focus, pin the caret, then send keys without another click.
+    area.focus();
+    const field = area as HTMLTextAreaElement;
+    field.setSelectionRange(field.value.length, field.value.length);
+    await user.keyboard("@a");
+    await screen.findByRole("option", { name: "Ada Lovelace" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("option")).not.toBeInTheDocument());
+    expect(area).toHaveValue("Hi @Alan Turing @a");
+  });
+
+  it("never opens the picker for email-like text", async () => {
+    useActivityStubs({ pages: [[]] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await screen.findByText("No activity yet.", { exact: true });
+    await user.type(screen.getByLabelText("Write a comment"), "mail a@b");
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Write a comment")).toHaveValue("mail a@b");
+  });
+
+  it("inserts email-style labels exactly once", async () => {
+    const person = { id: "user-9", label: "demo-admin@justerp.test" };
+    useActivityStubs({ pages: [[]], people: [person] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await screen.findByText("No activity yet.", { exact: true });
+    await user.type(screen.getByLabelText("Write a comment"), "Hey ... cc @dem");
+    await user.click(await screen.findByRole("option", { name: person.label }));
+    expect(screen.getByLabelText("Write a comment")).toHaveValue(
+      "Hey ... cc @demo-admin@justerp.test ",
     );
+
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(seenPosts).toHaveLength(1));
+    expect(seenPosts[0]).toEqual({
+      body: "Hey ... cc @demo-admin@justerp.test",
+      mentions: ["user-9"],
+    });
   });
 
   it("edits its own comment inline", async () => {
@@ -431,16 +505,112 @@ describe("activity panel helpers", () => {
     ]);
   });
 
-  it("detects the @ query before the caret and prunes stale mentions", () => {
-    expect(mentionQueryBeforeCursor("Hello @Ad", 9)).toBe("Ad");
-    expect(mentionQueryBeforeCursor("Hello @Ad", 5)).toBeNull();
-    expect(mentionQueryBeforeCursor("no at here", 11)).toBeNull();
+  it("highlights only the stored mention ids in the feed", () => {
+    const body = "Hi @Ada Lovelace and @Alan Turing";
+    expect(renderCommentSegments(body, PEOPLE, ["user-2"])).toEqual([
+      { text: "Hi ", mention: false },
+      { text: "Ada Lovelace", mention: true },
+      { text: " and @Alan Turing", mention: false },
+    ]);
+    // Unknown ids highlight nothing but keep the text intact.
+    expect(renderCommentSegments(body, PEOPLE, ["user-9"])).toEqual([
+      { text: body, mention: false },
+    ]);
+  });
+
+  it("finds the trigger @ and replaces exactly the query", () => {
+    expect(findMentionTrigger("Hello @Ad", 9)).toEqual({ index: 6, query: "Ad" });
+    expect(findMentionTrigger("Hello @Ad", 5)).toBeNull();
+    expect(findMentionTrigger("no at here", 11)).toBeNull();
+    // An @ preceded by a letter or digit (e-mail) is not a trigger.
+    expect(findMentionTrigger("mail a@b", 8)).toBeNull();
+    expect(findMentionTrigger("(@x", 3)).toEqual({ index: 1, query: "x" });
+    // A trailing space closes the query.
+    expect(findMentionTrigger("Hey @dem ", 9)).toBeNull();
+    // Bare @ opens the picker with an empty query.
+    expect(findMentionTrigger("Hi @", 4)).toEqual({ index: 3, query: "" });
+    const picked = applyMentionPick("Hi @Ad", 3, 6, "Ada Lovelace");
+    expect(picked).toEqual({ value: "Hi @Ada Lovelace ", cursor: 17 });
+  });
+
+  it("replaces email-style labels without duplication", () => {
+    const label = "demo-admin@justerp.test";
+    const picked = applyMentionPick("Hey ... cc @dem", 11, 15, label);
+    expect(picked.value).toBe("Hey ... cc @demo-admin@justerp.test ");
+    expect(picked.cursor).toBe(11 + label.length + 2);
+  });
+
+  it("drops the mention id when its text is deleted before sending", async () => {
+    const person = { id: "user-9", label: "demo-admin@justerp.test" };
+    useActivityStubs({ pages: [[]], people: [person] });
+    const user = userEvent.setup();
+    renderPanel();
+
+    await screen.findByText("No activity yet.", { exact: true });
+    const area = screen.getByLabelText("Write a comment");
+    await user.type(area, "Hey @dem");
+    await user.click(await screen.findByRole("option", { name: person.label }));
+    expect(area).toHaveValue("Hey @demo-admin@justerp.test ");
+
+    // Deleting the label text drops the recorded id, so the POST sends
+    // no mentions even though one was picked earlier.
+    await user.clear(area);
+    await user.type(area, "Hey there");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(seenPosts).toHaveLength(1));
+    expect(seenPosts[0]).toEqual({ body: "Hey there", mentions: [] });
+  });
+
+  it("resolves actor and author labels without raw UUIDs", () => {
+    // Server-resolved labels win over the mentionable list.
+    expect(actorDisplayName({ actor: { id: "user-2", label: "Ada Admin" } }, PEOPLE)).toBe(
+      "Ada Admin",
+    );
+    // Optimistic items without a label fall back to the mentionable list.
+    expect(actorDisplayName({ actor: { id: "user-2" } }, PEOPLE)).toBe("Ada Lovelace");
+    // Unknown actors never surface raw UUIDs.
+    expect(actorDisplayName({ actor: { id: "user-9" } }, PEOPLE)).toBe("Someone");
+    expect(actorDisplayName({ actor: { id: null } }, PEOPLE)).toBe("Someone");
+    // Comment authors follow the same rule.
+    expect(
+      authorDisplayName({ author: { id: "user-2", label: "Ada Admin" }, mentions: [] }, PEOPLE),
+    ).toBe("Ada Admin");
+    expect(authorDisplayName({ author: { id: "user-2" }, mentions: [] }, PEOPLE)).toBe(
+      "Ada Lovelace",
+    );
+    expect(authorDisplayName({ author: { id: null }, mentions: [] }, PEOPLE)).toBe("Someone");
+  });
+
+  it("prunes mentions whose text was edited away", () => {
     const mentions = [
       { id: "user-2", label: "Ada Lovelace" },
       { id: "user-3", label: "Alan Turing" },
     ];
     expect(pruneMentions("Hi @Ada Lovelace", mentions)).toEqual([mentions[0]]);
-    expect(applyMentionPick("Hi @Ad", 6, "Ada Lovelace").value).toBe("Hi @Ada Lovelace ");
+    // Deleting the label text drops the id so it is never sent.
+    expect(pruneMentions("Hi Ada", mentions)).toEqual([]);
+    expect(pruneMentions("Hi @Ada", mentions)).toEqual([]);
+  });
+
+  it("labels the signed-in user's own items as You", async () => {
+    useActivityStubs({
+      pages: [
+        [
+          item({
+            id: "comment:comment-7",
+            kind: "comment",
+            action: "create",
+            actor: { id: "user-1", label: "Test User" },
+            body: "Mine",
+            mentions: [],
+          }),
+        ],
+      ],
+    });
+    renderPanel();
+
+    const you = await screen.findByText("You", { exact: true });
+    expect(you).toHaveAttribute("title", "Test User");
   });
 
   it("persists collapse state per user and survives storage failures", () => {

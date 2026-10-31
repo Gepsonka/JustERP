@@ -133,7 +133,7 @@ export interface TimelineResponse {
 /** One comment (`GET/POST .../comments`, §20). */
 export interface CommentItem {
   id: string;
-  author: { id: string | null };
+  author: { id: string | null; label?: string | null };
   at: string;
   edited: boolean;
   edited_at: string | null;

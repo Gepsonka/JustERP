@@ -26,7 +26,7 @@ List items look like:
   "items": [
     {
       "id": "…",
-      "author": { "id": "…" },
+      "author": { "id": "…", "label": "Ada Admin" },
       "at": "2026-10-31T00:00:00+00:00",
       "edited": false,
       "edited_at": null,
@@ -95,7 +95,8 @@ most `limit` rows come back (`limit` default 20, max 20; out of range
 is a `400` naming `limit`, a `q` over 200 characters a `400` naming
 `q`). Timeline `actor` objects carry the same `label` when known
 (additive: `{ "id": "…", "label": "…" }`, plain `{ "id": "…" }`
-otherwise).
+otherwise); comment `author` objects carry it too, on list, create
+and edit, so the feed can name comment authors without a second call.
 
 ## Timeline
 

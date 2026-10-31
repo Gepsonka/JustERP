@@ -22,10 +22,13 @@ documents, with the collapsed state persisted per user in `localStorage`
   lists everybody), `useCreateComment` (optimistic insert with a pending
   row, rollback plus toast on error), `usePatchComment`,
   `useDeleteComment` (marks the cached item as a tombstone).
-- `actorDisplayName` / `authorDisplayName` resolve actor ids to the
-  mentionable list; unknown actors render as `Someone`, never a raw UUID.
-  Timestamp formatting (`formatRelativeTime`, `formatAbsoluteTime`) and
-  mention helpers (`renderCommentSegments`, `mentionQueryBeforeCursor`,
+- `actorDisplayName` prefers the server-resolved `actor.label` (audit
+  items and comment items both carry one), then the mentionable list;
+  users without a display name render as `Someone`, never a raw UUID.
+  The signed-in user's own items read `You`, with the real name in the
+  `title` tooltip. Timestamp formatting (`formatRelativeTime`,
+  `formatAbsoluteTime`) and mention helpers (`renderCommentSegments`
+  matched by stored mention ids, `findMentionTrigger`,
   `applyMentionPick`, `pruneMentions`) are pure and unit-tested.
 
 ## Rendering
@@ -38,13 +41,22 @@ documents, with the collapsed state persisted per user in `localStorage`
   absolute time in the `title` tooltip, body in a muted rounded block,
   `@Name` in the primary colour), and deleted comments as a muted
   tombstone ("This comment was deleted.").
-- The composer is a textarea (`Write a comment… type @ to mention`) with
-  a `Comment` button (disabled while empty or sending), API field errors
-  under the control, and an @mention picker: typing `@` opens a Popover +
-  Command list of `listMentionable` results, selecting inserts `@Name`
-  and records the id (removed names are pruned before submit). Edit and
-  delete go through a menu on the comment; Tenant Admins may delete any;
-  delete needs an `AlertDialog` confirm.
+- The composer is a textarea (`Write a comment… type @ to mention`,
+  textbox semantics with `aria-haspopup`, `aria-autocomplete`,
+  `aria-controls` and `aria-activedescendant`) with a `Comment`
+  button (disabled while empty or sending), API field errors under the
+  control, and an @mention picker: typing `@` opens a Popover +
+  Command list of `listMentionable` results. The trigger is the `@` of
+  the current whitespace-delimited token, remembered as an index; an
+  `@` preceded by a letter or digit (e-mail text) never opens the
+  picker. While open, ArrowUp/ArrowDown move the highlight, Enter or
+  Tab select, Escape closes — none of those keys reach the textarea.
+  Selection replaces exactly `[triggerIndex, caret)` with `@label`
+  plus a space (labels may themselves contain `@`), and records the
+  id; ids whose `@label` no longer appears in the body are pruned
+  before submit, so only people still mentioned are sent. Edit and
+  delete go through a menu on the comment; Tenant Admins may delete
+  any; delete needs an `AlertDialog` confirm.
 - Loading shows a skeleton, errors a retry, emptiness
   ("No activity yet."). Touch targets are at least 44 px; at 375 px the
   panel becomes a section below the form; both themes come from
@@ -59,5 +71,6 @@ documents, with the collapsed state persisted per user in `localStorage`
 - E2E: `apps/web/e2e/activity-panel.spec.ts` (mocked API routes, stubbed
   realtime socket like `icon-shell.spec.ts`; text assertions that could
   be substrings use `{ exact: true }`) at 1280 px and 375 px, light and
-  dark: add a comment with a mention, see it in the feed, edit it,
-  delete it.
+  dark: type `@dem`, ArrowDown, Enter to pick the e-mail-style mention
+  (asserting the composer text and the POST body), see it in the feed
+  as `You`, edit it, delete it.

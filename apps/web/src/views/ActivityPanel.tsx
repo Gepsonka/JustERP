@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState, type JSX } from "react";
+import { flushSync } from "react-dom";
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
@@ -15,9 +16,7 @@ import {
 import {
   Button,
   Command,
-  CommandEmpty,
   CommandGroup,
-  CommandInput,
   CommandItem,
   CommandList,
   ConfirmDialog,
@@ -230,7 +229,9 @@ function TimelineRow({
   onSaveEdit,
   onDelete,
 }: { item: TimelineItem; people: MentionableItem[] } & RowCallbacks): JSX.Element {
-  const name = actorDisplayName(item);
+  const userId = useSessionStore((state) => state.userId);
+  const name = actorDisplayName(item, people);
+  const own = userId !== null && item.actor.id !== null && item.actor.id === userId;
   const when = formatRelativeTime(item.at);
   const absolute = formatAbsoluteTime(item.at);
   return (
@@ -243,7 +244,9 @@ function TimelineRow({
       </span>
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="text-sm">
-          <span className="font-medium">{name}</span>{" "}
+          <span className="font-medium" title={own ? name : undefined}>
+            {own ? "You" : name}
+          </span>{" "}
           <span className="text-muted-foreground">{headlineFor(item)}</span>{" "}
           <time dateTime={item.at} title={absolute} className="text-xs text-muted-foreground">
             {when}
@@ -344,12 +347,21 @@ function CommentTombstone({ item }: { item: TimelineItem }): JSX.Element {
   );
 }
 
-/** Comment text with @mentions in the primary colour. */
+/**
+ * Comment text with @mentions in the primary colour.
+ *
+ * When `mentionIds` (the stored ids from the comment payload) is given,
+ * only those people's labels highlight, matched by id; otherwise every
+ * known label highlights (legacy path for bodies without stored ids).
+ */
 export function renderCommentSegments(
   body: string,
   people: MentionableItem[],
+  mentionIds?: string[],
 ): Array<{ text: string; mention: boolean }> {
-  const labels = people
+  const pool =
+    mentionIds === undefined ? people : people.filter((entry) => mentionIds.includes(entry.id));
+  const labels = pool
     .map((entry) => entry.label)
     .filter((label) => label !== "")
     .sort((a, b) => b.length - a.length);
@@ -391,8 +403,8 @@ function CommentBody({
   const [editing, setEditing] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const segments = useMemo(
-    () => renderCommentSegments(item.body ?? "", people),
-    [item.body, people],
+    () => renderCommentSegments(item.body ?? "", people, item.mentions),
+    [item.body, item.mentions, people],
   );
   const commentId = item.id.startsWith("comment:") ? item.id.slice("comment:".length) : null;
   const own = commentId !== null && userId !== null && item.actor.id === userId;
@@ -545,30 +557,53 @@ function CommentEditor({
   );
 }
 
-/**
- * Extract the @-query before the cursor: the text after the last `@`
- * since whitespace or line start. Null when the cursor is not inside a
- * mention (the picker stays closed then).
- */
-export function mentionQueryBeforeCursor(value: string, cursor: number): string | null {
-  const head = value.slice(0, Math.max(0, cursor));
-  const match = /(?:^|\s)@([A-Za-z0-9_ ]*)$/.exec(head);
-  if (match === null) return null;
-  return match[1] ?? "";
+export interface MentionTrigger {
+  /** Index of the `@` that opened the picker. */
+  index: number;
+  /** Text between that `@` and the caret (the filter query). */
+  query: string;
 }
 
-/** Replace the @-query before the cursor with the picked `@label `. */
+/** Alphanumerics that disqualify a preceding character as a trigger. */
+const TRIGGER_PRECEDING = /[A-Za-z0-9]/;
+
+/** Whitespace ends the token the caret is inside. */
+const TOKEN_BOUNDARY = /\s/;
+
+/**
+ * Find the mention trigger before the caret: the `@` of the current
+ * whitespace-delimited token. Null when the cursor is not inside a
+ * mention (the picker stays closed then).
+ *
+ * An `@` preceded by a letter or digit is not a trigger, so e-mail
+ * addresses never open the picker; `(@dem` does, `a@b` does not. The
+ * query is the text between the trigger and the caret and may contain
+ * `@`, dots and dashes (labels are e-mail addresses in some tenants).
+ */
+export function findMentionTrigger(value: string, caret: number): MentionTrigger | null {
+  const head = value.slice(0, Math.max(0, caret));
+  let start = head.length;
+  while (start > 0 && !TOKEN_BOUNDARY.test(head[start - 1] ?? "")) start -= 1;
+  const at = head.indexOf("@", start);
+  if (at === -1) return null;
+  if (at > 0 && TRIGGER_PRECEDING.test(head[at - 1] ?? "")) return null;
+  return { index: at, query: head.slice(at + 1) };
+}
+
+/**
+ * Replace exactly `[triggerIndex, caret)` with `@label ` and put the
+ * caret after it. The query text is discarded whole, so labels that
+ * contain `@` (e-mail-style display names) cannot duplicate.
+ */
 export function applyMentionPick(
   value: string,
-  cursor: number,
+  triggerIndex: number,
+  caret: number,
   label: string,
 ): { value: string; cursor: number } {
-  const head = value.slice(0, Math.max(0, cursor));
-  const tail = value.slice(Math.max(0, cursor));
-  const at = head.lastIndexOf("@");
-  if (at === -1) return { value, cursor };
-  const next = `${head.slice(0, at)}@${label} ${tail}`;
-  return { value: next, cursor: at + label.length + 2 };
+  const safeCaret = Math.max(triggerIndex, caret);
+  const next = `${value.slice(0, triggerIndex)}@${label} ${value.slice(safeCaret)}`;
+  return { value: next, cursor: triggerIndex + label.length + 2 };
 }
 
 /** Drop recorded mentions whose `@label` no longer appears in the body. */
@@ -587,49 +622,70 @@ function CommentComposer({
   const [body, setBody] = useState("");
   const [mentions, setMentions] = useState<MentionSelection[]>([]);
   const [mentionOpen, setMentionOpen] = useState(false);
-  const [mentionQuery, setMentionQuery] = useState("");
+  const [trigger, setTrigger] = useState<MentionTrigger | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [pending, setPending] = useState<Array<{ key: string; body: string }>>([]);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const create = useCreateComment(entity, documentId);
-  const mentionable = useMentionable(entity, documentId, mentionQuery);
+  const mentionable = useMentionable(entity, documentId, trigger?.query ?? "");
   const people = useMemo(() => mentionable.data?.items ?? [], [mentionable.data]);
   const empty = body.trim() === "";
   const sending = create.isPending || pending.length > 0;
+  // Client-side filter over the server-matched members so keyboard and
+  // pointer selection agree on one deterministic order.
+  const candidates = useMemo(() => {
+    const query = (trigger?.query ?? "").toLowerCase();
+    if (query === "") return people;
+    return people.filter((person) => person.label.toLowerCase().includes(query));
+  }, [people, trigger]);
+  const activeCandidate =
+    candidates.length === 0 ? undefined : candidates[Math.min(activeIndex, candidates.length - 1)];
 
   function updateBody(next: string, cursor: number | null): void {
     setBody(next);
     setMentions((current) => pruneMentions(next, current));
     if (cursor === null) {
       setMentionOpen(false);
+      setTrigger(null);
       return;
     }
-    const query = mentionQueryBeforeCursor(next, cursor);
-    if (query === null) {
+    const found = findMentionTrigger(next, cursor);
+    if (found === null) {
       setMentionOpen(false);
+      setTrigger(null);
     } else {
-      setMentionQuery(query);
+      // A new query resets the highlight to the first candidate.
+      if (trigger?.query !== found.query) setActiveIndex(0);
+      setTrigger(found);
       setMentionOpen(true);
     }
   }
 
   function pickMention(entry: { id: string; label: string }): void {
     const area = areaRef.current;
-    const cursor = area?.selectionStart ?? body.length;
-    const applied = applyMentionPick(body, cursor, entry.label);
+    const caret =
+      trigger === null
+        ? (area?.selectionStart ?? body.length)
+        : trigger.index + trigger.query.length + 1;
+    const at = trigger === null ? body.lastIndexOf("@", caret) : trigger.index;
+    const applied = applyMentionPick(body, at === -1 ? caret : at, caret, entry.label);
     setMentions((current) => {
       const kept = pruneMentions(applied.value, current);
       if (kept.some((item) => item.id === entry.id)) return kept;
       return [...kept, { id: entry.id, label: entry.label }];
     });
-    setBody(applied.value);
-    setMentionOpen(false);
-    // The caret must land after the inserted mention: schedule after the
-    // rerender instead of fighting React's controlled update.
-    requestAnimationFrame(() => {
-      area?.focus();
-      area?.setSelectionRange(applied.cursor, applied.cursor);
+    // Flush the new value synchronously so the caret lands after the
+    // inserted mention in the same task: a deferred restore could yank
+    // the caret back over text the user typed meanwhile.
+    flushSync(() => {
+      setBody(applied.value);
     });
+    setMentionOpen(false);
+    setTrigger(null);
+    setActiveIndex(0);
+    area?.focus();
+    area?.setSelectionRange(applied.cursor, applied.cursor);
   }
 
   async function submit(): Promise<void> {
@@ -671,19 +727,49 @@ function CommentComposer({
     >
       <Popover open={mentionOpen} onOpenChange={setMentionOpen}>
         <PopoverAnchor asChild>
+          {/* Textbox + listbox-popup pattern: neither `role="combobox"`
+              nor `aria-expanded` is allowed on a textarea (axe
+              aria-allowed-role / aria-allowed-attr), so the native
+              textbox role carries `aria-haspopup`, `aria-autocomplete`,
+              `aria-controls` and `aria-activedescendant` instead; the
+              popup refs only render while open so the ids resolve. */}
           <Textarea
             ref={areaRef}
             aria-label="Write a comment"
             placeholder="Write a comment… type @ to mention"
             value={body}
             rows={3}
+            aria-autocomplete="list"
+            aria-haspopup="listbox"
+            aria-controls={mentionOpen ? "mention-listbox" : undefined}
+            aria-activedescendant={
+              mentionOpen && activeCandidate !== undefined
+                ? `mention-option-${activeCandidate.id}`
+                : undefined
+            }
             onChange={(event) =>
               updateBody(event.target.value, event.target.selectionStart ?? null)
             }
             onKeyDown={(event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
-              if (event.key === "Escape" && mentionOpen) {
+              if (!mentionOpen) return;
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                // The list owns vertical navigation while open; the
+                // textarea keeps focus so typing keeps filtering.
+                event.preventDefault();
+                if (candidates.length === 0) return;
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                setActiveIndex((activeIndex + step + candidates.length) % candidates.length);
+              } else if (event.key === "Enter" || event.key === "Tab") {
+                if (activeCandidate !== undefined) {
+                  // Select into the composer instead of the textarea:
+                  // no newline, no focus change on Tab.
+                  event.preventDefault();
+                  pickMention(activeCandidate);
+                }
+              } else if (event.key === "Escape") {
                 event.stopPropagation();
                 setMentionOpen(false);
+                setTrigger(null);
               }
             }}
           />
@@ -693,29 +779,8 @@ function CommentComposer({
           align="start"
           onOpenAutoFocus={(event) => event.preventDefault()}
         >
-          <Command
-            aria-label="Mention someone"
-            filter={(value, search) => (value.toLowerCase().includes(search.toLowerCase()) ? 1 : 0)}
-          >
-            <CommandInput
-              aria-label="Search people"
-              placeholder="Search people…"
-              value={mentionQuery}
-              onValueChange={(next) => {
-                setMentionQuery(next);
-                const area = areaRef.current;
-                if (area !== null) {
-                  const cursor = area.selectionStart ?? body.length;
-                  const head = body.slice(0, cursor);
-                  const at = head.lastIndexOf("@");
-                  if (at !== -1) {
-                    const nextBody = `${head.slice(0, at + 1)}${next}${body.slice(cursor)}`;
-                    setBody(nextBody);
-                  }
-                }
-              }}
-            />
-            <CommandList>
+          <Command aria-label="Mention someone" shouldFilter={false}>
+            <CommandList id="mention-listbox" role="listbox" aria-label="Mention someone">
               {mentionable.isPending ? (
                 <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
                   Loading people…
@@ -724,28 +789,37 @@ function CommentComposer({
                 <p role="alert" className="px-3 py-2 text-sm text-muted-foreground">
                   Could not load people.
                 </p>
+              ) : candidates.length === 0 ? (
+                <p role="status" className="px-3 py-2 text-sm text-muted-foreground">
+                  No people found.
+                </p>
               ) : (
-                <>
-                  <CommandEmpty>No people found.</CommandEmpty>
-                  <CommandGroup>
-                    {people.map((person) => (
-                      <CommandItem
-                        key={person.id}
-                        value={person.label}
-                        onSelect={() => pickMention(person)}
-                        onMouseDown={(event) => {
-                          // Pointer selection must win over the textarea
-                          // blur that would close the popover first.
-                          event.preventDefault();
-                          pickMention(person);
-                        }}
-                      >
-                        <Icon name="AtSign" className="size-4" aria-hidden="true" />
-                        {person.label}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </>
+                <CommandGroup>
+                  {candidates.map((person, index) => (
+                    <CommandItem
+                      key={person.id}
+                      id={`mention-option-${person.id}`}
+                      value={person.label}
+                      aria-selected={index === Math.min(activeIndex, candidates.length - 1)}
+                      className={
+                        index === Math.min(activeIndex, candidates.length - 1)
+                          ? "bg-accent text-accent-foreground"
+                          : undefined
+                      }
+                      onMouseMove={() => setActiveIndex(index)}
+                      onSelect={() => pickMention(person)}
+                      onMouseDown={(event) => {
+                        // Pointer selection must win over the textarea
+                        // blur that would close the popover first.
+                        event.preventDefault();
+                        pickMention(person);
+                      }}
+                    >
+                      <Icon name="AtSign" className="size-4" aria-hidden="true" />
+                      {person.label}
+                    </CommandItem>
+                  ))}
+                </CommandGroup>
               )}
             </CommandList>
           </Command>

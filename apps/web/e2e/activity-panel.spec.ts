@@ -36,8 +36,9 @@ interface FakeComment {
   deleted: boolean;
 }
 
-function installBackend(page: Page): void {
+function installBackend(page: Page): { posted: { body: string; mentions: string[] }[] } {
   const comments: FakeComment[] = [];
+  const posted: { body: string; mentions: string[] }[] = [];
   let sequence = 1;
 
   void page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
@@ -122,12 +123,14 @@ function installBackend(page: Page): void {
       items: [
         { id: "user-2", label: "Ada Lovelace" },
         { id: "user-3", label: "Alan Turing" },
+        { id: "user-9", label: "demo-admin@justerp.test" },
       ],
     }),
   );
   void page.route(`**/api/v1/resource/${ENTITY}/${DOC}/comments`, async (route) => {
     if (route.request().method() === "POST") {
       const payload = route.request().postDataJSON() as { body: string; mentions: string[] };
+      posted.push({ body: payload.body, mentions: payload.mentions });
       const comment: FakeComment = {
         id: `comment-${sequence}`,
         body: payload.body,
@@ -139,7 +142,7 @@ function installBackend(page: Page): void {
       comments.unshift(comment);
       return json(route, 201, {
         id: comment.id,
-        author: { id: "user-1" },
+        author: { id: "user-1", label: "Test User" },
         at: CREATED_AT,
         edited: false,
         edited_at: null,
@@ -174,6 +177,7 @@ function installBackend(page: Page): void {
     return json(route, 404, { title: "not found" });
   });
   void page.route(`**/api/v1/resource/${ENTITY}/${DOC}`, async (route) => json(route, 200, doc()));
+  return { posted };
 }
 
 async function signIn(page: Page): Promise<void> {
@@ -200,7 +204,7 @@ async function runActivityFlow(page: Page, width: number, scheme: "light" | "dar
       errors.push(message.text());
     }
   });
-  installBackend(page);
+  const backend = installBackend(page);
   await signIn(page);
   await page.goto(`/app/${ENTITY}/${DOC}`);
   await expect(page.getByRole("heading", { name: "Acme" })).toBeVisible();
@@ -208,20 +212,33 @@ async function runActivityFlow(page: Page, width: number, scheme: "light" | "dar
   const panel = await activityPanel(page);
   await expect(panel.getByText("created this record")).toBeVisible();
 
-  // Add a comment with a mention.
-  await panel.getByLabel("Write a comment").fill("Hello @Ad");
+  // Add a comment with a mention, fully keyboard-driven: ArrowDown moves
+  // the highlight, Enter selects into the composer (no newline). The
+  // query targets the e-mail-style label so the spec also proves labels
+  // containing `@` insert exactly once.
   // The mention Popover (like all Radix overlays) portals to
   // document.body, so it is queried page-wide, not inside the panel.
-  await page.getByRole("option", { name: "Ada Lovelace" }).click();
-  await expect(panel.getByLabel("Write a comment")).toHaveValue("Hello @Ada Lovelace ");
+  const composer = panel.getByLabel("Write a comment");
+  await composer.fill("Hello @dem");
+  await expect(page.getByRole("option", { name: "demo-admin@justerp.test" })).toBeVisible();
+  await composer.press("ArrowDown");
+  await composer.press("Enter");
+  await expect(composer).toHaveValue("Hello @demo-admin@justerp.test ");
   await panel.getByRole("button", { name: "Comment" }).click();
   await expect(panel.getByText("commented")).toBeVisible();
-  await expect(panel.getByText("@Ada Lovelace", { exact: true })).toBeVisible();
+  await expect(panel.getByText("@demo-admin@justerp.test", { exact: true })).toBeVisible();
+  // The signed-in user's own item reads "You"; the POST carried the id.
+  await expect(panel.getByText("You", { exact: true })).toBeVisible();
+  expect(backend.posted).toHaveLength(1);
+  expect(backend.posted[0]).toEqual({
+    body: "Hello @demo-admin@justerp.test",
+    mentions: ["user-9"],
+  });
 
   // Edit it.
   await panel.getByRole("button", { name: "Comment actions" }).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();
-  await panel.getByLabel("Edit comment").fill("Hello @Ada Lovelace (updated)");
+  await panel.getByLabel("Edit comment").fill("Hello @demo-admin@justerp.test (updated)");
   await panel.getByRole("button", { name: "Save" }).click();
   await expect(panel.getByText("(edited)")).toBeVisible();
 

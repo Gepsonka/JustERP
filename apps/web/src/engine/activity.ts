@@ -65,22 +65,39 @@ export function useMentionable(entity: string, documentId: string | null, query:
   });
 }
 
-/** Display name for a timeline actor; never a raw UUID (issue 168). */
-export function actorDisplayName(item: Pick<TimelineItem, "actor">): string {
+/** Display name for a timeline actor; never a raw UUID (issue 168).
+ *
+ * Prefers the server-resolved ``actor.label``; falls back to the
+ * mentionable list so optimistic items still resolve, then "Someone".
+ */
+export function actorDisplayName(
+  item: Pick<TimelineItem, "actor">,
+  people: MentionableItem[] = [],
+): string {
   const label = item.actor.label;
   if (typeof label === "string" && label.trim() !== "") return label;
+  if (item.actor.id !== null) {
+    const hit = people.find((entry) => entry.id === item.actor.id);
+    if (hit !== undefined && hit.label !== "") return hit.label;
+  }
   return "Someone";
 }
 
-/** Display name for a comment author given the mentionable list. */
+/** Display name for a comment author; never a raw UUID (issue 168).
+ *
+ * Prefers the server-resolved ``author.label``; falls back to the
+ * mentionable list so optimistic items still resolve, then "Someone".
+ */
 export function authorDisplayName(
   comment: Pick<CommentItem, "author" | "mentions">,
   mentionable: MentionableItem[],
 ): string {
+  const label = comment.author.label;
+  if (typeof label === "string" && label.trim() !== "") return label;
   const id = comment.author.id;
   if (id === null) return "Someone";
   const hit = mentionable.find((entry) => entry.id === id);
-  if (hit !== undefined) return hit.label;
+  if (hit !== undefined && hit.label !== "") return hit.label;
   return "Someone";
 }
 
@@ -130,7 +147,10 @@ export function appendTimelineComment(
     id: `comment:${saved.id}`,
     kind: "comment",
     action: "create",
-    actor: { id: saved.author.id },
+    actor:
+      typeof saved.author.label === "string" && saved.author.label.trim() !== ""
+        ? { id: saved.author.id, label: saved.author.label }
+        : { id: saved.author.id },
     at: saved.at,
     body: saved.body,
     mentions: saved.mentions,

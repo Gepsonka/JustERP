@@ -356,3 +356,39 @@ async def test_timeline_carries_actor_labels(mention_seed: dict[str, Any]) -> No
     assert items != []
     created = next(item for item in items if item["kind"] == "created")
     assert created["actor"] == {"id": str(member["user_id"]), "label": "Ada Admin"}
+
+
+async def test_comment_items_carry_author_labels(mention_seed: dict[str, Any]) -> None:
+    """Comment CRUD resolves author display names, additively.
+
+    Named authors get ``author: {id, label}``; authors without a display
+    name keep the old ``{id}`` shape so older clients keep working.
+    """
+    member = mention_seed["member"]
+    admin_app = _member_app(mention_seed)
+    seller_id = mention_seed["seller_id"]
+    seller_app = _app_for(member["tenant_id"], seller_id, ("Sales User",))
+    doc = await _make_doc(admin_app, "Author labels")
+    comments_url = f"/api/v1/resource/{ALPHA}/{doc['id']}/comments"
+
+    created = await _request(seller_app, "POST", comments_url, json={"body": "hi"})
+    assert created.status_code == 201, created.text
+    comment = created.json()
+    assert comment["author"] == {"id": str(seller_id), "label": "Sam Seller"}
+
+    listed = await _request(seller_app, "GET", comments_url)
+    assert listed.status_code == 200, listed.text
+    assert listed.json()["items"][0]["author"] == {"id": str(seller_id), "label": "Sam Seller"}
+
+    patched = await _request(
+        seller_app, "PATCH", f"{comments_url}/{comment['id']}", json={"body": "hi!"}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["author"] == {"id": str(seller_id), "label": "Sam Seller"}
+
+    await mention_seed["admin"].execute(
+        'UPDATE core."user" SET display_name = NULL WHERE id = $1', seller_id
+    )
+    anonymous = await _request(seller_app, "POST", comments_url, json={"body": "yo"})
+    assert anonymous.status_code == 201, anonymous.text
+    assert anonymous.json()["author"] == {"id": str(seller_id)}

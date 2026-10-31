@@ -277,6 +277,22 @@ def _display_label(display_name: Any) -> str:
     return "Someone"
 
 
+def _clean_label(labels: dict[str, str | None], row: Any) -> str | None:
+    """Author label for a comment row, or None when unknown.
+
+    Takes the display name from a ``_actor_labels`` map keyed by string
+    id; blank and missing names yield None so ``_comment_item`` omits
+    the additive ``label`` key instead of sending a blank label.
+    """
+    created_by = row["created_by"]
+    if created_by is None:
+        return None
+    name = labels.get(str(created_by))
+    if isinstance(name, str) and name.strip() != "":
+        return name.strip()[:200]
+    return None
+
+
 async def list_mentionable(
     engine: EngineHandle,
     entity_key: str,
@@ -356,12 +372,21 @@ def _parse_mentions_column(value: Any) -> list[str]:
     return [str(item) for item in parsed]
 
 
-def _comment_item(row: Any) -> dict[str, Any]:
-    """Serialize one comment row (never a deleted row; see tombstones)."""
+def _comment_item(row: Any, *, author_label: str | None = None) -> dict[str, Any]:
+    """Serialize one comment row (never a deleted row; see tombstones).
+
+    ``author_label`` is the author's display name when known; the key is
+    omitted otherwise so older clients keep seeing plain ``{id}``.
+    """
     edited_at = row["edited_at"]
+    author: dict[str, Any] = {
+        "id": str(row["created_by"]) if row["created_by"] is not None else None
+    }
+    if author_label is not None:
+        author["label"] = author_label
     return {
         "id": str(row["id"]),
-        "author": {"id": str(row["created_by"]) if row["created_by"] is not None else None},
+        "author": author,
         "at": row["created_at"].isoformat(),
         "edited": edited_at is not None,
         "edited_at": edited_at.isoformat() if edited_at is not None else None,
@@ -427,7 +452,9 @@ async def list_comments(
             + ([since[0], since[1]] if since is not None else [])
         ),
     )
-    items = [_comment_item(row) for row in rows[:limit]]
+    author_ids = [row["created_by"] for row in rows[:limit] if row["created_by"] is not None]
+    labels = await _actor_labels(engine, author_ids)
+    items = [_comment_item(row, author_label=_clean_label(labels, row)) for row in rows[:limit]]
     next_cursor = (
         _encode_comment_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["id"])
         if len(rows) > limit
@@ -510,7 +537,8 @@ async def create_comment(
             entity_key="core.Comment",
             document_id=comment_id,
         )
-    return _comment_item(row)
+    labels = await _actor_labels(engine, [row["created_by"]])
+    return _comment_item(row, author_label=_clean_label(labels, row))
 
 
 async def patch_comment(
@@ -573,7 +601,8 @@ async def patch_comment(
         entity_key="core.Comment",
         document_id=comment_id,
     )
-    return _comment_item(row)
+    labels = await _actor_labels(engine, [row["created_by"]])
+    return _comment_item(row, author_label=_clean_label(labels, row))
 
 
 async def delete_comment(
