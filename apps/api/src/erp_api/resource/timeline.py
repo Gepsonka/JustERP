@@ -10,8 +10,12 @@
 ``amended`` when the lifecycle outbox holds an ``amended`` event for the
 document), updates carrying a ``0 → 1`` / ``1 → 2`` ``docstatus`` change →
 ``submitted`` / ``cancelled``, ``delete`` → ``deleted`` and ``sudo`` →
-``system``. The schema is extensible (``kind`` is an open set): comments,
-emails and attachments do not exist yet, so nothing is invented for them.
+``system``. Comments (``core.Comment`` rows on the document, issue #35)
+appear interleaved as ``kind: "comment"`` items carrying ``body``,
+``mentions`` and an ``edited`` flag; deleted comments appear as tombstones
+(``deleted: true``) without body or mentions. The schema is extensible
+(``kind`` is an open set): emails and attachments do not exist yet, so
+nothing is invented for them.
 
 Visibility mirrors reads: the caller needs a read grant on the entity and
 the document must pass tenant scope plus record rules, otherwise the
@@ -38,6 +42,7 @@ from erp_core import errors
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.children import _child_request
+from erp_api.resource.comments import read_target_comments
 from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,
@@ -314,6 +319,16 @@ async def read_timeline(
                     },
                 }
             )
+
+    # Comments on the document (issue #35), interleaved with audit items
+    # below. Deleted comments surface as tombstones without body or mentions.
+    # Both sources are filtered by the same (created_at, id) keyset, so the
+    # merged stream paginates exactly like a single UNION ALL query would.
+    items.extend(
+        await read_target_comments(
+            engine, entity_key=entity_key, document_id=document_id, since=since
+        )
+    )
 
     items.sort(key=lambda item: (item["at"], item["id"]), reverse=True)
     page = items[:limit]
