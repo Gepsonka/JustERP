@@ -209,4 +209,4 @@ Shared rules live in `skills/`:
 
 ## License
 
-JustERP is released under the [MIT License](LICENSE). How modules built by others are licensed (proprietary or open core, `ARCHITECTURE.md` §27) is a separate decision that is still open (#75).
+JustERP is released under the [MIT License](https://github.com/Gepsonka/JustERP/blob/master/LICENSE). How modules built by others are licensed (proprietary or open core, `ARCHITECTURE.md` §27) is a separate decision that is still open (#75).

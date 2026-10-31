@@ -8,9 +8,34 @@ any other tenant. Installing and upgrading module code, by contrast, is
 platform-wide and done by the platform owner (see
 [Upgrading](../deployment/upgrading.md)).
 
-There is no in-app Apps catalog in this build — enabling and disabling are
-CLI operations the platform owner runs for you. Ask them to run one of
-these:
+## The Apps catalog
+
+Tenant admins manage apps from the in-app catalog: the **Apps catalog**
+entry in the sidebar (also in the command palette as
+_Administration / Apps catalog_). The catalog lists every available
+module with its per-tenant state — **Enabled**, **Disabled**, or
+**Not installed** — and offers search, a category filter, and an
+_Apps only_ toggle that hides technical modules.
+
+Each app has a detail page with its description, version, dependencies,
+and state. From there a tenant admin can:
+
+- **Enable** an app — a preview first lists everything that will be
+  enabled (the app plus the dependencies it needs), then confirmation
+  applies it. The sidebar updates with the newly enabled app.
+- **Disable** an app — the preview lists the full cascade (the app plus
+  every enabled app that depends on it). When dependents exist,
+  confirmation needs an explicit acknowledgement checkbox. Disabling
+  hides the app from navigation and the API but keeps its data —
+  nothing is deleted, and re-enabling brings it back.
+
+Modules that are not installed show a note instead of an Enable button:
+installing and upgrading modules is done by the platform operator.
+
+## CLI operations
+
+The platform owner can run the same operations from the CLI — for
+example to script onboarding, or to manage installation itself:
 
 ```bash
 erp tenant enable demo crm    # dependencies come along automatically
@@ -24,6 +49,3 @@ erp tenant list               # every tenant: slug, name, status
 erp tenant show demo          # one tenant's modules, users, and roles
 erp modules list              # available modules, versions, enabled tenants
 ```
-
-Disabling a module hides it from navigation, the API, and sample data, but
-keeps its data — nothing is deleted, and re-enabling brings it back.

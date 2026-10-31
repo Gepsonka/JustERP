@@ -12,9 +12,10 @@ import {
   Moon,
   Plus,
   Search,
+  Store,
   Sun,
 } from "lucide-react";
-import { recordTitle, useUiStore, type NavigationSection } from "@justerp/engine";
+import { recordTitle, useIsTenantAdmin, useUiStore, type NavigationSection } from "@justerp/engine";
 import {
   Button,
   DropdownMenu,
@@ -36,6 +37,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useNavigation } from "../engine/navigation.js";
 import { useDocument, useEntityMeta } from "../engine/metadata.js";
+import { useModuleDetail } from "../catalog/useModules.js";
 
 type ThemeMode = "light" | "dark" | "system";
 
@@ -102,8 +104,31 @@ function useCrumbs(): { label: string; path: string | null }[] {
   const docId = rest !== "" && rest !== "/new" && rest.startsWith("/") ? rest.slice(1) : null;
   const docEntity = match !== undefined && docId !== null ? match.path.replace(/^\/app\//, "") : "";
   // Unconditional: both queries stay disabled until a record page matches.
+  // The Apps catalog branches below must stay after these hooks — an
+  // earlier return would change the hook order between routes (#84).
   const metaQuery = useEntityMeta(docEntity);
   const docQuery = useDocument(docEntity, docId);
+  // Module title for the detail crumb: disabled everywhere except
+  // /apps/:name, and the detail page shares the cached query, so this
+  // adds no request. It must stay with the hooks above — any branch
+  // between hook calls changes the hook order between routes (#84).
+  const appName = /^\/apps\/([^/]+)$/.exec(location.pathname)?.[1];
+  const moduleQuery = useModuleDetail(appName ?? "");
+  // The Apps catalog (issue #84) is a static shell entry, not a
+  // navigation response entry, so it gets its own crumbs.
+  if (location.pathname === "/apps") {
+    return [
+      { label: "Home", path: "/" },
+      { label: "Apps catalog", path: null },
+    ];
+  }
+  if (appName !== undefined) {
+    return [
+      { label: "Home", path: "/" },
+      { label: "Apps catalog", path: "/apps" },
+      { label: moduleQuery.data?.title ?? appName, path: null },
+    ];
+  }
   if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
   const crumbs = [
     { label: "Home", path: "/" },
@@ -175,6 +200,7 @@ export function AppShell(): JSX.Element {
   }
 
   const crumbs = useCrumbs();
+  const isTenantAdmin = useIsTenantAdmin();
   // Entity list pages offer a New shortcut in the mobile bar. Settings
   // pages (`/app/settings/...`) have no list route, so they never
   // count as one — without this the bar would link `/app/settings/new`.
@@ -189,6 +215,7 @@ export function AppShell(): JSX.Element {
       error={navigation.error instanceof Error ? navigation.error.message : null}
       sections={navigation.data?.sections ?? []}
       settingsSections={navigation.data?.settingsSections ?? []}
+      showAppsCatalog={isTenantAdmin}
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
@@ -466,6 +493,8 @@ interface RailBodyProps {
   sections: NavigationSection[];
   /** Singleton settings entries grouped by app (issue 180). */
   settingsSections: NavigationSection[];
+  /** Tenant admins browse the module catalog (issue #84). */
+  showAppsCatalog: boolean;
   currentPath: string;
   onNavigate: () => void;
   onRetry: () => void;
@@ -541,6 +570,7 @@ function RailBody({
   error,
   sections,
   settingsSections,
+  showAppsCatalog,
   currentPath,
   onNavigate,
   onRetry,
@@ -621,6 +651,22 @@ function RailBody({
         <House className="size-4 shrink-0" aria-hidden="true" />
         Home
       </NavLink>
+      {showAppsCatalog && (
+        <NavLink
+          to="/apps"
+          onClick={onNavigate}
+          className={({ isActive }) =>
+            `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
+              isActive
+                ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+            }`
+          }
+        >
+          <Store className="size-4 shrink-0" aria-hidden="true" />
+          Apps catalog
+        </NavLink>
+      )}
       {/* NB: `text-sidebar-foreground/70` generates nothing: Tailwind 3 drops
           opacity modifiers on var-based token colors, so the `opacity-70`
           utility carries the dimming instead. */}

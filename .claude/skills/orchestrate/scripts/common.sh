@@ -10,6 +10,8 @@ PI_MODEL="opencode-go/muse-spark-1.3-contributor"
 MAX_NUDGES="${ORCH_MAX_NUDGES:-2}"
 # A run whose session and log stop growing for this long is considered hung and is killed.
 STALL_SECONDS="${ORCH_STALL_SECONDS:-1200}"
+# A run that has printed its final report and then goes silent this long is finished (pi may not exit).
+REPORT_GRACE_SECONDS="${ORCH_REPORT_GRACE_SECONDS:-180}"
 NUDGE="Your last message ended your turn without finishing the ticket. If it contained a tool call written as text, that call was NOT executed: make it again as a real tool call. Continue the work until the ticket is done and committed, then reply with the final report in the required shape."
 
 require_issue() {
@@ -37,7 +39,8 @@ run_pi() {
   pi_args() {
     args=(-p --approve --model "$PI_MODEL" --session-dir "$STATE/session" --session-id "$SESSION_ID"
       --name "$SESSION_ID" --append-system-prompt "$SKILL_DIR/agent-brief.md"
-      --no-autoformat=true)  # pi-lens would otherwise reformat files after the agent's last commit.
+      --no-autoformat=true  # pi-lens would otherwise reformat files after the agent's last commit.
+      --no-skills)  # the skills catalogue is ~40 KB of the system prompt; the repo's own skills/ files are read on demand.
     # Extension flags take a value; the space form would swallow the prompt, hence `=true` and `--`.
     if [[ -n "${ORCH_THINKING:-}" ]]; then args+=(--thinking "$ORCH_THINKING"); fi
   }
@@ -54,6 +57,14 @@ run_pi() {
       sleep 20
       cur=$( { cat "$STATE"/session/*.jsonl 2>/dev/null; cat "$log"; } | wc -c | tr -d ' ')
       if [[ "$cur" != "$size" ]]; then size=$cur; last=$(date +%s); fi
+      # pi can finish its report and then never exit. Waiting out the stall limit would make the caller
+      # start a second full attempt on a finished ticket, so a present report plus a short silence is "done".
+      if (( $(date +%s) - last > REPORT_GRACE_SECONDS )) && grep -q "^## Acceptance criteria" "$log"; then
+        echo "----- final report present and no activity for ${REPORT_GRACE_SECONDS}s, stopping pi -----" >> "$log"
+        kill "$pid" 2>/dev/null; sleep 5; kill -9 "$pid" 2>/dev/null
+        wait "$pid" 2>/dev/null
+        return 0
+      fi
       if (( $(date +%s) - last > STALL_SECONDS )); then
         echo "----- no progress for ${STALL_SECONDS}s, killing pi -----" >> "$log"
         kill "$pid" 2>/dev/null; sleep 5; kill -9 "$pid" 2>/dev/null

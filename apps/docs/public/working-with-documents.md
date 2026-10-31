@@ -32,6 +32,44 @@ Open a record type from the sidebar or the Home tiles to see its list:
 Record names are assigned automatically (for example `CUST-00001`) — see
 [Record names and history](administration/naming-and-audit.md).
 
+## Boards and calendars
+
+Some record types offer more than the list. When they do, a switcher
+above the records offers **List**, **Kanban**, and **Calendar** — only
+the views the record type really has. Your last choice is remembered
+per record type, and the address bar reflects it (`/app/Customer?view=kanban`),
+so a board or month view can be bookmarked and shared.
+
+### Kanban boards
+
+A board groups records into columns by a status-like field (for example
+customer status). Each column loads its own page of cards with **Load more**
+at the bottom; the card shows the record name, a few key fields, and
+status badges.
+
+- **Move a card with the mouse** by dragging it onto another column.
+- **Move a card with the keyboard** by opening its **Move to** menu and
+  choosing the target column — every move is announced to screen readers.
+- A move saves through the normal record update: if someone else changed
+  the record first, the banner **This record was changed by someone else.**
+  appears and the card snaps back — reload, then move it again.
+- Clicking a card title opens the record form.
+- Without the write right, or when the grouping field is read-only, cards
+  cannot be dragged and the **Move to** menu is hidden.
+- On a narrow phone screen the board scrolls horizontally, one column per
+  snap.
+
+### Calendars
+
+A calendar shows records with a date on month, week, and day views. The
+**Today** button jumps back to the current date; on a narrow phone screen
+the month collapses into an agenda list of days that have events.
+
+- Clicking an event opens its record form.
+- Clicking an empty day (the **+** on a month cell, or **Add event**)
+  opens a new record with that date already filled in.
+- Record types without a date field have no calendar view.
+
 ## Creating and editing a record
 
 Every list has a **New** button in its header; the command palette offers

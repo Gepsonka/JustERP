@@ -1,16 +1,24 @@
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
+import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
 import type {
   CompiledView,
   ConflictDetails,
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomizationItem,
+  CustomizationPreview,
   Document,
   EntityMeta,
   FieldValidationError,
   ListResponse,
+  PropertyOverride,
+  PropertyOverrideCreate,
   TenantMembership,
+  ViewPatch,
+  ViewPatchCreate,
+  ViewPatchUpdate,
 } from "./types.js";
 
 /**
@@ -388,6 +396,94 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
+    /**
+     * The tenant's customization rows in entity scope (#41): view patches,
+     * property overrides and custom fields, with orphan flags and reasons.
+     */
+    listCustomizations: (entity: string, kind?: string): Promise<CustomizationItem[]> => {
+      const query = kind !== undefined ? `?kind=${encodeURIComponent(kind)}` : "";
+      return request<CustomizationItem[]>(`/api/v1/meta/${entity}/customizations${query}`);
+    },
+
+    /** Save the tenant's patch for one view; one row per view (#41). */
+    createViewPatch: (entity: string, payload: ViewPatchCreate): Promise<ViewPatch> =>
+      request<ViewPatch>(`/api/v1/meta/${entity}/view-patches`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Replace the tenant's patch for one view (#41). */
+    updateViewPatch: (entity: string, view: string, payload: ViewPatchUpdate): Promise<ViewPatch> =>
+      request<ViewPatch>(`/api/v1/meta/${entity}/view-patches/${view}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Reset a view to default (delete the tenant's patches for it, #41). */
+    deleteViewPatch: (entity: string, view: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/view-patches/${view}`, {
+        method: "DELETE",
+      }),
+
+    /** Override one property of a module-defined field (#41). */
+    createPropertyOverride: (
+      entity: string,
+      payload: PropertyOverrideCreate,
+    ): Promise<PropertyOverride> =>
+      request<PropertyOverride>(`/api/v1/meta/${entity}/property-overrides`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Change an existing property override (#41). */
+    updatePropertyOverride: (
+      entity: string,
+      field: string,
+      property: string,
+      value: unknown,
+    ): Promise<PropertyOverride> =>
+      request<PropertyOverride>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
+        method: "PATCH",
+        body: JSON.stringify({ value }),
+      }),
+
+    /** Remove a property override (the module default applies again, #41). */
+    deletePropertyOverride: (entity: string, field: string, property: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
+        method: "DELETE",
+      }),
+
+    /** Dry-run a patch or override without persisting it (#41). */
+    previewCustomization: (
+      entity: string,
+      payload: Record<string, unknown>,
+    ): Promise<CustomizationPreview> =>
+      request<CustomizationPreview>(`/api/v1/meta/${entity}/customizations/preview`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Orphaned customizations whose target a module upgrade removed (#41). */
+    listOrphans: (entity: string): Promise<CustomizationItem[]> =>
+      request<CustomizationItem[]>(`/api/v1/meta/${entity}/orphans`),
+
+    /** Discard one customization row (orphaned or live, #41). */
+    discardCustomization: (entity: string, id: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/customizations/${id}`, {
+        method: "DELETE",
+      }),
+
+    /** Re-point an orphaned customization at a live target (#41). */
+    repointCustomization: (
+      entity: string,
+      id: string,
+      payload: { target?: string; field?: string },
+    ): Promise<CustomizationItem> =>
+      request<CustomizationItem>(`/api/v1/meta/${entity}/customizations/${id}/repoint`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
     getMeta: async (
       entity: string,
       options?: { etag?: string | null; signal?: AbortSignal },
@@ -636,6 +732,59 @@ export function createApiClient(opts: ApiClientOptions) {
         { signal: params?.signal },
       );
     },
+
+    /**
+     * Apps catalog rows with per-tenant state (`ARCHITECTURE.md` §9.7,
+     * issue #84). Readable by any tenant member; the backend stays the
+     * authority for tenant scoping.
+     */
+    listModules: (options?: RequestOptions): Promise<ModuleSummary[]> =>
+      request<ModuleSummary[]>("/api/v1/modules", { signal: options?.signal }),
+
+    /** One module's manifest metadata plus per-tenant state. */
+    getModule: (name: string, options?: RequestOptions): Promise<ModuleDetail> =>
+      request<ModuleDetail>(`/api/v1/modules/${name}`, { signal: options?.signal }),
+
+    /**
+     * Preview enabling a module: resolves `to_enable` (the module plus
+     * its disabled dependencies) and `already_enabled` without applying
+     * anything (`applied` is false). Needs the Tenant Admin role — a 403
+     * surfaces as `ApiError` for the UI to explain.
+     */
+    previewEnable: (name: string): Promise<EnableResult> =>
+      request<EnableResult>(`/api/v1/modules/${name}/enable`, {
+        method: "POST",
+        body: JSON.stringify({ preview: true }),
+      }),
+
+    /** Enable a module and its disabled dependencies. */
+    enableModule: (name: string): Promise<EnableResult> =>
+      request<EnableResult>(`/api/v1/modules/${name}/enable`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /**
+     * Preview disabling a module: resolves the `to_disable` cascade
+     * (the target plus enabled dependents) without applying anything.
+     * Disabling with enabled dependents needs an explicit confirmation,
+     * applied via `force` on `disableModule`.
+     */
+    previewDisable: (name: string): Promise<DisableResult> =>
+      request<DisableResult>(`/api/v1/modules/${name}/disable`, {
+        method: "POST",
+        body: JSON.stringify({ preview: true }),
+      }),
+
+    /**
+     * Disable a module. Pass `force: true` only after the user confirmed
+     * the previewed cascade over enabled dependents.
+     */
+    disableModule: (name: string, options?: { force?: boolean }): Promise<DisableResult> =>
+      request<DisableResult>(`/api/v1/modules/${name}/disable`, {
+        method: "POST",
+        body: JSON.stringify({ force: options?.force ?? false }),
+      }),
   };
 }
 
