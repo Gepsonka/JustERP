@@ -64,22 +64,26 @@ need one.
 Every write of an existing document requires its current `version`.
 `PATCH`, `DELETE`, lifecycle actions and settings writes compare the
 supplied version and answer `409` with the fresh document when it is
-stale — re-read, re-apply, retry. Submitted documents are read-only
-except for fields flagged `allow_on_submit`; attempting anything else is
-`400` (or `409` on a version clash after amend).
+stale — re-read, re-apply, retry. `PATCH` also accepts `If-Match` as an
+alias for the body `version` (see
+[API conventions](conventions.md#conditional-requests)). Submitted
+documents are read-only except for fields flagged `allow_on_submit`;
+attempting anything else is `400` (or `409` on a version clash after amend).
 
 ## Errors
 
-Error bodies are JSON with a stable `type` discriminator:
+Every error is `application/problem+json` with a stable `type`
+discriminator — the full table lives in
+[API conventions](conventions.md#errors):
 
 | Status | `type`             | Meaning                                                                             |
 | ------ | ------------------ | ----------------------------------------------------------------------------------- |
 | `400`  | `validation_error` | Bad input; `errors` names the fields                                                |
-| `401`  | —                  | Missing/invalid/expired token or revoked membership                                 |
+| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                 |
 | `403`  | `forbidden`        | Authenticated but not allowed                                                       |
 | `404`  | `not_found`        | Unknown entity, document or route                                                   |
 | `409`  | `conflict`         | Stale version, name clash, or state violation; `details` carries the fresh document |
-| `422`  | —                  | FastAPI request-shape error (see the reference schemas)                             |
+| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                     |
 | `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                         |
 
 ## Bulk
@@ -101,7 +105,9 @@ Use it for dashboard numbers instead of paging through documents.
 
 Per-tenant and per-user buckets, plus a best-effort IP flood guard in
 front of authentication. Exceeding a bucket answers `429` with a
-`Retry-After` header and a `retry_after` body field. Limits are
+`Retry-After` header and a `retry_after` body field; every covered
+response carries `RateLimit-Limit`/`Remaining`/`Reset` (see
+[API conventions](conventions.md#rate-limits)). Limits are
 configuration, not contract: read the headers, back off exponentially,
 and never hard-code a request rate.
 

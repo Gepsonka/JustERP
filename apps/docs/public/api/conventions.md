@@ -1,0 +1,127 @@
+---
+title: "API conventions"
+sidebar_position: 5
+---
+
+# API conventions
+
+The rules every JustERP endpoint follows: versioning and deprecation, the
+error envelope, idempotent retries, pagination, rate limits, field
+selection, and conditional requests. The endpoint-by-endpoint listing lives
+in the [API reference](../api-reference/index.md); authentication, the
+filters DSL, bulk and aggregate stay in the [API guide](index.md).
+
+## Versioning
+
+- The public API is versioned in the path: `/api/v1/...`. A backwards-
+  incompatible change ships as a new major version (`/api/v2/...`), never
+  by changing `v1` semantics under clients.
+- The served OpenAPI document advertises its version in `info.version`
+  (currently `1.0`). The committed snapshot
+  (`apps/api/openapi/openapi.v1.json`) plus its
+  [changelog](https://github.com/JustERP/JustERP/blob/master/apps/api/openapi/CHANGELOG.md)
+  is the contract: CI diffs it on every PR and fails a breaking change
+  that does not bump the version (see the contributor page
+  _OpenAPI contract_ in the internal docs).
+- One major version at a time: while `v2` is in development, `v1` keeps
+  serving unchanged.
+
+## Deprecation policy
+
+1. An endpoint slated for removal is marked deprecated first: its
+   responses carry `Deprecation: true` and a `Sunset:` HTTP-date, and its
+   OpenAPI operation is flagged `deprecated` with a migration note.
+2. Notice period: at least one minor release (or 90 days, whichever is
+   longer) passes between deprecation and removal.
+3. Removal happens in a new major version only, and is recorded in the API
+   changelog. Clients should stop sending deprecated calls when they see
+   the headers — not when the sunset date arrives.
+
+## Errors
+
+Every error response is `application/problem+json` with the same shape:
+
+```json
+{
+  "type": "validation_error",
+  "title": "Invalid crm.Customer document: 1 field problem(s)",
+  "status": 400,
+  "errors": [{ "field": "email", "message": "already exists" }]
+}
+```
+
+- `type` is a stable kebab string to branch on; `status` always mirrors
+  the HTTP status; `title` is the human-readable summary.
+- Optional members: `detail` (one-line extra), `errors` (per-field
+  problems on `400`/`422`), `details` (conflict extras such as
+  `current_version` on `409`), `retry_after` (seconds on `429`).
+- No endpoint returns a different body shape: request-shape failures
+  (`422`), unknown routes (`404`), wrong methods (`405`), auth failures
+  (`401`) and server failures (`500`) all use this envelope. The `500`
+  body never leaks internals — just `internal_error`.
+
+| Status | `type`               | Meaning                                                                             |
+| ------ | -------------------- | ----------------------------------------------------------------------------------- |
+| `400`  | `validation_error`   | Bad input; `errors` names the fields                                                |
+| `401`  | `unauthorized`       | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`     |
+| `403`  | `forbidden`          | Authenticated but not allowed                                                       |
+| `404`  | `not_found`          | Unknown entity, document or route                                                   |
+| `405`  | `method_not_allowed` | Wrong HTTP method for the path                                                      |
+| `409`  | `conflict`           | Stale version, name clash, or state violation; `details` carries the fresh document |
+| `422`  | `validation_error`   | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)    |
+| `429`  | `rate_limited`       | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers       |
+| `500`  | `internal_error`     | Server failure; report it, then retry without changing the request                  |
+
+## Idempotency
+
+`POST` endpoints under `/api/v1/resource/...` (single create, bulk,
+lifecycle actions, comment create) accept an `Idempotency-Key` header: a
+client-chosen unique value per operation (a UUID is a good default).
+
+- No header: the request runs normally. Headers are opt-in, never required.
+- Fresh key: the request runs and the success response is stored.
+- Same key + same body: the stored status/body returns with an
+  `Idempotent-Replay: true` header and no side effects — safe to retry
+  after a timeout.
+- Same key + different body: `422` (the key already ran a different
+  operation; generate a new key).
+- Concurrent duplicates: the second request waits for the first to commit
+  and replays it, or answers `409` while the first is visibly in flight —
+  retry instead of double-applying.
+
+Keys are scoped to the calling tenant and user, retained for 7 days, and
+only success is stored: a `4xx`/`5xx` never consumes the key, so fix the
+body and retry with the same key.
+
+## Pagination
+
+List endpoints page with cursor pagination: `limit` (bounded by the
+server) plus an opaque `cursor` returned with each page. Pass the cursor
+back for the next page; an invalid or expired cursor is `400`. Totals are
+intentionally absent — count with the aggregate endpoint when you need one.
+
+## Rate limits
+
+Per-principal and per-tenant sliding-window buckets (plus an opt-in IP
+flood guard in front of authentication). Every covered response carries
+`RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`
+(delta-seconds); a `429` additionally carries `Retry-After` and a
+`retry_after` body field. Limits are configuration, not contract: read the
+headers, back off exponentially, and never hard-code a request rate.
+
+## Field selection
+
+List and get-one accept `?fields=a,b`: the response keeps `id` (and, on
+get-one, `version` for the next write) plus the named readable fields.
+Unknown names are `400`; unreadable fields are silently absent, never an
+error. Omit the parameter for the full document.
+
+## Conditional requests
+
+- `GET` one and `GET` list return an `ETag` (`"<version>"` for one
+  document, a content hash for a list page). Repeating the request with
+  `If-None-Match` answers `304` with an empty body when nothing changed.
+- `PATCH` accepts `If-Match` as an alias for the body `version`: a lone
+  `If-Match: "3"` guards the write; when both are present they must agree
+  (`400` otherwise); a stale value answers `409` with `current_version`
+  like a stale body version. The `PATCH` response carries the new `ETag`.
