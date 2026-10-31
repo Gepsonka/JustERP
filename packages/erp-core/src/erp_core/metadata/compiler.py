@@ -1,25 +1,61 @@
 """Compiled metadata for one tenant and entity (``ARCHITECTURE.md`` §7.5, §12).
 
-v0 resolves three layers: base fields from ``meta.entity`` / ``meta.field``,
-module patches from ``meta.patch`` (applied with the merged patch engine),
-and the tenant's ``custom_field`` and ``naming_override`` customizations
-from ``meta.customization``. Every other customization kind is ignored
-for now. The result is one JSON
-document per entity: properties, ordered fields, the form and list views,
-and the metadata version the frontend needs to render the entity.
+Layers, in order (later layers win; every layer is validated, never
+silently ignored):
+
+1. **Base**: field rows from ``meta.field`` with the link ``target``
+   restored from the entity ``definition`` JSON (the raw YAML, §7.3).
+   The form and list views default to synthesized layouts built from the
+   field list; stored ``meta.view`` layouts win when present.
+2. **Module patches**: ``meta.patch`` rows for this entity (``entity_patch``
+   kind) applied in module dependency order — the caller passes
+   ``module_order`` (or the process calls :func:`set_module_order` once at
+   startup); without one the patch modules sort alphabetically, which
+   coincides with the resolver tie-break. Patches from modules that are
+   not enabled for the tenant are skipped. ``view_patch`` rows retarget
+   stored (or synthesized) view layouts, also in dependency order.
+3. **Tenant customizations**: ``meta.customization`` rows for this tenant
+   and target in creation order — ``custom_field`` rows first (they add
+   ``storage: custom`` fields that also join stored layouts), then
+   ``property_override`` rows (tightening-only, applied through the same
+   patch engine), then ``view_patch`` rows (layout operations). A bad row
+   raises :class:`MetadataCompileError` naming the entity and the layer.
+
+The result is one JSON document per entity: properties, ordered fields,
+the form and list views, and the naming rule. Permissions are *not* part
+of the document: the effective grants stay resolved per request by
+``PermissionStore.for_entity`` (module rows plus the tenant's
+``permission_rule``/``record_rule`` customizations, tighten-only), and
+there is no workflow metadata table today — the compiled document only
+carries ``is_submittable`` plus the ``workflow_state`` field. Derived
+artifacts all read the compiled document and nothing else: the Pydantic
+write model (``apps/api/src/erp_api/models.py``), the SQL column map
+(:func:`sql_column_map`), and the Zod-ready schema description the web
+frontend builds its forms from (``packages/engine-web/src/schema.ts``).
 
 Caching is an in-process LRU keyed by
 ``(tenant_id, entity_key, metadata_version, customization_fingerprint)``.
 The fingerprint covers the tenant's own customization rows because those
-never bump the global metadata version; without it a tenant-side change
-would keep serving the stale document. Entries are evicted by the
-``meta_changed`` listener (:func:`start_meta_invalidation_listener`, coarse
-v0 eviction of everything) and on next read after any customization write.
+never bump the global metadata version. Entries are evicted by the
+``meta_changed`` listener (:func:`start_meta_invalidation_listener`): a
+database trigger on every compilation input table notifies the channel in
+the writing transaction (delivered on commit), the payload ``tenant_id`` /
+``entity_key`` selects the affected entries, and the listener reconnects
+with backoff — clearing the whole cache after a reconnect, because
+notifications may have been missed — without ever blocking requests.
+
+Debugging a stale cache: check the ETag (``version:fingerprint``) on
+``GET /api/v1/meta/{entity}`` against ``meta.metadata_version`` and the
+tenant's ``meta.customization`` rows; a tenant write that never moved the
+fingerprint means the write went to another tenant (RLS) or another
+target; a version bump no replica picked up means the ``meta_changed``
+listener is down (see the ``meta-changed-listener`` task logs).
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -35,31 +71,154 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
-from erp_core.metadata.patches import FIELD_TYPES, apply_entity_patch
+from erp_core.metadata.patches import (
+    FIELD_TYPES,
+    PatchError,
+    apply_entity_patch,
+    apply_view_patch,
+)
 from erp_core.naming import NamingRule, validate_naming_rule
 
 __all__ = [
     "CompiledEntity",
     "CompiledField",
     "CompiledView",
+    "MetadataCompileError",
     "compile_entity_document",
     "compute_etag",
     "customization_fingerprint",
     "get_compiled_entity",
     "invalidate_all_cached",
     "invalidate_cached_entity",
+    "set_module_order",
+    "sql_column_map",
     "start_meta_invalidation_listener",
 ]
 
 logger = logging.getLogger(__name__)
 
-#: Customization kinds this compiler resolves (§8). Every other kind stored
-#: in ``meta.customization`` is ignored for now (ticket: full compiler).
+#: Customization kinds this compiler resolves (§8). ``permission_rule`` and
+#: ``record_rule`` stay resolved per request by ``PermissionStore``; the
+#: remaining kinds have no metadata consumer yet and are ignored.
 _CUSTOM_FIELD_KIND: Final = "custom_field"
 _NAMING_OVERRIDE_KIND: Final = "naming_override"
+_PROPERTY_OVERRIDE_KIND: Final = "property_override"
+_VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 
 #: Patch kind read from ``meta.patch`` for the entity layer (§10.1).
 _ENTITY_PATCH_KIND: Final = "entity_patch"
+
+#: Patch kind read from ``meta.patch`` for stored/synthesized view layouts.
+_VIEW_PATCH_KIND: Final = "view_patch"
+
+#: Field properties a ``property_override`` customization may change (§8).
+#: Structural properties (``type``, ``target``, ``storage``, ``unique``,
+#: ``module``, permissions) stay owned by the module and are rejected.
+_OVERRIDABLE_FIELD_PROPERTIES: Final = frozenset(
+    {"label", "required", "read_only", "default", "options", "in_list_view", "in_filter"}
+)
+
+#: Coalescing cap for pending invalidation scopes (proof: burst test).
+_PENDING_SCOPE_CAP: Final = 1024
+
+#: Reconnect backoff for the ``meta_changed`` supervisor (seconds).
+_LISTENER_BACKOFF_INITIAL: Final = 0.5
+_LISTENER_BACKOFF_MAX: Final = 30.0
+
+
+class MetadataCompileError(errors.ValidationError):
+    """A layer failure with the entity and layer that broke compilation.
+
+    ``erp metadata compile --check`` and the API error mapping turn this
+    into ``FAIL <tenant>:<entity>: [<layer>] <detail>`` so the broken
+    layer is visible without re-running the compiler by hand.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        entity_key: str,
+        layer: str,
+        field_errors: list[dict[str, str]] | None = None,
+    ) -> None:
+        super().__init__(f"[{entity_key}][{layer}] {message}", field_errors=field_errors)
+        self.entity_key = entity_key
+        self.layer = layer
+
+
+#: Process-global module dependency order used when ``get_compiled_entity``
+#: is not given one (set once at startup; the module loader owns it).
+_MODULE_ORDER: tuple[str, ...] | None = None
+
+
+def set_module_order(order: Sequence[str] | None) -> None:
+    """Set the process-global module dependency order (startup hook).
+
+    The module loader calls this once with ``result.order`` so patch
+    application follows the same topological order as module registration.
+    Pass ``None`` to fall back to alphabetical order (which coincides with
+    the resolver tie-break and matches today's module set).
+    """
+    global _MODULE_ORDER
+    _MODULE_ORDER = tuple(order) if order is not None else None
+
+
+def resolve_patch_order(
+    patch_modules: Sequence[str],
+    *,
+    module_order: Sequence[str] | None = None,
+    entity_key: str = "?",
+) -> list[str]:
+    """Return the dependency order covering ``patch_modules``.
+
+    The explicit ``module_order`` (or the process-global one) wins; any
+    other order is an error so a misconfigured loader surfaces instead of
+    silently applying patches in the wrong sequence. Without an order the
+    modules sort alphabetically (deterministic and matching the resolver
+    tie-break).
+    """
+    modules = list(dict.fromkeys(patch_modules))
+    order = list(module_order) if module_order is not None else None
+    if order is None:
+        order = list(_MODULE_ORDER) if _MODULE_ORDER is not None else sorted(modules)
+    unknown = [module for module in modules if module not in order]
+    if unknown:
+        raise MetadataCompileError(
+            f"module(s) {unknown} have patches but are missing from the "
+            f"resolved module order {order}",
+            entity_key=entity_key,
+            layer="module-order",
+        )
+    return sorted(modules, key=order.index)
+
+
+def check_patch_sequence(
+    patch_modules: Sequence[str],
+    *,
+    entity_key: str,
+    module_order: Sequence[str],
+) -> None:
+    """Reject a patch sequence that violates ``module_order``.
+
+    ``compile_entity_document`` validates the order it is given instead of
+    re-sorting: applying patches in the wrong dependency sequence is a
+    layer error, not something to paper over. Callers that read rows in
+    storage order sort first (see ``get_compiled_entity``).
+    """
+    rank = {module: index for index, module in enumerate(module_order)}
+    previous: str | None = None
+    for module in patch_modules:
+        if previous is not None and rank[module] < rank[previous]:
+            raise MetadataCompileError(
+                f"patch from module {module!r} is ordered after module "
+                f"{previous!r}, but the dependency order requires "
+                f"{module_order}",
+                entity_key=entity_key,
+                layer=f"module-patch:{module}",
+            )
+        previous = module
+
 
 #: Views every compiled document carries. Stored layouts win when present;
 #: missing ones are synthesized from the field list so the frontend can
@@ -367,6 +526,177 @@ def _inject_custom_fields_into_stored_layouts(
             table_view.layout.extend(columns)
 
 
+def sql_column_map(document: CompiledEntity) -> dict[str, Any]:
+    """Derive the SQL column map from a compiled document (no second source).
+
+    ``columns`` are the real table columns (``storage: column``, excluding
+    ``table`` containers and ``computed`` expressions); ``custom`` are the
+    JSONB ``custom`` payload fields; ``children`` maps each table field to
+    its child entity key. The Pydantic write model reads the same document
+    (``apps/api/src/erp_api/models.py``), so the three artifacts can never
+    disagree about where a field lives.
+    """
+    return {
+        "columns": [
+            field.name
+            for field in document.fields
+            if field.storage != "custom" and field.type not in ("table", "computed")
+        ],
+        "custom": [field.name for field in document.fields if field.storage == "custom"],
+        "children": {
+            field.name: field.target
+            for field in document.fields
+            if field.type == "table" and field.target is not None
+        },
+    }
+
+
+def _apply_property_overrides(
+    working: dict[str, Any],
+    customizations: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+) -> tuple[dict[str, Any], str | None]:
+    """Apply tenant ``property_override`` rows; return default and label overrides.
+
+    Each row names a field plus one property, or names no field to retitle
+    the entity itself. Field rows run through the module patch engine so
+    the §8 tightening rules apply to tenants too (``required``/``read_only``
+    can only turn on, ``options`` choices can only narrow, anything
+    structural is rejected); ``default`` bypasses the engine and is
+    recorded for the compile step instead. The payload carries the layer
+    in its source, so failures name the exact customization.
+    """
+    layer = "customization:property_override"
+    default_overrides: dict[str, Any] = {}
+    label_override: str | None = None
+    field_names = {str(item["name"]) for item in working["fields"] if isinstance(item, Mapping)}
+    for customization in customizations:
+        if customization.get("kind") != _PROPERTY_OVERRIDE_KIND:
+            continue
+        source = f"tenant customization {customization.get('id', '?')} (property_override)"
+        payload = _coerce_json(customization.get("payload")) or {}
+        if not isinstance(payload, Mapping):
+            raise MetadataCompileError(
+                f"{source}: payload must be a mapping",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        prop = payload.get("property")
+        value = payload.get("value")
+        if not isinstance(prop, str) or "value" not in payload:
+            raise MetadataCompileError(
+                f"{source}: payload needs a string 'property' and a 'value'",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        field_name = payload.get("field")
+        if field_name is None:
+            if prop != "label" or not isinstance(value, str) or not value:
+                raise MetadataCompileError(
+                    f"{source}: an entity-level override may only set a non-empty 'label'",
+                    entity_key=entity_key,
+                    layer=layer,
+                )
+            label_override = value
+            continue
+        if str(field_name) not in field_names:
+            raise MetadataCompileError(
+                f"{source}: unknown field {field_name!r} for {entity_key!r}",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if prop not in _OVERRIDABLE_FIELD_PROPERTIES:
+            raise MetadataCompileError(
+                f"{source}: property {prop!r} is structural and cannot be "
+                f"overridden (overridable: {sorted(_OVERRIDABLE_FIELD_PROPERTIES)})",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if prop == "label" and (not isinstance(value, str) or not value):
+            raise MetadataCompileError(
+                f"{source}: label must be a non-empty string",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if prop in ("required", "read_only", "in_list_view", "in_filter") and not isinstance(
+            value, bool
+        ):
+            raise MetadataCompileError(
+                f"{source}: {prop} must be a boolean",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if prop == "options" and not isinstance(value, Mapping):
+            raise MetadataCompileError(
+                f"{source}: options must be a mapping",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if prop == "default":
+            default_overrides[str(field_name)] = value
+            continue
+        try:
+            patched = apply_entity_patch(
+                working,
+                {"modify_fields": [{"name": str(field_name), prop: value}]},
+                source=source,
+            )
+        except PatchError as exc:
+            raise MetadataCompileError(str(exc), entity_key=entity_key, layer=layer) from exc
+        working["fields"] = patched["fields"]
+    return default_overrides, label_override
+
+
+def _apply_view_patch_entries(
+    views: dict[str, CompiledView],
+    entries: Sequence[tuple[str, str, Any, Any]],
+    *,
+    entity_key: str,
+) -> None:
+    """Apply ``(source, layer, target, payload)`` view-patch entries to ``views``.
+
+    ``target`` names the compiled view key; for a mapping payload an inner
+    ``target`` wins over the row target. Unknown views and bad operations
+    raise :class:`MetadataCompileError` with the entity and layer.
+    """
+    for source, layer, target, raw_payload in entries:
+        payload = _coerce_json(raw_payload) or {}
+        candidates: list[str] = []
+        if isinstance(payload, Mapping) and payload.get("target") is not None:
+            candidates.append(str(payload["target"]))
+        if target is not None:
+            candidates.append(str(target))
+        view = next((item for item in views.values() if item.key in candidates), None)
+        if view is None:
+            raise MetadataCompileError(
+                f"{source}: unknown view "
+                f"{(candidates[0] if candidates else None)!r} for {entity_key!r}",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        try:
+            patched = apply_view_patch(
+                {
+                    "key": view.key,
+                    "view_type": view.view_type,
+                    "layout": view.layout,
+                },
+                payload,
+                source=source,
+            )
+        except PatchError as exc:
+            raise MetadataCompileError(str(exc), entity_key=entity_key, layer=layer) from exc
+        layout = patched.get("layout")
+        if not isinstance(layout, list):
+            raise MetadataCompileError(
+                f"{source}: patched view has no layout list",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        views[view.view_type] = CompiledView(key=view.key, view_type=view.view_type, layout=layout)
+
+
 def compile_entity_document(
     *,
     entity: Mapping[str, Any],
@@ -376,15 +706,24 @@ def compile_entity_document(
     views: Sequence[Mapping[str, Any]],
     version: int,
     child_columns: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+    view_patches: Sequence[Mapping[str, Any]] | None = None,
+    module_order: Sequence[str] | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
-    ``entity_patches`` are ``meta.patch`` rows (``module`` + ``payload``);
-    ``customizations`` are ``meta.customization`` rows, of which only
-    ``custom_field`` and ``naming_override`` kinds apply here. Raises
-    :class:`errors.NotFound` when the entity row is missing or inactive,
-    and :class:`errors.ValidationError` for bad custom field payloads, an
-    invalid naming series, or a ``{field}`` reference to an unknown field.
+    ``entity_patches`` are ``meta.patch`` rows (``module`` + ``payload``)
+    and must already arrive in module dependency order — storage order is
+    sorted by ``get_compiled_entity`` first, and anything else raises
+    :class:`MetadataCompileError`, because applying a later module's
+    tightening under an earlier one would corrupt the result.
+    ``view_patches`` are ``meta.patch`` rows of the ``view_patch`` kind
+    for this entity's views, in the same order. ``customizations`` are
+    ``meta.customization`` rows, of which the ``custom_field``,
+    ``property_override``, ``view_patch`` and ``naming_override`` kinds
+    apply here. Raises :class:`errors.NotFound` when the entity row is
+    missing or inactive, and :class:`MetadataCompileError` (an
+    :class:`errors.ValidationError` carrying the entity key and layer)
+    for every other layer failure.
     """
     if not entity or not bool(entity.get("is_active", False)):
         raise errors.NotFound(f"Unknown entity {entity.get('key', '?')!r}")
@@ -406,14 +745,21 @@ def compile_entity_document(
     storages: dict[str, str] = {
         str(row["fieldname"]): str(row.get("storage", "column")) for row in fields
     }
-    for patch in entity_patches:
-        module = str(patch.get("module", "?"))
-        working = apply_entity_patch(
-            working,
-            _coerce_json(patch.get("payload")) or {},
-            source=f"module:{module}",
-        )
+    patch_modules = [str(patch.get("module", "?")) for patch in entity_patches]
+    order = resolve_patch_order(patch_modules, module_order=module_order, entity_key=entity_key)
+    check_patch_sequence(patch_modules, entity_key=entity_key, module_order=order)
+    for patch, module in zip(entity_patches, patch_modules, strict=True):
         payload = _coerce_json(patch.get("payload")) or {}
+        try:
+            working = apply_entity_patch(
+                working,
+                payload,
+                source=f"module:{module}",
+            )
+        except PatchError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer=f"module-patch:{module}"
+            ) from exc
         added = payload.get("add_fields", []) if isinstance(payload, Mapping) else []
         for item in added:
             if isinstance(item, Mapping) and isinstance(item.get("name"), str):
@@ -425,13 +771,20 @@ def compile_entity_document(
         if customization.get("kind") != _CUSTOM_FIELD_KIND:
             continue
         source = f"tenant customization {customization.get('id', '?')}"
-        definition_entry = _validate_custom_field(
-            _coerce_json(customization.get("payload")) or {}, source=source
-        )
+        try:
+            definition_entry = _validate_custom_field(
+                _coerce_json(customization.get("payload")) or {}, source=source
+            )
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer="customization:custom_field"
+            ) from exc
         if definition_entry["name"] in {field["name"] for field in working["fields"]}:
-            raise errors.ValidationError(
+            raise MetadataCompileError(
                 f"{source}: custom_field {definition_entry['name']!r} "
-                f"already exists on {entity_key!r}"
+                f"already exists on {entity_key!r}",
+                entity_key=entity_key,
+                layer="customization:custom_field",
             )
         tenant_adds.append(definition_entry)
     if tenant_adds:
@@ -441,6 +794,10 @@ def compile_entity_document(
         for item in tenant_adds:
             owners[item["name"]] = "tenant"
             storages[item["name"]] = "custom"
+
+    default_overrides, label_override = _apply_property_overrides(
+        working, customizations, entity_key=entity_key
+    )
 
     if child_columns:
         enriched: list[Mapping[str, Any]] = []
@@ -464,7 +821,10 @@ def compile_entity_document(
             required=bool(item.get("required", False)),
             read_only=bool(item.get("read_only", False)),
             unique=bool(row_by_name.get(str(item["name"]), {}).get("unique_field", False)),
-            default=_coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
+            default=default_overrides.get(
+                str(item["name"]),
+                _coerce_json(row_by_name.get(str(item["name"]), {}).get("default_val")),
+            ),
             options=_coerce_json(item.get("options")) or None,
             target=item.get("target") if isinstance(item.get("target"), str) else None,
             depends_on=row_by_name.get(str(item["name"]), {}).get("depends_on"),
@@ -504,21 +864,53 @@ def compile_entity_document(
         _inject_custom_fields_into_stored_layouts(
             {kind: stored_views[kind] for kind in stored_kinds}, tenant_adds
         )
+    # Module view patches retarget the effective layouts (stored or
+    # synthesized) in dependency order; tenant view patches run last so a
+    # tenant can rearrange anything above, including injected nodes.
+    if view_patches:
+        _apply_view_patch_entries(
+            stored_views,
+            [
+                (
+                    f"module:{patch.get('module', '?')} view_patch",
+                    f"module-patch:{patch.get('module', '?')}",
+                    patch.get("target"),
+                    patch.get("payload"),
+                )
+                for patch in view_patches
+            ],
+            entity_key=entity_key,
+        )
+    tenant_view_entries = [
+        (
+            f"tenant customization {customization.get('id', '?')} (view_patch)",
+            "customization:view_patch",
+            customization.get("target"),
+            customization.get("payload"),
+        )
+        for customization in customizations
+        if customization.get("kind") == _VIEW_PATCH_CUSTOMIZATION_KIND
+    ]
+    if tenant_view_entries:
+        _apply_view_patch_entries(stored_views, tenant_view_entries, entity_key=entity_key)
 
     field_names = {field.name for field in compiled_fields}
-    naming = _compile_naming(
-        entity.get("naming_rule"),
-        customizations,
-        entity_key=entity_key,
-        field_names=field_names,
-    )
+    try:
+        naming = _compile_naming(
+            entity.get("naming_rule"),
+            customizations,
+            entity_key=entity_key,
+            field_names=field_names,
+        )
+    except errors.ValidationError as exc:
+        raise MetadataCompileError(str(exc), entity_key=entity_key, layer="naming") from exc
     search_fields = entity.get("search_fields") or []
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
         is_child=bool(entity.get("is_child", False)),
         table=str(entity["table_name"]),
-        label=str(entity["label"]),
+        label=label_override or str(entity["label"]),
         is_submittable=bool(entity.get("is_submittable", False)),
         naming=naming if isinstance(naming, dict) else None,
         title_field=entity.get("title_field")
@@ -548,7 +940,7 @@ def invalidate_cached_entity(*, tenant_id: str, entity_key: str) -> int:
 
 
 def invalidate_all_cached() -> int:
-    """Evict the whole compiled cache (v0 ``meta_changed`` handling)."""
+    """Evict the whole compiled cache (reconnects, global changes)."""
     with _cache_lock:
         evicted = len(_cache)
         _cache.clear()
@@ -691,15 +1083,47 @@ async def _fetch_child_columns(
     return columns
 
 
+async def _enabled_patch_modules(
+    connection: EngineConnection, *, tenant_id: UUID
+) -> set[str] | None:
+    """Return the modules whose patches apply for one tenant, if scoped.
+
+    Explicit ``meta.tenant_module`` ``enabled`` rows win (a tenant with
+    any enabled module gets exactly those); without any, every installed
+    module applies. This mirrors the navigation rule in
+    ``apps/api/src/erp_api/navigation.py`` — one enablement contract for
+    routes and patches — and returns ``None`` when unscoped so callers can
+    fall back to the installed set.
+    """
+    enabled = {
+        str(row["module"])
+        for row in await connection.fetch(
+            "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
+            tenant_id,
+        )
+    }
+    if enabled:
+        return enabled
+    return None
+
+
 async def get_compiled_entity(
-    tx: EngineTransaction, *, tenant_id: UUID, entity_key: str
+    tx: EngineTransaction,
+    *,
+    tenant_id: UUID,
+    entity_key: str,
+    module_order: Sequence[str] | None = None,
 ) -> tuple[CompiledEntity, str]:
     """Compile (or reuse the cached) document for one tenant and entity.
 
     The tenant's customization rows are read first: their fingerprint joins
     the global metadata version in the cache key and the ETag, so a tenant
     customization write is visible on the next read even though it never
-    bumps the version. Raises :class:`errors.NotFound` for unknown entities.
+    bumps the version. Module patches are filtered to the tenant's enabled
+    modules and sorted into dependency order before compilation, so stored
+    row order can never corrupt the layers. Raises
+    :class:`errors.NotFound` for unknown entities and
+    :class:`MetadataCompileError` for any other layer failure.
     """
     connection = tx.connection
     version = await _fetch_version(connection)
@@ -739,12 +1163,42 @@ async def get_compiled_entity(
     patch_rows = [
         _row_dict(row)
         for row in await connection.fetch(
-            "select module, payload from meta.patch"
-            " where target = $1 and kind = $2 and is_active order by created_at",
+            "select id, module, target, payload, created_at from meta.patch"
+            " where target = $1 and kind = $2 and is_active order by created_at, id",
             entity_key,
             _ENTITY_PATCH_KIND,
         )
     ]
+    view_patch_rows = [
+        _row_dict(row)
+        for row in await connection.fetch(
+            "select id, module, target, payload, created_at from meta.patch"
+            " where kind = $1 and is_active and target in"
+            " (select key from meta.view where entity_key = $2 and is_active)"
+            " order by created_at, id",
+            _VIEW_PATCH_KIND,
+            entity_key,
+        )
+    ]
+    enabled_modules = await _enabled_patch_modules(connection, tenant_id=tenant_id)
+    if enabled_modules is None:
+        enabled_modules = {
+            str(row["name"])
+            for row in await connection.fetch(
+                "select name from meta.installed_module where state = 'installed'"
+            )
+        }
+    patch_rows = [row for row in patch_rows if str(row.get("module")) in enabled_modules]
+    view_patch_rows = [row for row in view_patch_rows if str(row.get("module")) in enabled_modules]
+    order = resolve_patch_order(
+        [str(row.get("module", "?")) for row in patch_rows]
+        + [str(row.get("module", "?")) for row in view_patch_rows],
+        module_order=module_order,
+        entity_key=entity_key,
+    )
+    rank = {module: index for index, module in enumerate(order)}
+    patch_rows.sort(key=lambda row: (rank[str(row.get("module", "?"))], str(row.get("id"))))
+    view_patch_rows.sort(key=lambda row: (rank[str(row.get("module", "?"))], str(row.get("id"))))
     view_rows = [
         _row_dict(row)
         for row in await connection.fetch(
@@ -764,10 +1218,12 @@ async def get_compiled_entity(
         entity=_row_dict(entity_row),
         fields=field_rows,
         entity_patches=patch_rows,
+        view_patches=view_patch_rows,
         customizations=customization_rows,
         views=view_rows,
         version=version,
         child_columns=child_columns,
+        module_order=order,
     )
     etag = compute_etag(version=version, fingerprint=fingerprint)
     with _cache_lock:
@@ -778,22 +1234,176 @@ async def get_compiled_entity(
     return document, etag
 
 
-def _handle_notification(connection: object, pid: int, channel: str, payload: str) -> None:
-    del connection, pid, channel, payload  # v0 evicts coarsely; the payload is unused.
-    evicted = invalidate_all_cached()
-    logger.info("meta_changed received; evicted %d compiled document(s)", evicted)
+#: Pending invalidation scopes coalesced from ``meta_changed`` payloads.
+_pending_scopes: set[tuple[str | None, str | None]] = set()
+_pending_all: bool = False
+_pending_scheduled: bool = False
+
+#: Listener (re)connections established in this process (test hook).
+_listener_connects: int = 0
 
 
-async def _serve_listener(connection: asyncpg.Connection) -> None:
-    await connection.add_listener(_NOTIFY_CHANNEL, _handle_notification)
-    logger.info("listening for %s to evict compiled metadata", _NOTIFY_CHANNEL)
+def _parse_notification(payload: str) -> tuple[str | None, str | None]:
+    """Split a ``meta_changed`` payload into a ``(tenant, entity)`` scope.
+
+    Legacy bare-module payloads (``sync_module_metadata``) and anything
+    unparsable evict everything; a JSON object with either field scopes the
+    eviction to the matching cached documents (``None`` matches all).
+    """
     try:
-        await asyncio.Future()
+        data = json.loads(payload)
+    except (ValueError, TypeError):
+        return None, None
+    if not isinstance(data, Mapping):
+        return None, None
+    tenant = data.get("tenant_id")
+    entity = data.get("entity_key")
+    if data.get("module") is not None and entity is None:
+        return None, None
+    return (
+        str(tenant) if tenant is not None else None,
+        str(entity) if entity is not None else None,
+    )
+
+
+def _evict_scope(tenant_id: str | None, entity_key: str | None) -> int:
+    """Evict the cache entries matching one scope; returns evicted count."""
+    with _cache_lock:
+        if tenant_id is None and entity_key is None:
+            evicted = len(_cache)
+            _cache.clear()
+            return evicted
+        doomed = [
+            key
+            for key in _cache
+            if (tenant_id is None or key[0] == tenant_id)
+            and (entity_key is None or key[1] == entity_key)
+        ]
+        for key in doomed:
+            del _cache[key]
+        return len(doomed)
+
+
+def _drain_pending() -> int:
+    """Apply every coalesced scope; returns total evicted (test hook)."""
+    global _pending_all
+    with _cache_lock:
+        scopes = set(_pending_scopes)
+        _pending_scopes.clear()
+        evict_all = _pending_all
+        _pending_all = False
+    if evict_all:
+        return _evict_scope(None, None)
+    return sum(_evict_scope(tenant, entity) for tenant, entity in scopes)
+
+
+def _drain_soon() -> None:
+    global _pending_scheduled
+    _pending_scheduled = False
+    _drain_pending()
+
+
+def _enqueue_invalidation(payload: str) -> None:
+    """Coalesce one notification; drains inline without a running loop.
+
+    Bursts of writes collapse into one scope set (capped: past
+    ``_PENDING_SCOPE_CAP`` distinct scopes the entry degrades to a full
+    eviction, so memory stays bounded). With a running event loop the drain
+    is deferred to ``loop.call_soon`` so request handling never blocks;
+    without one — plain unit tests — it drains inline.
+    """
+    global _pending_all, _pending_scheduled
+    with _cache_lock:
+        _pending_scopes.add(_parse_notification(payload))
+        if len(_pending_scopes) > _PENDING_SCOPE_CAP:
+            _pending_scopes.clear()
+            _pending_all = True
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        _drain_pending()
+        return
+    if not _pending_scheduled:
+        _pending_scheduled = True
+        loop.call_soon(_drain_soon)
+
+
+def _handle_notification(connection: object, pid: int, channel: str, payload: str) -> None:
+    del connection, pid, channel  # the payload carries the whole scope.
+    _enqueue_invalidation(payload)
+
+
+async def _supervise_meta_listener(url: str, seed: asyncpg.Connection | None = None) -> None:
+    """Hold one ``meta_changed`` subscription; reconnect with backoff.
+
+    The cache is cleared after every (re)connect because notifications may
+    have been missed during the outage. Cancellation closes the connection
+    and returns silently — the lifespan owns the task.
+    """
+    global _listener_connects
+    connection = seed
+    backoff = _LISTENER_BACKOFF_INITIAL
+    try:
+        while True:
+            if connection is None:
+                try:
+                    connection = await asyncpg.connect(
+                        url,
+                        timeout=5,
+                        server_settings={"application_name": "justerp-meta-listener"},
+                    )
+                except Exception:
+                    logger.warning(
+                        "meta_changed listener: connect failed; retrying in %.1fs",
+                        backoff,
+                        exc_info=True,
+                    )
+                    await asyncio.sleep(backoff)
+                    backoff = min(backoff * 2, _LISTENER_BACKOFF_MAX)
+                    continue
+            loop = asyncio.get_running_loop()
+            terminated = loop.create_future()
+
+            def _on_terminate(
+                _conn: object,
+                _loop: asyncio.AbstractEventLoop = loop,
+                _terminated: asyncio.Future[bool] = terminated,
+            ) -> None:
+                if not _terminated.done():
+                    _loop.call_soon_threadsafe(_terminated.set_result, True)
+
+            try:
+                connection.add_termination_listener(_on_terminate)
+                await connection.add_listener(_NOTIFY_CHANNEL, _handle_notification)
+            except Exception:
+                logger.warning(
+                    "meta_changed listener: subscribe failed; reconnecting",
+                    exc_info=True,
+                )
+                with contextlib.suppress(Exception):
+                    await connection.close()
+                connection = None
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 2, _LISTENER_BACKOFF_MAX)
+                continue
+            _listener_connects += 1
+            backoff = _LISTENER_BACKOFF_INITIAL
+            invalidate_all_cached()
+            logger.info(
+                "listening for %s to evict compiled metadata (connection #%d)",
+                _NOTIFY_CHANNEL,
+                _listener_connects,
+            )
+            await terminated
+            with contextlib.suppress(Exception):
+                await connection.close()
+            connection = None
+    except asyncio.CancelledError:
+        raise
     finally:
-        try:
-            await connection.remove_listener(_NOTIFY_CHANNEL, _handle_notification)
-        finally:
-            await connection.close()
+        if connection is not None:
+            with contextlib.suppress(Exception):
+                await connection.close()
 
 
 async def start_meta_invalidation_listener(
@@ -801,15 +1411,18 @@ async def start_meta_invalidation_listener(
 ) -> asyncio.Task[None] | None:
     """Start the ``meta_changed`` listener that evicts the compiled cache.
 
-    Returns the background task, or ``None`` when no database is reachable
-    (tests, offline work): compilation keeps working, it just never gets
-    push eviction. The caller owns the task and must cancel it on shutdown.
+    Returns the background supervisor task, or ``None`` when no database is
+    reachable (tests, offline work): compilation keeps working, it just
+    never gets push eviction. The caller owns the task and must cancel it
+    on shutdown.
     """
     url = database_url
     if url is None:
         url = EngineSettings().database_url.get_secret_value()
     try:
-        connection = await asyncpg.connect(url, timeout=5)
+        connection = await asyncpg.connect(
+            url, timeout=5, server_settings={"application_name": "justerp-meta-listener"}
+        )
     except Exception:
         logger.warning(
             "compiled metadata cache: no database for %s listener; running without eviction",
@@ -817,4 +1430,6 @@ async def start_meta_invalidation_listener(
             exc_info=True,
         )
         return None
-    return asyncio.create_task(_serve_listener(connection), name="meta-changed-listener")
+    return asyncio.create_task(
+        _supervise_meta_listener(url, seed=connection), name="meta-changed-listener"
+    )

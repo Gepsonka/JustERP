@@ -46,6 +46,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "architecture" },
       items: [
         "architecture",
+        "metadata-compiler",
         "adr/README",
         "adr/template",
         "adr/distribution-manifest",

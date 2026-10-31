@@ -4,7 +4,9 @@
 installed module for every tenant with the metadata compiler and reports
 failures (patch errors, orphaned customizations). It exits non-zero on any
 failure, so CI can gate on it. Without ``--check`` it prints the same
-per-entity verdicts and still exits non-zero on failure.
+per-entity verdicts and still exits non-zero on failure. Layer failures
+carry the entity key and layer (``[entity][layer] detail``) so the broken
+layer is visible without re-running the compiler by hand.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ import typer
 from erp_core import errors
 from erp_core.db import EngineTransaction
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.patches import PatchError
 
 from erp_cli.common import resolve_database_url
 
@@ -95,7 +98,7 @@ async def _compile_tenant(
             for key in keys:
                 try:
                     await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
-                except (errors.NotFound, errors.ValidationError) as exc:
+                except (errors.NotFound, errors.ValidationError, PatchError) as exc:
                     failures.append((str(tenant["slug"]), key, str(exc)))
     finally:
         await conn.close()

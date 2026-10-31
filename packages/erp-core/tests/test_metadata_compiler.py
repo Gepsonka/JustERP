@@ -7,6 +7,8 @@ tenants and entity rows that are deleted afterwards.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import json
 import uuid
 from collections.abc import AsyncIterator
@@ -22,11 +24,14 @@ from erp_core.metadata import compiler
 from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledView,
+    MetadataCompileError,
     compile_entity_document,
     compute_etag,
     customization_fingerprint,
     get_compiled_entity,
     invalidate_all_cached,
+    set_module_order,
+    sql_column_map,
 )
 
 # No module-level marker: unit tests below are DB-free, db tests mark themselves.
@@ -254,14 +259,14 @@ def test_injects_custom_fields_into_stored_layouts() -> None:
     assert columns == ["customer_name", "loyalty_tier"]
 
 
-def test_ignores_non_custom_field_customization_kinds() -> None:
+def test_ignores_customization_kinds_without_a_consumer() -> None:
     document = _compile(
         customizations=[
             {
                 "id": "cust-2",
                 "target": "crm.Customer",
-                "kind": "property_override",
-                "payload": {"field": "email", "label": "E-mail"},
+                "kind": "theme",
+                "payload": {"primary": "#ff0000"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             }
         ]
@@ -333,6 +338,436 @@ def test_cache_invalidation_helpers_evict() -> None:
     invalidate_all_cached()
     assert compiler.invalidate_cached_entity(tenant_id="t", entity_key="e") == 0
     assert invalidate_all_cached() == 0
+
+
+# ---------------------------------------------------------------------------
+# Layer combinations: base, module patches, tenant customizations (issue #15).
+# ---------------------------------------------------------------------------
+
+
+def test_two_patches_apply_in_dependency_order() -> None:
+    document = _compile(
+        entity_patches=[
+            {
+                "module": "core",
+                "payload": {"add_fields": [{"name": "core_flag", "type": "check"}]},
+            },
+            {
+                "module": "crm",
+                "payload": {"add_fields": [{"name": "crm_flag", "type": "check"}]},
+            },
+        ],
+        module_order=["core", "crm"],
+    )
+
+    assert [field.name for field in document.fields][2:] == ["core_flag", "crm_flag"]
+
+
+def test_patch_sequence_violation_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError) as excinfo:
+        _compile(
+            entity_patches=[
+                {
+                    "module": "crm",
+                    "payload": {"add_fields": [{"name": "crm_flag", "type": "check"}]},
+                },
+                {
+                    "module": "core",
+                    "payload": {"add_fields": [{"name": "core_flag", "type": "check"}]},
+                },
+            ],
+            module_order=["core", "crm"],
+        )
+
+    assert excinfo.value.entity_key == "crm.Customer"
+    assert excinfo.value.layer == "module-patch:core"
+    assert "crm.Customer" in str(excinfo.value)
+    assert "module-patch:core" in str(excinfo.value)
+
+
+def test_patch_targeting_a_missing_field_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError) as excinfo:
+        _compile(
+            entity_patches=[
+                {
+                    "module": "loyalty",
+                    "payload": {"modify_fields": [{"name": "nope", "label": "Nope"}]},
+                }
+            ]
+        )
+
+    assert excinfo.value.entity_key == "crm.Customer"
+    assert excinfo.value.layer == "module-patch:loyalty"
+
+
+def test_patch_from_unknown_module_is_a_layer_error() -> None:
+    with pytest.raises(MetadataCompileError) as excinfo:
+        _compile(
+            entity_patches=[
+                {
+                    "module": "loyalty",
+                    "payload": {"add_fields": [{"name": "x_flag", "type": "check"}]},
+                }
+            ],
+            module_order=["core"],
+        )
+
+    assert excinfo.value.layer == "module-order"
+
+
+def test_set_module_order_global_applies_to_compilation() -> None:
+    set_module_order(["loyalty", "crm"])
+    try:
+        document = _compile(
+            entity_patches=[
+                {
+                    "module": "loyalty",
+                    "payload": {"add_fields": [{"name": "x_flag", "type": "check"}]},
+                }
+            ]
+        )
+    finally:
+        set_module_order(None)
+
+    assert "x_flag" in [field.name for field in document.fields]
+
+
+def test_base_patch_and_customization_combine() -> None:
+    document = _compile(
+        entity_patches=[
+            {
+                "module": "loyalty",
+                "payload": {"add_fields": [{"name": "tier", "type": "data"}]},
+            }
+        ],
+        customizations=[
+            {
+                "id": "cust-10",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "nickname", "type": "data"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "cust-11",
+                "target": "crm.Customer",
+                "kind": "property_override",
+                "payload": {
+                    "field": "tier",
+                    "property": "label",
+                    "value": "Tier (tenant)",
+                },
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+        ],
+    )
+
+    names = [field.name for field in document.fields]
+    assert names == ["customer_name", "email", "tier", "nickname"]
+    tier = next(field for field in document.fields if field.name == "tier")
+    assert tier.label == "Tier (tenant)"
+    assert tier.module == "loyalty"
+    nickname = next(field for field in document.fields if field.name == "nickname")
+    assert nickname.storage == "custom"
+
+
+def test_property_override_tightens_and_retitles() -> None:
+    document = _compile(
+        customizations=[
+            {
+                "id": "cust-20",
+                "target": "crm.Customer",
+                "kind": "property_override",
+                "payload": {"field": "email", "property": "label", "value": "E-mail"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "cust-21",
+                "target": "crm.Customer",
+                "kind": "property_override",
+                "payload": {"field": "email", "property": "required", "value": True},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "cust-22",
+                "target": "crm.Customer",
+                "kind": "property_override",
+                "payload": {"property": "label", "value": "Client"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+        ]
+    )
+
+    email = next(field for field in document.fields if field.name == "email")
+    assert email.label == "E-mail"
+    assert email.required is True
+    assert document.label == "Client"
+
+
+def test_property_override_rejects_loosening_unknown_and_structural() -> None:
+    with pytest.raises(MetadataCompileError) as loosening:
+        _compile(
+            customizations=[
+                {
+                    "id": "cust-30",
+                    "target": "crm.Customer",
+                    "kind": "property_override",
+                    "payload": {
+                        "field": "customer_name",
+                        "property": "required",
+                        "value": False,
+                    },
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                }
+            ]
+        )
+    assert loosening.value.layer == "customization:property_override"
+
+    with pytest.raises(MetadataCompileError, match="unknown field"):
+        _compile(
+            customizations=[
+                {
+                    "id": "cust-31",
+                    "target": "crm.Customer",
+                    "kind": "property_override",
+                    "payload": {"field": "nope", "property": "label", "value": "X"},
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                }
+            ]
+        )
+
+    with pytest.raises(MetadataCompileError, match="structural"):
+        _compile(
+            customizations=[
+                {
+                    "id": "cust-32",
+                    "target": "crm.Customer",
+                    "kind": "property_override",
+                    "payload": {"field": "email", "property": "type", "value": "int"},
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                }
+            ]
+        )
+
+
+def test_property_override_retargets_a_custom_field() -> None:
+    document = _compile(
+        customizations=[
+            {
+                "id": "cust-40",
+                "target": "crm.Customer",
+                "kind": "property_override",
+                "payload": {"field": "nickname", "property": "label", "value": "Nick"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "cust-41",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "nickname", "type": "data"},
+                "updated_at": "2026-01-02T00:00:00+00:00",
+            },
+        ]
+    )
+
+    nickname = next(field for field in document.fields if field.name == "nickname")
+    assert nickname.label == "Nick"
+
+
+def test_module_view_patch_retargets_the_layout() -> None:
+    document = _compile(
+        view_patches=[
+            {
+                "module": "loyalty",
+                "target": "crm.Customer.form",
+                "payload": {"operations": [{"op": "hide", "ref": "f_email"}]},
+            }
+        ]
+    )
+
+    form_layout = document.views["form"].layout
+    assert isinstance(form_layout, list)
+    section = form_layout[0]
+    assert isinstance(section, dict)
+    children = section["children"]
+    assert isinstance(children, list)
+    email_ref = children[1]
+    assert isinstance(email_ref, dict)
+    email_node = email_ref["field"]
+    assert isinstance(email_node, dict)
+    assert email_node["hidden"] is True
+
+    with pytest.raises(MetadataCompileError) as excinfo:
+        _compile(
+            view_patches=[
+                {
+                    "module": "loyalty",
+                    "target": "crm.Customer.calendar",
+                    "payload": {"operations": [{"op": "hide", "ref": "f_email"}]},
+                }
+            ]
+        )
+    assert excinfo.value.layer == "module-patch:loyalty"
+
+
+def test_tenant_view_patch_runs_after_module_layers() -> None:
+    document = _compile(
+        customizations=[
+            {
+                "id": "cust-50",
+                "target": "crm.Customer.form",
+                "kind": "view_patch",
+                "payload": [{"op": "remove", "ref": "f_customer_name"}],
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            }
+        ]
+    )
+
+    assert _layout_field_names(document.views["form"]) == ["email"]
+
+
+def test_compile_is_deterministic_and_byte_identical() -> None:
+    first = _compile(
+        entity_patches=[
+            {
+                "module": "loyalty",
+                "payload": {"add_fields": [{"name": "tier", "type": "data"}]},
+            }
+        ],
+        customizations=[
+            {
+                "id": "cust-60",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "nickname", "type": "data"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            }
+        ],
+    )
+    second = _compile(
+        entity_patches=[
+            {
+                "module": "loyalty",
+                "payload": {"add_fields": [{"name": "tier", "type": "data"}]},
+            }
+        ],
+        customizations=[
+            {
+                "id": "cust-60",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "nickname", "type": "data"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            }
+        ],
+    )
+
+    assert first.model_dump_json() == second.model_dump_json()
+    assert compute_etag(version=7, fingerprint=customization_fingerprint([])) == (
+        compute_etag(version=7, fingerprint=customization_fingerprint([]))
+    )
+
+
+def test_sql_column_map_splits_storage() -> None:
+    parent, fields = _table_rows()
+    document = compile_entity_document(
+        entity=parent,
+        fields=[*fields, _field_row("nickname", storage="custom")],
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+    )
+
+    assert sql_column_map(document) == {
+        "columns": ["title"],
+        "custom": ["nickname"],
+        "children": {"lines": "t24.OrderLine"},
+    }
+
+
+def test_compiled_fields_carry_the_zod_contract() -> None:
+    """Every field carries what ``packages/engine-web`` builds Zod from."""
+    parent, fields = _table_rows()
+    document = compile_entity_document(
+        entity=parent,
+        fields=fields,
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+        child_columns={
+            "t24.OrderLine": [
+                {
+                    "name": "qty",
+                    "type": "int",
+                    "label": "Qty",
+                    "required": False,
+                    "read_only": False,
+                }
+            ]
+        },
+    )
+
+    for field in document.fields:
+        assert field.name and field.type and field.label
+        assert isinstance(field.required, bool)
+        assert isinstance(field.read_only, bool)
+    lines = next(field for field in document.fields if field.name == "lines")
+    assert isinstance(lines.options, dict)
+    fields_option = lines.options["fields"]
+    assert isinstance(fields_option, list)
+    first_column = fields_option[0]
+    assert isinstance(first_column, dict)
+    assert first_column["name"] == "qty"
+
+
+def test_listener_evicts_only_the_notified_scope() -> None:
+    invalidate_all_cached()
+    document = _compile()
+    compiler._cache[("t1", "crm.Customer", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t2", "crm.Customer", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t1", "crm.Order", 7, "f")] = (document, '"7:f"')
+    try:
+        compiler._handle_notification(
+            None,
+            0,
+            "meta_changed",
+            json.dumps({"tenant_id": "t1", "entity_key": "crm.Customer"}),
+        )
+        assert set(compiler._cache) == {
+            ("t2", "crm.Customer", 7, "f"),
+            ("t1", "crm.Order", 7, "f"),
+        }
+        # Legacy bare-module payloads (sync) evict everything.
+        compiler._handle_notification(None, 0, "meta_changed", "crm")
+        assert compiler._cache == {}
+    finally:
+        invalidate_all_cached()
+
+
+async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -> None:
+    invalidate_all_cached()
+    document = _compile()
+    compiler._cache[("t0", "crm.Customer", 7, "f")] = (document, '"7:f"')
+    monkeypatch.setattr(compiler, "_PENDING_SCOPE_CAP", 4)
+    try:
+        for index in range(200):
+            compiler._handle_notification(
+                None,
+                0,
+                "meta_changed",
+                json.dumps({"tenant_id": f"t-{index}", "entity_key": "e"}),
+            )
+        # The burst degraded to a full eviction instead of growing a queue.
+        assert compiler._pending_all is True
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert compiler._pending_scopes == set()
+        assert compiler._pending_all is False
+        assert compiler._cache == {}
+    finally:
+        invalidate_all_cached()
 
 
 # ---------------------------------------------------------------------------
@@ -613,3 +1048,227 @@ def test_is_child_propagates_to_compiled_entity() -> None:
         version=7,
     )
     assert child.is_child is True
+
+
+# ---------------------------------------------------------------------------
+# Database tests: dependency order, enablement, cross-process invalidation.
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for(predicate: Any, *, timeout: float = 10.0) -> None:
+    """Poll ``predicate`` until true; raises ``TimeoutError`` on expiry."""
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if await predicate() if asyncio.iscoroutinefunction(predicate) else predicate():
+            return
+        await asyncio.sleep(0.05)
+    raise TimeoutError("condition not met within timeout")
+
+
+@pytest.mark.db
+async def test_db_storage_order_is_sorted_into_dependency_order(
+    meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
+) -> None:
+    """Patches apply in module order even when stored in the reverse."""
+    entity_key = meta_seed["entity_key"]
+    await admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload)"
+        " VALUES ('crm', $1, 'entity_patch', $2::jsonb)",
+        entity_key,
+        json.dumps({"modify_fields": [{"name": "title", "label": "Crm"}]}),
+    )
+    await admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload)"
+        " VALUES ('core', $1, 'entity_patch', $2::jsonb)",
+        entity_key,
+        json.dumps({"modify_fields": [{"name": "title", "label": "Core"}]}),
+    )
+    try:
+        async with engine_transaction_for(
+            user_id=str(meta_seed["user_a"]), tenant_id=str(meta_seed["tenant_a"])
+        ) as tx:
+            document, _ = await get_compiled_entity(
+                tx, tenant_id=meta_seed["tenant_a"], entity_key=entity_key
+            )
+    finally:
+        await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        invalidate_all_cached()
+
+    # Storage order was [crm, core]; dependency order [core, crm] wins.
+    title = next(field for field in document.fields if field.name == "title")
+    assert title.label == "Crm"
+
+
+@pytest.mark.db
+async def test_db_disabled_module_patch_is_absent(
+    meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
+) -> None:
+    """Only patches from the tenant's enabled modules apply."""
+    entity_key = meta_seed["entity_key"]
+    tenant_a = meta_seed["tenant_a"]
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'core', 'enabled')",
+        tenant_a,
+    )
+    await admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload)"
+        " VALUES ('core', $1, 'entity_patch', $2::jsonb)",
+        entity_key,
+        json.dumps({"add_fields": [{"name": "core_extra", "type": "data"}]}),
+    )
+    await admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload)"
+        " VALUES ('crm', $1, 'entity_patch', $2::jsonb)",
+        entity_key,
+        json.dumps({"add_fields": [{"name": "crm_extra", "type": "data"}]}),
+    )
+    try:
+        async with engine_transaction_for(
+            user_id=str(meta_seed["user_a"]), tenant_id=str(tenant_a)
+        ) as tx:
+            scoped, _ = await get_compiled_entity(tx, tenant_id=tenant_a, entity_key=entity_key)
+        async with engine_transaction_for(
+            user_id=str(meta_seed["user_b"]), tenant_id=str(meta_seed["tenant_b"])
+        ) as tx:
+            unscoped, _ = await get_compiled_entity(
+                tx, tenant_id=meta_seed["tenant_b"], entity_key=entity_key
+            )
+    finally:
+        await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        await admin.execute(
+            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
+            tenant_a,
+        )
+        invalidate_all_cached()
+
+    assert [field.name for field in scoped.fields] == ["title", "core_extra"]
+    assert [field.name for field in unscoped.fields] == [
+        "title",
+        "core_extra",
+        "crm_extra",
+    ]
+
+
+@pytest.mark.db
+async def test_db_tenant_with_and_without_customization_differ(
+    meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
+) -> None:
+    """Same input compiles byte-identical; a customization changes output."""
+    entity_key = meta_seed["entity_key"]
+    async with engine_transaction_for(
+        user_id=str(meta_seed["user_a"]), tenant_id=str(meta_seed["tenant_a"])
+    ) as tx:
+        plain, _ = await get_compiled_entity(
+            tx, tenant_id=meta_seed["tenant_a"], entity_key=entity_key
+        )
+        repeat, _ = await get_compiled_entity(
+            tx, tenant_id=meta_seed["tenant_a"], entity_key=entity_key
+        )
+    assert plain.model_dump_json() == repeat.model_dump_json()
+
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+        meta_seed["tenant_a"],
+        entity_key,
+        json.dumps({"name": "color", "type": "data", "label": "Color"}),
+    )
+    try:
+        async with engine_transaction_for(
+            user_id=str(meta_seed["user_a"]), tenant_id=str(meta_seed["tenant_a"])
+        ) as tx:
+            customized, _ = await get_compiled_entity(
+                tx, tenant_id=meta_seed["tenant_a"], entity_key=entity_key
+            )
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE target = $1", entity_key)
+        invalidate_all_cached()
+
+    assert customized.model_dump_json() != plain.model_dump_json()
+    assert [field.name for field in customized.fields] == ["title", "color"]
+
+
+@pytest.mark.db
+async def test_db_cross_process_patch_invalidates(
+    meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
+) -> None:
+    """A patch write on one connection evicts a second app cache quickly.
+
+    The patch lands in no cache key (unlike the version and the tenant
+    fingerprint, which are re-read on every fetch), so without the
+    ``meta_changed`` trigger plus listener the second cache would serve
+    the stale document until restart.
+    """
+    import time
+
+    entity_key = meta_seed["entity_key"]
+    tenant_a = meta_seed["tenant_a"]
+    connects_before = compiler._listener_connects
+    listener = await compiler.start_meta_invalidation_listener()
+    assert listener is not None
+    try:
+        await _wait_for(lambda: compiler._listener_connects > connects_before)
+
+        async def _names() -> list[str]:
+            async with engine_transaction_for(
+                user_id=str(meta_seed["user_a"]), tenant_id=str(tenant_a)
+            ) as tx:
+                document, _ = await get_compiled_entity(
+                    tx, tenant_id=tenant_a, entity_key=entity_key
+                )
+            return [field.name for field in document.fields]
+
+        assert await _names() == ["title"]
+        started = time.monotonic()
+        await admin.execute(
+            "INSERT INTO meta.patch (module, target, kind, payload)"
+            " VALUES ('core', $1, 'entity_patch', $2::jsonb)",
+            entity_key,
+            json.dumps({"add_fields": [{"name": "live_field", "type": "data"}]}),
+        )
+        while await _names() != ["title", "live_field"]:
+            if time.monotonic() - started > 5.0:
+                raise TimeoutError("second cache never saw the patch")
+            await asyncio.sleep(0.05)
+        elapsed = time.monotonic() - started
+    finally:
+        await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
+        invalidate_all_cached()
+
+    assert elapsed < 5.0
+
+
+@pytest.mark.db
+async def test_db_reconnect_clears_the_cache(
+    meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
+) -> None:
+    """A forced reconnect evicts everything (missed NOTIFYs are assumed)."""
+    entity_key = meta_seed["entity_key"]
+    connects_before = compiler._listener_connects
+    listener = await compiler.start_meta_invalidation_listener()
+    assert listener is not None
+    try:
+        await _wait_for(lambda: compiler._listener_connects > connects_before)
+        async with engine_transaction_for(
+            user_id=str(meta_seed["user_a"]), tenant_id=str(meta_seed["tenant_a"])
+        ) as tx:
+            await get_compiled_entity(tx, tenant_id=meta_seed["tenant_a"], entity_key=entity_key)
+        assert len(compiler._cache) > 0
+        await admin.execute(
+            "SELECT pg_terminate_backend(pid) FROM pg_stat_activity"
+            " WHERE application_name = 'justerp-meta-listener'"
+            " AND pid <> pg_backend_pid()"
+        )
+        await _wait_for(
+            lambda: compiler._listener_connects > connects_before + 1 and len(compiler._cache) == 0
+        )
+    finally:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
+        invalidate_all_cached()
