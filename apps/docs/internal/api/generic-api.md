@@ -142,16 +142,26 @@ curl -H "Authorization: Bearer $TOKEN" \
 {
   "navigation": [
     { "section": "CRM", "label": "Customers", "path": "/app/crm.Customer", "icon": "Users" },
-    { "section": "Core", "label": "Company", "path": "/app/core.Company", "icon": "Building2" }
+    { "section": "Core", "label": "Company", "path": "/app/core.Company", "icon": "Building2" },
+    {
+      "section": "Billing",
+      "label": "Billing settings",
+      "path": "/app/settings/billing.Settings",
+      "singleton": true
+    }
   ],
-  "enabled_modules": ["core", "crm"]
+  "enabled_modules": ["billing", "core", "crm"]
 }
 ```
 
 Entries the caller may not `read` are omitted, as are modules with nothing
 visible and all child entities; `enabled_modules` lists exactly the
 modules that have at least one visible item (empty when the caller may
-see nothing). `ETag` covers the metadata version plus the
+see nothing). Singleton settings entities link to their settings form:
+the entry carries `"singleton": true` and
+`path: "/app/settings/{entity}"` — the shell renders those under a
+Settings area grouped by app instead of the regular navigation (see
+[Settings](settings.md)). `ETag` covers the metadata version plus the
 rendered menu; send `If-None-Match` to get `304`. The shape matches
 `navigationEntrySchema` in `packages/engine-web`, grouped into sections by
 `groupNavigation()`.

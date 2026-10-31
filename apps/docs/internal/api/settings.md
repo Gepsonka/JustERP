@@ -8,8 +8,8 @@ A singleton entity keeps exactly one document per tenant: the module's
 settings. The document is created lazily from the field defaults on first
 read, updated through a dedicated endpoint with optimistic locking, and
 read from hooks as a frozen typed snapshot. `GET /api/v1/meta/{entity}`
-exposes the `singleton` flag so the frontend can route singletons to
-their form (frontend routing itself is a follow-up ticket).
+exposes the `singleton` flag, and the web shell routes singletons to
+their form at `/app/settings/{entity}` (see Settings pages below).
 
 ## Declaring a singleton entity
 
@@ -72,7 +72,33 @@ The generic resource routes refuse singletons with a clear `400`
 entities return `400`. The timeline and comments routes keep working on the
 singleton's document id. The per-tenant OpenAPI document
 (`GET /api/v1/openapi.json`) lists the settings paths for entities the
-caller may read.
+caller may read. The navigation menu (`GET /api/v1/meta/navigation`)
+links singletons to their settings form: the entry carries
+`"singleton": true` and `path: "/app/settings/{entity}"`.
+
+## Settings pages
+
+Module authors declare nothing extra: every readable singleton gets a
+navigation entry automatically (a `module.yaml` entry pointing at the
+entity is honoured too and resolves to the same path), and the web
+shell renders the rest:
+
+- The sidebar shows a Settings area below Apps, grouping the singleton
+  entries of the tenant's enabled modules by app — collapsible, with
+  the same keyboard support as the app groups. Singleton entries never
+  appear under the regular navigation, and the command palette links
+  them directly without offering a New item.
+- `/app/settings/{entity}` renders the entity's compiled form directly:
+  the heading is the entity label, there is no list, no New, and no
+  delete. `/app/{entity}` and `/app/{entity}/new` of a singleton
+  redirect there, so old bookmarks keep working.
+- The form loads through `GET /api/v1/settings/{entity}` (created
+  lazily on first read) and saves through `PATCH` with the document
+  version; a concurrent change shows the same conflict banner as the
+  record form. Custom fields, field permissions (`permlevel`),
+  `depends_on`, and read-only handling are the record form's,
+  unchanged. The Activity panel stays available on the singleton's
+  document id, fed by the same timeline and comments routes.
 
 ## Typed access from hooks: `ctx.settings`
 
