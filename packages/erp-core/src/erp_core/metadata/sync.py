@@ -24,6 +24,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 import yaml
@@ -594,7 +595,7 @@ async def _sync_permissions(
     if deactivate_ids:
         await conn.execute(
             "update meta.permission set is_active = false, updated_at = now()"
-            " where id = any($1::bigint[])",
+            " where id = any($1::uuid[])",
             deactivate_ids,
         )
         changed = True
@@ -617,7 +618,7 @@ async def _sync_record_rules(
         metadata.module,
     )
     changed = False
-    matched_ids: set[int] = set()
+    matched_ids: set[UUID] = set()
     for row in metadata.record_rules:
         match = None
         for record in existing:
@@ -642,23 +643,23 @@ async def _sync_record_rules(
             )
             changed = True
         else:
-            matched_ids.add(int(match["id"]))
+            matched_ids.add(match["id"])
             if not bool(match["is_active"]):
                 await conn.execute(
                     "update meta.record_rule set is_active = true, updated_at = now()"
                     " where id = $1",
-                    int(match["id"]),
+                    match["id"],
                 )
                 changed = True
     deactivate_ids = [
-        int(record["id"])
+        record["id"]
         for record in existing
-        if int(record["id"]) not in matched_ids and bool(record["is_active"])
+        if record["id"] not in matched_ids and bool(record["is_active"])
     ]
     if deactivate_ids:
         await conn.execute(
             "update meta.record_rule set is_active = false, updated_at = now()"
-            " where id = any($1::bigint[])",
+            " where id = any($1::uuid[])",
             deactivate_ids,
         )
         changed = True
