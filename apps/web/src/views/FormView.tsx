@@ -10,6 +10,7 @@ import {
   fieldLabel,
   recordTitle,
   shouldShowField,
+  Slot,
   useSessionStore,
   useUiStore,
   useWidget,
@@ -624,6 +625,23 @@ function FormBody({
           </aside>
         )}
       </div>
+      {/* Module panels (e.g. the webhook delivery log on
+          core.WebhookSubscription, issue #55): nothing renders unless an
+          enabled module contributes to `{entity}.form.footer`. */}
+      {documentId !== null && (
+        <ErrorBoundary
+          name="form-footer"
+          onError={(error) =>
+            reportError(error, {
+              route: window.location.pathname,
+              entity,
+              boundary: "form-footer",
+            })
+          }
+        >
+          <Slot name={`${entity}.form.footer`} entity={entity} documentId={documentId} />
+        </ErrorBoundary>
+      )}
     </section>
   );
 }

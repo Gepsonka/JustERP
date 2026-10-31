@@ -171,10 +171,19 @@ class EventHandlerRegistry:
     def handlers_for(
         self, event_type: str
     ) -> list[tuple[EventHandlerSpec, Callable[..., Awaitable[object]]]]:
-        """Handlers for ``event_type`` in run order."""
+        """Handlers for ``event_type`` in run order.
+
+        Handlers registered for the catch-all ``"*"`` event type (for
+        example the webhook fan-out, issue #55) run after the exact
+        matches, ordered by the same priority/module/sequence keys.
+        """
         entries = list(self._handlers.get(event_type, []))
+        catch_all: list[_HandlerEntry] = []
+        if event_type != "*":
+            catch_all = list(self._handlers.get("*", []))
         if self._module_order is None:
             entries.sort(key=lambda item: (item.spec.priority, item.sequence))
+            catch_all.sort(key=lambda item: (item.spec.priority, item.sequence))
         else:
             position = {module: index for index, module in enumerate(self._module_order)}
             entries.sort(
@@ -184,6 +193,14 @@ class EventHandlerRegistry:
                     item.sequence,
                 )
             )
+            catch_all.sort(
+                key=lambda item: (
+                    item.spec.priority,
+                    position.get(item.module, len(position)) if item.module else len(position),
+                    item.sequence,
+                )
+            )
+        entries.extend(catch_all)
         return [(entry.spec, entry.fn) for entry in entries]
 
     def freeze(
