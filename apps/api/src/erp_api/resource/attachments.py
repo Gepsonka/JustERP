@@ -25,7 +25,7 @@ from uuid import UUID
 
 from erp_core import attachments, errors
 from erp_core.attachments import attachment_settings
-from erp_core.permissions import forbidden
+from erp_core.permissions import forbidden, require_module_allowed
 from erp_core.storage import (
     S3Settings,
     get_s3_client,
@@ -82,8 +82,11 @@ async def _assert_attachment_target(
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
-    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, right, offset=2)
+    # ``document_id`` lets a document share (#92) open the attachments of the shared document.
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right=right, document_id=document_id
+    )
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, right, offset=2)
     visibility = (
         f"SELECT 1 FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -105,6 +108,14 @@ async def _ensure_create_or_write(engine: EngineHandle, entity_key: str) -> None
     """
     _check_entity_key(entity_key)
     grants = await _bundle_for(engine, entity_key)
+    # A Module Profile blocking the entity's module denies first, whatever the roles allow (#92).
+    await require_module_allowed(
+        engine.tx,
+        engine.permissions,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+    )
     wanted = set(engine.roles)
     if not any(
         row.role in wanted and ("write" in row.rights or "create" in row.rights)
