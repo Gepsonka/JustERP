@@ -46,8 +46,8 @@ jobs:
       standard: true
       upgrade: true
       openapi: true
-      base: ''
-      head: ''
+      base: ""
+      head: ""
 
   result:
     name: Release result

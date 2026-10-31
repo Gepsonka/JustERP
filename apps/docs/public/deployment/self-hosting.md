@@ -89,20 +89,20 @@ All services are configured with environment variables; deployments
 override every secret from their secrets manager and never commit them.
 The names match the settings classes exactly:
 
-| Variable                                                                                                                     | Used by            | Meaning                                         |
-| ---------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------- |
-| `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.    |
-| `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.        |
-| `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.        |
-| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                          |
-| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.   |
-| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.  |
-| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                          |
-| `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default). |
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                      |
-| `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                       |
-| `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                                   | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot. |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                    | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.          |
+| Variable                                                                                                                     | Used by            | Meaning                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.                                                                     |
+| `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.                                                                         |
+| `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.                                                                         |
+| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                                                                                           |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.                                                                    |
+| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.                                                                   |
+| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                                                                                           |
+| `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default).                                                                  |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                                                                                       |
+| `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                                                                                        |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot. |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.           |
 
 Local-dev defaults for all of these live in `.env.example`. Two details
 matter when pointing at a real stack:
