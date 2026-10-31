@@ -35,11 +35,18 @@ def test_load_core_company() -> None:
     metadata = load_module_metadata("core", REPO_ROOT)
     assert metadata.module == "core"
     assert metadata.version == "0.1.0"
-    assert [entity.key for entity in metadata.entities] == ["core.Company"]
-    entity = metadata.entities[0]
+    assert [entity.key for entity in metadata.entities] == ["core.Comment", "core.Company"]
+    entity = metadata.entities[1]
     assert entity.table_name == "core.company"
     assert entity.label == "Company"
-    assert {item.fieldname for item in metadata.fields} == {"company_name", "country"}
+    assert {item.fieldname for item in metadata.fields} == {
+        "company_name",
+        "country",
+        "reference_entity",
+        "reference_id",
+        "body",
+        "mentions",
+    }
     assert metadata.views == ()
 
 
@@ -84,8 +91,8 @@ async def test_sync_core_populates_company() -> None:
     conn = await _connect()
     try:
         result = await sync_module_metadata("core", conn=conn, repo_root=REPO_ROOT)
-        assert result.entities == 1
-        assert result.fields == 2
+        assert result.entities == 2
+        assert result.fields == 6
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -120,7 +127,7 @@ async def test_sync_is_idempotent() -> None:
         assert second.changed is False
         assert second.version == first.version
         count = await conn.fetchval("select count(*) from meta.entity where module = $1", "core")
-        assert count is not None and int(count) == 1
+        assert count is not None and int(count) == 2
     finally:
         await conn.close()
 

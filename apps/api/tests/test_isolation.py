@@ -88,6 +88,18 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/resource/{entity}/{document_id}/timeline": (
         "test_timeline_cross_tenant_is_404_and_unchanged",
     ),
+    "GET /api/v1/resource/{entity}/{document_id}/comments": (
+        "test_comments_cross_tenant_are_404_and_unchanged",
+    ),
+    "POST /api/v1/resource/{entity}/{document_id}/comments": (
+        "test_comments_cross_tenant_are_404_and_unchanged",
+    ),
+    "PATCH /api/v1/resource/{entity}/{document_id}/comments/{comment_id}": (
+        "test_comments_cross_tenant_are_404_and_unchanged",
+    ),
+    "DELETE /api/v1/resource/{entity}/{document_id}/comments/{comment_id}": (
+        "test_comments_cross_tenant_are_404_and_unchanged",
+    ),
     "POST /api/v1/resource/{entity}/bulk": ("test_bulk_cross_tenant_is_404_and_unchanged",),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
@@ -214,6 +226,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     tenant["tenant_id"],
                 )
             for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM core.comment WHERE tenant_id = $1", tenant["tenant_id"]
+                )
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -350,6 +365,46 @@ async def test_timeline_cross_tenant_is_404_and_unchanged(
                 "SELECT count(*) FROM audit.change_log WHERE tenant_id = $1 AND document_id = $2",
                 seed["tenant_b"]["tenant_id"],
                 document["id"],
+            )
+            == 0
+        )
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_comments_cross_tenant_are_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's token gets 404 on tenant A's comments and changes nothing."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+    base = f"/api/v1/resource/{entity}/{document['id']}/comments"
+
+    made = await _request(app_a, "POST", base, json={"body": "hello"})
+    assert made.status_code == 201, made.text
+    item = f"{base}/{made.json()['id']}"
+
+    assert (await _request(app_b, "GET", base)).status_code == 404
+    assert (await _request(app_b, "POST", base, json={"body": "intrude"})).status_code == 404
+    assert (await _request(app_b, "PATCH", item, json={"body": "intrude"})).status_code == 404
+    assert (await _request(app_b, "DELETE", item)).status_code == 404
+
+    # Tenant A's comment is unchanged, and tenant B wrote nothing anywhere.
+    listed = await _request(app_a, "GET", base)
+    assert listed.status_code == 200, listed.text
+    assert [row["body"] for row in listed.json()["items"]] == ["hello"]
+
+    admin = await _admin()
+    try:
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM core.comment WHERE tenant_id = $1",
+                seed["tenant_b"]["tenant_id"],
             )
             == 0
         )
