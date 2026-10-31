@@ -5,6 +5,8 @@ export const resourceKeys = {
   list: (entity: string, params: Record<string, unknown>) =>
     [...resourceKeys.lists(entity), params] as const,
   detail: (entity: string, id: string) => [...resourceKeys.entity(entity), "detail", id] as const,
+  aggregate: (entity: string, params: Record<string, unknown>) =>
+    [...resourceKeys.entity(entity), "aggregate", params] as const,
 };
 
 /** Shell navigation cache key (`GET /api/v1/meta/navigation`). */

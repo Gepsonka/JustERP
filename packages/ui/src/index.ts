@@ -119,6 +119,24 @@ export {
 export { Calendar } from "./components/ui/calendar.js";
 export type { CalendarProps } from "./components/ui/calendar.js";
 export { Toaster, toast } from "./components/ui/sonner.js";
+export {
+  CHART_LINE_DASHES,
+  CHART_TOKENS,
+  ChartContainer,
+  ChartLegendContent,
+  ChartTooltipContent,
+  chartDash,
+  chartToken,
+  useChartConfig,
+  useChartTheme,
+} from "./components/chart.js";
+export type {
+  ChartConfig,
+  ChartContainerProps,
+  ChartSeriesConfig,
+  ChartTheme,
+  ChartToken,
+} from "./components/chart.js";
 export { StatusBadge } from "./components/status-badge.js";
 export type { StatusBadgeProps, StatusTone } from "./components/status-badge.js";
 export { ConfirmDialog } from "./components/confirm-dialog.js";
@@ -150,4 +168,29 @@ export {
 export { RichTextWidget } from "./widgets/RichTextWidget.js";
 export { SelectWidget } from "./widgets/SelectWidget.js";
 export { TableWidget } from "./widgets/TableWidget.js";
+export { ChartCardShell, ChartDataTable } from "./components/charts/ChartCardShell.js";
+export { BarChartCard } from "./components/charts/BarChartCard.js";
+export type { BarChartCardProps } from "./components/charts/BarChartCard.js";
+export { LineChartCard } from "./components/charts/LineChartCard.js";
+export type { LineChartCardProps } from "./components/charts/LineChartCard.js";
+export { AreaChartCard } from "./components/charts/AreaChartCard.js";
+export type { AreaChartCardProps } from "./components/charts/AreaChartCard.js";
+export { DonutChartCard } from "./components/charts/DonutChartCard.js";
+export type { DonutChartCardProps } from "./components/charts/DonutChartCard.js";
+export {
+  LazyAreaChartCard,
+  LazyBarChartCard,
+  LazyDonutChartCard,
+  LazyLineChartCard,
+} from "./components/charts/lazy.js";
+export {
+  formatChartValue,
+  summarizeChartData,
+} from "./components/charts/types.js";
+export type {
+  ChartCardProps,
+  ChartDatum,
+  ChartValueFormat,
+  FormatValueOptions,
+} from "./components/charts/types.js";
 export { TextWidget } from "./widgets/TextWidget.js";
