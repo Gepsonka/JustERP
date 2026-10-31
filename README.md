@@ -188,7 +188,7 @@ Every third-party dependency (Python and npm, including transitive and dev depen
 uv run --all-packages --all-groups python tools/license-check/check_licenses.py
 ```
 
-- Note: a GPL dependency that is distributed with JustERP makes the combined work GPL. That matters for the open project-licensing decision (`ARCHITECTURE.md` §27), so call out any new GPL dependency in the PR.
+- Note: the project is MIT. A GPL-2.0 or GPL-3.0 dependency that is distributed with JustERP (in an image or a bundle) would make that distribution GPL, so call out any new one in the PR; LGPL libraries used as separate libraries are fine. There is none in the tree today.
 
 ## Coding conventions
 
@@ -209,4 +209,4 @@ Shared rules live in `skills/`:
 
 ## License
 
-The project's own license has not been chosen yet (`ARCHITECTURE.md` §27, "Licensing of modules").
+JustERP is released under the [MIT License](LICENSE). How modules built by others are licensed (proprietary or open core, `ARCHITECTURE.md` §27) is a separate decision that is still open (#75).
