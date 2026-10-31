@@ -76,6 +76,27 @@ A later notification service or webhook acts on these; the API itself
 sends no notifications. Editing emits `core.Comment.updated`, deleting
 emits `core.Comment.deleted`.
 
+## Mentionable members
+
+The @mention picker lists people who may read the document — never the
+whole tenant, never another tenant:
+
+```http
+GET /api/v1/resource/{entity}/{id}/mentionable?q={query}&limit=20
+```
+
+The response is `{ "items": [{ "id": "…", "label": "…" }] }` where
+`label` is the member's display name (`"Someone"` when unset, so raw
+UUIDs never reach the UI). The target resolves exactly like a normal
+read (otherwise `404`), candidates are tenant members whose display
+names match `q` case-insensitively (blank `q` lists everybody), each
+candidate passes the same read check comments themselves use, and at
+most `limit` rows come back (`limit` default 20, max 20; out of range
+is a `400` naming `limit`, a `q` over 200 characters a `400` naming
+`q`). Timeline `actor` objects carry the same `label` when known
+(additive: `{ "id": "…", "label": "…" }`, plain `{ "id": "…" }`
+otherwise).
+
 ## Timeline
 
 Comments appear in the document timeline interleaved with audit items as
