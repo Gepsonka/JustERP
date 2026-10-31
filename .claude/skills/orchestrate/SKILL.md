@@ -73,6 +73,10 @@ Every ticket gets its own local Supabase stack (database with the real auth sche
 - Ports: ten per issue from 56000 (`56000 + (issue % 300) * 10`: API first, database second). Tokens from one stack are rejected by every other one (different issuer), which is how isolation shows.
 - The shared dev stack (`supabase start` in the main checkout, ports 54321/54322) is for the orchestrator's own `erp dev` only.
 
+## Repository skills
+
+The repo's conventions live in `skills/*.md` (clean code, FastAPI, Supabase, React, frontend testing, MCP, docs) and are also exposed to the main agent as Claude skills under `.claude/skills/<name>/SKILL.md` (symlinks to the same files, so there is one copy). Pi agents do not get pi's own skill catalogue (`--no-skills`: it is about 40 KB of every request); instead `dispatch.sh` writes an index of `skills/*.md` (name, when to use, path) into every brief and the agent reads the matching files on demand, in ranges. When you review, check the work against the same files. The `orchestrate` skill itself is never listed to workers. To add a skill, add `skills/NAME.md` with `name:` and `description:` front matter and a symlink `.claude/skills/NAME/SKILL.md` (`ln -s ../../../skills/NAME.md`).
+
 ## The 40-minute check timer (always armed)
 
 The main agent must never lose track of the pi agents. **Whenever you dispatch an agent (`dispatch.sh`) or send feedback (`feedback.sh`), make sure a check timer is armed**, and re-arm it at the end of every check:
