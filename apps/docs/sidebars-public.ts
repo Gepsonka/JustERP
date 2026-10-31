@@ -11,6 +11,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "Extensions",
+      link: { type: "doc", id: "extensions/lifecycle-hooks" },
+      items: ["extensions/lifecycle-hooks", "extensions/controllers"],
+    },
+    {
+      type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/optional-modules" },
       items: ["modules/optional-modules"],

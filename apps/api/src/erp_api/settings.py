@@ -42,6 +42,16 @@ class ApiSettings(BaseSettings):
     rate_limit_ip_window_seconds: float = Field(
         default=60.0, validation_alias="RATE_LIMIT_IP_WINDOW_SECONDS"
     )
+    # Global-decorator orphan check (issue #192): modules must register
+    # hooks/controllers from ``Module.register`` (``ctx.hooks.register`` /
+    # ``ctx.controllers``); the global ``@hook`` / ``@controller`` /
+    # ``@extends`` decorators are for tests and examples only. Off by
+    # default the engine logs one WARNING per decorated function or class
+    # that never reached the frozen registries; True turns it into a
+    # startup error instead.
+    strict_global_decorators: bool = Field(
+        default=False, validation_alias="STRICT_GLOBAL_DECORATORS"
+    )
 
     def cors_origins(self) -> list[str]:
         """Parsed allowlist: split on commas, drop blanks."""

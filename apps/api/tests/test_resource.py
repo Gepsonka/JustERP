@@ -839,3 +839,41 @@ def test_parse_order_by_unknown_field_lists_indexed_sorts() -> None:
 def test_parse_order_by_custom_sort_mentions_index_path() -> None:
     with pytest.raises(ValidationError, match="no per-tenant index covers custom-field sorts"):
         _parse_order_by(_indexed_sort_spec(), "custom.tier")
+
+
+async def test_value_error_hook_is_400_and_rolls_back(seed: dict[str, Any]) -> None:
+    """Issue #192: a bare ``ValueError`` from a hook maps to 400, not 500."""
+
+    async def _bad(doc: Any, ctx: Any) -> None:
+        if isinstance(doc, dict) and doc.get("company_name") == "Bad":
+            raise ValueError("bad company name")
+
+    app = _app_for(seed["tenant_a"], _registries(hook=_bad, event="validate"))
+    response = await _create(app, {"company_name": "Bad"})
+
+    assert response.status_code == 400, response.text
+    body = response.json()
+    assert body["type"] == "validation_error"
+    assert body["title"] == "bad company name"
+
+    admin = await _admin()
+    try:
+        companies = await admin.fetchval(
+            "SELECT count(*) FROM core.company WHERE tenant_id = $1", seed["tenant_a"]["tenant_id"]
+        )
+        assert companies == 0
+    finally:
+        await admin.close()
+
+
+async def test_non_value_error_hook_stays_500(seed: dict[str, Any]) -> None:
+    """Issue #192: only ``ValueError`` maps; anything else still escapes as a 500."""
+
+    async def _boom(doc: Any, ctx: Any) -> None:
+        raise RuntimeError("boom")
+
+    app = _app_for(seed["tenant_a"], _registries(hook=_boom, event="validate"))
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(f"/api/v1/resource/{ENTITY}", json={"company_name": "Bad"})
+    assert response.status_code == 500, response.text
