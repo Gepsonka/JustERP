@@ -38,7 +38,7 @@ import time
 from collections import OrderedDict, deque
 
 from erp_core.deps import CurrentContext
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Response
 
 #: Paths that never count against any bucket (no auth, no tenant data, or
 #: the tenant OpenAPI document, which stays freely fetchable).
@@ -89,6 +89,29 @@ class RateLimiter:
                 self._buckets.popitem(last=False)
             return None
 
+    def state(
+        self, key: str, *, limit: int, window: float, now: float | None = None
+    ) -> tuple[int, int]:
+        """Remaining budget and reset delay for ``key``, without consuming.
+
+        Returns ``(remaining, reset_seconds)`` where ``remaining`` is
+        ``limit`` minus the hits inside the current window (floored at
+        zero) and ``reset_seconds`` is whole seconds until the oldest hit
+        ages out (``0`` when the bucket is empty). Read-only: never
+        creates or trims buckets beyond dropping expired hits.
+        """
+        moment = time.monotonic() if now is None else now
+        cutoff = moment - window
+        with self._lock:
+            bucket = self._buckets.get(key)
+            if bucket is None:
+                return limit, 0
+            while bucket and bucket[0] <= cutoff:
+                bucket.popleft()
+            remaining = max(0, limit - len(bucket))
+            reset = max(0, int(bucket[0] + window - moment) + 1) if bucket else 0
+            return remaining, reset
+
 
 def retry_wait(retry_after: float) -> int:
     """Whole-second ``Retry-After`` for a fractional sliding-window delay."""
@@ -101,11 +124,25 @@ def rate_limited_response(retry_after: float) -> dict[str, object]:
     return {
         "type": "rate_limited",
         "title": "Rate limit exceeded, retry shortly",
+        "status": 429,
         "retry_after": wait,
     }
 
 
-async def require_rate_limit(request: Request, ctx: CurrentContext) -> None:
+def rate_limit_headers(*, limit: int, remaining: int, reset: int) -> dict[str, str]:
+    """IETF RateLimit header fields (issue #104, slice 1).
+
+    ``RateLimit-Reset`` is delta-seconds until the oldest hit in the window
+    ages out (``0`` when the bucket is empty); clients back off until then.
+    """
+    return {
+        "RateLimit-Limit": str(limit),
+        "RateLimit-Remaining": str(remaining),
+        "RateLimit-Reset": str(reset),
+    }
+
+
+async def require_rate_limit(request: Request, ctx: CurrentContext, response: Response) -> None:
     """Enforce the principal and tenant buckets for one verified caller.
 
     Wired as a router dependency on every authenticated router, so it runs
@@ -113,24 +150,54 @@ async def require_rate_limit(request: Request, ctx: CurrentContext) -> None:
     ``ctx`` carries the verified ``(tenant_id, principal_type, user_id)``
     and nothing unverified ever reaches a bucket key. Raises ``429`` with a
     ``Retry-After`` header when the principal or the tenant bucket overflows.
+
+    Every covered response — pass or 429 — carries the IETF RateLimit
+    fields (issue #104, slice 1): ``RateLimit-Limit``, ``RateLimit-Remaining``
+    and ``RateLimit-Reset`` for the caller's principal bucket, so clients can
+    back off before the next 429. The injected ``response`` carries the
+    headers on success; the raised ``429`` carries them on rejection.
     """
     settings = request.app.state.rate_limit_settings
     if not settings.rate_limit_enabled:
         return
     limiter: RateLimiter = request.app.state.rate_limiter
-    retry_after = limiter.check(
-        f"principal:{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}",
+    principal_key = f"principal:{ctx.tenant_id}:{ctx.principal_type}:{ctx.user_id}"
+    tenant_key = f"tenant:{ctx.tenant_id}"
+    principal_miss = limiter.check(
+        principal_key,
         limit=settings.rate_limit_max_requests,
         window=settings.rate_limit_window_seconds,
-    ) or limiter.check(
-        f"tenant:{ctx.tenant_id}",
-        limit=settings.rate_limit_tenant_max_requests,
-        window=settings.rate_limit_tenant_window_seconds,
     )
-    if retry_after is not None:
-        wait = retry_wait(retry_after)
+    tenant_miss = (
+        None
+        if principal_miss is not None
+        else limiter.check(
+            tenant_key,
+            limit=settings.rate_limit_tenant_max_requests,
+            window=settings.rate_limit_tenant_window_seconds,
+        )
+    )
+    tripped = principal_miss if principal_miss is not None else tenant_miss
+    if tripped is not None:
+        wait = retry_wait(tripped)
+        if principal_miss is not None:
+            blown_limit: int = settings.rate_limit_max_requests
+        else:
+            blown_limit = settings.rate_limit_tenant_max_requests
         raise HTTPException(
             status_code=429,
             detail="Rate limit exceeded, retry shortly",
-            headers={"Retry-After": str(wait)},
+            headers={
+                "Retry-After": str(wait),
+                **rate_limit_headers(limit=blown_limit, remaining=0, reset=wait),
+            },
         )
+    remaining, reset = limiter.state(
+        principal_key,
+        limit=settings.rate_limit_max_requests,
+        window=settings.rate_limit_window_seconds,
+    )
+    for name, value in rate_limit_headers(
+        limit=settings.rate_limit_max_requests, remaining=remaining, reset=reset
+    ).items():
+        response.headers[name] = value

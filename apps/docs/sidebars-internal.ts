@@ -37,6 +37,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "api/generic-api" },
       items: [
         "api/generic-api",
+        "api/openapi-contract",
         "api/module-routes",
         "api/modules",
         "api/settings",

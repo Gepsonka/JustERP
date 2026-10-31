@@ -47,6 +47,21 @@ on:
           on a fresh database
         type: boolean
         default: false
+      openapi:
+        description: >
+          Run the public API contract gate (issue #104, slice 1):
+          snapshot freshness, the diff-tool unit tests, and the
+          breaking-change gate against the PR base snapshot
+        type: boolean
+        default: false
+      base:
+        description: base commit for the breaking-change gate (empty skips it)
+        type: string
+        default: ""
+      head:
+        description: head commit for the breaking-change gate
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -276,6 +291,41 @@ jobs:
         run: >
           uv run python tools/ci/upgrade_snapshot.py
           --out /tmp/upgrade-snapshot.json
+
+  openapi:
+    if: inputs.openapi
+    name: openapi contract (snapshot + breaking-change gate)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The breaking-change gate diffs the snapshot at the PR base:
+          # it needs the full history, not a shallow checkout.
+          fetch-depth: 0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: snapshot freshness (live document matches the committed one)
+        run: uv run python apps/api/scripts/dump_openapi.py --check
+      - name: diff-tool unit tests
+        run: uv run pytest tools/ci/tests/test_openapi_diff.py -q -m "not db"
+      - name: breaking-change gate (base snapshot vs head, version bump required)
+        if: inputs.base != ''
+        env:
+          BASE: ${{ inputs.base }}
+        run: |
+          if git cat-file -e "$BASE:apps/api/openapi/openapi.v1.json" 2>/dev/null; then
+            git show "$BASE:apps/api/openapi/openapi.v1.json" > /tmp/openapi-base.json
+            python3 tools/ci/openapi_diff.py \
+              --base /tmp/openapi-base.json \
+              --head apps/api/openapi/openapi.v1.json \
+              --require-version-bump-on-breaking
+          else
+            echo "no base snapshot at $BASE; skipping the version-bump gate"
+          fi
 
   e2e:
     if: inputs.e2e

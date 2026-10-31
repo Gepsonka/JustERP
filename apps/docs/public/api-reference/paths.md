@@ -14,6 +14,155 @@ Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant diff
 
 OpenAPI version: `3.1.0`.
 
+## `/api/v1/export/{entity}`
+
+### `POST /api/v1/export/{entity}`
+
+Start Export Job
+
+Operation ID: `start_export_job_api_v1_export__entity__post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Bad columns, filters, format or limit |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/export/{entity}/{job_id}`
+
+### `GET /api/v1/export/{entity}/{job_id}`
+
+Export Job Status
+
+Operation ID: `export_job_status_api_v1_export__entity___job_id__get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown export |
+| `422` | Validation Error |
+
+## `/api/v1/export/{entity}/{job_id}/download`
+
+### `GET /api/v1/export/{entity}/{job_id}/download`
+
+Export Download
+
+Operation ID: `export_download_api_v1_export__entity___job_id__download_get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown export, not finished, or expired |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}`
+
+### `POST /api/v1/import/{entity}`
+
+Preview Import File
+
+Operation ID: `preview_import_file_api_v1_import__entity__post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unreadable file, too large, or unknown entity |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}`
+
+### `GET /api/v1/import/{entity}/{job_id}`
+
+Import Job Status
+
+Operation ID: `import_job_status_api_v1_import__entity___job_id__get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown import |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}/errors`
+
+### `GET /api/v1/import/{entity}/{job_id}/errors`
+
+Import Error Report
+
+Operation ID: `import_error_report_api_v1_import__entity___job_id__errors_get`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown import or no error report |
+| `422` | Validation Error |
+
+## `/api/v1/import/{entity}/{job_id}/run`
+
+### `POST /api/v1/import/{entity}/{job_id}/run`
+
+Run Import Job
+
+Operation ID: `run_import_job_api_v1_import__entity___job_id__run_post`
+
+Tags: `transfer`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad mapping, options, or the import already ran |
+| `404` | Unknown import |
+| `409` | A row conflicts (atomic import) |
+| `422` | Validation Error |
+
 ## `/api/v1/me`
 
 ### `GET /api/v1/me`
@@ -40,6 +189,82 @@ Tags: `meta`
 | --- | --- |
 | `200` | Successful Response |
 | `304` | Navigation unchanged (ETag match) |
+
+## `/api/v1/meta/theme`
+
+### `GET /api/v1/meta/theme`
+
+Read the tenant's theme (override plus compiled CSS)
+
+Operation ID: `read_theme_api_v1_meta_theme_get`
+
+Tags: `theme`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `304` | Theme unchanged (ETag match). |
+
+### `PUT /api/v1/meta/theme`
+
+Replace the tenant's theme (Tenant Admin only)
+
+Operation ID: `write_theme_api_v1_meta_theme_put`
+
+Tags: `theme`
+
+Request body: `object`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid tokens or a failing contrast pair (all listed). |
+| `403` | Missing the Tenant Admin role. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/theme`
+
+Reset the tenant's theme to the built-in default
+
+Operation ID: `delete_theme_api_v1_meta_theme_delete`
+
+Tags: `theme`
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | No tenant theme is set. |
+
+## `/api/v1/meta/theme/mode`
+
+### `GET /api/v1/meta/theme/mode`
+
+Read the caller's theme mode (light, dark, system)
+
+Operation ID: `read_theme_mode_api_v1_meta_theme_mode_get`
+
+Tags: `theme`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+### `PUT /api/v1/meta/theme/mode`
+
+Set the caller's theme mode
+
+Operation ID: `write_theme_mode_api_v1_meta_theme_mode_put`
+
+Tags: `theme`
+
+Request body: `object`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Mode must be light, dark, or system. |
+| `422` | Validation Error |
 
 ## `/api/v1/meta/{entity}`
 
@@ -150,6 +375,260 @@ Tags: `customization`
 | `404` | Unknown entity or field. |
 | `422` | Validation Error |
 
+## `/api/v1/meta/{entity}/customizations`
+
+### `GET /api/v1/meta/{entity}/customizations`
+
+List the tenant's customizations for one entity
+
+Operation ID: `list_customizations_api_v1_meta__entity__customizations_get`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `kind` | query | no | `string \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the entity read grant. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/customizations/preview`
+
+### `POST /api/v1/meta/{entity}/customizations/preview`
+
+Preview a view patch or property override without saving it
+
+Operation ID: `preview_customization_api_v1_meta__entity__customizations_preview_post`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+Request body: `CustomizationPreviewRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid patch or override. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity, view, or field. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/customizations/{customization_id}`
+
+### `DELETE /api/v1/meta/{entity}/customizations/{customization_id}`
+
+Discard one customization (orphaned or live)
+
+Operation ID: `discard_customization_api_v1_meta__entity__customizations__customization_id__delete`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `customization_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity or customization. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/customizations/{customization_id}/repoint`
+
+### `POST /api/v1/meta/{entity}/customizations/{customization_id}/repoint`
+
+Re-point an orphaned customization at a live target
+
+Operation ID: `repoint_customization_api_v1_meta__entity__customizations__customization_id__repoint_post`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `customization_id` | path | yes | `string` |
+
+Request body: `RepointRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid target, or the change would not apply. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity or customization. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/orphans`
+
+### `GET /api/v1/meta/{entity}/orphans`
+
+Report orphaned customizations (targets a module upgrade removed)
+
+Operation ID: `list_orphans_api_v1_meta__entity__orphans_get`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the entity read grant. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/property-overrides`
+
+### `POST /api/v1/meta/{entity}/property-overrides`
+
+Override one property of a module-defined field
+
+Operation ID: `create_property_override_api_v1_meta__entity__property_overrides_post`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+Request body: `PropertyOverrideCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Invalid field, property, value, or a loosening change. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity or field. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/property-overrides/{field}/{prop}`
+
+### `PATCH /api/v1/meta/{entity}/property-overrides/{field}/{prop}`
+
+Change an existing property override
+
+Operation ID: `update_property_override_api_v1_meta__entity__property_overrides__field___prop__patch`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `field` | path | yes | `string` |
+| `prop` | path | yes | `string` |
+
+Request body: `PropertyOverrideUpdate`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid value or a loosening change. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity, field, or override. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/{entity}/property-overrides/{field}/{prop}`
+
+Remove a property override (the module default applies again)
+
+Operation ID: `delete_property_override_api_v1_meta__entity__property_overrides__field___prop__delete`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `field` | path | yes | `string` |
+| `prop` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity, field, or override. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/view-patches`
+
+### `POST /api/v1/meta/{entity}/view-patches`
+
+Save the tenant's patch for one view (one row per view)
+
+Operation ID: `create_view_patch_api_v1_meta__entity__view_patches_post`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+Request body: `ViewPatchCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Invalid view, operations, or a patch already exists. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/view-patches/{view}`
+
+### `PATCH /api/v1/meta/{entity}/view-patches/{view}`
+
+Replace the tenant's patch for one view
+
+Operation ID: `update_view_patch_api_v1_meta__entity__view_patches__view__patch`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `view` | path | yes | `string` |
+
+Request body: `ViewPatchUpdate`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid operations. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity, view, or patch. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/{entity}/view-patches/{view}`
+
+Reset a view to default (delete the tenant's patches for it)
+
+Operation ID: `delete_view_patch_api_v1_meta__entity__view_patches__view__delete`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `view` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity, view, or patch. |
+| `422` | Validation Error |
+
 ## `/api/v1/meta/{entity}/views/{view_type}`
 
 ### `GET /api/v1/meta/{entity}/views/{view_type}`
@@ -215,6 +694,81 @@ Request body: `PreferencesPut`
 | `404` | Unknown entity or view type. |
 | `422` | Validation Error |
 
+## `/api/v1/modules`
+
+### `GET /api/v1/modules`
+
+List Modules
+
+Operation ID: `list_modules_api_v1_modules_get`
+
+Tags: `modules`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/modules/{name}`
+
+### `GET /api/v1/modules/{name}`
+
+Module Detail
+
+Operation ID: `module_detail_api_v1_modules__name__get`
+
+Tags: `modules`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/modules/{name}/disable`
+
+### `POST /api/v1/modules/{name}/disable`
+
+Disable Module
+
+Operation ID: `disable_module_api_v1_modules__name__disable_post`
+
+Tags: `modules`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+
+Request body: `DisableRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/modules/{name}/enable`
+
+### `POST /api/v1/modules/{name}/enable`
+
+Enable Module
+
+Operation ID: `enable_module_api_v1_modules__name__enable_post`
+
+Tags: `modules`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `name` | path | yes | `string` |
+
+Request body: `EnableRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
 ## `/api/v1/openapi.json`
 
 ### `GET /api/v1/openapi.json`
@@ -229,6 +783,31 @@ Tags: `meta`
 | --- | --- |
 | `200` | Successful Response |
 | `304` | Document unchanged (ETag match) |
+
+## `/api/v1/permissions/inspect`
+
+### `GET /api/v1/permissions/inspect`
+
+Inspect Permission
+
+Operation ID: `inspect_permission_api_v1_permissions_inspect_get`
+
+Tags: `permissions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | query | yes | `string (uuid)` |
+| `entity_key` | query | yes | `string` |
+| `right` | query | yes | `string` |
+| `document_id` | query | no | `string (uuid) \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad entity key or right. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown entity or foreign user. |
+| `422` | Validation Error |
 
 ## `/api/v1/resource/{entity}`
 
@@ -267,13 +846,14 @@ Tags: `resource`
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity |
-| `422` | Validation Error |
+| `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/aggregate`
 
@@ -302,6 +882,89 @@ Tags: `resource`
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
+## `/api/v1/resource/{entity}/attachments/uploads`
+
+### `POST /api/v1/resource/{entity}/attachments/uploads`
+
+Request Parentless Attachment Upload
+
+Operation ID: `request_parentless_attachment_upload_api_v1_resource__entity__attachments_uploads_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Validation failed |
+| `404` | Unknown entity |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/attachments/{attachment_id}`
+
+### `GET /api/v1/resource/{entity}/attachments/{attachment_id}`
+
+Read Document Attachment
+
+Operation ID: `read_document_attachment_api_v1_resource__entity__attachments__attachment_id__get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/resource/{entity}/attachments/{attachment_id}`
+
+Remove Document Attachment
+
+Operation ID: `remove_document_attachment_api_v1_resource__entity__attachments__attachment_id__delete`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/attachments/{attachment_id}/finalize`
+
+### `POST /api/v1/resource/{entity}/attachments/{attachment_id}/finalize`
+
+Finalize Document Attachment Upload
+
+Operation ID: `finalize_document_attachment_upload_api_v1_resource__entity__attachments__attachment_id__finalize_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `attachment_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Validation failed or missing object |
+| `404` | Unknown entity or attachment |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}/bulk`
 
 ### `POST /api/v1/resource/{entity}/bulk`
@@ -316,6 +979,7 @@ Tags: `resource`
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
 | `atomic` | query | no | `boolean` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -323,7 +987,7 @@ Tags: `resource`
 | `400` | Bad mode, too many items, or an item failed (atomic) |
 | `404` | Unknown entity |
 | `409` | An item is stale or conflicts (atomic) |
-| `422` | Validation Error |
+| `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/search`
 
@@ -362,10 +1026,12 @@ Tags: `resource`
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
+| `fields` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
+| `400` | Bad fields selection |
 | `404` | Unknown entity or document |
 | `422` | Validation Error |
 
@@ -381,6 +1047,7 @@ Tags: `resource`
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
+| `If-Match` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -426,6 +1093,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `action` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -433,6 +1101,52 @@ Tags: `resource`
 | `400` | Wrong state, non-submittable entity or bad version |
 | `404` | Unknown entity, document or action |
 | `409` | Stale version or name clash on amend |
+| `422` | Idempotency key reused with a different body |
+
+## `/api/v1/resource/{entity}/{document_id}/attachments`
+
+### `GET /api/v1/resource/{entity}/{document_id}/attachments`
+
+List Document Attachments
+
+Operation ID: `list_document_attachments_api_v1_resource__entity___document_id__attachments_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+| `field_name` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad limit |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/{document_id}/attachments/uploads`
+
+### `POST /api/v1/resource/{entity}/{document_id}/attachments/uploads`
+
+Request Document Attachment Upload
+
+Operation ID: `request_document_attachment_upload_api_v1_resource__entity___document_id__attachments_uploads_post`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Validation failed |
+| `404` | Unknown entity or document |
 | `422` | Validation Error |
 
 ## `/api/v1/resource/{entity}/{document_id}/comments`
@@ -471,13 +1185,14 @@ Tags: `resource`
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity or document |
-| `422` | Validation Error |
+| `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/{document_id}/comments/{comment_id}`
 
@@ -643,6 +1358,177 @@ Tags: `settings`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity |
 | `409` | Stale version |
+| `422` | Validation Error |
+
+## `/api/v1/shares`
+
+### `GET /api/v1/shares`
+
+List Shares
+
+Operation ID: `list_shares_api_v1_shares_get`
+
+Tags: `shares`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity_key` | query | yes | `string` |
+| `document_id` | query | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad entity key. |
+| `403` | Missing the share right. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+### `POST /api/v1/shares`
+
+Create Share
+
+Operation ID: `create_share_api_v1_shares_post`
+
+Tags: `shares`
+
+Request body: `ShareCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Unknown entity, document, or user. |
+| `403` | Missing the share right or granting an unheld right. |
+| `404` | Unknown entity or document. |
+| `422` | Validation Error |
+
+## `/api/v1/shares/{share_id}`
+
+### `DELETE /api/v1/shares/{share_id}`
+
+Delete Share
+
+Operation ID: `delete_share_api_v1_shares__share_id__delete`
+
+Tags: `shares`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `share_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `204` | Share revoked. |
+| `403` | Missing the share right. |
+| `404` | Unknown share. |
+| `422` | Validation Error |
+
+## `/api/v1/webhooks/deliveries/{delivery_id}/redeliver`
+
+### `POST /api/v1/webhooks/deliveries/{delivery_id}/redeliver`
+
+Redeliver Delivery
+
+Operation ID: `redeliver_delivery_api_v1_webhooks_deliveries__delivery_id__redeliver_post`
+
+Tags: `webhooks`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `delivery_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `202` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/webhooks/event-types`
+
+### `GET /api/v1/webhooks/event-types`
+
+List Event Types
+
+Operation ID: `list_event_types_api_v1_webhooks_event_types_get`
+
+Tags: `webhooks`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/webhooks/subscriptions`
+
+### `POST /api/v1/webhooks/subscriptions`
+
+Create Subscription
+
+Operation ID: `create_subscription_api_v1_webhooks_subscriptions_post`
+
+Tags: `webhooks`
+
+Request body: `SubscriptionCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/webhooks/subscriptions/{subscription_id}/deliveries`
+
+### `GET /api/v1/webhooks/subscriptions/{subscription_id}/deliveries`
+
+List Subscription Deliveries
+
+Operation ID: `list_subscription_deliveries_api_v1_webhooks_subscriptions__subscription_id__deliveries_get`
+
+Tags: `webhooks`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `subscription_id` | path | yes | `string (uuid)` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/webhooks/subscriptions/{subscription_id}/secret/rotate`
+
+### `POST /api/v1/webhooks/subscriptions/{subscription_id}/secret/rotate`
+
+Rotate Secret
+
+Operation ID: `rotate_secret_api_v1_webhooks_subscriptions__subscription_id__secret_rotate_post`
+
+Tags: `webhooks`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `subscription_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/webhooks/subscriptions/{subscription_id}/test`
+
+### `POST /api/v1/webhooks/subscriptions/{subscription_id}/test`
+
+Send Test Event
+
+Operation ID: `send_test_event_api_v1_webhooks_subscriptions__subscription_id__test_post`
+
+Tags: `webhooks`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `subscription_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `202` | Successful Response |
 | `422` | Validation Error |
 
 ## `/health`

@@ -12,6 +12,16 @@ GENERATED — do not edit by hand. Regenerate with:
 
 Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
+## `Body_preview_import_file_api_v1_import__entity__post`
+
+Type: `object`
+
+Required: `file`
+
+| Property | Type |
+| --- | --- |
+| `file` | `string` |
+
 ## `CompiledEntity`
 
 Type: `object`
@@ -21,6 +31,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | Property | Type |
 | --- | --- |
 | `fields` | `array[CompiledField]` |
+| `has_attachments` | `boolean` |
 | `is_child` | `boolean` |
 | `is_submittable` | `boolean` |
 | `key` | `string` |
@@ -45,6 +56,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `allow_on_submit` | `boolean` |
 | `default` | `JsonValue` |
 | `depends_on` | `string \| null` |
+| `ignore_user_permissions` | `boolean` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
 | `label` | `string` |
@@ -119,6 +131,79 @@ Required: `name`, `type`, `label`
 | `required` | `boolean` |
 | `type` | `string` |
 
+## `CustomizationItem`
+
+Type: `object`
+
+Required: `id`, `kind`, `target`, `payload`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string` |
+| `kind` | `string` |
+| `orphan_reason` | `string \| null` |
+| `orphaned` | `boolean` |
+| `payload` | `object` |
+| `target` | `string` |
+
+## `CustomizationPreviewRequest`
+
+Type: `object`
+
+Required: `kind`
+
+| Property | Type |
+| --- | --- |
+| `field` | `string \| null` |
+| `kind` | `string` |
+| `operations` | `array[object] \| null` |
+| `property` | `string \| null` |
+| `value` | `object` |
+| `view` | `string \| null` |
+
+## `DisableRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `force` | `boolean` |
+| `preview` | `boolean` |
+
+## `DisableResultOut`
+
+Type: `object`
+
+Required: `target`
+
+| Property | Type |
+| --- | --- |
+| `applied` | `boolean` |
+| `target` | `string` |
+| `to_disable` | `array[string]` |
+| `unaffected` | `array[string]` |
+
+## `EnableRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `preview` | `boolean` |
+
+## `EnableResultOut`
+
+Type: `object`
+
+Required: `requested`
+
+| Property | Type |
+| --- | --- |
+| `already_enabled` | `array[string]` |
+| `applied` | `boolean` |
+| `requested` | `string` |
+| `to_enable` | `array[string]` |
+
 ## `HTTPValidationError`
 
 Type: `object`
@@ -127,9 +212,81 @@ Type: `object`
 | --- | --- |
 | `detail` | `array[ValidationError]` |
 
+## `InspectorLayer`
+
+Type: `object`
+
+Required: `layer`, `effect`, `detail`
+
+| Property | Type |
+| --- | --- |
+| `detail` | `object` |
+| `effect` | `string` |
+| `layer` | `string` |
+
+## `InspectorResult`
+
+Type: `object`
+
+Required: `user_id`, `entity_key`, `right`, `document_id`, `allowed`, `layers`
+
+| Property | Type |
+| --- | --- |
+| `allowed` | `boolean` |
+| `document_id` | `string \| null` |
+| `entity_key` | `string` |
+| `layers` | `array[InspectorLayer]` |
+| `right` | `string` |
+| `user_id` | `string` |
+
 ## `JsonValue`
 
 Type: `string | integer | number | boolean | array[JsonValue] | object | null`
+
+## `ModuleDetailOut`
+
+Type: `object`
+
+Required: `name`, `title`, `version`
+
+| Property | Type |
+| --- | --- |
+| `application` | `boolean` |
+| `author` | `string \| null` |
+| `auto_install` | `boolean \| array[string]` |
+| `category` | `string \| null` |
+| `demo` | `array[string]` |
+| `dependents` | `array[string]` |
+| `depends` | `array[string]` |
+| `description` | `string \| null` |
+| `enabled` | `boolean` |
+| `icon` | `string \| null` |
+| `installed` | `boolean` |
+| `name` | `string` |
+| `provides_entities` | `array[ProvidedEntityOut]` |
+| `provides_roles` | `array[string]` |
+| `summary` | `string \| null` |
+| `title` | `string` |
+| `version` | `string` |
+| `website` | `string \| null` |
+
+## `ModuleSummaryOut`
+
+Type: `object`
+
+Required: `name`, `title`
+
+| Property | Type |
+| --- | --- |
+| `application` | `boolean` |
+| `category` | `string \| null` |
+| `dependents` | `array[string]` |
+| `enabled` | `boolean` |
+| `icon` | `string \| null` |
+| `installed` | `boolean` |
+| `name` | `string` |
+| `summary` | `string \| null` |
+| `title` | `string` |
 
 ## `NavigationEntryOut`
 
@@ -176,6 +333,62 @@ Type: `object`
 | `default_sort` | `SortSpec \| null` |
 | `saved_filters` | `array[SavedFilter]` |
 
+## `PropertyOverrideCreate`
+
+Type: `object`
+
+Required: `field`, `property`, `value`
+
+| Property | Type |
+| --- | --- |
+| `field` | `string` |
+| `property` | `string` |
+| `value` | `object` |
+
+## `PropertyOverrideResponse`
+
+Type: `object`
+
+Required: `id`, `field`, `property`, `value`
+
+| Property | Type |
+| --- | --- |
+| `field` | `string` |
+| `id` | `string` |
+| `orphaned` | `boolean` |
+| `property` | `string` |
+| `value` | `object` |
+
+## `PropertyOverrideUpdate`
+
+Type: `object`
+
+Required: `value`
+
+| Property | Type |
+| --- | --- |
+| `value` | `object` |
+
+## `ProvidedEntityOut`
+
+Type: `object`
+
+Required: `key`, `label`
+
+| Property | Type |
+| --- | --- |
+| `key` | `string` |
+| `label` | `string` |
+
+## `RepointRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `field` | `string \| null` |
+| `target` | `string \| null` |
+
 ## `SavedFilter`
 
 Type: `object`
@@ -187,6 +400,39 @@ Required: `name`, `filter`
 | `filter` | `object` |
 | `name` | `string` |
 
+## `ShareCreate`
+
+Type: `object`
+
+Required: `entity_key`, `document_id`
+
+| Property | Type |
+| --- | --- |
+| `can_share` | `boolean` |
+| `can_submit` | `boolean` |
+| `can_write` | `boolean` |
+| `document_id` | `string (uuid)` |
+| `entity_key` | `string` |
+| `shared_with_user_id` | `string (uuid) \| null` |
+
+## `ShareOut`
+
+Type: `object`
+
+Required: `id`, `entity_key`, `document_id`, `shared_with_user_id`, `can_write`, `can_submit`, `can_share`, `created_by`, `created_at`
+
+| Property | Type |
+| --- | --- |
+| `can_share` | `boolean` |
+| `can_submit` | `boolean` |
+| `can_write` | `boolean` |
+| `created_at` | `string` |
+| `created_by` | `string (uuid) \| null` |
+| `document_id` | `string (uuid)` |
+| `entity_key` | `string` |
+| `id` | `string (uuid)` |
+| `shared_with_user_id` | `string (uuid) \| null` |
+
 ## `SortSpec`
 
 Type: `object`
@@ -197,6 +443,19 @@ Required: `field`
 | --- | --- |
 | `direction` | `string` |
 | `field` | `string` |
+
+## `SubscriptionCreate`
+
+Type: `object`
+
+Required: `title`, `target_url`, `event_types`
+
+| Property | Type |
+| --- | --- |
+| `active` | `boolean` |
+| `event_types` | `array[string]` |
+| `target_url` | `string` |
+| `title` | `string` |
 
 ## `SwitchTenantRequest`
 
@@ -221,6 +480,28 @@ Required: `id`, `name`, `slug`, `current`
 | `name` | `string` |
 | `slug` | `string` |
 
+## `ThemeModeResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `mode` | `string` |
+
+## `ThemeResponse`
+
+Type: `object`
+
+Required: `id`, `name`, `css`, `etag`
+
+| Property | Type |
+| --- | --- |
+| `css` | `string` |
+| `etag` | `string` |
+| `id` | `string` |
+| `name` | `string` |
+| `override` | `object \| null` |
+
 ## `ValidationError`
 
 Type: `object`
@@ -234,3 +515,38 @@ Required: `loc`, `msg`, `type`
 | `loc` | `array[string \| integer]` |
 | `msg` | `string` |
 | `type` | `string` |
+
+## `ViewPatchCreate`
+
+Type: `object`
+
+Required: `view`, `operations`
+
+| Property | Type |
+| --- | --- |
+| `operations` | `array[object]` |
+| `view` | `string` |
+
+## `ViewPatchResponse`
+
+Type: `object`
+
+Required: `id`, `view`, `target`, `operations`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string` |
+| `operations` | `array[object]` |
+| `orphaned` | `boolean` |
+| `target` | `string` |
+| `view` | `string` |
+
+## `ViewPatchUpdate`
+
+Type: `object`
+
+Required: `operations`
+
+| Property | Type |
+| --- | --- |
+| `operations` | `array[object]` |

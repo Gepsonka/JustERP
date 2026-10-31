@@ -1225,7 +1225,10 @@ async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> N
             json={"tenant_id": str(seed["tenant_b"]["tenant_id"])},
         )
         assert response.status_code == 403
-        assert response.json() == {"detail": "Not a member of the requested tenant"}
+        body = response.json()
+        assert body["type"] == "forbidden"
+        assert body["status"] == 403
+        assert body["title"] == "Not a member of the requested tenant"
 
         active = await admin.fetchval(
             'SELECT active_tenant_id FROM core."user" WHERE id = $1', seed["tenant_a"]["user_id"]

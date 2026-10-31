@@ -159,6 +159,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "modules": json.dumps(modules),
         "db": flag("db"),
         "e2e": flag("e2e"),
+        "openapi": flag("openapi"),
         "licenses": flag("licenses"),
         "docs": flag("docs"),
         "minimal": flag("minimal"),
