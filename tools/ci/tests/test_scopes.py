@@ -37,9 +37,10 @@ def test_glob_matching() -> None:
 
 def test_leaf_change_runs_only_that_scope() -> None:
     assert run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py") == {"erp-remote-sdk"}
-    # API changes also run the db job (it runs pytest -m db for the API)
-    # and the bench scope (its unit tests import erp_api).
-    assert run("apps/api/src/erp_api/main.py") == {"api", "bench", "e2e", "db"}
+    # API changes also run the db job (it runs pytest -m db for the API),
+    # the bench scope (its unit tests import erp_api), and the api-reference
+    # scope (its drift test regenerates the OpenAPI reference from the API).
+    assert run("apps/api/src/erp_api/main.py") == {"api", "api-reference", "bench", "e2e", "db"}
     # Worker changes also run the db job (it runs pytest -m db for the worker).
     assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db"}
 
@@ -83,9 +84,10 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     assert run("skills/REACT.md") == {"docs"}
     # The lockfile feeds every frontend build, the docs build and the license check.
     assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "ui", "web"}
-    # Docs plus code: both run (bench follows the API change).
+    # Docs plus code: both run (bench and api-reference follow the API change).
     assert run("apps/docs/internal/runbooks/migrations.md", "apps/api/src/erp_api/main.py") == {
         "api",
+        "api-reference",
         "bench",
         "e2e",
         "db",
@@ -98,6 +100,18 @@ def test_bench_scope_selection() -> None:
     # depends on it, and the benchmark run itself is never CI.
     assert run("tools/bench/src/erp_bench/stats.py") == {"bench"}
     assert run("tools/bench/tests/test_stats.py") == {"bench"}
+
+
+def test_api_reference_scope_selection() -> None:
+    # The generator and the pages it produces run the drift check plus the
+    # docs build (the generator lives under apps/docs/**). An API change
+    # re-runs the drift check because the scope depends on the API.
+    assert run("apps/docs/scripts/generate_api_reference.py") == {
+        "api-reference",
+        "docs",
+    }
+    assert run("apps/docs/public/api-reference/paths.md") == {"api-reference", "docs"}
+    assert "api-reference" in run("apps/api/src/erp_api/main.py")
     # erp-core changes retest bench (it imports erp_core).
     assert "bench" in run("packages/erp-core/src/erp_core/db.py")
 
