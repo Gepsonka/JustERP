@@ -581,7 +581,8 @@ async def finalize_document_attachment_upload(
 ) -> JSONResponse:
     """Verify the stored object and mark the upload ``attached`` (§20)."""
     wanted = _attachment_id_or_404(entity, attachment_id)
-    body = await _json_body(request)
+    # The checksum is optional, so an empty body finalizes as-is.
+    body = await _json_body(request) if await request.body() else {}
     result = await finalize_attachment_upload(
         _engine(ctx, tx, registries), entity, wanted, body, store=store
     )
