@@ -1,3 +1,8 @@
+---
+name: docs-docusaurus
+description: Documentation specialist. Use for any documentation work: all JustERP docs are written in Docusaurus (apps/docs: internal for contributors, public for users, admins and module developers); never another generator, wiki or document tool. Covers where docs live, what to write, the generated API reference and the docs build.
+---
+
 # Documentation (Docusaurus)
 
 **Directive: all JustERP documentation is written in Docusaurus.** There is one documentation system; no other generator, wiki or document tool is used.
