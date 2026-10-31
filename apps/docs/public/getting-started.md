@@ -57,6 +57,9 @@ tenant you are not a member of is refused and never signs you out.
 
 This site is the help. Start with
 [Working with documents](working-with-documents.md) to learn lists and
-forms. The Settings button in the sidebar and the Help entry are
-placeholders in this build — they tell you the feature is not available
-rather than doing nothing.
+forms. The Help entry in the sidebar is a placeholder in this build —
+it tells you the feature is not available rather than doing nothing.
+The sidebar shows a **Settings** area only when an enabled app has a
+settings page (a record type that has exactly one record for the whole
+workspace, which opens straight as a form with no list). None of the
+bundled apps has one yet.
