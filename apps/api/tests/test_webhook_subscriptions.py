@@ -117,9 +117,7 @@ async def seed(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]]
                     "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
-                await admin.execute(
-                    "DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"]
-                )
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -130,7 +128,9 @@ async def seed(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]]
             await admin.close()
 
 
-def _ctx_for(member: dict[str, UUID], *, roles: tuple[str, ...] = ("Tenant Admin",)) -> RequestContext:
+def _ctx_for(
+    member: dict[str, UUID], *, roles: tuple[str, ...] = ("Tenant Admin",)
+) -> RequestContext:
     return RequestContext(
         user_id=str(member["user_id"]),
         tenant_id=str(member["tenant_id"]),
@@ -258,14 +258,10 @@ async def test_rotate_test_and_redeliver_flow(seed: dict[str, Any]) -> None:
         assert rotated.status_code == 200, rotated.text
         assert rotated.json()["secret"]
         assert rotated.json()["secret"] != first_secret
-        tested = await client.post(
-            f"/api/v1/webhooks/subscriptions/{subscription_id}/test"
-        )
+        tested = await client.post(f"/api/v1/webhooks/subscriptions/{subscription_id}/test")
         assert tested.status_code == 202, tested.text
         delivery_id = tested.json()["delivery_id"]
-        log = await client.get(
-            f"/api/v1/webhooks/subscriptions/{subscription_id}/deliveries"
-        )
+        log = await client.get(f"/api/v1/webhooks/subscriptions/{subscription_id}/deliveries")
         assert log.status_code == 200, log.text
         assert log.json()["secret_configured"] is True
         entries = log.json()["deliveries"]
@@ -293,9 +289,7 @@ async def test_test_requires_secret(seed: dict[str, Any]) -> None:
         )
         assert created.status_code == 201, created.text
         subscription_id = created.json()["id"]
-        tested = await client.post(
-            f"/api/v1/webhooks/subscriptions/{subscription_id}/test"
-        )
+        tested = await client.post(f"/api/v1/webhooks/subscriptions/{subscription_id}/test")
         assert tested.status_code == 400, tested.text
 
 
@@ -351,9 +345,7 @@ async def test_disable_stops_pending_deliveries(seed: dict[str, Any]) -> None:
         )
         assert created.status_code == 201, created.text
         subscription_id = created.json()["id"]
-        tested = await client.post(
-            f"/api/v1/webhooks/subscriptions/{subscription_id}/test"
-        )
+        tested = await client.post(f"/api/v1/webhooks/subscriptions/{subscription_id}/test")
         assert tested.status_code == 202, tested.text
         current = await client.get(f"/api/v1/resource/{ENTITY}/{subscription_id}")
         assert current.status_code == 200, current.text
@@ -362,8 +354,6 @@ async def test_disable_stops_pending_deliveries(seed: dict[str, Any]) -> None:
             json={"active": False, "version": current.json()["version"]},
         )
         assert patched.status_code == 200, patched.text
-        log = await client.get(
-            f"/api/v1/webhooks/subscriptions/{subscription_id}/deliveries"
-        )
+        log = await client.get(f"/api/v1/webhooks/subscriptions/{subscription_id}/deliveries")
         assert log.status_code == 200, log.text
         assert log.json()["deliveries"][0]["status"] == "dead"

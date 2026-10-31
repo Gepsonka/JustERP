@@ -13,10 +13,7 @@ from datetime import datetime
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
-import asyncpg
-
 from erp_core.db import EngineConnection
-
 from erp_core.webhooks.config import WebhookSettings
 from erp_core.webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
 
@@ -124,12 +121,15 @@ async def has_secret(
     subscription_id: UUID,
 ) -> bool:
     """Whether a signing secret is provisioned (never returns the secret)."""
-    return await connection.fetchval(
-        "SELECT exists(SELECT 1 FROM core.webhook_secret"
-        " WHERE subscription_id = $1 AND tenant_id = $2)",
-        subscription_id,
-        tenant_id,
-    ) or False
+    return (
+        await connection.fetchval(
+            "SELECT exists(SELECT 1 FROM core.webhook_secret"
+            " WHERE subscription_id = $1 AND tenant_id = $2)",
+            subscription_id,
+            tenant_id,
+        )
+        or False
+    )
 
 
 async def get_secret(

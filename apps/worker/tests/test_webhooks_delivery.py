@@ -98,9 +98,7 @@ async def worker() -> AsyncIterator[asyncpg.Connection]:
 @pytest_asyncio.fixture
 async def engine_pool() -> AsyncIterator[asyncpg.Pool]:
     pool = await asyncpg.create_pool(
-        WORKER_DSN.replace("erp_worker", "erp_engine")
-        if "erp_worker" in WORKER_DSN
-        else ADMIN_DSN,
+        WORKER_DSN.replace("erp_worker", "erp_engine") if "erp_worker" in WORKER_DSN else ADMIN_DSN,
         min_size=1,
         max_size=5,
         statement_cache_size=0,
@@ -140,9 +138,7 @@ async def seed(
     finally:
         get_webhook_settings.cache_clear()
         for tenant_id in state["tenants"]:
-            await admin.execute(
-                "DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant_id)
             await admin.execute(
                 "DELETE FROM pgmq.q_webhooks WHERE message->>'tenant_id' = $1",
                 str(tenant_id),
@@ -154,12 +150,8 @@ async def seed(
             await admin.execute(
                 "DELETE FROM events.handler_deliveries WHERE tenant_id = $1", tenant_id
             )
-            await admin.execute(
-                "DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id
-            )
-            await admin.execute(
-                "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant_id)
             await admin.execute(
                 "DELETE FROM core.webhook_subscription WHERE tenant_id = $1", tenant_id
             )
@@ -243,9 +235,7 @@ async def test_success_marks_delivery_and_signs(
         "document_id": str(document_id),
         "payload": {"title": "Acme"},
     }
-    msg_id = await worker.fetchval(
-        "SELECT pgmq.send('events', $1::jsonb)", json.dumps(body)
-    )
+    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
         worker,
@@ -295,18 +285,26 @@ async def test_receiver_sample_verifies_worker_delivery(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval(
-        "SELECT pgmq.send('events', $1::jsonb)", json.dumps(body)
-    )
+    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
-        worker, engine_pool, queue="events", pgmq_msg_id=int(msg_id), body=body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="events",
+        pgmq_msg_id=int(msg_id),
+        body=body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     (deliver_id, deliver_body), *_ = await _queue_messages(admin, tenant_id)
     await process_message(
-        worker, engine_pool, queue="webhooks", pgmq_msg_id=deliver_id, body=deliver_body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="webhooks",
+        pgmq_msg_id=deliver_id,
+        body=deliver_body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     # --- docs/public/administration/webhooks.md sample (Python) ---
     seen = RECEIVED[0]
@@ -336,25 +334,38 @@ async def test_retry_then_success(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval(
-        "SELECT pgmq.send('events', $1::jsonb)", json.dumps(body)
-    )
+    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
-        worker, engine_pool, queue="events", pgmq_msg_id=int(msg_id), body=body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="events",
+        pgmq_msg_id=int(msg_id),
+        body=body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     (first_id, first_body), *_ = await _queue_messages(admin, tenant_id)
     await process_message(
-        worker, engine_pool, queue="webhooks", pgmq_msg_id=first_id, body=first_body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="webhooks",
+        pgmq_msg_id=first_id,
+        body=first_body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"], row["last_status_code"]) == ("failed", 1, 500)
     (second_id, second_body), *_ = await _queue_messages(admin, tenant_id)
     await process_message(
-        worker, engine_pool, queue="webhooks", pgmq_msg_id=second_id, body=second_body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="webhooks",
+        pgmq_msg_id=second_id,
+        body=second_body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"]) == ("succeeded", 2)
@@ -380,13 +391,16 @@ async def test_dead_after_max_attempts(
         "document_id": str(uuid.uuid4()),
         "payload": {},
     }
-    msg_id = await worker.fetchval(
-        "SELECT pgmq.send('events', $1::jsonb)", json.dumps(body)
-    )
+    msg_id = await worker.fetchval("SELECT pgmq.send('events', $1::jsonb)", json.dumps(body))
     assert msg_id is not None
     await process_message(
-        worker, engine_pool, queue="events", pgmq_msg_id=int(msg_id), body=body,
-        handlers=webhooks.handlers, jobs=webhooks.jobs,
+        worker,
+        engine_pool,
+        queue="events",
+        pgmq_msg_id=int(msg_id),
+        body=body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
     )
     for _ in range(MAX_ATTEMPTS):
         queued = await _queue_messages(admin, tenant_id)
@@ -394,8 +408,13 @@ async def test_dead_after_max_attempts(
             break
         queued_id, job_body = queued[0]
         await process_message(
-            worker, engine_pool, queue="webhooks", pgmq_msg_id=queued_id, body=job_body,
-            handlers=webhooks.handlers, jobs=webhooks.jobs,
+            worker,
+            engine_pool,
+            queue="webhooks",
+            pgmq_msg_id=queued_id,
+            body=job_body,
+            handlers=webhooks.handlers,
+            jobs=webhooks.jobs,
         )
     row = await _delivery(admin, tenant_id)
     assert row["status"] == "dead"

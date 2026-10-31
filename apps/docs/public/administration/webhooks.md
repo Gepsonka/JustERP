@@ -49,6 +49,7 @@ import hashlib
 import hmac
 import time
 
+
 def verify(secret: bytes, body: bytes, signature: str) -> None:
     timestamp_raw, _, digest = signature.partition(",v1=")
     assert timestamp_raw.startswith("t="), "malformed signature"

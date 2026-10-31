@@ -38,9 +38,7 @@ router = APIRouter(
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 ReadGrant = Annotated[CurrentContext, Depends(require_permission(SUBSCRIPTION_ENTITY, "read"))]
-CreateGrant = Annotated[
-    CurrentContext, Depends(require_permission(SUBSCRIPTION_ENTITY, "create"))
-]
+CreateGrant = Annotated[CurrentContext, Depends(require_permission(SUBSCRIPTION_ENTITY, "create"))]
 WriteGrant = Annotated[CurrentContext, Depends(require_permission(SUBSCRIPTION_ENTITY, "write"))]
 
 
@@ -114,9 +112,7 @@ async def list_event_types(ctx: ReadGrant, tx: TransactionContext) -> JSONRespon
     events are subscribed by exact name. Tenant-independent catalog data.
     """
     del ctx
-    rows = await tx.connection.fetch(
-        "SELECT key FROM meta.entity WHERE is_active ORDER BY key"
-    )
+    rows = await tx.connection.fetch("SELECT key FROM meta.entity WHERE is_active ORDER BY key")
     entity_keys = [str(row["key"]) for row in rows]
     return JSONResponse(content={"event_types": catalog.standard_event_types(entity_keys)})
 
@@ -181,12 +177,15 @@ async def send_test_event(
     subscription = await _get_subscription_or_404(tx, tenant_id, subscription_id)
     if not subscription["active"]:
         raise ValidationError("Subscription is disabled; enable it before testing.")
-    if await service.get_secret(
-        tx.connection,
-        tenant_id=tenant_id,
-        subscription_id=subscription_id,
-        settings=get_webhook_settings(),
-    ) is None:
+    if (
+        await service.get_secret(
+            tx.connection,
+            tenant_id=tenant_id,
+            subscription_id=subscription_id,
+            settings=get_webhook_settings(),
+        )
+        is None
+    ):
         raise ValidationError("No secret provisioned; rotate the secret before testing.")
     event_id = uuid4()
     delivery_id, _ = await service.create_delivery(
@@ -245,7 +244,7 @@ async def list_subscription_deliveries(
                     "updated_at": row["updated_at"].isoformat(),
                 }
                 for row in rows
-            ]
+            ],
         }
     )
 
