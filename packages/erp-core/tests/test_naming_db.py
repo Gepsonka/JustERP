@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -26,7 +27,9 @@ from erp_core.db import close_pool, engine_transaction_for, get_pool
 from erp_core.metadata import compiler as compiler_module
 from erp_core.metadata.compiler import get_compiled_entity
 
-ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
 
 pytestmark = pytest.mark.db
 
