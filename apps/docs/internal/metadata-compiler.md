@@ -89,3 +89,73 @@ request handling: drains are deferred to `loop.call_soon`.
 3. `erp metadata compile --check` compiles every installed entity for
    every tenant and reports `FAIL tenant: entity: [entity][layer] detail`
    with a non-zero exit; run it after any metadata change.
+
+## Customization layers (tenant safety rules)
+
+Tenant customizations live in `meta.customization` as separate layers, so
+a module upgrade never overwrites them (normative: `ARCHITECTURE.md` §8;
+code: `packages/erp-core/src/erp_core/metadata/customizations.py`).
+
+### Kinds and payloads
+
+Every row names a `kind` from an explicit registry; writing an unknown
+kind or a malformed payload is rejected at write time with an error
+naming the kind and the property — never at compile time.
+
+| Kind | What it does | Consumer |
+| ---- | ------------ | -------- |
+| `custom_field` | Adds a field stored in `custom` JSONB | Compiler layer 3 |
+| `property_override` | Changes one property of an existing field (or the entity label) | Compiler layer 3, via the patch engine |
+| `view_patch` | Moves, hides, inserts, or regroups layout elements | Compiler layer 3 |
+| `naming_override` | Replaces the naming series | Compiler (`naming`) |
+| `permission_rule` | Narrows role grants (subset of the module grant) | `PermissionStore.for_entity`, per request |
+| `record_rule` | Adds a row-level filter, ANDed with module rules | `PermissionStore.for_entity`, per request |
+| `workflow`, `print_format`, `report`, `automation`, `theme` | Stored, listed, never applied yet | None (reserved) |
+
+### Tighten-only table
+
+A tenant can never loosen a module constraint. The rule per property
+lives in one table (`TIGHTENING_RULES`: property, direction, validator)
+enforced at compile time AND at write time through the same function
+(`check_tightening`):
+
+| Property | Direction | Rule |
+| -------- | --------- | ---- |
+| `required`, `read_only`, `unique` | tighten-only | May turn on, never off |
+| `permlevel` | tighten-only | May rise, never fall |
+| `max_length` (in `options`) | tighten-only | May fall, never rise |
+| `choices` (in `options`) | tighten-only | May narrow, never widen |
+| `type`, `target`, `storage` | immutable | May only be restated unchanged |
+| `label`, `default`, `in_list_view`, `in_filter` | free | Display and defaults never constrain writes |
+
+Permission and record rules tighten by construction: tenant rights are
+intersected with the module grant (anything above the module ceiling is
+rejected at write time by `check_permission_ceiling`), and every record
+rule is ANDed, so a tenant rule can only narrow.
+
+### Orphans
+
+When an upgrade removes a target (entity, field, view) that a
+customization points at, the customization becomes an orphan: it stays
+stored, is skipped by the compiler with a recorded warning (never a
+crash, never silently applied to something else), and is flagged
+(`meta.customization.is_orphaned`, migration `0022`). If a later upgrade
+restores the target, the flag clears and the customization applies again.
+
+- `erp modules upgrade` refreshes the flags after every sync and prints
+  each newly orphaned or revived row as a warning.
+- `erp metadata compile --check` reports orphans as `WARN` lines (exit
+  stays zero unless a real `FAIL` exists).
+- `erp metadata orphans [--tenant <slug>]` lists flagged rows for an
+  admin to fix or delete.
+- The custom-fields API marks orphaned rows (`orphaned: true`).
+
+### User preferences (layer 4)
+
+`core.user_view_settings` (core module entity, migration `0004`) stores
+one row per `(tenant, user, entity, view)`: visible column order, named
+saved filters (filter DSL, validated against the compiled entity's
+fields), and default sort. API: `GET` and `PUT`
+`/api/v1/meta/{entity}/views/{view_type}/preferences` serve the caller's
+own settings only. Preferences are NOT part of the compiled metadata or
+its ETag; the frontend fetches them separately.

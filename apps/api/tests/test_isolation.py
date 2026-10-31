@@ -106,6 +106,12 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_metadata_etag_is_tenant_scoped",
     ),
     "GET /api/v1/meta/{entity}/views/{view_type}": ("test_metadata_etag_is_tenant_scoped",),
+    "GET /api/v1/meta/{entity}/views/{view_type}/preferences": (
+        "test_preferences_are_caller_and_tenant_scoped",
+    ),
+    "PUT /api/v1/meta/{entity}/views/{view_type}/preferences": (
+        "test_preferences_are_caller_and_tenant_scoped",
+    ),
     "GET /api/v1/meta/{entity}/custom-fields": ("test_custom_field_routes_are_tenant_scoped",),
     "POST /api/v1/meta/{entity}/custom-fields": ("test_custom_field_routes_are_tenant_scoped",),
     "PATCH /api/v1/meta/{entity}/custom-fields/{field_name}": (
@@ -694,6 +700,37 @@ async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> No
     assert listed_a.status_code == 200, listed_a.text
     assert [item["name"] for item in listed_a.json()] == ["vip_code"]
     assert listed_a.json()[0]["label"] == "VIP"
+
+
+async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Nobody can read or overwrite another user's view preferences (issue #16)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    path = f"/api/v1/meta/{CUSTOMER}/views/form/preferences"
+    try:
+        created = await _request(app_a, "PUT", path, json={"columns": ["customer_name", "email"]})
+        assert created.status_code == 200, created.text
+
+        # B reads defaults: A's settings never leak across tenants.
+        listed_b = await _request(app_b, "GET", path)
+        assert listed_b.status_code == 200, listed_b.text
+        assert listed_b.json()["columns"] is None
+
+        # B's own write lands in B's row; A's row is unchanged.
+        other = await _request(app_b, "PUT", path, json={"columns": ["phone"]})
+        assert other.status_code == 200, other.text
+        listed_a = await _request(app_a, "GET", path)
+        assert listed_a.status_code == 200, listed_a.text
+        assert listed_a.json()["columns"] == ["customer_name", "email"]
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM core.user_view_settings WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
 
 
 async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> None:

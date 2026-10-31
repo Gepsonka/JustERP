@@ -20,10 +20,12 @@ Entity patches (``ARCHITECTURE.md`` §10.1)::
     }
     compiled = apply_entity_patch(entity, patch, source="loyalty:customer.yaml")
 
-``modify_fields`` may only *tighten* (§8): a patch may set ``required`` to
-``True``, narrow a select's ``choices``, set ``read_only`` to ``True``, and
-change labels and list/filter flags. Making a required field optional,
-widening choices, or changing ``type``/``target`` raises :class:`PatchError`.
+``modify_fields`` may only *tighten* (§8, tighten-only table in
+``erp_core.metadata.customizations``): a patch may set ``required``/``read_only``/
+``unique`` to ``True``, raise ``permlevel``, lower ``max_length``, narrow a
+select's ``choices``, and change labels and list/filter flags. Making a required
+field optional, widening choices, raising ``max_length``, lowering ``permlevel``,
+or changing ``type``/``target``/``storage`` raises :class:`PatchError`.
 
 View patches (``ARCHITECTURE.md`` §10.2)::
 
@@ -137,20 +139,27 @@ _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 _ENTITY_PATCH_KEYS: Final[frozenset[str]] = frozenset({"target", "add_fields", "modify_fields"})
 
-#: Keys a ``modify_fields`` entry may touch. ``type``/``target`` may only be
-#: restated unchanged; everything else outside this set is rejected so a
-#: patch can never silently loosen a constraint (§8).
+#: Keys a ``modify_fields`` entry may touch. Direction is enforced per
+#: property by the tighten-only table (``customizations.check_tightening``,
+#: ARCHITECTURE.md §8): ``required``/``read_only``/``unique``/``permlevel``
+#: may only tighten, ``type``/``target``/``storage`` may only be restated
+#: unchanged, labels and list/filter flags are free. ``default`` stays
+#: rejected here so module patches can never change runtime defaults —
+#: tenants set their own via ``property_override`` (§8 layer 3).
 _MODIFIABLE_FIELD_KEYS: Final[frozenset[str]] = frozenset(
     {
         "name",
         "label",
         "required",
         "read_only",
+        "unique",
+        "permlevel",
         "options",
         "in_list_view",
         "in_filter",
         "type",
         "target",
+        "storage",
     }
 )
 
@@ -424,15 +433,10 @@ def _apply_field_change(
     ref: str,
 ) -> None:
     where = f"modify_fields[{op_index}] field '{ref}'"
-    if key in ("type", "target"):
-        if value != target.get(key):
-            raise _fail(
-                source=source,
-                detail=f"{where} may not change '{key}' "
-                f"(was {target.get(key)!r}, patch says {value!r})",
-                op_index=op_index,
-                ref=ref,
-            )
+    if key in ("type", "target", "storage"):
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(key, target.get(key), value, source=source, op_index=op_index, ref=ref)
         return
     if key == "required":
         if type(value) is not bool:
@@ -442,14 +446,16 @@ def _apply_field_change(
                 op_index=op_index,
                 ref=ref,
             )
-        if not value and target.get("required") is True:
-            raise _fail(
-                source=source,
-                detail=f"{where} may not make required field '{ref}' optional "
-                "(customizations may tighten, never loosen: §8)",
-                op_index=op_index,
-                ref=ref,
-            )
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "required",
+            target.get("required"),
+            value,
+            source=source,
+            op_index=op_index,
+            ref=ref,
+        )
         target["required"] = value
         return
     if key == "read_only":
@@ -460,14 +466,57 @@ def _apply_field_change(
                 op_index=op_index,
                 ref=ref,
             )
-        if not value and target.get("read_only") is True:
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "read_only",
+            target.get("read_only"),
+            value,
+            source=source,
+            op_index=op_index,
+            ref=ref,
+        )
+        target["read_only"] = value
+        return
+    if key == "unique":
+        if type(value) is not bool:
             raise _fail(
                 source=source,
-                detail=f"{where} may not make read-only field '{ref}' writable (§8)",
+                detail=f"{where} 'unique' must be true or false, got {value!r}",
                 op_index=op_index,
                 ref=ref,
             )
-        target["read_only"] = value
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "unique",
+            target.get("unique", target.get("unique_field")),
+            value,
+            source=source,
+            op_index=op_index,
+            ref=ref,
+        )
+        target["unique"] = value
+        return
+    if key == "permlevel":
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise _fail(
+                source=source,
+                detail=f"{where} 'permlevel' must be an integer >= 0, got {value!r}",
+                op_index=op_index,
+                ref=ref,
+            )
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "permlevel",
+            target.get("permlevel", 0),
+            value,
+            source=source,
+            op_index=op_index,
+            ref=ref,
+        )
+        target["permlevel"] = value
         return
     if key == "label":
         if not isinstance(value, str) or not value:
@@ -539,15 +588,30 @@ def _apply_options_change(
                 op_index=op_index,
                 ref=ref,
             )
-        widened = [choice for choice in new_choices if choice not in base_choices]
-        if widened:
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "choices", base_choices, new_choices, source=source, op_index=op_index, ref=ref
+        )
+    if "max_length" in value:
+        new_max = value["max_length"]
+        if isinstance(new_max, bool) or not isinstance(new_max, int) or new_max <= 0:
             raise _fail(
                 source=source,
-                detail=f"{where} may not widen choices beyond {base_choices!r}; "
-                f"{widened!r} is not defined on the base field (§8)",
+                detail=f"{where} 'options.max_length' must be a positive integer",
                 op_index=op_index,
                 ref=ref,
             )
+        from erp_core.metadata.customizations import check_tightening
+
+        check_tightening(
+            "max_length",
+            base_options.get("max_length"),
+            new_max,
+            source=source,
+            op_index=op_index,
+            ref=ref,
+        )
     merged: dict[str, Any] = dict(base_options)
     for option_key, option_value in value.items():
         merged[option_key] = copy.deepcopy(option_value)

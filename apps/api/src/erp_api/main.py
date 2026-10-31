@@ -17,6 +17,7 @@ from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
+from erp_api.preferences import router as preferences_router
 from erp_api.ratelimit import (
     EXEMPT_PATHS,
     RateLimiter,
@@ -93,10 +94,12 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         )
 
     # Navigation first: ``/meta/{entity}`` below would otherwise swallow ``/meta/navigation``.
-    # Custom fields next: ``/{entity}/custom-fields`` sits under the generic
-    # ``/meta/{entity}`` route, so it registers before ``meta_router``.
+    # Custom fields and preferences next: ``/{entity}/custom-fields`` and
+    # ``/{entity}/views/{view_type}/preferences`` sit under the generic
+    # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
     app.include_router(customization_router)
+    app.include_router(preferences_router)
     app.include_router(meta_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)

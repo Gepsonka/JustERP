@@ -84,6 +84,26 @@ async def _ensure_many(
             except MetadataError as exc:
                 raise MetadataError(f"module {name}: {exc}") from exc
             outcomes[name] = (len(applied.applied), applied.total_files, result)
+        # Orphan detection (§8): an upgrade may have removed targets that
+        # tenant customizations point at. Flag them (and revive restored
+        # ones) now, so the next compile skips them with a warning instead
+        # of crashing or silently applying them elsewhere.
+        try:
+            from erp_core.metadata.customizations import refresh_orphan_flags
+
+            orphan_report = await refresh_orphan_flags(conn)
+        except asyncpg.UndefinedColumnError:
+            orphan_report = {"orphaned": [], "revived": []}
+        for row in orphan_report["orphaned"]:
+            warnings.append(
+                f"orphaned customization {row['tenant_id'][:8]}: "
+                f"{row['kind']} on {row['target']}: {row['reason']}"
+            )
+        for row in orphan_report["revived"]:
+            warnings.append(
+                f"revived customization {row['tenant_id'][:8]}: "
+                f"{row['kind']} on {row['target']} applies again"
+            )
         return outcomes, warnings
     finally:
         await conn.close()

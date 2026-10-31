@@ -178,3 +178,49 @@ def test_compile_reports_layer_errors_with_entity_and_layer(
     rerun = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
     assert rerun.exit_code == 0, rerun.output
     assert "FAIL" not in (rerun.output or "")
+
+
+def test_orphans_lists_flagged_rows_and_filters_by_tenant(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    installed: list[str],
+    seed_tenant: tuple[uuid.UUID, str],
+    admin_dsn: str,
+) -> None:
+    tenant_id, slug = seed_tenant
+
+    async def seed_orphan() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute(
+                "insert into meta.customization"
+                " (tenant_id, target, kind, payload, is_orphaned, orphan_reason)"
+                " values ($1, 'crm.Customer', 'property_override', $2, true, $3)",
+                tenant_id,
+                json.dumps({"field": "gone", "property": "label", "value": "Gone"}),
+                "field 'gone' no longer exists on 'crm.Customer'",
+            )
+        finally:
+            await conn.close()
+
+    async def clear_orphan() -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute("delete from meta.customization where tenant_id = $1", tenant_id)
+        finally:
+            await conn.close()
+
+    asyncio.run(seed_orphan())
+    try:
+        result = runner.invoke(app, ["metadata", "orphans"], env=cli_env)
+        assert result.exit_code == 0, result.output
+        assert slug in (result.output or "")
+        assert "property_override" in (result.output or "")
+        scoped = runner.invoke(app, ["metadata", "orphans", "--tenant", slug], env=cli_env)
+        assert scoped.exit_code == 0, scoped.output
+        assert "property_override" in (scoped.output or "")
+        other = runner.invoke(app, ["metadata", "orphans", "--tenant", "no-such"], env=cli_env)
+        assert other.exit_code == 0, other.output
+        assert "no orphaned customizations" in (other.output or "")
+    finally:
+        asyncio.run(clear_orphan())
