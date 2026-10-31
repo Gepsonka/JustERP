@@ -4,7 +4,7 @@ sidebar_position: 3
 ---
 
 This page deploys JustERP from a distribution manifest. Read
-[Choosing modules](choosing-modules.md) first for what a distribution
+[Choosing a distribution](choosing-modules.md) first for what a distribution
 contains.
 
 ## Prerequisites
@@ -31,10 +31,10 @@ modules:
     source: builtin
 ```
 
-Every module except `core` is optional; anything not listed is absent from
-the shipped images (see [Choosing modules](choosing-modules.md)).
+Every module except the kernel is optional; anything not selected is absent from
+the shipped images (see [Choosing a distribution](choosing-modules.md)).
 Besides `builtin`, a source can be a local `path`, a `git` URL plus `ref`,
-or a `package` from an index.
+or a `package` from an index. The kernel (`core`) is never listed: it is implicit.
 
 ## Building
 
@@ -42,19 +42,26 @@ or a `package` from an index.
 erp build
 ```
 
-Selection precedence: `--modules` / `--without` flags first, then the
-manifest, then every listed module. `core` is always included and
-dependencies are added automatically:
+Resolution order (ARCH 9.13): the named distribution (`extends:` in the
+manifest or `--distribution`), then the deploy file's `modules:`, then
+`--modules`, then `--without`; dependencies and auto-install bridges are
+added last. The kernel is never listed.
 
 ```bash
-erp build --modules crm            # core + crm
+erp build --distribution minimal                    # kernel only
+erp build --distribution standard --modules crm     # standard plus CRM
+erp build --distribution standard --modules crm --without webhooks
+erp build --modules crm            # core + crm (core is implicit)
 erp build --without crm            # everything listed except crm
 erp build --out ./build            # generated files go here (default: <manifest-dir>/build)
 erp build --frozen                 # fail instead of fetching when the manifest or lock is stale
 erp build --push                   # build and push multi-arch images with docker buildx
+erp build --strict                 # fail when a named distribution lists a missing module
 ```
 
-Other options: `--manifest` (default `justerp.deploy.yaml`), `--lock`
+`--modules` and `--without` accept comma-separated names and are repeatable;
+`--distribution` names a file in `distributions/`. Other options: `--manifest`
+(default `justerp.deploy.yaml`), `--lock`
 (default `<manifest-dir>/justerp.lock`), `--repo-root`, `--cache-dir`
 (default `~/.cache/erp/build`).
 
