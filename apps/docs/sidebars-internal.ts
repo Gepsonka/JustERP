@@ -13,6 +13,7 @@ const sidebars: SidebarsConfig = {
         "contributing/ci-scopes",
         "contributing/conventions",
         "contributing/frontend-links",
+        "contributing/adding-a-chart",
       ],
     },
     {

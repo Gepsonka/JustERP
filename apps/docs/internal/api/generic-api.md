@@ -11,30 +11,31 @@ cross-tenant ids, and rows hidden by record rules all return `404` (never
 
 ## Endpoint table
 
-| Method & path                                                 | Purpose                                | Success                      | Notes                                                                                                              |
-| ------------------------------------------------------------- | -------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/v1/resource/{entity}`                               | List with keyset pagination            | `200` `{items, next_cursor}` | `filters` (DSL below), `order_by`, `limit` (default 20, max 200), `cursor`                                         |
-| `GET /api/v1/resource/{entity}/search?q=`                     | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50                                                                                         |
-| `GET /api/v1/resource/{entity}/{id}`                          | Read one document                      | `200`                        | Includes custom fields and `version`                                                                               |
-| `POST /api/v1/resource/{entity}`                              | Create                                 | `201`                        | Validated against the write spec (custom fields included)                                                          |
-| `PATCH /api/v1/resource/{entity}/{id}`                        | Update; body carries `version`         | `200`                        | Stale `version` returns `409`                                                                                      |
-| `DELETE /api/v1/resource/{entity}/{id}`                       | Delete; body carries `version`         | `204` / `200`                | Drafts hard-delete (`204`); submitted docs reject (`400`); cancelled docs soft-delete via `deleted_at` (`200`)     |
-| `POST /api/v1/resource/{entity}/{id}/actions/submit`          | Submit a draft                         | `200`                        | Only `is_submittable` entities                                                                                     |
-| `POST /api/v1/resource/{entity}/{id}/actions/cancel`          | Cancel a submitted doc                 | `200`                        | Amend chain kept via `amended_from`                                                                                |
-| `POST /api/v1/resource/{entity}/{id}/actions/amend`           | Create an amend draft                  | `200`                        | Requires `create` grant                                                                                            |
-| `POST /api/v1/resource/{entity}/bulk`                         | Bulk create/update, max 200 items      | `201` / `200` / `207`        | `?atomic=false` returns per-item results; larger sets belong to import/export jobs                                 |
-| `GET /api/v1/resource/{entity}/{id}/timeline`                 | Version, workflow and comment history  | `200`                        | `kind: "comment"` items carry `body`, `mentions`, `edited`; deleted comments are tombstones                        |
-| `GET /api/v1/resource/{entity}/{id}/comments`                 | List comments, newest first            | `200`                        | `limit` default 50, max 200; keyset over `(created_at, id)`; see [Comments](comments.md)                           |
-| `GET /api/v1/resource/{entity}/{id}/mentionable`              | Members who may read the document      | `200`                        | `q` filter and `limit` (default/max 20); `{ id, label }` rows for the @mention picker; see [Comments](comments.md) |
-| `POST /api/v1/resource/{entity}/{id}/comments`                | Comment on a document                  | `201`                        | Author from the token; `body` 1–10,000 chars, at most 20 `mentions`; see [Comments](comments.md)                   |
-| `PATCH /api/v1/resource/{entity}/{id}/comments/{comment_id}`  | Edit a comment                         | `200`                        | Author only; sets `edited_at`                                                                                      |
-| `DELETE /api/v1/resource/{entity}/{id}/comments/{comment_id}` | Delete a comment                       | `204`                        | Soft delete; author or Tenant Admin                                                                                |
-| `GET /api/v1/meta/{entity}`                                   | Compiled metadata for one entity       | `200` (+ `ETag`)             | `read` grant required; `permlevel` fields filtered                                                                 |
-| `GET /api/v1/meta/{entity}/views/{view}`                      | List/form/calendar definition          | `200` (+ `ETag`)             | `list`, `form`, `calendar`                                                                                         |
-| `GET /api/v1/meta/navigation`                                 | Menu for the tenant's enabled modules  | `200` (+ `ETag`)             | Permission aware; child entities never appear                                                                      |
-| `GET /api/v1/openapi.json`                                    | OpenAPI for the caller's tenant        | `200` (+ `ETag`)             | Custom fields included; grants gate each operation                                                                 |
-| `GET /openapi.json`                                           | Global static document                 | `200`                        | Unchanged; not tenant scoped                                                                                       |
-| Reports / import / export                                     | `POST` reports/run, import/export jobs | Planned                      | Separate tickets; bulk above is not the large-set path                                                             |
+| Method & path                                                 | Purpose                                | Success                      | Notes                                                                                                                                                                          |
+| ------------------------------------------------------------- | -------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /api/v1/resource/{entity}`                               | List with keyset pagination            | `200` `{items, next_cursor}` | `filters` (DSL below), `order_by`, `limit` (default 20, max 200), `cursor`                                                                                                     |
+| `GET /api/v1/resource/{entity}/search?q=`                     | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50                                                                                                                                                     |
+| `GET /api/v1/resource/{entity}/aggregate`                     | Grouped counts/sums for dashboards     | `200` `{groups, total}`      | `group_by`, `measure`, `field`, `bucket`, `limit` (default 10, max 50; date buckets keep the newest, value groups fold the rest into `__other__`); see [Aggregate](#aggregate) |
+| `GET /api/v1/resource/{entity}/{id}`                          | Read one document                      | `200`                        | Includes custom fields and `version`                                                                                                                                           |
+| `POST /api/v1/resource/{entity}`                              | Create                                 | `201`                        | Validated against the write spec (custom fields included)                                                                                                                      |
+| `PATCH /api/v1/resource/{entity}/{id}`                        | Update; body carries `version`         | `200`                        | Stale `version` returns `409`                                                                                                                                                  |
+| `DELETE /api/v1/resource/{entity}/{id}`                       | Delete; body carries `version`         | `204` / `200`                | Drafts hard-delete (`204`); submitted docs reject (`400`); cancelled docs soft-delete via `deleted_at` (`200`)                                                                 |
+| `POST /api/v1/resource/{entity}/{id}/actions/submit`          | Submit a draft                         | `200`                        | Only `is_submittable` entities                                                                                                                                                 |
+| `POST /api/v1/resource/{entity}/{id}/actions/cancel`          | Cancel a submitted doc                 | `200`                        | Amend chain kept via `amended_from`                                                                                                                                            |
+| `POST /api/v1/resource/{entity}/{id}/actions/amend`           | Create an amend draft                  | `200`                        | Requires `create` grant                                                                                                                                                        |
+| `POST /api/v1/resource/{entity}/bulk`                         | Bulk create/update, max 200 items      | `201` / `200` / `207`        | `?atomic=false` returns per-item results; larger sets belong to import/export jobs                                                                                             |
+| `GET /api/v1/resource/{entity}/{id}/timeline`                 | Version, workflow and comment history  | `200`                        | `kind: "comment"` items carry `body`, `mentions`, `edited`; deleted comments are tombstones                                                                                    |
+| `GET /api/v1/resource/{entity}/{id}/comments`                 | List comments, newest first            | `200`                        | `limit` default 50, max 200; keyset over `(created_at, id)`; see [Comments](comments.md)                                                                                       |
+| `GET /api/v1/resource/{entity}/{id}/mentionable`              | Members who may read the document      | `200`                        | `q` filter and `limit` (default/max 20); `{ id, label }` rows for the @mention picker; see [Comments](comments.md)                                                             |
+| `POST /api/v1/resource/{entity}/{id}/comments`                | Comment on a document                  | `201`                        | Author from the token; `body` 1–10,000 chars, at most 20 `mentions`; see [Comments](comments.md)                                                                               |
+| `PATCH /api/v1/resource/{entity}/{id}/comments/{comment_id}`  | Edit a comment                         | `200`                        | Author only; sets `edited_at`                                                                                                                                                  |
+| `DELETE /api/v1/resource/{entity}/{id}/comments/{comment_id}` | Delete a comment                       | `204`                        | Soft delete; author or Tenant Admin                                                                                                                                            |
+| `GET /api/v1/meta/{entity}`                                   | Compiled metadata for one entity       | `200` (+ `ETag`)             | `read` grant required; `permlevel` fields filtered                                                                                                                             |
+| `GET /api/v1/meta/{entity}/views/{view}`                      | List/form/calendar definition          | `200` (+ `ETag`)             | `list`, `form`, `calendar`                                                                                                                                                     |
+| `GET /api/v1/meta/navigation`                                 | Menu for the tenant's enabled modules  | `200` (+ `ETag`)             | Permission aware; child entities never appear                                                                                                                                  |
+| `GET /api/v1/openapi.json`                                    | OpenAPI for the caller's tenant        | `200` (+ `ETag`)             | Custom fields included; grants gate each operation                                                                                                                             |
+| `GET /openapi.json`                                           | Global static document                 | `200`                        | Unchanged; not tenant scoped                                                                                                                                                   |
+| Reports / import / export                                     | `POST` reports/run, import/export jobs | Planned                      | Separate tickets; bulk above is not the large-set path                                                                                                                         |
 
 Filter DSL (`filters` query/body): operators `=`, `!=`, `<`, `<=`, `>`,
 `>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`, with
@@ -86,6 +87,49 @@ Hard cap is 200 items per request — above that the API answers `400` and
 points at the import/export jobs, which own the large-set path. Statuses:
 atomic create `201`, atomic update `200`, non-atomic `207` when any item
 fails (or `200`/`201` when all pass).
+
+## Aggregate
+
+Small dashboard counts without report definitions. `group_by` must be a
+readable `select`, `check`, `link`, or `date`/`datetime` (with `bucket`)
+field; `measure` is `count` (default), `sum`, `avg`, `min` or `max`, and
+every measure except `count` needs `field`, a readable numeric field.
+
+Groups whose rows all lack a value: `sum` yields `0` for the group, while
+`avg`, `min` and `max` leave the group out entirely. The folded tail and
+the `total` follow the same rule, so `sum` totals still cover every
+filtered row while the other measures only cover rows with values.
+
+Date buckets are `day` (default), `week`, `month` or `year` and always
+come back oldest-first, so line and area cards draw a real time axis. When
+there are more buckets than `limit` (default 10, max 50), the response
+keeps the most recent `limit` buckets and never folds the rest into an
+`Other` point; `total` still covers every filtered row.
+
+Value-ordered groups cap at 50 and the remainder collapses into one
+folded group with the reserved key `__other__` (which can never be a real
+value) and `"other": true`, so a genuine `"other"` option stays a
+separate group. `filters` accepts the same DSL as the list endpoint.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" \
+  "http://localhost:8000/api/v1/resource/crm.Customer/aggregate?group_by=status"
+```
+
+```json
+{ "groups": [{ "key": "Active", "label": "Active", "value": 2 }], "total": 2 }
+```
+
+The caller needs the `read` grant; tenant scope and record rules apply
+exactly as in the list endpoint. Unknown, unreadable, or `permlevel`-hidden
+fields return `400`, as do identifiers that fail validation (identifiers
+never reach SQL unquoted). `link` groups resolve to the target's display
+label (its title field, else `name`) only when the caller may read the
+target: without the target `read` grant, or for rows hidden by the
+target's record rules, the label falls back to the raw id. Empty groups
+come back as `{"key": null, "label": "Not set", ...}` and date buckets
+as `{key, label, value}` with the label already formatted. See
+[Adding a chart](../contributing/adding-a-chart.md) for the frontend cards.
 
 ## Navigation
 

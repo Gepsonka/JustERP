@@ -13,6 +13,7 @@ from fastapi.routing import APIRouter
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.aggregate import aggregate_documents
 from erp_api.resource.bulk import BULK_MAX_ITEMS, bulk_write
 from erp_api.resource.comments import (
     create_comment,
@@ -176,6 +177,39 @@ async def search_resources(
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
     result = await search_documents(engine, entity, q=q, limit=limit)
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/aggregate",
+    responses={
+        400: {"description": "Bad group_by, measure, field, bucket, limit or filters"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def aggregate_resources(
+    entity: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    group_by: str,
+    measure: str = "count",
+    field: str | None = None,
+    bucket: str | None = None,
+    limit: int = 10,
+    filters: str | None = None,
+) -> JSONResponse:
+    """Group an entity's visible rows and reduce each group (§12, issue #178)."""
+    result = await aggregate_documents(
+        _engine(ctx, tx, registries),
+        entity,
+        group_by=group_by,
+        measure=measure,
+        field=field,
+        bucket=bucket,
+        limit=limit,
+        filters=filters,
+    )
     return JSONResponse(content=result)
 
 
