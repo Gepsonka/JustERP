@@ -644,7 +644,8 @@ function isHiddenNode(node: LayoutNode): boolean {
   if ("section" in node) return node.section.hidden === true;
   if ("field" in node) return node.field.hidden === true;
   if ("table" in node) return node.table.hidden === true;
-  return node.column.hidden === true;
+  if ("column" in node) return node.column.hidden === true;
+  return false;
 }
 
 function FormNodes({ entity, meta, nodes, saving, form }: FormNodesProps): JSX.Element {
