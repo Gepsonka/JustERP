@@ -78,16 +78,17 @@ async def run(config: BenchConfig) -> dict[str, Any]:
         )
         # The real mechanism only indexes fields flagged in_filter. The seed
         # fixture owns the tier customization, so upgrade it in place and
-        # restore it afterwards instead of deleting it.
-        in_filter = await admin.fetchval(
-            "SELECT (payload ->> 'in_filter') = 'true' FROM meta.customization"
-            " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
-            " AND payload ->> 'name' = $3",
+        # restore it afterwards instead of deleting it. (A missing flag
+        # reads back as NULL, so fetch the rows instead of the comparison.)
+        customization_rows = await admin.fetch(
+            "SELECT id, (payload ->> 'in_filter') = 'true' AS flagged"
+            " FROM meta.customization WHERE tenant_id = $1 AND target = $2"
+            " AND kind = 'custom_field' AND payload ->> 'name' = $3",
             tenant_id,
             CUSTOMER_ENTITY,
             CUSTOM_FIELD,
         )
-        if in_filter is None:
+        if not customization_rows:
             await admin.execute(
                 "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
                 " VALUES ($1, $2, 'custom_field', $3::jsonb)",
@@ -96,7 +97,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 '{"name": "tier", "type": "data", "label": "Tier", "in_filter": true}',
             )
             created_customization = True
-        elif not in_filter:
+        elif not any(row["flagged"] for row in customization_rows):
             await admin.execute(
                 "UPDATE meta.customization SET payload = payload || '{\"in_filter\": true}'"
                 " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
@@ -136,13 +137,25 @@ async def run(config: BenchConfig) -> dict[str, Any]:
             report["plan_after"] = await _explain(admin, tenant_id, params)
             report["after"] = summarize(await _measure_get(client, params, config.list_iterations))
     finally:
-        await admin.execute(
-            "SELECT core.drop_custom_field_index($1, $2, $3, $4)",
+        # Drop the experiment index only when the run created it: an arm
+        # that never reached ensure leaves nothing managed to drop.
+        managed = await admin.fetchval(
+            "SELECT count(*) FROM core.managed_index WHERE kind = 'custom'"
+            " AND schema_name = $1 AND table_name = $2 AND field_name = $3"
+            " AND tenant_id = $4",
             CUSTOMER_SCHEMA,
             CUSTOMER_TABLE,
             CUSTOM_FIELD,
             tenant_id,
         )
+        if managed:
+            await admin.execute(
+                "SELECT core.drop_custom_field_index($1, $2, $3, $4)",
+                CUSTOMER_SCHEMA,
+                CUSTOMER_TABLE,
+                CUSTOM_FIELD,
+                tenant_id,
+            )
         if created_customization:
             await admin.execute(
                 "DELETE FROM meta.customization WHERE tenant_id = $1"
