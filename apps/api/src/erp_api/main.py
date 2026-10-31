@@ -33,8 +33,8 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
-from erp_api.theme import router as theme_router
 from erp_api.shares import router as shares_router
+from erp_api.theme import router as theme_router
 from erp_api.webhooks import router as webhooks_router
 
 
