@@ -64,6 +64,8 @@ import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 import { reportError } from "../app/reportError.js";
+import { ShareDialog } from "../access/ShareDialog.js";
+import { useShareRight } from "../access/useAccess.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps &
@@ -86,6 +88,51 @@ function toneForStatus(value: string): StatusTone {
   if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
   if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
   return "neutral";
+}
+
+/**
+ * Record-level actions behind the form's More menu (issue #92, slice 2).
+ * The Share entry appears only when the caller holds the `share` right on
+ * the entity (probed once through the shares endpoint; a 403 hides it).
+ * New documents and settings forms have no shareable row, so the menu
+ * keeps its "no actions" placeholder there.
+ */
+function RecordActionsMenu({
+  entity,
+  documentId,
+}: {
+  entity: string;
+  documentId: string | null;
+}): JSX.Element {
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareRight = useShareRight(entity, documentId);
+  const canShare = documentId !== null && shareRight.data === true;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" aria-label="More actions">
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {canShare ? (
+            <DropdownMenuItem onSelect={() => setShareOpen(true)}>Share…</DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {canShare && (
+        <ShareDialog
+          entity={entity}
+          documentId={documentId}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+        />
+      )}
+    </>
+  );
 }
 
 export interface FormViewProps {
@@ -612,16 +659,7 @@ function FormBody({
             >
               <CustomizeButton entity={entity} entityLabel={meta.label} />
             </ErrorBoundary>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" aria-label="More actions">
-                  <MoreHorizontal className="size-4" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <RecordActionsMenu entity={entity} documentId={documentId} />
             <Button
               type="button"
               variant="ghost"
