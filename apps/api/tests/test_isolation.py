@@ -1200,9 +1200,7 @@ async def test_workflow_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         assert other.json()["customized"] is False
 
         # B's own PUT lands in B's scope; A's row is unchanged.
-        other_put = await _request(
-            app_b, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload
-        )
+        other_put = await _request(app_b, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload)
         assert other_put.status_code == 200, other_put.text
         reread_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")
         assert reread_a.status_code == 200, reread_a.text
@@ -1212,9 +1210,9 @@ async def test_workflow_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         assert (
             await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
         ).status_code == 204
-        assert (
-            await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")
-        ).json()["customized"] is True
+        assert (await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")).json()[
+            "customized"
+        ] is True
 
         # A resets; deleting again is 404 (nothing of A's left to remove).
         assert (
