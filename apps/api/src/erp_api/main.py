@@ -59,6 +59,7 @@ def create_app(
     app = FastAPI(title="JustERP API", lifespan=lifespan)
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
+    app.state.strict_global_decorators = resolved.strict_global_decorators
 
     # Best-effort flood guard, installed only when explicitly enabled with
     # a positive limit: behind a reverse proxy/ingress every client shares

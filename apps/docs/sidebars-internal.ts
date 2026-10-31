@@ -15,6 +15,7 @@ const sidebars: SidebarsConfig = {
         "contributing/frontend-links",
         "contributing/adding-a-chart",
         "contributing/error-boundaries",
+        "contributing/upgrade-tests",
       ],
     },
     {

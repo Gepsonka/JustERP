@@ -127,3 +127,52 @@ export const customerRecords: Record<string, unknown>[] = [
     version: 1,
   },
 ];
+
+/**
+ * Neutral singleton settings fixtures (issue #180): the platform suite is
+ * going module-agnostic, so new settings tests use `test.Settings` —
+ * never `crm.*`. Mirrors the compiled shape (`singleton: true`).
+ */
+export const settingsMeta: EntityMeta = {
+  key: "test.Settings",
+  module: "test",
+  table: "test.settings",
+  label: "Settings",
+  singleton: true,
+  title_field: "mode",
+  search_fields: ["mode"],
+  metadata_version: 1,
+  fields: [
+    {
+      name: "mode",
+      type: "select",
+      label: "Mode",
+      default: "auto",
+      options: { choices: ["auto", "manual"] },
+    },
+    { name: "sender", type: "data", label: "Sender" },
+  ],
+  views: {},
+};
+
+export const settingsFormView: CompiledView = {
+  key: "test.Settings.form",
+  view_type: "form",
+  layout: [
+    {
+      section: { id: "sec_main", label: "Main", columns: 2 },
+      children: [
+        { field: { id: "f_mode", field: "mode" } },
+        { field: { id: "f_sender", field: "sender" } },
+      ],
+    },
+  ],
+};
+
+export const settingsRecord: Record<string, unknown> = {
+  id: "settings-1",
+  name: "TEST-SETTINGS",
+  mode: "auto",
+  sender: "ops@example.com",
+  version: 3,
+};

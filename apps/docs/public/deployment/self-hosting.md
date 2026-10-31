@@ -1,0 +1,124 @@
+---
+title: Self-hosting
+sidebar_position: 3
+---
+
+This page deploys JustERP from a distribution manifest. Read
+[Choosing modules](choosing-modules.md) first for what a distribution
+contains.
+
+## Prerequisites
+
+Docker, the [Supabase CLI](https://supabase.com/docs/guides/cli),
+[uv](https://docs.astral.sh/uv/) with Python 3.12+
+(`uv python install 3.12`), and Node.js with pnpm 10.
+
+## The distribution manifest
+
+One YAML file declares the deployment (`justerp.deploy.yaml` in the
+repository root by default):
+
+```yaml
+apiVersion: justerp/v1
+kind: Distribution
+name: acme
+version: 0.1.0
+platform: "0.1"
+modules:
+  - name: core
+    source: builtin
+  - name: crm
+    source: builtin
+```
+
+Every module except `core` is optional; anything not listed is absent from
+the shipped images (see [Choosing modules](choosing-modules.md)).
+Besides `builtin`, a source can be a local `path`, a `git` URL plus `ref`,
+or a `package` from an index.
+
+## Building
+
+```bash
+erp build
+```
+
+Selection precedence: `--modules` / `--without` flags first, then the
+manifest, then every listed module. `core` is always included and
+dependencies are added automatically:
+
+```bash
+erp build --modules crm            # core + crm
+erp build --without crm            # everything listed except crm
+erp build --out ./build            # generated files go here (default: <manifest-dir>/build)
+erp build --frozen                 # fail instead of fetching when the manifest or lock is stale
+erp build --push                   # build and push multi-arch images with docker buildx
+```
+
+Other options: `--manifest` (default `justerp.deploy.yaml`), `--lock`
+(default `<manifest-dir>/justerp.lock`), `--repo-root`, `--cache-dir`
+(default `~/.cache/erp/build`).
+
+With an up-to-date `justerp.lock` the build runs fully offline and is
+reproducible; without `--frozen` it fetches what drifted and writes
+the lock. The build generates, under the out directory:
+
+- `Dockerfile.backend` — one multi-stage image for the API, the worker,
+  and the migrate job.
+- `Dockerfile.web` — the React app with the selected module list baked
+  in. Browser settings are `VITE_*` build args and default to the
+  local-dev values from `.env.example`; the bundled nginx proxies `/api/`
+  to the compose `api` service. Never put the service-role key in a
+  `VITE_*` variable.
+- A compose file running the distribution against Postgres: `api`,
+  `worker`, `migrate`, and `web`.
+- Helm values for the `deploy/helm/justerp` chart (distribution name and
+  version, backend/web image repositories and tags, the locked module
+  list, modules enabled for new tenants, remote modules, and the Supabase
+  connection).
+
+## Configuration
+
+All services are configured with environment variables; deployments
+override every secret from their secrets manager and never commit them.
+The names match the settings classes exactly:
+
+| Variable                                                                                                                     | Used by            | Meaning                                         |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------- |
+| `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.    |
+| `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.        |
+| `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.        |
+| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                          |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.   |
+| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.  |
+| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                          |
+| `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default). |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                      |
+| `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                       |
+
+Local-dev defaults for all of these live in `.env.example`. Two details
+matter when pointing at a real stack:
+
+- `JWT_ISS` must equal the `iss` claim the auth issuer mints (locally
+  `GOTRUE_JWT_ISSUER=http://127.0.0.1:54321/auth/v1`); `JWT_JWKS_URL` only
+  needs to be reachable from inside the container.
+- `erp_engine` and `erp_worker` passwords in `.env.example` are local-dev
+  defaults — set strong per-role passwords from your secrets manager, for
+  example `ALTER ROLE erp_engine WITH PASSWORD '<secret from vault>';`.
+
+## First boot
+
+Against a local `supabase start` (Postgres on 54322, API on 54321, reached
+from containers via `host.docker.internal`):
+
+```bash
+docker compose up --build       # starts api, worker, web
+docker compose run --rm migrate # module migrations, once (never against a shared database)
+erp tenant create demo --admin-email admin@example.com --with-sample-data
+```
+
+`--with-sample-data` loads each enabled module's `demo/*.yaml` rows once
+per tenant and needs `ENGINE_DATABASE_URL` in addition to `DATABASE_URL`.
+
+## Upgrading
+
+See [Upgrading](upgrading.md) for module upgrades and metadata checks.

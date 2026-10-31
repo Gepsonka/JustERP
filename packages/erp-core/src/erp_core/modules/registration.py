@@ -25,6 +25,7 @@ nothing calls them yet.
 from __future__ import annotations
 
 import inspect
+import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import ClassVar, ParamSpec, Protocol, cast, runtime_checkable
@@ -32,9 +33,18 @@ from uuid import UUID
 
 from fastapi import APIRouter
 
-from erp_core.controllers import ControllerRegistry
+from erp_core.controllers import (
+    ControllerRegistry,
+    ControllerRegistryError,
+    global_controller_registrations,
+)
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec
-from erp_core.hooks import HookEvent, HookRegistry
+from erp_core.hooks import (
+    HookEvent,
+    HookRegistry,
+    HookRegistryError,
+    global_hook_registrations,
+)
 from erp_core.jobs import JobRegistry, JobSpec, ScheduleRegistry, ScheduleSpec
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
 from erp_core.modules.manifest import ModuleManifest
@@ -59,10 +69,17 @@ __all__ = [
     "RouterRegistration",
     "ScheduledRegistration",
     "TenantContext",
+    "check_global_decorator_orphans",
     "register_modules",
 ]
 
 P = ParamSpec("P")
+
+logger = logging.getLogger(__name__)
+
+#: Global decorator registrations already reported (issue #192): each
+#: orphan warns once per process, no matter how often the engine reboots.
+_warned_orphan_keys: set[tuple[str, str]] = set()
 
 
 @runtime_checkable
@@ -299,6 +316,91 @@ class BoundJobs:
                 )
 
 
+def check_global_decorator_orphans(
+    hooks: HookRegistry,
+    controllers: ControllerRegistry,
+    *,
+    strict: bool = False,
+) -> None:
+    """Warn (or fail, when ``strict``) on global decorators missing from the engine (#192).
+
+    Production modules reach the engine through ``ctx.hooks.register`` /
+    ``ctx.controllers`` inside ``Module.register``; the global ``@hook`` /
+    ``@controller`` / ``@extends`` decorators are for tests and examples
+    only. Every decorated function or class that never reached the frozen
+    engine ``hooks`` / ``controllers`` is logged once at WARNING with its
+    qualified name and module, telling the author to register it from
+    ``Module.register``. With ``strict=True`` the same orphans raise a
+    startup error instead (``STRICT_GLOBAL_DECORATORS``).
+    """
+    reached_hooks = {id(fn) for fn in hooks.all_functions()}
+    reached_controllers = {
+        (entity, id(cls))
+        for entity, cls in (*controllers.owner_entries(), *controllers.mixin_entries())
+    }
+    hook_orphans = [reg for reg in global_hook_registrations() if id(reg[2]) not in reached_hooks]
+    owner_orphans, mixin_orphans = global_controller_registrations()
+    controller_orphans = [
+        (entity, cls, module, kind)
+        for kind, regs in (("@controller", owner_orphans), ("@extends", mixin_orphans))
+        for entity, cls, module in regs
+        if (entity, id(cls)) not in reached_controllers
+    ]
+    if strict:
+        if hook_orphans:
+            detail = "; ".join(
+                f"'{fn.__qualname__}' ({fn.__module__}) for '{entity}' event '{event}'"
+                for entity, event, fn, _module in hook_orphans
+            )
+            raise HookRegistryError(
+                f"Global @hook decorators never reached the engine registries: {detail}. "
+                "Register them with ctx.hooks.register(...) inside Module.register(); "
+                "the global @hook decorator is for tests and examples only."
+            )
+        if controller_orphans:
+            detail = "; ".join(
+                f"'{cls.__qualname__}' ({cls.__module__}) {kind} for '{entity}'"
+                for entity, cls, _module, kind in controller_orphans
+            )
+            raise ControllerRegistryError(
+                "Global @controller/@extends decorators never reached the engine "
+                f"registries: {detail}. Register them with ctx.controllers "
+                "(register_owner/register_mixin) inside Module.register(); the global "
+                "decorators are for tests and examples only."
+            )
+        return
+    for entity, event, fn, _module in hook_orphans:
+        key = ("hook", str(id(fn)))
+        if key in _warned_orphan_keys:
+            continue
+        _warned_orphan_keys.add(key)
+        logger.warning(
+            "Global @hook '%s' (%s) for '%s' event '%s' never reached the "
+            "engine registries: register it with ctx.hooks.register(...) inside "
+            "Module.register(); the global @hook decorator is for tests and "
+            "examples only.",
+            getattr(fn, "__qualname__", repr(fn)),
+            getattr(fn, "__module__", "?"),
+            entity,
+            event,
+        )
+    for entity, cls, _module, kind in controller_orphans:
+        key = ("controller", str(id(cls)))
+        if key in _warned_orphan_keys:
+            continue
+        _warned_orphan_keys.add(key)
+        logger.warning(
+            "Global %s '%s' (%s) for entity '%s' never reached the engine "
+            "registries: register it with ctx.controllers (register_owner/"
+            "register_mixin) inside Module.register(); the global decorators are "
+            "for tests and examples only.",
+            kind,
+            getattr(cls, "__qualname__", repr(cls)),
+            getattr(cls, "__module__", "?"),
+            entity,
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class RegistrationContext:
     """Per-module registration view (``ARCHITECTURE.md`` section 9.4).
@@ -345,6 +447,7 @@ async def register_modules(
     schedule_registry: ScheduleRegistry | None = None,
     event_handler_registry: EventHandlerRegistry | None = None,
     router_registry: RouterRegistry | None = None,
+    strict_global_decorators: bool = False,
 ) -> RegistrationResult:
     """Resolve, register in dependency order, and freeze every registry.
 
@@ -361,6 +464,9 @@ async def register_modules(
     :param router_registry: Registry to collect routers on (a fresh one by
         default, kept on the result). Frozen with the resolved order; the
         ordered registrations are also returned as ``routers``.
+    :param strict_global_decorators: Turn the global-decorator orphan
+        warning into a startup error (``STRICT_GLOBAL_DECORATORS``, off by
+        default).
     :raises ModuleDefinitionError: A ``Module.name`` or manifest name does
         not match its entry key.
     :raises ModuleRegistrationError: A ``register`` method failed.
@@ -426,6 +532,7 @@ async def register_modules(
     schedules.freeze()
     handlers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     routers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
+    check_global_decorator_orphans(hooks, controller_registry, strict=strict_global_decorators)
     return RegistrationResult(
         order=tuple(order),
         dependencies=dict(resolved.dependencies),

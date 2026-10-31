@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -774,7 +775,9 @@ async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -
 # Database tests: cached fetch, tenant isolation, unknown entities.
 # ---------------------------------------------------------------------------
 
-ADMIN_DSN = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
 
 
 @pytest_asyncio.fixture

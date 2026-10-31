@@ -1,0 +1,189 @@
+import { screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useEffect } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
+import { describe, expect, it, vi } from "vitest";
+import { useUiStore } from "@justerp/engine";
+import { server } from "../test/msw/server.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { settingsFormView, settingsMeta, settingsRecord } from "../test/fixtures.js";
+import { renderWithProviders } from "../test/render.js";
+import { FormPage, ListPage, SettingsPage } from "./pages.js";
+
+// Realtime hints stay stubbed: view tests assert cache behaviour through
+// MSW, while the subscription hook itself is covered in engine/realtime.test.
+vi.mock("../app/supabaseClient.js", () => {
+  function stubChannel() {
+    const channel = {
+      on: () => channel,
+      subscribe: () => channel,
+      unsubscribe: () => undefined,
+    };
+    return channel;
+  }
+  return { getSupabase: () => ({ channel: () => stubChannel() }) };
+});
+
+const ENTITY = "test.Settings";
+const SETTINGS_PATH = `/app/settings/${ENTITY}`;
+
+function useSettingsBackend(
+  overrides: {
+    conflictOnce?: boolean;
+    navigation?: { section: string; label: string; path: string; singleton?: boolean }[];
+  } = {},
+) {
+  server.use(
+    ...fakeBackend(ENTITY, {
+      meta: settingsMeta,
+      formView: settingsFormView,
+      settings: { record: { ...settingsRecord }, conflictOnce: overrides.conflictOnce },
+      navigation: overrides.navigation ?? [
+        { section: "Test", label: "Settings", path: SETTINGS_PATH, singleton: true },
+      ],
+    }),
+  );
+}
+
+function ToastProbe() {
+  const toasts = useUiStore((state) => state.toasts);
+  return (
+    <>
+      {toasts.map((toast) => (
+        <p key={toast.id}>{toast.title}</p>
+      ))}
+    </>
+  );
+}
+
+/** Records every pathname the memory router visits (assert redirects). */
+function LocationSpy({ seen }: { seen: string[] }) {
+  const location = useLocation();
+  useEffect(() => {
+    seen.push(location.pathname);
+  }, [location.pathname, seen]);
+  return null;
+}
+
+function renderRoutes(route: string, seen: string[]) {
+  return renderWithProviders(
+    <>
+      <LocationSpy seen={seen} />
+      <Routes>
+        <Route path="/app/:entity" element={<ListPage />} />
+        <Route path="/app/:entity/new" element={<FormPage />} />
+        <Route path="/app/settings/:entity" element={<SettingsPage />} />
+      </Routes>
+      <ToastProbe />
+    </>,
+    { route },
+  );
+}
+
+describe("<SettingsPage>", () => {
+  it("loads the settings document and saves it with its version", async () => {
+    useSettingsBackend();
+    const user = userEvent.setup();
+    renderRoutes(SETTINGS_PATH, []);
+
+    // The page is titled by the entity label; there is no list around it.
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("ops@example.com")).toBeInTheDocument();
+
+    await user.clear(screen.getByLabelText(/Sender/));
+    await user.type(screen.getByLabelText(/Sender/), "billing@example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    // Same toast contract as the normal form (the app shell renders it
+    // with role="status"); the probe reads the same store here.
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+
+    // The next read sees the saved value (lazy document persists per tenant).
+    expect(await screen.findByDisplayValue("billing@example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
+  });
+
+  it("shows the conflict banner when the version moved", async () => {
+    useSettingsBackend({ conflictOnce: true });
+    const user = userEvent.setup();
+    renderRoutes(SETTINGS_PATH, []);
+
+    await user.clear(await screen.findByLabelText(/Sender/));
+    await user.type(screen.getByLabelText(/Sender/), "late@example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("redirects the list route of a singleton to its settings form", async () => {
+    useSettingsBackend();
+    const seen: string[] = [];
+    renderRoutes(`/app/${ENTITY}`, seen);
+
+    // List route resolves through the singleton gate to the settings path.
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(seen[seen.length - 1]).toBe(SETTINGS_PATH);
+  });
+
+  it("redirects the new-record route of a singleton to its settings form", async () => {
+    useSettingsBackend();
+    const seen: string[] = [];
+    renderRoutes(`/app/${ENTITY}/new`, seen);
+
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeInTheDocument();
+    expect(seen[seen.length - 1]).toBe(SETTINGS_PATH);
+  });
+
+  it("keeps the record routes of a regular entity untouched", async () => {
+    server.use(
+      ...fakeBackend("test.Ticket", {
+        meta: {
+          ...settingsMeta,
+          key: "test.Ticket",
+          label: "Ticket",
+          singleton: false,
+        },
+        formView: settingsFormView,
+        records: [{ ...settingsRecord, id: "rec-9" }],
+        navigation: [{ section: "Test", label: "Ticket", path: "/app/test.Ticket" }],
+      }),
+    );
+    const ticketSeen: string[] = [];
+    renderWithProviders(
+      <>
+        <LocationSpy seen={ticketSeen} />
+        <Routes>
+          <Route path="/app/:entity" element={<ListPage />} />
+        </Routes>
+      </>,
+      { route: "/app/test.Ticket" },
+    );
+
+    // A regular entity still renders its list (rows, New action).
+    expect(await screen.findByRole("button", { name: "New" })).toBeInTheDocument();
+    expect(ticketSeen[ticketSeen.length - 1]).toBe("/app/test.Ticket");
+  });
+});
+
+describe("settings sidebar grouping", () => {
+  it("splits singleton entries out of the app sections", async () => {
+    useSettingsBackend({
+      navigation: [
+        { section: "Test", label: "Ticket", path: "/app/test.Ticket" },
+        { section: "Test", label: "Settings", path: SETTINGS_PATH, singleton: true },
+      ],
+    });
+    const { splitNavigation } = await import("../engine/navigation.js");
+    const { sections, settingsSections } = splitNavigation([
+      { section: "Test", label: "Ticket", path: "/app/test.Ticket" },
+      { section: "Test", label: "Settings", path: SETTINGS_PATH, singleton: true },
+    ]);
+    // The ticket stays under Apps; the singleton moves to the Settings area.
+    expect(sections).toHaveLength(1);
+    expect(sections[0]?.items.map((item) => item.path)).toEqual(["/app/test.Ticket"]);
+    expect(settingsSections).toHaveLength(1);
+    expect(settingsSections[0]?.name).toBe("Test");
+    expect(settingsSections[0]?.items.map((item) => item.path)).toEqual([SETTINGS_PATH]);
+  });
+});

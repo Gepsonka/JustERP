@@ -1,0 +1,99 @@
+---
+title: Lifecycle hooks
+sidebar_position: 1
+---
+
+A hook lets your module react to another module's entity without touching
+its controller — award loyalty points when an invoice is submitted, block
+a bad order before it is written. Hooks run **inside the document's
+transaction**: raising an error rolls everything back.
+
+## Register from `Module.register`
+
+The production path is `ctx.hooks.register` inside your module's
+`register` method. The registration names your module automatically, so
+the engine can order hooks by module dependency and check that your
+module declares the dependency.
+
+```python
+# erp_loyalty/__init__.py
+from erp_core.modules import Module
+from erp_loyalty import hooks
+
+
+class LoyaltyModule(Module):
+    name = "loyalty"
+
+    def register(self, ctx):
+        ctx.hooks.register("sales.SalesOrder", "validate", hooks.block_low_tier_large_orders)
+        ctx.hooks.register(
+            "sales.SalesInvoice",
+            "on_submit",
+            hooks.award_points,
+            priority=50,  # lower runs first; ties break by module dependency order
+        )
+```
+
+```python
+# erp_loyalty/hooks.py
+from erp_core.errors import ValidationError
+
+
+async def block_low_tier_large_orders(doc, ctx):
+    customer = await ctx.get("crm.Customer", doc.customer)
+    if customer.loyalty_tier == "Bronze" and doc.grand_total > 50_000:
+        raise ValidationError("Bronze customers need approval above 50,000.")
+
+
+async def award_points(doc, ctx):
+    points = int(doc.grand_total // 100)
+    await ctx.insert(
+        "loyalty.PointEntry",
+        {"customer": doc.customer, "points": points, "source": doc.name},
+    )
+```
+
+Your module must list the owner in `depends:` in `module.yaml`
+(`depends: [sales]` above) — otherwise startup fails with a dependency
+error naming your hook.
+
+## Events
+
+In lifecycle order for a create plus submit (update, cancel and delete
+follow the same before → main → after pattern for their own pairs):
+
+```
+before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_submit -> on_submit
+before_cancel -> on_cancel
+before_update -> [UPDATE] -> after_update
+before_delete -> [DELETE] -> after_delete
+```
+
+## Rules
+
+- Raise `DomainError` (usually `ValidationError`) to reject a document.
+  A bare `ValueError` is treated the same way — it returns the `400`
+  `validation_error` shape carrying your message — so a typo cannot
+  silently become a `500`. Anything else (`TypeError`, `KeyError`,
+  `RuntimeError`, …) still escapes as a `500`.
+- Keep hooks fast (target under 50 ms). Anything slow belongs in an
+  async event handler.
+- `ctx.sudo()` needs a non-blank `reason`: the escalation is audited.
+
+## The global `@hook` decorator is not the production path
+
+`@hook("sales.SalesOrder", "validate")` registers into a global
+registry used by tests and examples — it does **not** reach the engine
+on its own. A module that decorates a hook but never calls
+`ctx.hooks.register` installs fine and the hook silently never runs
+(the invalid document is created with `201` instead of rejected with
+`400`).
+
+Since this trap is silent, the engine reports it at startup: when the
+registries freeze, every globally decorated function that never reached
+the engine is logged once at `WARNING` with its qualified name and
+module, telling you to register it from `Module.register`.
+
+To fail startup instead of warning, set `STRICT_GLOBAL_DECORATORS=true`
+(default `false`).

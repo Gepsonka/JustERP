@@ -142,16 +142,26 @@ curl -H "Authorization: Bearer $TOKEN" \
 {
   "navigation": [
     { "section": "CRM", "label": "Customers", "path": "/app/crm.Customer", "icon": "Users" },
-    { "section": "Core", "label": "Company", "path": "/app/core.Company", "icon": "Building2" }
+    { "section": "Core", "label": "Company", "path": "/app/core.Company", "icon": "Building2" },
+    {
+      "section": "Billing",
+      "label": "Billing settings",
+      "path": "/app/settings/billing.Settings",
+      "singleton": true
+    }
   ],
-  "enabled_modules": ["core", "crm"]
+  "enabled_modules": ["billing", "core", "crm"]
 }
 ```
 
 Entries the caller may not `read` are omitted, as are modules with nothing
 visible and all child entities; `enabled_modules` lists exactly the
 modules that have at least one visible item (empty when the caller may
-see nothing). `ETag` covers the metadata version plus the
+see nothing). Singleton settings entities link to their settings form:
+the entry carries `"singleton": true` and
+`path: "/app/settings/{entity}"` — the shell renders those under a
+Settings area grouped by app instead of the regular navigation (see
+[Settings](settings.md)). `ETag` covers the metadata version plus the
 rendered menu; send `If-None-Match` to get `304`. The shape matches
 `navigationEntrySchema` in `packages/engine-web`, grouped into sections by
 `groupNavigation()`.
@@ -203,3 +213,19 @@ Over the limit answers `429` with a `Retry-After` header. `GET /health`,
 exempt. Limitation: counters are in process memory, so each API replica
 enforces its own budget — a shared store (Redis) arrives in a later ticket
 and does not change this contract.
+
+## Engine strictness
+
+| Variable                   | Default | Meaning                                                                  |
+| -------------------------- | ------- | ------------------------------------------------------------------------ |
+| `STRICT_GLOBAL_DECORATORS` | `false` | Fail startup on global-decorator orphans instead of warning (issue #192) |
+
+Modules must register hooks and controllers from `Module.register`
+(`ctx.hooks.register` / `ctx.controllers`); the global `@hook` /
+`@controller` / `@extends` decorators are for tests and examples only.
+At startup the engine logs one `WARNING` per globally decorated function
+or class that never reached the frozen registries, naming it and telling
+the author to register it. With the switch on, the same orphans raise a
+startup error instead. Hooks should raise `DomainError`, but a bare
+`ValueError` from a hook maps to the `400` `validation_error` shape
+carrying the message (anything else still escapes as a `500`).
