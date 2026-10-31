@@ -439,7 +439,7 @@ export function useInspectPermission() {
 export function useShareRight(entity: string, documentId: string | null) {
   const tenantId = useTenantId();
   return useQuery({
-    queryKey: accessKeys.shares(entity, documentId ?? "new"),
+    queryKey: accessKeys.shareRight(entity, documentId ?? "new"),
     enabled: tenantId !== null && documentId !== null,
     retry: false,
     queryFn: async ({ signal }): Promise<boolean> => {

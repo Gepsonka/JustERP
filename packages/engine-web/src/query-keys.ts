@@ -65,6 +65,9 @@ export const accessKeys = {
   matrix: (entity: string) => [...accessKeys.all, "matrix", entity] as const,
   shares: (entity: string, documentId: string) =>
     [...accessKeys.all, "shares", entity, documentId] as const,
+  /** Whether the caller holds the `share` right (boolean, not the list). */
+  shareRight: (entity: string, documentId: string) =>
+    [...accessKeys.all, "share-right", entity, documentId] as const,
 };
 
 /** Apps catalog cache keys (`GET /api/v1/modules`, issue #84). */
