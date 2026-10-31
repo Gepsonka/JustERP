@@ -16,6 +16,7 @@ import yaml
 from erp_cli import build as build_module
 from erp_cli.build import (
     BuildError,
+    Distribution,
     FetchedModule,
     check_metadata,
     fetch_modules,
@@ -906,7 +907,7 @@ def make_selection_repo(tmp_path: Path) -> Path:
 
 def fetch_selection(
     tmp_path: Path, repo: Path, names: tuple[str, ...] = ("core", "alpha", "beta")
-) -> tuple[object, dict[str, FetchedModule]]:
+) -> tuple[Distribution, dict[str, FetchedModule]]:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [{"name": name, "source": "builtin"} for name in names],

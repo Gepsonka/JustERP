@@ -31,7 +31,7 @@ def _patch_connect(monkeypatch: pytest.MonkeyPatch, state: str | None) -> _StubC
     async def _connect(_dsn: object) -> _StubConnection:
         return stub
 
-    monkeypatch.setattr(seed_mod.asyncpg, "connect", _connect)
+    monkeypatch.setattr("erp_bench.seed.asyncpg.connect", _connect)
     return stub
 
 
