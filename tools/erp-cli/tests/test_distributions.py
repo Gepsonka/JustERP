@@ -126,7 +126,7 @@ def test_extends_chain_and_cycle(tmp_path: Path) -> None:
     # Cycle detection names the chain.
     write_named(repo, "a", extends="b", modules=[])
     write_named(repo, "b", extends="a", modules=[])
-    with pytest.raises(BuildError, match="extends cycle.*a -> b -> a"):
+    with pytest.raises(BuildError, match=r"extends cycle.*a -> b -> a"):
         resolve_named_chain("a", repo)
     # Unknown base names the missing file.
     write_named(repo, "lonely", extends="ghost", modules=[])
@@ -172,7 +172,7 @@ def test_exclude_then_include_is_error(tmp_path: Path) -> None:
         tmp_path / "justerp.deploy.yaml",
         [{"name": "core", "source": "builtin"}, {"name": "alpha", "source": "builtin"}],
     )
-    with pytest.raises(BuildError, match="both included.*excluded"):
+    with pytest.raises(BuildError, match=r"both included.*excluded"):
         run_build(
             manifest=manifest,
             out=tmp_path / "out",
@@ -196,7 +196,7 @@ def test_excluding_needed_dep_names_both(tmp_path: Path) -> None:
             {"name": "beta", "source": "builtin"},
         ],
     )
-    with pytest.raises(BuildError, match="cannot exclude 'alpha'.*module 'beta' needs it"):
+    with pytest.raises(BuildError, match=r"cannot exclude 'alpha'.*module 'beta' needs it"):
         run_build(
             manifest=manifest,
             out=tmp_path / "out",
