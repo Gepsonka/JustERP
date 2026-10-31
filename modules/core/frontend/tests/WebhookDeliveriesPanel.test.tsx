@@ -1,0 +1,112 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WebhookDeliveriesPanel } from "../src/WebhookDeliveriesPanel.js";
+
+const DELIVERIES = {
+  secret_configured: true,
+  deliveries: [
+    {
+      delivery_id: "d1",
+      event_id: "e1",
+      event_type: "crm.Customer.created",
+      status: "failed",
+      attempts: 2,
+      next_attempt_at: null,
+      last_status_code: 500,
+      last_error: "unexpected HTTP 500",
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+    {
+      delivery_id: "d2",
+      event_id: "e2",
+      event_type: "crm.Customer.created",
+      status: "succeeded",
+      attempts: 1,
+      next_attempt_at: null,
+      last_status_code: 200,
+      last_error: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    },
+  ],
+};
+
+function mockFetch(handler: (url: string, init?: RequestInit) => unknown): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      fetchCalls.push(`${init?.method ?? "GET"} ${url}`);
+      return Promise.resolve({
+        ok: true,
+        status: 200,
+        json: () => Promise.resolve(handler(url, init)),
+      });
+    }),
+  );
+}
+
+let fetchCalls: string[] = [];
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+  fetchCalls = [];
+});
+
+describe("WebhookDeliveriesPanel", () => {
+  it("renders nothing for other entities", () => {
+    const { container } = render(
+      <WebhookDeliveriesPanel entity="crm.Customer" documentId="x" />,
+    );
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("lists deliveries with status, attempts and response code", async () => {
+    mockFetch(() => DELIVERIES);
+    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    expect((await screen.findAllByText("crm.Customer.created")).length).toBe(2);
+    expect(screen.getByText("failed")).toBeInTheDocument();
+    expect(screen.getByText("succeeded")).toBeInTheDocument();
+    expect(screen.getByText(/· HTTP 500/)).toBeInTheDocument();
+    expect(screen.getByText("unexpected HTTP 500")).toBeInTheDocument();
+  });
+
+  it("redelivers a failed delivery and reloads the log", async () => {
+    mockFetch(() => DELIVERIES);
+    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    fireEvent.click(await screen.findByText("Redeliver"));
+    await waitFor(() =>
+      expect(fetchCalls).toContain("POST /api/v1/webhooks/deliveries/d1/redeliver"),
+    );
+  });
+
+  it("sends a test event from the panel", async () => {
+    mockFetch((url) =>
+      url.endsWith("/secret/rotate") ? { secret: "x" } : { ...DELIVERIES, deliveries: [] },
+    );
+    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    fireEvent.click(await screen.findByText("Send test event"));
+    await waitFor(() =>
+      expect(fetchCalls).toContain("POST /api/v1/webhooks/subscriptions/s1/test"),
+    );
+  });
+
+  it("shows a rotated secret once with a copy affordance", async () => {
+    mockFetch((url) =>
+      url.endsWith("/secret/rotate") ? { secret: "whsec_abc" } : DELIVERIES,
+    );
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
+    });
+    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    fireEvent.click(await screen.findByText("Rotate secret"));
+    expect(await screen.findByText("whsec_abc")).toBeInTheDocument();
+    expect(screen.getByText(/shown once/)).toBeInTheDocument();
+  });
+
+  it("asks for a secret when none is provisioned", async () => {
+    mockFetch(() => ({ ...DELIVERIES, secret_configured: false, deliveries: [] }));
+    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    expect(await screen.findByText("Provision secret")).toBeInTheDocument();
+  });
+});

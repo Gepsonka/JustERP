@@ -117,6 +117,21 @@ async def provision_secret(
     return plaintext
 
 
+async def has_secret(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    subscription_id: UUID,
+) -> bool:
+    """Whether a signing secret is provisioned (never returns the secret)."""
+    return await connection.fetchval(
+        "SELECT exists(SELECT 1 FROM core.webhook_secret"
+        " WHERE subscription_id = $1 AND tenant_id = $2)",
+        subscription_id,
+        tenant_id,
+    ) or False
+
+
 async def get_secret(
     connection: EngineConnection,
     *,

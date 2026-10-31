@@ -223,8 +223,12 @@ async def list_subscription_deliveries(
     rows = await service.list_deliveries(
         tx.connection, tenant_id=tenant_id, subscription_id=subscription_id, limit=limit
     )
+    has_secret = await service.has_secret(
+        tx.connection, tenant_id=tenant_id, subscription_id=subscription_id
+    )
     return JSONResponse(
         content={
+            "secret_configured": has_secret,
             "deliveries": [
                 {
                     "delivery_id": str(row["delivery_id"]),

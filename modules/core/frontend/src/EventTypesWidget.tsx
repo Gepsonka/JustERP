@@ -1,0 +1,99 @@
+import { useEffect, useId, useState } from "react";
+import type { JSX } from "react";
+import { CircleAlert } from "lucide-react";
+import { fieldLabel, type WidgetProps } from "@justerp/engine";
+import { Checkbox, Label } from "@justerp/ui";
+import { fetchEventTypes } from "./webhookApi.js";
+
+function asStringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+/**
+ * Event-type picker for `core.WebhookSubscription.event_types`: checkbox
+ * group over the live catalog (`GET /api/v1/webhooks/event-types`, which
+ * reflects the event types the outbox really emits). Unknown stored values
+ * are kept as extra checked rows so a rename never silently unsubscribes.
+ */
+export function EventTypesWidget(props: WidgetProps): JSX.Element {
+  const { def, value, onChange, error } = props;
+  const locked =
+    props.readOnly === true || props.disabled === true || def.read_only === true;
+  const selected = asStringList(value);
+  const controlId = useId();
+  const errorId = useId();
+  const [options, setOptions] = useState<string[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchEventTypes(controller.signal)
+      .then((types) => {
+        setOptions(types);
+        setLoadError(null);
+      })
+      .catch((caught) => {
+        if (caught instanceof Error && caught.name === "AbortError") return;
+        setLoadError(caught instanceof Error ? caught.message : "Load failed.");
+      });
+    return () => controller.abort();
+  }, []);
+
+  const toggle = (option: string, checked: boolean): void => {
+    onChange(checked ? [...selected, option] : selected.filter((item) => item !== option));
+  };
+
+  const visible =
+    options === null
+      ? selected
+      : [...options, ...selected.filter((s) => !options.includes(s))];
+  const shownError = error ?? loadError ?? undefined;
+
+  return (
+    <div className="flex w-full flex-col gap-1">
+      <Label htmlFor={controlId} className="text-[13px] font-medium text-muted-foreground">
+        {fieldLabel(def)}
+        {def.required === true ? (
+          <span className="text-destructive" aria-hidden="true">
+            {" *"}
+          </span>
+        ) : null}
+      </Label>
+      <div
+        role="group"
+        aria-labelledby={controlId}
+        aria-invalid={shownError !== undefined}
+        className="flex w-full flex-col gap-1 rounded-md border border-input bg-card px-2 py-1"
+      >
+        <span id={controlId} className="sr-only">
+          {fieldLabel(def)}
+        </span>
+        {loadError !== null && options === null && selected.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Event types could not be loaded. Save the subscription with a JSON list
+            instead, e.g. [&quot;*&quot;].
+          </p>
+        ) : (
+          visible.map((option) => (
+            <label key={option} className="flex items-center gap-2 text-sm text-foreground">
+              <Checkbox
+                checked={selected.includes(option)}
+                disabled={locked}
+                onCheckedChange={(next) => toggle(option, next === true)}
+              />
+              <code className="font-mono text-xs">{option}</code>
+            </label>
+          ))
+        )}
+      </div>
+      {shownError !== undefined && shownError.length > 0 ? (
+        <p id={errorId} role="alert" className="flex items-center gap-1 text-sm text-destructive">
+          <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+          {shownError}
+        </p>
+      ) : null}
+    </div>
+  );
+}

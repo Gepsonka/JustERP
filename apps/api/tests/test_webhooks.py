@@ -267,6 +267,7 @@ async def test_rotate_test_and_redeliver_flow(seed: dict[str, Any]) -> None:
             f"/api/v1/webhooks/subscriptions/{subscription_id}/deliveries"
         )
         assert log.status_code == 200, log.text
+        assert log.json()["secret_configured"] is True
         entries = log.json()["deliveries"]
         assert len(entries) == 1
         assert entries[0]["delivery_id"] == delivery_id
