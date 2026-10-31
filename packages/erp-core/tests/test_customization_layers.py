@@ -86,6 +86,14 @@ def _valid_payload(kind: str) -> Any:
             "apply_to": ["read"],
             "filter": {"field": "owner_id", "op": "=", "value": "$user.id"},
         }
+    if kind == "theme":
+        return {
+            "id": "test",
+            "name": "Test",
+            "extends": "justerp",
+            "colors": {"primary": {"light": "#1d4f91", "dark": "#7fb0f0"}},
+            "radius": {"radius-md": "8px"},
+        }
     return {"anything": "accepted"}
 
 

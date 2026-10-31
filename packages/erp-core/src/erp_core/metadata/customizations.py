@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
 from erp_core.metadata.patches import FIELD_TYPES
+from erp_core.metadata.theme import validate_theme_override
 
 if TYPE_CHECKING:
     import asyncpg
@@ -134,8 +135,30 @@ def validate_customization_payload(
         return _validate_permission_rule(payload, source=source)
     if kind == "record_rule":
         return _validate_record_rule(payload, source=source)
+    if kind == "theme":
+        return _validate_theme(payload, source=source)
     if not isinstance(payload, Mapping) or not payload:
         raise _fail(source, f"{kind} payload must be a non-empty mapping")
+    return dict(payload)
+
+
+def _validate_theme(payload: Any, *, source: str) -> dict[str, Any]:
+    """Validate a tenant theme override (issue #109).
+
+    Runs the shared token grammar + contrast rules (the same vectors as
+    the TypeScript editor), so the API rejects what the editor rejects
+    and reports every problem at once.
+    """
+    try:
+        validate_theme_override(payload)
+    except errors.ValidationError as exc:
+        raise errors.ValidationError(
+            f"{source}: {exc}",
+            path=exc.path,
+            field_errors=exc.field_errors,
+        ) from exc
+    if not isinstance(payload, Mapping):
+        raise _fail(source, "theme payload must be a mapping")
     return dict(payload)
 
 
@@ -389,6 +412,8 @@ def find_orphan_reason(
     customization whose entity itself is gone is always orphaned;
     otherwise the field or view it targets must still exist.
     """
+    if kind == "theme":
+        return None  # tenant-scoped, served by the theme API; never entity-bound
     if not entity_active:
         return f"entity {target!r} no longer exists"
     if kind == "custom_field":

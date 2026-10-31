@@ -22,13 +22,9 @@ from erp_core.metadata.theme import (
 )
 
 _VECTORS = json.loads(
-    (
-        Path(__file__).resolve().parents[3]
-        / "packages"
-        / "ui"
-        / "themes"
-        / "vectors.json"
-    ).read_text(encoding="utf-8")
+    (Path(__file__).resolve().parents[3] / "packages" / "ui" / "themes" / "vectors.json").read_text(
+        encoding="utf-8"
+    )
 )
 
 
@@ -85,8 +81,7 @@ def test_injection_strings_rejected_in_every_token_kind(evil: str) -> None:
         with pytest.raises(ThemeValidationError) as excinfo:
             resolve_theme(base, _with_evil(template, evil))
         assert any(
-            p == spot or p.startswith(spot + ".")
-            for p in (i.path for i in excinfo.value.issues)
+            p == spot or p.startswith(spot + ".") for p in (i.path for i in excinfo.value.issues)
         ), f"injection {evil!r} not pinned to {spot}"
 
 

@@ -157,14 +157,14 @@ def resolve_theme(base: dict[str, Any], override: dict[str, Any] | None) -> Reso
     Mirrors ``resolveTheme`` in ``packages/ui/src/theme/resolve.ts``.
     """
     issues: list[ThemeIssue] = []
-    override = override or {}
-    if override.get("extends") != base["id"]:
+    if override is not None and override.get("extends") != base["id"]:
         issues.append(
             ThemeIssue(
                 path="extends",
                 message=f'extends "{override.get("extends")}", expected "{base["id"]}"',
             )
         )
+    override = override or {}
 
     base_colors: dict[str, Any] = base.get("colors", {})
     raw: dict[str, dict[str, str]] = {"light": {}, "dark": {}}

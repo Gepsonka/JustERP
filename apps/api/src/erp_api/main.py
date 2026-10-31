@@ -32,6 +32,7 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
+from erp_api.theme import router as theme_router
 
 
 @asynccontextmanager
@@ -109,6 +110,7 @@ def create_app(
     app.include_router(navigation_router)
     app.include_router(customization_router)
     app.include_router(preferences_router)
+    app.include_router(theme_router)
     app.include_router(meta_router)
     app.include_router(modules_router)
     app.include_router(openapi_router)
