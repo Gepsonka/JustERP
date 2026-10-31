@@ -249,6 +249,26 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
         "tenant-independent event-type catalog (standard kinds over the "
         "caller's own installed entities); no stored tenant rows"
     ),
+    # Platform API (issue #104, slice 2): operator-only routes guarded by
+    # the platform_admin claim; owner-level connections, never tenant
+    # transactions, and responses carry only platform-level facts (names,
+    # states, tenant counts) — no tenant business data. Isolation is
+    # proved by apps/api/tests/test_platform.py (403s, no-data responses).
+    "GET /api/v1/platform/health": "operator health: counts only, no tenant data",
+    "GET /api/v1/platform/tenants": "operator tenant list: slugs/names/counts, no personal data",
+    "POST /api/v1/platform/tenants": "operator tenant create: echoes request input only",
+    "GET /api/v1/platform/tenants/{slug}": "operator tenant detail: modules/counts, no personal data",
+    "POST /api/v1/platform/tenants/{slug}/modules/{module}/enable": (
+        "operator enable: module-name plans only, no tenant data"
+    ),
+    "POST /api/v1/platform/tenants/{slug}/modules/{module}/disable": (
+        "operator disable: module-name plans only, no tenant data"
+    ),
+    "GET /api/v1/platform/modules": "operator catalog: versions/states/counts, no tenant data",
+    "POST /api/v1/platform/modules/{name}/install": "operator job create: plan/job only",
+    "POST /api/v1/platform/modules/{name}/upgrade": "operator job create: plan/job only",
+    "POST /api/v1/platform/modules/{name}/uninstall": "operator job create: plan/job only",
+    "GET /api/v1/platform/jobs/{job_id}": "operator job read: progress/log only, 403 for tenants",
 }
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
