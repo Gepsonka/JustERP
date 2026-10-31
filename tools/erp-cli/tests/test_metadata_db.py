@@ -14,12 +14,12 @@ from typer.testing import CliRunner
 
 pytestmark = pytest.mark.db
 
-_DUP_FIELD = {"name": "customer_name", "type": "data", "label": "Duplicate"}
+_DUP_FIELD = {"name": "company_name", "type": "data", "label": "Duplicate"}
 
 
 @pytest.fixture
 def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
-    """A throwaway tenant with core+crm enabled; removed afterwards."""
+    """A throwaway tenant with core enabled; removed afterwards."""
     slug = f"mtest-{uuid.uuid4().hex[:10]}"
 
     async def setup() -> uuid.UUID:
@@ -34,7 +34,7 @@ def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
                     )
                 )
             )
-            for module in ("core", "crm"):
+            for module in ("core",):
                 await conn.execute(
                     "insert into meta.tenant_module (tenant_id, module, state)"
                     " values ($1, $2, 'enabled')"
@@ -84,13 +84,13 @@ def test_compile_reports_bad_customization(
         try:
             await conn.execute(
                 "insert into meta.customization (tenant_id, target, kind, payload)"
-                " values ($1, 'crm.Customer', 'custom_field', $2)",
+                " values ($1, 'core.Company', 'custom_field', $2)",
                 tenant_id,
                 json.dumps(_DUP_FIELD),
             )
             await conn.execute(
                 "insert into meta.customization (tenant_id, target, kind, payload)"
-                " values ($1, 'crm.NoSuch', 'custom_field', $2)",
+                " values ($1, 'core.NoSuch', 'custom_field', $2)",
                 tenant_id,
                 json.dumps({"name": "x_extra", "type": "data", "label": "X"}),
             )
@@ -109,9 +109,9 @@ def test_compile_reports_bad_customization(
         result = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
         assert result.exit_code == 1, result.output
         body = result.output or ""
-        assert f"FAIL {slug}: crm.Customer" in body
+        assert f"FAIL {slug}: core.Company" in body
         assert "already exists" in body
-        assert f"FAIL {slug}: crm.NoSuch" in body
+        assert f"FAIL {slug}: core.NoSuch" in body
     finally:
         asyncio.run(clear_bad_rows())
 
@@ -145,7 +145,7 @@ def test_compile_reports_layer_errors_with_entity_and_layer(
             )
             await conn.execute(
                 "insert into meta.patch (module, target, kind, payload)"
-                " values ($1, 'crm.Customer', 'entity_patch', $2)",
+                " values ($1, 'core.Company', 'entity_patch', $2)",
                 module,
                 json.dumps({"modify_fields": [{"name": "no_such_field", "label": "X"}]}),
             )
@@ -169,8 +169,8 @@ def test_compile_reports_layer_errors_with_entity_and_layer(
         result = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
         assert result.exit_code == 1, result.output
         body = result.output or ""
-        assert f"FAIL {slug}: crm.Customer" in body
-        assert "crm.Customer" in body
+        assert f"FAIL {slug}: core.Company" in body
+        assert "core.Company" in body
         assert f"module-patch:{module}" in body
     finally:
         asyncio.run(clear_bad_patch())
@@ -195,10 +195,10 @@ def test_orphans_lists_flagged_rows_and_filters_by_tenant(
             await conn.execute(
                 "insert into meta.customization"
                 " (tenant_id, target, kind, payload, is_orphaned, orphan_reason)"
-                " values ($1, 'crm.Customer', 'property_override', $2, true, $3)",
+                " values ($1, 'core.Company', 'property_override', $2, true, $3)",
                 tenant_id,
                 json.dumps({"field": "gone", "property": "label", "value": "Gone"}),
-                "field 'gone' no longer exists on 'crm.Customer'",
+                "field 'gone' no longer exists on 'core.Company'",
             )
         finally:
             await conn.close()
