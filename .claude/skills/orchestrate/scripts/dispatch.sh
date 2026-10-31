@@ -9,6 +9,7 @@ if [[ -f "$STATE/rounds" ]]; then
   exit 1
 fi
 mkdir -p "$STATE"
+echo "reminder: arm the 40-minute agent check (CronList; if none pending, CronCreate a one-shot from scripts/next-check.sh with check-prompt.md): see SKILL.md" >&2
 # A unique pi session id per dispatch: reusing an id after a failed or reset attempt has made the
 # provider reject the first request (HTTP 400), so never reuse one.
 SESSION_ID="issue-$ISSUE-$(date +%s)"
