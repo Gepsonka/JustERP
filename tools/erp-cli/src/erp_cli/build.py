@@ -903,36 +903,36 @@ def apply_module_selection(
             if name not in fetched and name in repo_modules:
                 source_dir = Path(repo_root) / "modules" / name
                 try:
-                    manifest = load_manifest(source_dir / "module.yaml")
+                    auto_manifest = load_manifest(source_dir / "module.yaml")
                 except Exception as exc:
                     raise BuildError(f"Module '{name}': invalid module.yaml: {exc}") from exc
                 fetched[name] = FetchedModule(
                     name=name,
-                    version=manifest.version,
+                    version=auto_manifest.version,
                     kind="builtin",
                     source_dir=source_dir,
                     pin={},
-                    frontend_package=manifest.frontend_package,
+                    frontend_package=auto_manifest.frontend_package,
                     has_backend=(source_dir / "backend").is_dir()
-                    or manifest.python_package is not None,
+                    or auto_manifest.python_package is not None,
                 )
                 local_origins[name] = "--modules flag"
     if "core" not in fetched:
         if repo_root is not None and "core" in repo_modules:
             source_dir = Path(repo_root) / "modules" / "core"
             try:
-                manifest = load_manifest(source_dir / "module.yaml")
+                core_manifest = load_manifest(source_dir / "module.yaml")
             except Exception as exc:
                 raise BuildError(f"Module 'core': invalid module.yaml: {exc}") from exc
             fetched["core"] = FetchedModule(
                 name="core",
-                version=manifest.version,
+                version=core_manifest.version,
                 kind="builtin",
                 source_dir=source_dir,
                 pin={},
-                frontend_package=manifest.frontend_package,
+                frontend_package=core_manifest.frontend_package,
                 has_backend=(source_dir / "backend").is_dir()
-                or manifest.python_package is not None,
+                or core_manifest.python_package is not None,
             )
             local_origins["core"] = "kernel (always included)"
         else:
@@ -954,7 +954,7 @@ def apply_module_selection(
     stack = list(selected)
     while stack:
         current = stack.pop()
-        manifest = manifests.get(current)
+        manifest: ModuleManifest | None = manifests.get(current)
         if manifest is None:
             continue
         for req in (*manifest.requirements, *manifest.optional_requirements):

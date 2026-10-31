@@ -40,8 +40,8 @@ def write_module(base: Path, name: str, *, depends: tuple[str, ...] = ()) -> Pat
     return module_dir
 
 
-def write_manifest(path: Path, modules: list[dict | str], **overrides) -> Path:
-    data: dict = {
+def write_manifest(path: Path, modules: list[dict[str, object] | str], **overrides: object) -> Path:
+    data: dict[str, object] = {
         "apiVersion": "justerp/v1",
         "kind": "Distribution",
         "name": "demo",
@@ -55,10 +55,12 @@ def write_manifest(path: Path, modules: list[dict | str], **overrides) -> Path:
     return path
 
 
-def write_named(repo: Path, name: str, *, extends: str | None = None, modules: list) -> Path:
+def write_named(
+    repo: Path, name: str, *, extends: str | None = None, modules: list[object]
+) -> Path:
     dist_dir = repo / "distributions"
     dist_dir.mkdir(parents=True, exist_ok=True)
-    data: dict = {
+    data: dict[str, object] = {
         "apiVersion": "justerp/v1",
         "kind": "Distribution",
         "name": name,
@@ -134,7 +136,9 @@ def test_extends_chain_and_cycle(tmp_path: Path) -> None:
         resolve_named_chain("lonely", repo)
 
 
-def test_short_entries_and_missing_warns_not_fails(tmp_path: Path, capsys) -> None:
+def test_short_entries_and_missing_warns_not_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     repo = make_repo(tmp_path)
     write_named(repo, "short", modules=["alpha", {"name": "beta"}])
     sources, _, _ = resolve_named_chain("short", repo)
