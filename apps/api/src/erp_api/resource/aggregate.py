@@ -17,10 +17,25 @@ like the list endpoint.
 
 The caller needs the ``read`` grant; tenant scope, the soft-delete
 guard, record rules and the ``filters`` DSL apply exactly as in the
-list endpoint. At most 50 groups come back (``limit`` capped, the rest
-folded into a single ``other`` group); identifiers never reach SQL
-unquoted. The response is ``{"groups": [{key, label, value}], total}``
-where ``total`` is the overall measure across every filtered row.
+list endpoint. Groups whose measure is NULL are handled per measure:
+``sum`` reads them as 0 (``COALESCE``); ``avg``, ``min`` and ``max``
+leave them out, and the tail fold and ``total`` below stay consistent
+with that. Date buckets come back oldest-first; when there are more
+buckets than ``limit``, the most recent ``limit`` buckets are kept
+(still oldest-first) and the rest are dropped, never folded into an
+other point (an other point would break a time axis).
+
+At most 50 groups come back for other fields (``limit`` capped, the
+rest folded into a single ``{"key": "__other__", "label": "Other",
+"value": ..., "other": true}`` group; ``__other__`` is reserved and
+can never be a real group key); identifiers never reach SQL unquoted.
+The response is ``{"groups": [{key, label, value}], total}`` where
+``total`` is the overall measure across every filtered row.
+
+Link groups resolve to the target's display label (its title field, else
+``name``) only for rows the caller may read: without a read grant on
+the target there are no labels, and rows hidden by the target's record
+rules keep their raw id key — the same visibility path as ``links.py``.
 """
 
 from __future__ import annotations
@@ -173,15 +188,19 @@ def _resolve_measure_field(
     return _field_expression(name=field, storage=storage), field_type
 
 
-def _aggregate_sql(measure: str, value_expr: str | None) -> tuple[str, str]:
-    """``(group SELECT list, total SELECT list)`` for one measure."""
+def _aggregate_sql(measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
+    """``(group SELECT, total SELECT, HAVING)`` for one measure."""
     if measure == "count" or value_expr is None:
-        return "COUNT(*)", "COUNT(*)"
+        return "COUNT(*)", "COUNT(*)", None
     numeric = f"({value_expr})::numeric"
-    return (
-        f"{measure.upper()}({numeric})",
-        f"{measure.upper()}({numeric})",
-    )
+    if measure == "sum":
+        return (
+            f"COALESCE(SUM({numeric}), 0)",
+            f"COALESCE(SUM({numeric}), 0)",
+            None,
+        )
+    agg = f"{measure.upper()}({numeric})"
+    return agg, agg, f"{agg} IS NOT NULL"
 
 
 def _number(value: Any) -> int | float:
@@ -209,6 +228,30 @@ def _date_label(start: datetime, bucket: str) -> tuple[str, str]:
     return key, start.strftime("%Y")
 
 
+def _date_groups(*, rows: list[Any], bucket: str) -> list[dict[str, Any]]:
+    """Chronological date groups: oldest bucket first, NULL bucket last."""
+    dated: list[tuple[datetime, int | float]] = []
+    null_value: int | float | None = None
+    for row in rows:
+        raw = row["gkey"]
+        value = _number(row["gval"])
+        if raw is None:
+            null_value = value
+        elif isinstance(raw, datetime):
+            dated.append((raw, value))
+        else:  # pragma: no cover - date_trunc always yields timestamptz
+            raise errors.IntegrationError("Date bucket did not return a timestamp")
+    dated.sort(key=lambda item: item[0])
+    groups: list[dict[str, Any]] = [
+        {"key": key, "label": label, "value": value}
+        for start, value in dated
+        for key, label in [_date_label(start, bucket)]
+    ]
+    if null_value is not None:
+        groups.append({"key": None, "label": "Not set", "value": null_value})
+    return groups
+
+
 def _text_label(*, field_type: str, key: str | None, link_names: dict[str, str]) -> str:
     if key is None:
         return "Not set"
@@ -219,16 +262,29 @@ def _text_label(*, field_type: str, key: str | None, link_names: dict[str, str])
     return key
 
 
+_OTHER_KEY = "__other__"
+"""Reserved key for the folded tail group: never a real group value."""
+
+
 async def _link_labels(
     engine: EngineHandle,
     *,
     target_key: str,
     keys: list[str],
 ) -> dict[str, str]:
-    """Best-effort target names for link group keys (key fallback)."""
+    """Display labels for link group keys the caller may read.
+
+        Mirrors the link-visibility path in ``links.py``: without a read
+    grant on the target there are no labels, and rows hidden by the
+    target's record rules stay out, so both fall back to the raw key.
+    The label column follows the search endpoint (``read.py``): the
+    target's title field, else ``name`` — never an assumed column.
+    """
     from erp_core.metadata.compiler import get_compiled_entity
 
-    wanted = {key for key in keys if key is not None}
+    from erp_api.models import READABLE_STANDARD_FIELDS
+
+    wanted = [key for key in dict.fromkeys(keys) if key is not None and _is_uuid(key)]
     if not wanted:
         return {}
     try:
@@ -237,19 +293,55 @@ async def _link_labels(
         )
     except errors.NotFound:
         return {}
-    from erp_api.resource.common import _split_table
-
+    grants = await _bundle_for(engine, target_key)
     try:
-        schema, table = _split_table(compiled.table)
-    except errors.IntegrationError:
+        _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
+    except errors.PermissionDenied:
         return {}
-    rows = await engine.tx.connection.fetch(
-        f'SELECT id::text AS id, name FROM "{schema}"."{table}"'
-        " WHERE tenant_id = $1 AND deleted_at IS NULL AND id = ANY($2)",
-        engine.tenant_id,
-        [UUID(key) for key in wanted if _is_uuid(key)],
+    try:
+        target_bundle, _ = await _read_spec(engine.tx, engine.tenant_id, target_key)
+    except errors.NotFound:
+        return {}
+    spec = target_bundle.spec
+    readable = _readable_names(
+        grants,
+        engine=engine,
+        entity_key=target_key,
+        spec=spec,
+        compiled=target_bundle.entity,
     )
-    return {row["id"]: row["name"] for row in rows}
+    label_field: str | None = None
+    for candidate in (compiled.title_field or "", *compiled.search_fields, "name"):
+        if not candidate:
+            continue
+        if candidate not in READABLE_STANDARD_FIELDS and candidate not in readable:
+            continue
+        if (
+            candidate in spec.custom_fields
+            or candidate in spec.column_fields
+            or candidate == "name"
+        ):
+            label_field = candidate
+            break
+    if label_field is None:  # pragma: no cover - name is always readable
+        return {}
+    if label_field in spec.custom_fields:
+        key = _check_identifier("custom key", label_field)
+        label_expr = f"(custom ->> '{key}')"
+    else:
+        column = _check_identifier("column", label_field)
+        label_expr = f'"{column}"'
+    clause, extra = _record_clause(engine, grants, spec, target_key, "read", offset=2)
+    query = (
+        f"SELECT id::text AS id, {label_expr} AS label FROM {_qualified(target_bundle)}"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL AND id = ANY($2)"
+    )
+    params: list[Any] = [engine.tenant_id, [UUID(key) for key in wanted]]
+    if clause is not None:
+        params.extend(extra)
+        query += f" AND {clause}"
+    rows = await engine.tx.connection.fetch(query, *params)
+    return {row["id"]: str(row["label"]) for row in rows if row["label"] is not None}
 
 
 def _is_uuid(value: str) -> bool:
@@ -292,7 +384,7 @@ async def aggregate_documents(
         entity_key=entity_key, spec=spec, readable=readable, measure=measure, field=field
     )
     value_expr = resolved[0] if resolved is not None else None
-    group_select, total_select = _aggregate_sql(measure, value_expr)
+    group_select, total_select, having = _aggregate_sql(measure, value_expr)
 
     params: list[Any] = [engine.tenant_id]
     clauses = ["tenant_id = $1", "deleted_at IS NULL"]
@@ -308,17 +400,47 @@ async def aggregate_documents(
     if record_clause is not None:
         params.extend(record_params)
         clauses.append(record_clause)
+    having = f" HAVING {having}" if having is not None else ""
     where = " AND ".join(clauses)
 
-    rows = await engine.tx.connection.fetch(
-        f"SELECT {group_expr} AS gkey, {group_select} AS gval FROM {_qualified(bundle)}"
-        f" WHERE {where} GROUP BY 1 ORDER BY 2 DESC, 1 ASC NULLS LAST LIMIT ${len(params) + 1}",
-        *params,
-        limit + 1,
-    )
+    if is_date:
+        # Time axis: newest buckets first, keep the most recent ``limit``
+        # (oldest-first for the cards), and never fold into an Other
+        # point. The NULL bucket, if any, sorts last and drops first.
+        rows = await engine.tx.connection.fetch(
+            f"SELECT {group_expr} AS gkey, {group_select} AS gval FROM {_qualified(bundle)}"
+            f" WHERE {where} GROUP BY 1{having} ORDER BY 1 DESC NULLS LAST"
+            f" LIMIT ${len(params) + 1}",
+            *params,
+            limit + 1,
+        )
+    else:
+        rows = await engine.tx.connection.fetch(
+            f"SELECT {group_expr} AS gkey, {group_select} AS gval FROM {_qualified(bundle)}"
+            f" WHERE {where} GROUP BY 1{having} ORDER BY 2 DESC, 1 ASC NULLS LAST"
+            f" LIMIT ${len(params) + 1}",
+            *params,
+            limit + 1,
+        )
 
     overflow = len(rows) > limit
     page = rows[:limit]
+
+    total_row = await engine.tx.connection.fetchrow(
+        f"SELECT {total_select} AS total FROM {_qualified(bundle)} WHERE {where}", *params
+    )
+    total_raw = total_row["total"] if total_row is not None else None
+    total: int | float = _number(total_raw) if total_raw is not None else 0
+
+    if measure == "count" and total_raw is None:  # pragma: no cover - COUNT always yields a row
+        total = 0
+
+    if is_date:
+        return {
+            "groups": _date_groups(rows=page, bucket=bucket or "month"),
+            "total": total,
+        }
+
     other_value: int | float | None = None
     if overflow:
         top_keys = [row["gkey"] for row in page]
@@ -332,15 +454,6 @@ async def aggregate_documents(
         )
         if other_rows and other_rows[0]["gval"] is not None:
             other_value = _number(other_rows[0]["gval"])
-
-    total_row = await engine.tx.connection.fetchrow(
-        f"SELECT {total_select} AS total FROM {_qualified(bundle)} WHERE {where}", *params
-    )
-    total_raw = total_row["total"] if total_row is not None else None
-    total: int | float = _number(total_raw) if total_raw is not None else 0
-
-    if measure == "count" and total_raw is None:  # pragma: no cover - COUNT always yields a row
-        total = 0
 
     link_names: dict[str, str] = {}
     if group_type == "link":
@@ -357,26 +470,16 @@ async def aggregate_documents(
             )
 
     groups: list[dict[str, Any]] = []
-    bucket_name = bucket or "month"
     for row in page:
         raw = row["gkey"]
-        value = _number(row["gval"])
-        if is_date and isinstance(raw, datetime):
-            key, label = _date_label(raw, bucket_name)
-            groups.append({"key": key, "label": label, "value": value})
-        elif is_date:  # pragma: no cover - date_trunc always yields timestamptz
-            raise errors.IntegrationError("Date bucket did not return a timestamp")
-        else:
-            text_key: str | None = None if raw is None else str(raw)
-            groups.append(
-                {
-                    "key": text_key,
-                    "label": _text_label(
-                        field_type=group_type, key=text_key, link_names=link_names
-                    ),
-                    "value": value,
-                }
-            )
+        text_key: str | None = None if raw is None else str(raw)
+        groups.append(
+            {
+                "key": text_key,
+                "label": _text_label(field_type=group_type, key=text_key, link_names=link_names),
+                "value": _number(row["gval"]),
+            }
+        )
     if overflow and other_value is not None:
-        groups.append({"key": "other", "label": "Other", "value": other_value})
+        groups.append({"key": _OTHER_KEY, "label": "Other", "value": other_value, "other": True})
     return {"groups": groups, "total": total}

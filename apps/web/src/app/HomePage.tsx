@@ -57,6 +57,7 @@ export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Elemen
     key: group.key,
     label: group.label,
     value: group.value,
+    other: group.other,
   }));
   const hasData = settled && field !== null && groups.length > 0;
 

@@ -96,6 +96,8 @@ export interface AggregateGroup {
   key: string | null;
   label: string;
   value: number;
+  /** True only for the folded tail group (`key` `"__other__"`). */
+  other?: boolean;
 }
 
 /** Aggregate response: ordered groups plus the whole-query total. */
@@ -461,8 +463,10 @@ export function createApiClient(opts: ApiClientOptions) {
     /**
      * Grouped aggregation for dashboard charts (`ARCHITECTURE.md` §12,
      * #178): groups rows by a readable select/check/link/date field and
-     * reduces one numeric field per group. Server caps groups at 50 and
-     * folds the tail into an `other` group; unknown or unreadable fields
+     * reduces one numeric field per group. Server caps value-ordered groups
+     * at 50 and folds the tail into a marked `__other__` group
+     * (`"other": true`); date buckets stay chronological, keep the most
+     * recent `limit` buckets and never fold. Unknown or unreadable fields
      * 400 and missing read grants 403/404 like the list endpoint.
      */
     aggregateDocuments: (entity: string, params: AggregateParams): Promise<AggregateResponse> => {

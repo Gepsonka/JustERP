@@ -116,4 +116,19 @@ describe.each(Object.entries(CARDS))("%s card", (_name, Card) => {
     await user.click(screen.getByRole("button", { name: "Hide data" }));
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
+
+  it("marks the folded tail apart from a real 'other' value", async () => {
+    const user = userEvent.setup();
+    render(
+      <Card
+        title="Tickets by status"
+        data={[
+          { key: "other", label: "other", value: 3 },
+          { key: "__other__", label: "Other", value: 2, other: true },
+        ]}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "Show data" }));
+    expect(screen.getByRole("table")).toHaveTextContent("Other (all other values)");
+  });
 });

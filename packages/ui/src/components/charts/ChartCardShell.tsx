@@ -118,7 +118,12 @@ export function ChartDataTable({
       <TableBody>
         {data.map((item) => (
           <TableRow key={item.key ?? item.label}>
-            <TableCell>{item.label}</TableCell>
+            <TableCell>
+              {item.label}
+              {item.other === true ? (
+                <span className="text-muted-foreground"> (all other values)</span>
+              ) : null}
+            </TableCell>
             <TableCell className="text-right tabular-nums">
               {formatChartValue(item.value, format, formatOptions)}
             </TableCell>

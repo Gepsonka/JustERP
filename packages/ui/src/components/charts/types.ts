@@ -11,6 +11,8 @@ export interface ChartDatum {
   key: string | null;
   label: string;
   value: number;
+  /** True only for the folded tail group (`key` `"__other__"`). */
+  other?: boolean;
 }
 
 /** Value formats with the project's number/currency rules. */

@@ -409,13 +409,14 @@ async def test_date_buckets(aggregate_seed: dict[str, Any]) -> None:
 
     default = await _aggregate(app, {"group_by": "opened_on"})
     assert default.status_code == 200, default.text
+    # Time axis: oldest bucket first even though February has the larger count.
     assert default.json()["groups"] == [
-        {"key": "2026-02-01", "label": "Feb 2026", "value": 2},
         {"key": "2026-01-01", "label": "Jan 2026", "value": 1},
+        {"key": "2026-02-01", "label": "Feb 2026", "value": 2},
     ]
 
     day = await _aggregate(app, {"group_by": "opened_on", "bucket": "day"})
-    # Tied values order by key ascending (documented ORDER BY value, key).
+    # Chronological even when every bucket ties: oldest first.
     assert [item["key"] for item in day.json()["groups"]] == [
         "2026-01-15",
         "2026-02-10",
@@ -449,7 +450,12 @@ async def test_limit_folds_the_rest_into_other(aggregate_seed: dict[str, Any]) -
         assert response.status_code == 200, response.text
         body = response.json()
         assert len(body["groups"]) == 51
-        assert body["groups"][-1] == {"key": "other", "label": "Other", "value": 5}
+        assert body["groups"][-1] == {
+            "key": "__other__",
+            "label": "Other",
+            "value": 5,
+            "other": True,
+        }
         assert body["total"] == 55
 
         over = await _aggregate(app, {"group_by": "status", "limit": 500})
@@ -567,6 +573,202 @@ async def test_filters_and_empty_and_unknown_entity(aggregate_seed: dict[str, An
 
     unknown = await _request(app, "GET", "/api/v1/resource/nosuch.Widget/aggregate?group_by=x")
     assert unknown.status_code == 404
+
+
+async def test_null_values_per_measure(aggregate_seed: dict[str, Any]) -> None:
+    """Groups without values: sum yields 0, avg/min/max skip the group."""
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    customers = await _seed_customers(app)
+    await _seed_tickets(app, customers)
+    pending = await _request(
+        app, "POST", f"/api/v1/resource/{PARENT}", json={"status": "Pending", "hours": 1}
+    )
+    assert pending.status_code == 201, pending.text
+
+    seen = {}
+    for measure in ("sum", "avg", "min", "max"):
+        response = await _aggregate(
+            app, {"group_by": "status", "measure": measure, "field": "amount"}
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        seen[measure] = (
+            {item["key"]: item["value"] for item in body["groups"]},
+            body["total"],
+        )
+
+    assert seen["sum"] == ({"Open": 30.5, "Closed": 30.0, "Pending": 0}, 60.5)
+    assert seen["avg"][0] == {"Open": 15.25, "Closed": 30.0}
+    assert seen["avg"][1] == pytest.approx(60.5 / 3)
+    assert seen["min"] == ({"Open": 10.5, "Closed": 30.0}, 10.5)
+    assert seen["max"] == ({"Open": 20.0, "Closed": 30.0}, 30.0)
+
+
+async def test_null_tail_folds_consistently(aggregate_seed: dict[str, Any]) -> None:
+    """The Other fold and the total follow the same NULL rule as groups."""
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    customers = await _seed_customers(app)
+    await _seed_tickets(app, customers)
+    pending = await _request(
+        app, "POST", f"/api/v1/resource/{PARENT}", json={"status": "Pending", "hours": 1}
+    )
+    assert pending.status_code == 201, pending.text
+
+    folded_sum = await _aggregate(
+        app,
+        {"group_by": "status", "measure": "sum", "field": "amount", "limit": 1},
+    )
+    assert folded_sum.status_code == 200, folded_sum.text
+    assert folded_sum.json()["groups"] == [
+        {"key": "Open", "label": "Open", "value": 30.5},
+        {"key": "__other__", "label": "Other", "value": 30.0, "other": True},
+    ]
+    assert folded_sum.json()["total"] == 60.5
+
+    folded_avg = await _aggregate(
+        app,
+        {"group_by": "status", "measure": "avg", "field": "amount", "limit": 1},
+    )
+    assert folded_avg.status_code == 200, folded_avg.text
+    assert folded_avg.json()["groups"] == [
+        {"key": "Closed", "label": "Closed", "value": 30.0},
+        {"key": "__other__", "label": "Other", "value": 15.25, "other": True},
+    ]
+    assert folded_avg.json()["total"] == pytest.approx(60.5 / 3)
+
+
+async def test_date_buckets_keep_most_recent_without_other(
+    aggregate_seed: dict[str, Any],
+) -> None:
+    """Time axes stay chronological: newest buckets win, never an Other point."""
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    customers = await _seed_customers(app)
+    await _seed_tickets(app, customers)
+
+    capped = await _aggregate(app, {"group_by": "opened_on", "bucket": "day", "limit": 2})
+    assert capped.status_code == 200, capped.text
+    body = capped.json()
+    assert [item["key"] for item in body["groups"]] == ["2026-02-10", "2026-02-20"]
+    assert all("other" not in item for item in body["groups"])
+    assert body["total"] == 3
+
+    one = await _aggregate(app, {"group_by": "opened_on", "bucket": "day", "limit": 1})
+    assert one.status_code == 200, one.text
+    assert [item["key"] for item in one.json()["groups"]] == ["2026-02-20"]
+    assert one.json()["total"] == 3
+
+    undated = await _request(
+        app, "POST", f"/api/v1/resource/{PARENT}", json={"status": "Open", "hours": 1}
+    )
+    assert undated.status_code == 201, undated.text
+    months = await _aggregate(app, {"group_by": "opened_on"})
+    assert months.status_code == 200, months.text
+    assert months.json()["groups"][-1] == {"key": None, "label": "Not set", "value": 1}
+    assert months.json()["total"] == 4
+
+
+async def test_link_labels_need_target_read_grant(aggregate_seed: dict[str, Any]) -> None:
+    """Without read on the link target, groups fall back to raw ids."""
+    admin = aggregate_seed["admin"]
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    customers = await _seed_customers(app)
+    await _seed_tickets(app, customers)
+
+    await admin.execute(
+        "INSERT INTO meta.permission"
+        " (entity_key, role, permlevel, module,"
+        "  can_read, can_write, can_create, can_delete, can_submit, can_cancel)"
+        " VALUES ($1, 'Link Blind', 0, 't178', TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)",
+        PARENT,
+    )
+    invalidate_all_cached()
+    try:
+        blind_app = _app_for(aggregate_seed["member"], ("Link Blind",))
+        response = await _aggregate(blind_app, {"group_by": "customer"})
+        assert response.status_code == 200, response.text
+        for item in response.json()["groups"]:
+            assert item["label"] == item["key"]
+        assert customers[0]["name"] not in response.text
+        assert customers[1]["name"] not in response.text
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.permission WHERE entity_key = $1 AND role = 'Link Blind'", PARENT
+        )
+        invalidate_all_cached()
+
+
+async def test_link_labels_hide_forbidden_target_rows(aggregate_seed: dict[str, Any]) -> None:
+    """Target rows hidden by a record rule keep the raw key as label."""
+    admin = aggregate_seed["admin"]
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    customers = await _seed_customers(app)
+    await _seed_tickets(app, customers)
+
+    await admin.execute(
+        "UPDATE t178.customer SET owner_id = $1 WHERE id = $2",
+        aggregate_seed["seller_id"],
+        UUID(customers[0]["id"]),
+    )
+    await admin.execute(
+        "INSERT INTO meta.record_rule"
+        " (entity_key, module, roles, apply_to, filter, is_active)"
+        " VALUES ($1, 't178', $2, $3, $4::jsonb, TRUE)",
+        TARGET,
+        ["Tenant Admin"],
+        ["read"],
+        json.dumps({"field": "owner_id", "op": "=", "value": "$user.id"}),
+    )
+    invalidate_all_cached()
+    try:
+        response = await _aggregate(app, {"group_by": "customer"})
+        assert response.status_code == 200, response.text
+        groups = {item["key"]: item for item in response.json()["groups"]}
+        assert groups[customers[0]["id"]]["label"] == customers[0]["id"]
+        assert groups[customers[1]["id"]]["label"] == customers[1]["name"]
+        assert customers[0]["name"] not in response.text
+    finally:
+        await admin.execute("DELETE FROM meta.record_rule WHERE entity_key = $1", TARGET)
+        invalidate_all_cached()
+
+
+async def test_other_key_cannot_collide_with_real_values(
+    aggregate_seed: dict[str, Any],
+) -> None:
+    """A real 'other' option and the folded tail stay two distinct groups."""
+    admin = aggregate_seed["admin"]
+    tenant_id = aggregate_seed["member"]["tenant_id"]
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+
+    await admin.execute(
+        "INSERT INTO t178.ticket (tenant_id, name, status)"
+        " SELECT $1, 'T178-OTH-' || g, 'S-' || g FROM generate_series(0, 50) g",
+        tenant_id,
+    )
+    await admin.execute(
+        "INSERT INTO t178.ticket (tenant_id, name, status)"
+        " SELECT $1, 'T178-OTH-REAL-' || g, 'other' FROM generate_series(0, 2) g",
+        tenant_id,
+    )
+    try:
+        response = await _aggregate(app, {"group_by": "status", "limit": 50})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert {item["key"]: item for item in body["groups"]}["other"] == {
+            "key": "other",
+            "label": "other",
+            "value": 3,
+        }
+        folded = [item for item in body["groups"] if item["key"] == "__other__"]
+        assert len(folded) == 1
+        assert folded[0] == {
+            "key": "__other__",
+            "label": "Other",
+            "value": 2,
+            "other": True,
+        }
+        assert body["total"] == 54
+    finally:
+        await admin.execute("DELETE FROM t178.ticket WHERE tenant_id = $1", tenant_id)
 
 
 def test_openapi_advertises_aggregate_only_with_read() -> None:

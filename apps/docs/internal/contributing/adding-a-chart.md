@@ -64,14 +64,14 @@ definitions, no per-module routes:
 GET /api/v1/resource/{entity}/aggregate?group_by={field}&measure={measure}
 ```
 
-| Parameter             | Values                                                                           |
-| --------------------- | -------------------------------------------------------------------------------- |
-| `group_by` (required) | A readable `select`, `check`, `link`, or `date`/`datetime` (with `bucket`) field |
-| `measure`             | `count` (default), `sum`, `avg`, `min`, `max`                                    |
-| `field`               | Required for every measure except `count`; a readable numeric field              |
-| `bucket`              | `day` (default), `week`, `month`, `year` — only with date `group_by`             |
-| `limit`               | Default 10, max 50; the remainder collapses into an `other` group                |
-| `filters`             | The same filter DSL as the list endpoint                                         |
+| Parameter             | Values                                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `group_by` (required) | A readable `select`, `check`, `link`, or `date`/`datetime` (with `bucket`) field                                            |
+| `measure`             | `count` (default), `sum`, `avg`, `min`, `max`                                                                               |
+| `field`               | Required for every measure except `count`; a readable numeric field                                                         |
+| `bucket`              | `day` (default), `week`, `month`, `year` — only with date `group_by`                                                        |
+| `limit`               | Default 10, max 50; value groups fold the rest into a marked `__other__` group, date buckets keep the newest and never fold |
+| `filters`             | The same filter DSL as the list endpoint                                                                                    |
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" \
@@ -85,8 +85,17 @@ curl -H "Authorization: Bearer $TOKEN" \
 The endpoint enforces the same rules as the list endpoint: the caller
 needs the `read` grant, tenant scope and record rules apply, hidden
 (`permlevel`) and unknown fields return `400`, and identifiers never reach
-SQL unquoted. Date buckets return `{ key, label, value }` with the label
-already formatted for display. Only group by fields users may read —
+SQL unquoted. `link` groups resolve to the target's display label only
+when the caller may read the target — without the target `read` grant, or
+for rows hidden by the target's record rules, the label falls back to the
+raw id. Groups whose rows all lack a value report `sum` as `0` and drop
+out of `avg`/`min`/`max`; the folded tail and the `total` follow the same
+rule. A genuine `"other"` option never collides with the fold: the tail
+carries the reserved key `__other__` plus `"other": true`, and the data
+table marks that row "(all other values)". Date buckets return
+`{ key, label, value }` oldest-first with the label already formatted for
+display, so line and area cards draw a real time axis. Only group by fields
+users may read —
 `select` options and `link` labels are safe; never chart a sensitive field
 even if the endpoint would allow it.
 
