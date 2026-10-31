@@ -1042,9 +1042,7 @@ async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, An
         assert "loyalty_tier" in schemas_a[schema]["properties"], schema
         assert "loyalty_tier" not in schemas_b[schema]["properties"], schema
 
-    deleted = await _request(
-        app_a, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/loyalty_tier"
-    )
+    deleted = await _request(app_a, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/loyalty_tier")
     assert deleted.status_code == 204, deleted.text
 
     reread = await _request(app_a, "GET", "/api/v1/openapi.json")
