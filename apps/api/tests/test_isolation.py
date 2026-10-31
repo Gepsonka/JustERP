@@ -94,8 +94,19 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_metadata_etag_is_tenant_scoped",
     ),
     "GET /api/v1/meta/{entity}/views/{view_type}": ("test_metadata_etag_is_tenant_scoped",),
+    "GET /api/v1/meta/{entity}/custom-fields": ("test_custom_field_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/custom-fields": ("test_custom_field_routes_are_tenant_scoped",),
+    "PATCH /api/v1/meta/{entity}/custom-fields/{field_name}": (
+        "test_custom_field_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/meta/{entity}/custom-fields/{field_name}": (
+        "test_custom_field_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
-    "GET /api/v1/openapi.json": ("test_tenant_openapi_never_leaks_custom_fields",),
+    "GET /api/v1/openapi.json": (
+        "test_tenant_openapi_never_leaks_custom_fields",
+        "test_tenant_openapi_reflects_custom_field_lifecycle",
+    ),
     "POST /api/v1/session/switch-tenant": (
         "test_switch_tenant_to_foreign_tenant_is_403",
         "test_revoked_membership_is_401_immediately",
@@ -208,11 +219,12 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             # Tenant-scoped (unlike the older global-target deletes): two
             # suites sharing one database must never wipe each other's rows.
             for tenant in (tenant_a, tenant_b):
-                await admin.execute(
-                    "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
-                    COMPANY,
-                    tenant["tenant_id"],
-                )
+                for target in (COMPANY, CUSTOMER):
+                    await admin.execute(
+                        "DELETE FROM meta.customization WHERE target = $1 AND tenant_id = $2",
+                        target,
+                        tenant["tenant_id"],
+                    )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
@@ -582,6 +594,51 @@ async def test_metadata_etag_is_tenant_scoped(seed: dict[str, Any]) -> None:
         )
         invalidate_all_cached()
         await admin.close()
+
+
+async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B can neither see nor touch tenant A's custom fields (issue #13)."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(
+        app_a,
+        "POST",
+        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        json={"name": "vip_code", "type": "data", "label": "VIP"},
+    )
+    assert created.status_code == 201, created.text
+
+    # B's list is empty: A's field never leaks.
+    listed_b = await _request(app_b, "GET", f"/api/v1/meta/{CUSTOMER}/custom-fields")
+    assert listed_b.status_code == 200, listed_b.text
+    assert listed_b.json() == []
+
+    # B's writes against A's field name miss: A's rows stay untouched.
+    assert (
+        await _request(
+            app_b,
+            "PATCH",
+            f"/api/v1/meta/{CUSTOMER}/custom-fields/vip_code",
+            json={"label": "Cross"},
+        )
+    ).status_code == 404
+    assert (
+        await _request(app_b, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/vip_code")
+    ).status_code == 404
+
+    # The same name is free in B's own namespace; A's field is unchanged.
+    other = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        json={"name": "vip_code", "type": "data", "label": "B VIP"},
+    )
+    assert other.status_code == 201, other.text
+    listed_a = await _request(app_a, "GET", f"/api/v1/meta/{CUSTOMER}/custom-fields")
+    assert listed_a.status_code == 200, listed_a.text
+    assert [item["name"] for item in listed_a.json()] == ["vip_code"]
+    assert listed_a.json()[0]["label"] == "VIP"
 
 
 async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> None:
@@ -958,3 +1015,39 @@ async def test_tenant_openapi_never_leaks_custom_fields(seed: dict[str, Any]) ->
         )
         invalidate_all_cached()
         await admin.close()
+
+
+async def test_tenant_openapi_reflects_custom_field_lifecycle(seed: dict[str, Any]) -> None:
+    """A field created through the custom-fields endpoint appears in the
+    caller's per-tenant OpenAPI document, and deactivating it removes it
+    again (issues #13, #33)."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(
+        app_a,
+        "POST",
+        f"/api/v1/meta/{CUSTOMER}/custom-fields",
+        json={"name": "loyalty_tier", "type": "data", "label": "Loyalty tier"},
+    )
+    assert created.status_code == 201, created.text
+
+    doc_a = await _request(app_a, "GET", "/api/v1/openapi.json")
+    doc_b = await _request(app_b, "GET", "/api/v1/openapi.json")
+    assert doc_a.status_code == 200, doc_a.text
+    assert doc_b.status_code == 200, doc_b.text
+    schemas_a = doc_a.json()["components"]["schemas"]
+    schemas_b = doc_b.json()["components"]["schemas"]
+    for schema in ("CrmCustomerCreate", "CrmCustomerUpdate", "CrmCustomer"):
+        assert "loyalty_tier" in schemas_a[schema]["properties"], schema
+        assert "loyalty_tier" not in schemas_b[schema]["properties"], schema
+
+    deleted = await _request(app_a, "DELETE", f"/api/v1/meta/{CUSTOMER}/custom-fields/loyalty_tier")
+    assert deleted.status_code == 204, deleted.text
+
+    reread = await _request(app_a, "GET", "/api/v1/openapi.json")
+    assert reread.status_code == 200, reread.text
+    assert reread.headers["etag"] != doc_a.headers["etag"]
+    schemas_reread = reread.json()["components"]["schemas"]
+    for schema in ("CrmCustomerCreate", "CrmCustomerUpdate", "CrmCustomer"):
+        assert "loyalty_tier" not in schemas_reread[schema]["properties"], schema

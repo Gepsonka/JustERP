@@ -298,6 +298,75 @@ def _synthesized_list_layout(fields: Sequence[Mapping[str, Any]]) -> list[dict[s
     ]
 
 
+def _layout_section(layout: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Deepest last section of a form layout, for custom-field injection (#13)."""
+    found: dict[str, Any] | None = None
+    for node in layout:
+        if not isinstance(node, dict):
+            continue
+        if isinstance(node.get("section"), dict):
+            found = node
+        children = node.get("children")
+        if isinstance(children, list):
+            nested = _layout_section([item for item in children if isinstance(item, dict)])
+            if nested is not None:
+                found = nested
+    return found
+
+
+def _layout_table_children(layout: list[dict[str, Any]]) -> list[dict[str, Any]] | None:
+    """Children of the first table node of a list layout (#13)."""
+    for node in layout:
+        if not isinstance(node, dict):
+            continue
+        if isinstance(node.get("table"), dict):
+            children = node.get("children")
+            return children if isinstance(children, list) else None
+        children = node.get("children")
+        if isinstance(children, list):
+            nested = _layout_table_children([item for item in children if isinstance(item, dict)])
+            if nested is not None:
+                return nested
+    return None
+
+
+def _inject_custom_fields_into_stored_layouts(
+    views: dict[str, CompiledView], adds: Sequence[Mapping[str, Any]]
+) -> None:
+    """Append tenant custom fields to stored form/list layouts (#13).
+
+    Synthesized layouts already include every field; stored layouts predate
+    the tenant's fields, so without this the new field would stay invisible
+    in the form and list even though the compiled metadata carries it.
+    Stored values never move: injection only adds layout nodes.
+    """
+    form = views.get("form")
+    if form is not None:
+        nodes: list[dict[str, JsonValue]] = [
+            {"field": {"id": f"f_{item['name']}", "field": item["name"]}} for item in adds
+        ]
+        section = _layout_section(form.layout)
+        if section is not None:
+            children = section.get("children")
+            if isinstance(children, list):
+                children.extend(nodes)
+            else:
+                section["children"] = nodes
+        else:
+            form.layout.extend(nodes)
+    listed = [item for item in adds if item.get("in_list_view")]
+    table_view = views.get("list")
+    if table_view is not None and listed:
+        columns: list[dict[str, JsonValue]] = [
+            {"column": {"id": f"c_{item['name']}", "field": item["name"]}} for item in listed
+        ]
+        children = _layout_table_children(table_view.layout)
+        if children is not None:
+            children.extend(columns)
+        else:
+            table_view.layout.extend(columns)
+
+
 def compile_entity_document(
     *,
     entity: Mapping[str, Any],
@@ -416,6 +485,7 @@ def compile_entity_document(
         for view in views
         if bool(view.get("is_active", True))
     }
+    stored_kinds = set(stored_views)
     if "form" not in stored_views:
         stored_views["form"] = CompiledView(
             key=f"{entity_key}.form",
@@ -427,6 +497,12 @@ def compile_entity_document(
             key=f"{entity_key}.list",
             view_type="list",
             layout=_synthesized_list_layout(working["fields"]),
+        )
+    # Synthesized layouts already carry every field; stored layouts predate
+    # the tenant's custom fields, so inject layout nodes for those views only.
+    if tenant_adds and stored_kinds:
+        _inject_custom_fields_into_stored_layouts(
+            {kind: stored_views[kind] for kind in stored_kinds}, tenant_adds
         )
 
     field_names = {field.name for field in compiled_fields}

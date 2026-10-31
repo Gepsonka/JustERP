@@ -45,6 +45,7 @@ import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
@@ -403,6 +404,7 @@ function FormBody({
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
+            <CustomizeButton entity={entity} entityLabel={meta.label} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" aria-label="More actions">

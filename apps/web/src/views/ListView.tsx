@@ -44,6 +44,7 @@ import {
 } from "@justerp/ui";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 
 interface ColumnSpec {
   field: string;
@@ -298,6 +299,7 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
             <Download className="size-4" aria-hidden="true" />
             Export
           </Button>
+          <CustomizeButton entity={entity} entityLabel={meta.label} />
           <NewButton entity={entity} />
         </div>
       </div>

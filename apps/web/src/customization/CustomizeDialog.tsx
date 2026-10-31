@@ -1,0 +1,245 @@
+import { useState } from "react";
+import type { JSX } from "react";
+import { Pencil, Settings2, Trash2 } from "lucide-react";
+import { fieldLabel, useIsTenantAdmin, type CustomField } from "@justerp/engine";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@justerp/ui";
+import {
+  useCreateCustomField,
+  useCustomFields,
+  useDeleteCustomField,
+  useUpdateCustomField,
+} from "../engine/customFields.js";
+import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
+
+export interface CustomizeDialogProps {
+  entity: string;
+  entityLabel: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+/**
+ * Tenant Admin dialog to add and deactivate entity custom fields (#13).
+ * "Add field" hosts the create/edit form; "Fields" lists the tenant's
+ * custom fields with edit and deactivate actions. Writes invalidate the
+ * entity's metadata queries, so the form, list columns, and filter bar
+ * pick the field up at once.
+ */
+export function CustomizeDialog({
+  entity,
+  entityLabel,
+  open,
+  onOpenChange,
+}: CustomizeDialogProps): JSX.Element {
+  const fieldsQuery = useCustomFields(entity);
+  const [tab, setTab] = useState("add");
+  const [editing, setEditing] = useState<CustomField | null>(null);
+  const [deleting, setDeleting] = useState<CustomField | null>(null);
+  const createField = useCreateCustomField(entity);
+  const updateField = useUpdateCustomField(entity);
+  const deleteField = useDeleteCustomField(entity);
+  const fields = fieldsQuery.data ?? [];
+
+  function submit(values: CustomFieldSubmit): Promise<unknown> {
+    if (editing === null) {
+      return createField
+        .mutateAsync({
+          name: values.name,
+          type: values.type,
+          label: values.label,
+          options: values.options,
+          required: values.required,
+          in_list_view: values.in_list_view,
+          help_text: values.help_text,
+        })
+        .then(() => setTab("fields"));
+    }
+    const name = editing.name;
+    return updateField
+      .mutateAsync({
+        name,
+        patch: {
+          label: values.label,
+          options: values.options,
+          required: values.required,
+          in_list_view: values.in_list_view,
+          help_text: values.help_text,
+        },
+      })
+      .then(() => {
+        setEditing(null);
+        setTab("fields");
+      });
+  }
+
+  function startEdit(field: CustomField): void {
+    setEditing(field);
+    setTab("add");
+  }
+
+  const pending = createField.isPending || updateField.isPending;
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={onOpenChange}>
+        <DialogContent aria-label={`Customize ${entityLabel}`}>
+          <DialogHeader>
+            <DialogTitle>Customize {entityLabel}</DialogTitle>
+            <DialogDescription>
+              Custom fields apply to this tenant only and appear in the form, list, and filters.
+            </DialogDescription>
+          </DialogHeader>
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabsList>
+              <TabsTrigger value="add">{editing === null ? "Add field" : "Edit field"}</TabsTrigger>
+              <TabsTrigger value="fields">Fields ({fields.length})</TabsTrigger>
+            </TabsList>
+            <TabsContent value="add">
+              <CustomFieldForm
+                key={editing?.name ?? "new"}
+                editing={editing}
+                pending={pending}
+                onSubmit={submit}
+              />
+              {editing !== null && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className="mt-2"
+                  onClick={() => setEditing(null)}
+                >
+                  Cancel editing
+                </Button>
+              )}
+            </TabsContent>
+            <TabsContent value="fields">
+              {fieldsQuery.isPending && <p role="status">Loading…</p>}
+              {fieldsQuery.isError && (
+                <p role="alert" className="text-sm text-destructive">
+                  Could not load custom fields.
+                </p>
+              )}
+              {fieldsQuery.isSuccess && fields.length === 0 && (
+                <p className="text-sm text-muted-foreground">
+                  No custom fields yet. Add the first one on the “Add field” tab.
+                </p>
+              )}
+              {fields.length > 0 && (
+                <ul className="grid gap-2">
+                  {fields.map((field) => (
+                    <li
+                      key={field.name}
+                      className="flex flex-wrap items-center gap-2 rounded-md border border-border p-2"
+                    >
+                      <div className="min-w-0 flex-1 basis-40">
+                        <p className="truncate text-sm font-medium">
+                          {fieldLabel({ name: field.name, label: field.label })}
+                        </p>
+                        <p className="truncate font-mono text-xs text-muted-foreground">
+                          {field.name} · {field.type}
+                          {field.required ? " · required" : ""}
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Edit ${field.name}`}
+                        onClick={() => startEdit(field)}
+                      >
+                        <Pencil className="size-4" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        aria-label={`Deactivate ${field.name}`}
+                        disabled={deleteField.isPending}
+                        onClick={() => setDeleting(field)}
+                      >
+                        <Trash2 className="size-4" aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </TabsContent>
+          </Tabs>
+        </DialogContent>
+      </Dialog>
+      <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Deactivate “{deleting?.label}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              The field disappears from the form, list, and filters, but values already saved on
+              records are kept. Re-creating a field with the same name brings them back.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (deleting !== null) {
+                  deleteField.mutate(deleting.name, { onSuccess: () => setDeleting(null) });
+                }
+              }}
+            >
+              Deactivate
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+export interface CustomizeButtonProps {
+  entity: string;
+  entityLabel: string;
+}
+
+/**
+ * "Customize" entry for list and form pages (#13). Rendered only for
+ * Tenant Admins; everyone else never sees it.
+ */
+export function CustomizeButton({ entity, entityLabel }: CustomizeButtonProps): JSX.Element | null {
+  const isAdmin = useIsTenantAdmin();
+  const [open, setOpen] = useState(false);
+  if (!isAdmin) return null;
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={() => setOpen(true)}>
+        <Settings2 className="size-4" aria-hidden="true" />
+        Customize
+      </Button>
+      {open && (
+        <CustomizeDialog
+          entity={entity}
+          entityLabel={entityLabel}
+          open={open}
+          onOpenChange={setOpen}
+        />
+      )}
+    </>
+  );
+}
