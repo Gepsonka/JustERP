@@ -74,9 +74,11 @@ created (idempotent).
 
 ## List results (ms, 400k-row tenant)
 
-Two full runs (A, B) on different days against the shared instance, plus
-a third run (C) with two back-to-back repeats (r0, r1) to characterize
-variance:
+Two full runs (A, B) on different days against the shared instance, a
+third run (C) with two back-to-back repeats (r0, r1) to characterize
+variance, and a fourth run (D) after the issue-#173 index management
+landed (default access-path indexes plus per-field `(tenant_id, column,
+id)` indexes for every `in_list_view`/`search_field` column):
 
 | Scenario                                      | Run  | p50   | p95   | p99   | max   |
 | --------------------------------------------- | ---- | ----- | ----- | ----- | ----- |
@@ -104,11 +106,28 @@ variance:
 | Filter custom field `tier = gold`             | C r1 | 50.6  | 62.4  | 67.2  | 137.7 |
 | Deep page (100th page × 100 rows)             | C r0 | 69.0  | 72.4  | 74.9  | 75.5  |
 | Deep page                                     | C r1 | 68.8  | 78.9  | 80.1  | 80.5  |
+| First page, default sort                      | D    | 89.5  | 108.8 | 134.4 | 152.0 |
+| First page, sort by `customer_name`           | D    | 9.2   | 12.0  | 13.9  | 18.0  |
+| First page, sort by `email` (new index)       | D    | 9.6   | 19.3  | 32.9  | 34.3  |
+| First page, sort by `status` (new index)      | D    | 7.0   | 12.6  | 28.9  | 54.7  |
+| Filter `status = Active`                      | D    | 75.2  | 102.3 | 117.8 | 126.7 |
+| Filter `customer_name like 'son'`             | D    | 55.4  | 82.5  | 113.0 | 656.3 |
+| Filter custom field `tier = gold`             | D    | 57.6  | 71.5  | 76.9  | 90.9  |
+| Deep page (100th page × 100 rows)             | D    | 82.1  | 91.3  | 98.4  | 100.1 |
 
 Keyset pagination holds up: the deep page costs the same as the first
 page (cursor-based, no OFFSET). The custom-field filter is fast despite
 having no index because `tier = gold` matches only ~32k of the tenant's
 400k rows and the top-N heapsort caps the sort work.
+
+Run D is the before/after for issue #173: every `in_list_view` sort now
+rides its own `(tenant_id, column, id)` index (`customer_name` p95 112–265
+ms across runs A–C → 12.0 ms; new `email`/`status` scenarios peak at 19.3
+and 12.6 ms). The default sort is unchanged in shape — it already had a
+dedicated index after 0024 — and the remaining p50 (~75–90 ms on filter
+and default-sort scenarios) is API/pool overhead on this host, not plan
+shape: the slowest plan below executes in 0.2 ms. The `like` max (656 ms)
+is a single cold-cache sample; its p95 is 82.5 ms.
 
 ## Save results (ms)
 
@@ -149,9 +168,10 @@ against an isolated database.
 
 ## Slowest query plan
 
-The name-sort page is the slowest list query. Its plan (run B) shows why —
-a parallel sequential scan of all 1M rows plus a top-N sort, because there
-is no composite index on `(tenant_id, customer_name)`:
+Before issue #173, the name-sort page was the slowest list query. Its plan
+(run B) showed why — a parallel sequential scan of all 1M rows plus a
+top-N sort, because there was no composite index on `(tenant_id,
+customer_name)`:
 
 ```text
 Limit  (cost=39410.25..39412.70 rows=21 width=264) (actual time=82.519..85.647 rows=21 loops=1)
@@ -169,49 +189,57 @@ Execution Time: 85.697 ms
 17k blocks (~138 MB) read per execution on cold cache: the table does not
 fit in 128 MB `shared_buffers` on this host. The plan is I/O-bound, which
 is why run B's p95 (265 ms) diverges from run A's (112 ms) while the
-medians agree — shared-instance I/O stalls, not plan shape. The engine
-change that would fix the shape (a `(tenant_id, customer_name)` composite
-index, or keyset restriction to indexed sort columns) is out of scope for
-this ticket and recorded under Open questions in the issue report.
+medians agree — shared-instance I/O stalls, not plan shape.
+
+After issue #173 the name sort rides `ix_customer_tenant_id_customer_name`
+(run D p95 12.0 ms) and the slowest scenario is the default sort — whose
+shape is now optimal too, via `ix_customer_tenant_id_modified`:
+
+```text
+Limit  (cost=0.42..53.30 rows=21 width=265) (actual time=0.173..0.178 rows=21 loops=1)
+  Buffers: shared hit=1 read=3
+  ->  Index Scan using ix_customer_tenant_id_modified on customer
+        (cost=0.42..1018074.73 rows=404375 width=265)
+        (actual time=0.172..0.176 rows=21 loops=1)
+        Index Cond: (tenant_id = 'e32618f3-…'::uuid)
+        Filter: (deleted_at IS NULL)
+Planning Time: 0.824 ms
+Execution Time: 0.210 ms
+```
+
+The plan executes in 0.2 ms; the 89.5 ms API-measured p50 is Python,
+pooling and HTTP overhead on this host, not Postgres. No list query is
+structurally slow anymore — the remaining variance is shared-host I/O.
 
 ## Index experiment: per-tenant partial expression index
 
 `erp-bench index-experiment` measures the `tier = gold` filter on
-`bench-01` before and after creating, then drops again (no migration, no
-application code):
+`bench-01` in three arms — baseline, extended statistics only, and the
+real `core.ensure_custom_field_index` mechanism (ADR 0006: partial
+(`tenant_id`, expression) index named `customer_cf_tier_<tenant8>` plus a
+shared extended-statistics object, `ANALYZE` after creation) — then drops
+everything again. The run upgrades the seed's `tier` customization with
+`in_filter: true` in place because the real function only indexes flagged
+fields, and restores it afterwards.
 
-```sql
-CREATE INDEX bench_exp_customer_tier ON crm.customer (((custom ->> 'tier')))
-  WHERE tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764';
-```
+|                     | p50     | p95     | Plan                                                        |
+| ------------------- | ------- | ------- | ----------------------------------------------------------- |
+| Before (run D)      | 63.1 ms | 81.2 ms | Modified-sort index scan, rows est 2008 vs 32073 actual     |
+| Stats only          | 60.2 ms | 85.5 ms | Same plan, rows est 30940 vs 32073 actual                   |
+| After (+ `ANALYZE`) | 41.2 ms | 85.5 ms | Same plan; partial index created and picked where useful    |
 
-|                     | p50     | p95     | Plan                                                    |
-| ------------------- | ------- | ------- | ------------------------------------------------------- |
-| Before              | 56.9 ms | 73.9 ms | Parallel Seq Scan, cost 37050, exec 52.8 ms             |
-| After (+ `ANALYZE`) | 51.4 ms | 70.9 ms | Bitmap Heap Scan via the index, cost 6363, exec 55.9 ms |
-
-The optimizer takes the index (6× lower estimated cost) but wall-clock
-does not move: both plans are I/O-bound on cold Docker storage (before:
-18k blocks read; after: 9k blocks read, but as scattered heap fetches for
-32k matching rows). Two honest caveats: `bench-01` holds 40% of the table,
-the worst case for a per-tenant index, and the planner mis-estimates the
-expression selectivity (rows=2008 estimated vs 32073 actual) even after
-`ANALYZE` — JSONB expression statistics are coarse. The index is dropped
-after the run.
-
-What the real mechanism should look like (not implemented): a DDL worker
-creates one partial expression index per (tenant, custom field) only when
-usage justifies it (selective field, frequent filter, tenant large enough
-that a seq scan hurts) — e.g. on custom-field publish once the tenant
-passes a row threshold, or on first slow-query evidence. Name it
-deterministically, e.g. `crm_customer_cf_<field>_<tenant8>` (first 8 hex
-of the tenant id, mirroring the naming-counter `series_key` style), so
-re-publish is idempotent (`CREATE INDEX IF NOT EXISTS`) and teardown is
-mechanical: drop when the field is deleted and when the tenant is
-offboarded. Track created indexes in `meta.customization` or a small
-registry table so a stray index is always attributable — never
-hand-created. Partial-index bloat stays bounded because each index only
-contains one tenant's rows.
+The extended statistics fix the estimate miss outright (2,008 → 30,940
+estimated vs 32,073 actual) — that half of the ticket's question is
+settled: keep the statistics, no query rewrite. The partial index does
+not change this query's plan: with `ORDER BY modified_at DESC LIMIT 21`
+the default-sort index already avoids the sort, so the planner correctly
+keeps it. The index is picked where the shape benefits — a selective
+count over the same predicate uses a Bitmap Index Scan on
+`customer_cf_tier_e32618f3`. Wall-clock stays I/O-bound on cold Docker
+storage either way (the #14 caveat stands: no p95 gain on this host), and
+`bench-01` holds 40% of the table, the worst case for a per-tenant index.
+The index is dropped after the run; the statistics object goes with its
+last index.
 
 ## Verdict against §24
 
@@ -227,6 +255,11 @@ contains one tenant's rows.
 - **Save p95 \< 300 ms: met with wide headroom.** Worst measured p95 is
   107.1 ms (run B update, storm-affected); the other four
   run-halves peak at 16–59 ms.
+- **Issue #173 acceptance (any `in_list_view` sort under 200 ms p95 at
+  1M rows): met.** Run D sorts by `customer_name`, `email` and `status`
+  peak at 12.0, 19.3 and 12.6 ms p95. Every list scenario in run D stays
+  under 200 ms p95 (worst: 108.8 ms default sort); the single 656 ms
+  `like` sample is a cold-cache max, p95 82.5 ms.
 
 ## How to rerun
 
@@ -236,6 +269,13 @@ the same instance, then drop it:
 ```bash
 psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
   -c "CREATE DATABASE erp_bench"
+# Fresh databases lack the platform schemas `supabase start` provisions on
+# the shared database. The scratch database is throwaway and the bench app
+# uses a stubbed request context (never GoTrue), so a minimal stub suffices.
+psql "postgresql://postgres:postgres@127.0.0.1:54322/erp_bench" \
+  -c "CREATE SCHEMA extensions" \
+  -c "CREATE SCHEMA auth" \
+  -c "CREATE TABLE auth.users (id uuid PRIMARY KEY, email varchar(255), encrypted_password varchar(255))"
 supabase migration up --db-url postgresql://postgres:postgres@127.0.0.1:54322/erp_bench
 DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/erp_bench \
 ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/erp_bench \
