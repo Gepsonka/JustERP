@@ -346,12 +346,14 @@ def user_permission_filter(
     the queried entity's static ``link`` fields. A restriction on entity
     ``T`` compiles to ``field IN (allowed values)`` on every non-ignored
     link field targeting ``T``, so restricted rows disappear from lists,
-    reads, link search, aggregates and exports alike. ``apply_to_all``
-    rows apply to every entity linking to ``T``; scoped rows only when
-    ``entity_key`` is one of their ``entities``. With no applicable rows
-    the user is unrestricted and the result is None. Only ``read`` and
-    ``write`` compile to row filters; creates validate link values
-    directly at the write path.
+    reads, link search, aggregates and exports alike. The restricted entity
+    itself is filtered the same way (``id IN ...``), so link-search
+    dropdowns and direct reads of ``T`` only show allowed records.
+    ``apply_to_all`` rows apply to every entity linking to ``T``; scoped
+    rows only when ``entity_key`` is one of their ``entities``. With no
+    applicable rows the user is unrestricted and the result is None. Only
+    ``read`` and ``write`` compile to row filters; creates validate link
+    values directly at the write path.
     """
     if right not in _ROW_RIGHTS:
         return None
@@ -368,6 +370,14 @@ def user_permission_filter(
         if not values:
             continue
         clauses.append({"field": fieldname, "op": "in", "value": sorted(set(values))})
+    own_values = [
+        row.value
+        for row in rows
+        if row.entity_key == entity_key
+        and (row.apply_to_all or entity_key in row.entities)
+    ]
+    if own_values:
+        clauses.append({"field": "id", "op": "in", "value": sorted(set(own_values))})
     if not clauses:
         return None
     if len(clauses) == 1:

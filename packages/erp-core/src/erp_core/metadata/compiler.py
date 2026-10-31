@@ -368,6 +368,8 @@ def _base_field_mappings(
         target = raw.get("target")
         if isinstance(target, str) and target:
             merged["target"] = target
+        if bool(raw.get("ignore_user_permissions", False)):
+            merged["ignore_user_permissions"] = True
         fields.append(merged)
     return fields
 
