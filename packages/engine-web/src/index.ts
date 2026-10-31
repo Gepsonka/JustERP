@@ -75,6 +75,7 @@ export {
   moduleKeys,
   navigationKeys,
   settingsKeys,
+  transferKeys,
 } from "./query-keys.js";
 export {
   navigationEntrySchema,
@@ -100,16 +101,24 @@ export type {
   ApiClientOptions,
   CommentItem,
   CommentListResponse,
+  DownloadedFile,
   EtagResult,
+  ImportPreview,
+  ImportPreviewField,
   LinkSearchItem,
   LinkSearchResult,
   ListParams,
   MentionableItem,
   RequestOptions,
+  RunImportOptions,
+  RunImportResult,
   SearchLinksOptions,
+  StartExportOptions,
+  StartExportResult,
   TimelineChange,
   TimelineItem,
   TimelineResponse,
+  TransferJob,
 } from "./api-client.js";
 export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";
