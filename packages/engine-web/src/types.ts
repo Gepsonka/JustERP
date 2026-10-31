@@ -54,16 +54,34 @@ export interface FieldDef {
   options?: FieldOptions;
 }
 
-/** One node of a compiled form or list layout tree (`ARCHITECTURE.md` §7.4). */
+/** One node of a compiled form or list layout tree (`ARCHITECTURE.md` §7.4).
+ *
+ * `hidden` marks elements a tenant `view_patch` hid (reversible, unlike
+ * removal); `field.label` is an element-level rename the form renderer
+ * prefers over the field definition (issue #41). */
 export type LayoutNode =
-  | { tab: { id: string; label?: string }; children?: LayoutNode[] }
-  | { section: { id: string; label?: string; columns?: number }; children?: LayoutNode[] }
-  | { field: { id: string; field: string }; children?: LayoutNode[] }
+  | { tab: { id: string; label?: string; hidden?: boolean }; children?: LayoutNode[] }
   | {
-      table: { id: string; default_sort_field?: string; default_sort_direction?: string };
+      section: { id: string; label?: string; columns?: number; hidden?: boolean };
       children?: LayoutNode[];
     }
-  | { column: { id: string; field: string; label?: string }; children?: LayoutNode[] };
+  | {
+      field: { id: string; field: string; label?: string; hidden?: boolean };
+      children?: LayoutNode[];
+    }
+  | {
+      table: {
+        id: string;
+        default_sort_field?: string;
+        default_sort_direction?: string;
+        hidden?: boolean;
+      };
+      children?: LayoutNode[];
+    }
+  | {
+      column: { id: string; field: string; label?: string; hidden?: boolean };
+      children?: LayoutNode[];
+    };
 
 /** One compiled view layout, stored or synthesized (§7.4). */
 export interface CompiledView {
@@ -153,6 +171,91 @@ export interface CustomFieldPatch {
   in_filter?: boolean | null;
   help_text?: string | null;
 }
+
+/** One view operation in a `view_patch` (`ARCHITECTURE.md` §8, issue #41). */
+export interface ViewOperation {
+  op:
+    | "insert_before"
+    | "insert_after"
+    | "insert_into"
+    | "move"
+    | "replace"
+    | "hide"
+    | "remove"
+    | "set_props";
+  ref: string;
+  target?: string;
+  position?: number | "start" | "end" | "before" | "after";
+  props?: Record<string, unknown>;
+  element?: LayoutNode;
+}
+
+/** The tenant's patch for one view (`GET /api/v1/meta/{entity}/view-patches`, #41). */
+export interface ViewPatch {
+  id: string;
+  /** Short view name (`"form"`); `target` is the full view key. */
+  view: string;
+  target: string;
+  operations: ViewOperation[];
+  orphaned: boolean;
+}
+
+/** Payload for `POST /api/v1/meta/{entity}/view-patches` (#41). */
+export interface ViewPatchCreate {
+  view: string;
+  operations: ViewOperation[];
+}
+
+/** Payload for `PATCH /api/v1/meta/{entity}/view-patches/{view}` (#41). */
+export interface ViewPatchUpdate {
+  operations: ViewOperation[];
+}
+
+/** One property override on a module-defined field (#41). */
+export interface PropertyOverride {
+  id: string;
+  field: string;
+  property: string;
+  value: unknown;
+  orphaned: boolean;
+}
+
+/** Payload for `POST /api/v1/meta/{entity}/property-overrides` (#41). */
+export interface PropertyOverrideCreate {
+  field: string;
+  property: string;
+  value: unknown;
+}
+
+/** One customization row in entity scope (`GET .../customizations`, #41). */
+export interface CustomizationItem {
+  id: string;
+  kind: string;
+  target: string;
+  payload: Record<string, unknown>;
+  orphaned: boolean;
+  orphan_reason: string | null;
+}
+
+/** Preview of a view patch (`POST .../customizations/preview`, #41). */
+export interface ViewPatchPreview {
+  kind: "view_patch";
+  view: string;
+  target: string;
+  view_type: string;
+  layout: LayoutNode[];
+}
+
+/** Preview of a property override (`POST .../customizations/preview`, #41). */
+export interface PropertyOverridePreview {
+  kind: "property_override";
+  field: string;
+  property: string;
+  value: unknown;
+  compiled_field: Record<string, unknown>;
+}
+
+export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview;
 
 /** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */
 export interface TenantMembership {

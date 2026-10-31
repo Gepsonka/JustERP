@@ -614,20 +614,31 @@ interface FormNodesProps {
   form: FormHandle;
 }
 
+/** A tenant `view_patch` hid this element (`hidden: true` is reversible, #41). */
+function isHiddenNode(node: LayoutNode): boolean {
+  if ("tab" in node) return node.tab.hidden === true;
+  if ("section" in node) return node.section.hidden === true;
+  if ("field" in node) return node.field.hidden === true;
+  if ("table" in node) return node.table.hidden === true;
+  return node.column.hidden === true;
+}
+
 function FormNodes({ entity, meta, nodes, saving, form }: FormNodesProps): JSX.Element {
   return (
     <>
-      {nodes.map((node, index) => (
-        // eslint-disable-next-line react/no-array-index-key
-        <LayoutNodeView
-          key={nodeKey(node, index)}
-          entity={entity}
-          meta={meta}
-          node={node}
-          saving={saving}
-          form={form}
-        />
-      ))}
+      {nodes
+        .filter((node) => !isHiddenNode(node))
+        .map((node, index) => (
+          // eslint-disable-next-line react/no-array-index-key
+          <LayoutNodeView
+            key={nodeKey(node, index)}
+            entity={entity}
+            meta={meta}
+            node={node}
+            saving={saving}
+            form={form}
+          />
+        ))}
     </>
   );
 }
@@ -664,7 +675,10 @@ function LayoutNodeView({
   if ("field" in node) {
     const def = meta.fields.find((field) => field.name === node.field.field);
     if (def === undefined) return null;
-    return <FieldControl entity={entity} def={def} saving={saving} />;
+    // A tenant layout rename (`set_props { label }`, #41) wins over the
+    // field definition, like the list renderer already does for columns.
+    const labelled = node.field.label !== undefined ? { ...def, label: node.field.label } : def;
+    return <FieldControl entity={entity} def={labelled} saving={saving} />;
   }
   return null;
 }

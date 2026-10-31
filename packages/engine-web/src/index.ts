@@ -4,6 +4,8 @@ export type {
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomizationItem,
+  CustomizationPreview,
   Document,
   EntityMeta,
   FieldChoice,
@@ -12,7 +14,15 @@ export type {
   FieldValidationError,
   LayoutNode,
   ListResponse,
+  PropertyOverride,
+  PropertyOverrideCreate,
+  PropertyOverridePreview,
   TenantMembership,
+  ViewOperation,
+  ViewPatch,
+  ViewPatchCreate,
+  ViewPatchPreview,
+  ViewPatchUpdate,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
 export type {
