@@ -1,10 +1,10 @@
-"""Per-tenant partial expression index experiment (issue #14).
+"""Per-tenant partial expression index experiment (issues #14, #173).
 
 Measures the ``tier = gold`` custom-field filter on the biggest bench
-tenant before and after a partial expression index, then drops the index
-again. This module creates no migration and no application code: the
-verdict section of the report says what the real mechanism should look
-like (owner, timing, naming, drop), but nothing here implements it.
+tenant in three arms — baseline, extended statistics only, and the real
+``core.ensure_custom_field_index`` mechanism (partial expression index plus
+statistics, ADR 0006) — then drops everything again. The verdict section
+says which arm the engine keeps; nothing here changes application code.
 """
 
 from __future__ import annotations
@@ -20,9 +20,12 @@ from erp_bench.bench import LIST_SCENARIOS, _app_for, _measure_get, member_ids
 from erp_bench.config import BenchConfig
 from erp_bench.stats import summarize
 
-EXPERIMENT_INDEX = "bench_exp_customer_tier"
 CUSTOM_FIELD = "tier"
 CUSTOM_VALUE = "gold"
+CUSTOM_FIELD_TYPE = "data"
+CUSTOMER_ENTITY = "crm.Customer"
+CUSTOMER_SCHEMA = "crm"
+CUSTOMER_TABLE = "customer"
 
 
 def _custom_params() -> dict[str, Any]:
@@ -30,15 +33,6 @@ def _custom_params() -> dict[str, Any]:
         if name == "list_filter_custom":
             return dict(params)
     raise AssertionError("list_filter_custom scenario missing")
-
-
-def index_ddl(tenant_id: uuid.UUID) -> str:
-    """DDL for the experiment index (tenant id is our own UUID, validated)."""
-    validated = uuid.UUID(str(tenant_id))
-    return (
-        f"CREATE INDEX {EXPERIMENT_INDEX} ON crm.customer (((custom ->> '{CUSTOM_FIELD}')))"
-        f" WHERE tenant_id = '{validated}'"
-    )
 
 
 async def _explain(admin: asyncpg.Connection, tenant_id: uuid.UUID, params: dict[str, Any]) -> str:
@@ -50,7 +44,7 @@ async def _explain(admin: asyncpg.Connection, tenant_id: uuid.UUID, params: dict
 
 
 async def run(config: BenchConfig) -> dict[str, Any]:
-    """Run the before/after experiment; the index is dropped before return."""
+    """Run the three-arm experiment; every arm is dropped before return."""
     from erp_bench.seed import require_crm_installed
 
     await require_crm_installed(config)
@@ -63,14 +57,17 @@ async def run(config: BenchConfig) -> dict[str, Any]:
     report: dict[str, Any] = {
         "method": (
             "Same in-process app as the list benchmark; the custom-field"
-            " scenario (tier = gold on bench-01) is measured before the index,"
-            " after CREATE INDEX + ANALYZE, and the index is dropped again."
+            " scenario (tier = gold on bench-01) is measured at baseline,"
+            " with extended statistics only, and with the real"
+            " core.ensure_custom_field_index mechanism (ADR 0006), which is"
+            " dropped again afterwards."
         ),
-        "index": EXPERIMENT_INDEX,
         "tenant": str(tenant_id),
         "filter": {"field": CUSTOM_FIELD, "op": "=", "value": CUSTOM_VALUE},
     }
     admin = await asyncpg.connect(config.admin_dsn)
+    created_customization = False
+    updated_customization = False
     try:
         await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
         report["gold_rows"] = int(
@@ -82,17 +79,103 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 CUSTOM_VALUE,
             )
         )
+        # The real mechanism only indexes fields flagged in_filter. The seed
+        # fixture owns the tier customization, so upgrade it in place and
+        # restore it afterwards instead of deleting it. (A missing flag
+        # reads back as NULL, so fetch the rows instead of the comparison.)
+        customization_rows = await admin.fetch(
+            "SELECT id, (payload ->> 'in_filter') = 'true' AS flagged"
+            " FROM meta.customization WHERE tenant_id = $1 AND target = $2"
+            " AND kind = 'custom_field' AND payload ->> 'name' = $3",
+            tenant_id,
+            CUSTOMER_ENTITY,
+            CUSTOM_FIELD,
+        )
+        if not customization_rows:
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                '{"name": "tier", "type": "data", "label": "Tier", "in_filter": true}',
+            )
+            created_customization = True
+        elif not any(row["flagged"] for row in customization_rows):
+            await admin.execute(
+                "UPDATE meta.customization SET payload = payload || '{\"in_filter\": true}'"
+                " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
+                " AND payload ->> 'name' = $3",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                CUSTOM_FIELD,
+            )
+            updated_customization = True
         async with httpx.AsyncClient(transport=transport, base_url="http://bench") as client:
             for _ in range(10):  # warmup outside the samples
                 await _measure_get(client, params, 1)
             report["before"] = summarize(await _measure_get(client, params, config.list_iterations))
             report["plan_before"] = await _explain(admin, tenant_id, params)
-            await admin.execute(index_ddl(tenant_id))
+            stats_name = await admin.fetchval(
+                "SELECT core.custom_field_stats_name($1, $2)", CUSTOMER_TABLE, CUSTOM_FIELD
+            )
+            await admin.execute(
+                f"CREATE STATISTICS IF NOT EXISTS crm.{stats_name}"
+                f" ON (((custom ->> '{CUSTOM_FIELD}'))) FROM crm.customer"
+            )
             await admin.execute("ANALYZE crm.customer")
+            report["plan_stats_only"] = await _explain(admin, tenant_id, params)
+            report["stats_only"] = summarize(
+                await _measure_get(client, params, config.list_iterations)
+            )
+            await admin.execute(f"DROP STATISTICS IF EXISTS crm.{stats_name}")
+            index_name = await admin.fetchval(
+                "SELECT core.ensure_custom_field_index($1, $2, $3, $4, $5)",
+                CUSTOMER_SCHEMA,
+                CUSTOMER_TABLE,
+                CUSTOM_FIELD,
+                CUSTOM_FIELD_TYPE,
+                tenant_id,
+            )
+            report["index"] = index_name
             report["plan_after"] = await _explain(admin, tenant_id, params)
             report["after"] = summarize(await _measure_get(client, params, config.list_iterations))
     finally:
-        await admin.execute(f"DROP INDEX IF EXISTS crm.{EXPERIMENT_INDEX}")
+        # Drop the experiment index only when the run created it: an arm
+        # that never reached ensure leaves nothing managed to drop.
+        managed = await admin.fetchval(
+            "SELECT count(*) FROM core.managed_index WHERE kind = 'custom'"
+            " AND schema_name = $1 AND table_name = $2 AND field_name = $3"
+            " AND tenant_id = $4",
+            CUSTOMER_SCHEMA,
+            CUSTOMER_TABLE,
+            CUSTOM_FIELD,
+            tenant_id,
+        )
+        if managed:
+            await admin.execute(
+                "SELECT core.drop_custom_field_index($1, $2, $3, $4)",
+                CUSTOMER_SCHEMA,
+                CUSTOMER_TABLE,
+                CUSTOM_FIELD,
+                tenant_id,
+            )
+        if created_customization:
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE tenant_id = $1"
+                " AND target = $2 AND kind = 'custom_field' AND payload ->> 'name' = $3",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                CUSTOM_FIELD,
+            )
+        elif updated_customization:
+            await admin.execute(
+                "UPDATE meta.customization SET payload = payload - 'in_filter'"
+                " WHERE tenant_id = $1 AND target = $2 AND kind = 'custom_field'"
+                " AND payload ->> 'name' = $3",
+                tenant_id,
+                CUSTOMER_ENTITY,
+                CUSTOM_FIELD,
+            )
         await admin.close()
     from erp_core.db import close_pool
 

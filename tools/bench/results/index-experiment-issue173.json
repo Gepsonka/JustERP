@@ -1,0 +1,41 @@
+{
+  "method": "Same in-process app as the list benchmark; the custom-field scenario (tier = gold on bench-01) is measured at baseline, with extended statistics only, and with the real core.ensure_custom_field_index mechanism (ADR 0006), which is dropped again afterwards.",
+  "tenant": "e32618f3-1eaa-593a-aec1-bd00cb8d2764",
+  "filter": {
+    "field": "tier",
+    "op": "=",
+    "value": "gold"
+  },
+  "gold_rows": 32073,
+  "before": {
+    "count": 200,
+    "min_ms": 53.42045798897743,
+    "mean_ms": 65.70315731922165,
+    "p50_ms": 63.12879198230803,
+    "p95_ms": 81.1610731994733,
+    "p99_ms": 103.81067812908435,
+    "max_ms": 141.85787504538894
+  },
+  "plan_before": "Limit  (cost=0.42..10574.96 rows=21 width=265) (actual time=0.818..1.541 rows=21 loops=1)\n  Buffers: shared hit=16 read=46 dirtied=2\n  ->  Index Scan using ix_customer_tenant_id_modified on customer  (cost=0.42..1009113.21 rows=2004 width=265) (actual time=0.816..1.534 rows=21 loops=1)\n        Index Cond: (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid)\n        Filter: ((deleted_at IS NULL) AND ((custom ->> 'tier'::text) = 'gold'::text))\n        Rows Removed by Filter: 123\n        Buffers: shared hit=16 read=46 dirtied=2\nPlanning:\n  Buffers: shared hit=67 read=8\nPlanning Time: 24.188 ms\nExecution Time: 1.659 ms",
+  "plan_stats_only": "Limit  (cost=0.42..676.65 rows=21 width=265) (actual time=0.012..0.080 rows=21 loops=1)\n  Buffers: shared hit=57\n  ->  Index Scan using ix_customer_tenant_id_modified on customer  (cost=0.42..996301.55 rows=30940 width=265) (actual time=0.011..0.078 rows=21 loops=1)\n        Index Cond: (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid)\n        Filter: ((deleted_at IS NULL) AND ((custom ->> 'tier'::text) = 'gold'::text))\n        Rows Removed by Filter: 123\n        Buffers: shared hit=57\nPlanning:\n  Buffers: shared hit=143 read=9\nPlanning Time: 1.408 ms\nExecution Time: 0.100 ms",
+  "stats_only": {
+    "count": 200,
+    "min_ms": 51.25587503425777,
+    "mean_ms": 63.64499068935402,
+    "p50_ms": 60.16612541861832,
+    "p95_ms": 85.51653302274644,
+    "p99_ms": 109.10901017952699,
+    "max_ms": 178.45745803788304
+  },
+  "index": "customer_cf_tier_e32618f3",
+  "plan_after": "Limit  (cost=0.42..654.83 rows=21 width=264) (actual time=0.047..0.271 rows=21 loops=1)\n  Buffers: shared hit=14 read=43\n  ->  Index Scan using ix_customer_tenant_id_modified on customer  (cost=0.42..1006513.77 rows=32299 width=264) (actual time=0.046..0.268 rows=21 loops=1)\n        Index Cond: (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid)\n        Filter: ((deleted_at IS NULL) AND ((custom ->> 'tier'::text) = 'gold'::text))\n        Rows Removed by Filter: 123\n        Buffers: shared hit=14 read=43\nPlanning:\n  Buffers: shared hit=171 read=10\nPlanning Time: 0.540 ms\nExecution Time: 0.292 ms",
+  "after": {
+    "count": 200,
+    "min_ms": 32.59566705673933,
+    "mean_ms": 48.55206226464361,
+    "p50_ms": 41.15562548395246,
+    "p95_ms": 85.47378090443088,
+    "p99_ms": 114.28859065519624,
+    "max_ms": 168.97250013425946
+  }
+}
