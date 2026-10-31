@@ -58,30 +58,31 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ## 2. Technology Stack
 
-| Layer          | Technology                                | Purpose                                                    |
-| -------------- | ----------------------------------------- | ---------------------------------------------------------- |
-| Database       | **Supabase PostgreSQL**                   | Business data, metadata, audit, outbox                     |
-| Auth           | **Supabase Auth**                         | Login, SSO, MFA, JWT issuance                              |
-| Files          | **RustFS (S3)**                           | Attachments, generated PDFs, imports                       |
-| Realtime       | **Supabase Realtime**                     | Live list and form updates                                 |
-| Queues         | **Supabase Queues (pgmq)**                | Background jobs, event delivery                            |
-| Scheduling     | **pg_cron**                               | Recurring jobs (reorder checks, recurring invoices)        |
-| Core engine    | **FastAPI** (Python 3.12+)                | Generic API, metadata compiler, hooks, permissions         |
-| ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**      | Dynamic queries built from metadata                        |
-| Validation     | **Pydantic v2**                           | Dynamic models generated from metadata (`create_model`)    |
-| Workers        | **Python worker process** (same codebase) | Async event handlers, PDFs, imports, heavy jobs            |
-| Modules        | **Python packages + FastAPI routers**     | In-process extensions                                      |
-| Remote modules | **Standalone FastAPI services**           | Isolated or third-party extensions                         |
-| AI access      | **MCP server** (Python, FastMCP, stdio)   | Structured tools for agents: metadata, module status, docs |
-| Frontend       | **React + TypeScript + Vite**             | Single-page app                                            |
-| UI kit         | **shadcn/ui + Tailwind**                  | Component library                                          |
-| Icons          | **lucide-react**                          | The only icon set; modules name icons by their Lucide name |
-| Data fetching  | **TanStack Query**                        | Caching, mutations                                         |
-| Client state   | **Zustand**                               | Session/tenant, toasts, palette, presence (no server data) |
-| Tables         | **TanStack Table**                        | List views, grids, child tables                            |
-| Routing        | **TanStack Router** (or React Router)     | Typed routes, module routes                                |
-| Forms          | **React Hook Form + Zod**                 | Zod schemas generated at runtime from metadata             |
-| PDFs           | **WeasyPrint** (in worker)                | Print formats (invoices, delivery notes)                   |
+| Layer          | Technology                                | Purpose                                                      |
+| -------------- | ----------------------------------------- | ------------------------------------------------------------ |
+| Database       | **Supabase PostgreSQL**                   | Business data, metadata, audit, outbox                       |
+| Auth           | **Supabase Auth**                         | Login, SSO, MFA, JWT issuance                                |
+| Files          | **RustFS (S3)**                           | Attachments, generated PDFs, imports                         |
+| Realtime       | **Supabase Realtime**                     | Live list and form updates                                   |
+| Queues         | **Supabase Queues (pgmq)**                | Background jobs, event delivery                              |
+| Scheduling     | **pg_cron**                               | Recurring jobs (reorder checks, recurring invoices)          |
+| Core engine    | **FastAPI** (Python 3.12+)                | Generic API, metadata compiler, hooks, permissions           |
+| ORM / SQL      | **SQLAlchemy 2.0 (async) + asyncpg**      | Dynamic queries built from metadata                          |
+| Validation     | **Pydantic v2**                           | Dynamic models generated from metadata (`create_model`)      |
+| Workers        | **Python worker process** (same codebase) | Async event handlers, PDFs, imports, heavy jobs              |
+| Modules        | **Python packages + FastAPI routers**     | In-process extensions                                        |
+| Remote modules | **Standalone FastAPI services**           | Isolated or third-party extensions                           |
+| AI access      | **MCP server** (Python, FastMCP, stdio)   | Structured tools for agents: metadata, module status, docs   |
+| Frontend       | **React + TypeScript + Vite**             | Single-page app                                              |
+| UI kit         | **shadcn/ui + Tailwind**                  | Component library                                            |
+| Icons          | **lucide-react**                          | The only icon set; modules name icons by their Lucide name   |
+| Charts         | **Recharts**                              | The only plotting library; series use the theme chart tokens |
+| Data fetching  | **TanStack Query**                        | Caching, mutations                                           |
+| Client state   | **Zustand**                               | Session/tenant, toasts, palette, presence (no server data)   |
+| Tables         | **TanStack Table**                        | List views, grids, child tables                              |
+| Routing        | **TanStack Router** (or React Router)     | Typed routes, module routes                                  |
+| Forms          | **React Hook Form + Zod**                 | Zod schemas generated at runtime from metadata               |
+| PDFs           | **WeasyPrint** (in worker)                | Print formats (invoices, delivery notes)                     |
 
 ---
 
@@ -854,6 +855,15 @@ tenants:
 The same commands work inside the monorepo (`cd modules/crm && erp dev`). Platform contributors can add `--platform-from-source` to run the stack from the checkout instead of the published artifacts. The dev environment uses well-known development keys and passwords and is never a production setup; `erp build` is the production path.
 
 ---
+
+### 9.11 Every module except `core` is optional
+
+Directive: only `core` is required. CRM, sales, inventory, accounting and every other module, first-party or not, are chosen per distribution; no module is special.
+
+- **The build is the switch.** `justerp.deploy.yaml` (9.8) lists the modules a deployment wants. A module that is not listed is not fetched, not copied into the images, not installed or migrated, not loaded by the API or the worker, not bundled into the web app, and absent from navigation, the OpenAPI documents, the CLI and the sample data. Dependencies are added automatically; excluding a module that a listed module requires fails the build with the dependency chain.
+- **Configurable everywhere:** the manifest is the source of truth; `erp build --modules a,b` (and `--without x`) overrides it for one build, and `erp dev --modules a,b` selects what a development stack loads. Per-tenant enablement (9.7) stays a second, runtime switch within what the build contains.
+- **No back doors.** A module reaches another module only through its declared dependencies (entities, services, hooks, slots); the platform packages (`erp-core`, `apps/api`, `apps/worker`, `apps/web`) never import a business module, and platform tests do not require one (they use scratch entities). A bridge module (`auto_install`) connects two optional modules without coupling them.
+- **Proof:** CI builds and boots a core-only distribution and checks that no code, migration, entity or route of an excluded module is present.
 
 ## 10. Extension Mechanisms
 
