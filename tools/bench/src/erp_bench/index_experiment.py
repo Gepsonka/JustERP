@@ -116,7 +116,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 "SELECT core.custom_field_stats_name($1, $2)", CUSTOMER_TABLE, CUSTOM_FIELD
             )
             await admin.execute(
-                f"CREATE STATISTICS IF NOT EXISTS {stats_name}"
+                f"CREATE STATISTICS IF NOT EXISTS crm.{stats_name}"
                 f" ON (((custom ->> '{CUSTOM_FIELD}'))) FROM crm.customer"
             )
             await admin.execute("ANALYZE crm.customer")
