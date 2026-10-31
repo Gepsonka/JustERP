@@ -25,6 +25,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -33,7 +34,7 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 COMPANY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
@@ -106,8 +107,11 @@ async def _add_user(
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a", ["Tenant Admin"])
     tenant_b = await _make_member(admin, "b", ["Tenant Admin"])
+    await enable_modules(admin, tenant_a["tenant_id"])
+    await enable_modules(admin, tenant_b["tenant_id"])
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b}
     finally:
@@ -115,7 +119,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             for tenant in (tenant_a, tenant_b):
                 for table in (
                     "core.company",
-                    "crm.customer",
+                    "t99.widget",
                     "core.naming_counter",
                     "events.outbox",
                     "core.user_role",
@@ -128,7 +132,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
+                await disable_modules(admin, tenant["tenant_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -136,10 +142,12 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id = tenant["tenant_id"]
     seller = await _add_user(admin, tenant_id, "seller", "Sales User")
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
+    await enable_modules(admin, tenant_id)
     try:
         yield {
             "tenant_id": tenant_id,
@@ -153,7 +161,7 @@ async def members() -> AsyncIterator[dict[str, Any]]:
         try:
             await admin.execute("DELETE FROM meta.record_rule WHERE module = '__test__'")
             for table in (
-                "crm.customer",
+                "t99.widget",
                 "core.company",
                 "core.naming_counter",
                 "events.outbox",
@@ -168,6 +176,8 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             for uid in (tenant["user_id"], seller["user_id"], visitor["user_id"]):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
         finally:
+            await disable_modules(admin, tenant_id)
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -445,12 +455,12 @@ async def test_bulk_respects_permissions(members: dict[str, Any]) -> None:
     seller_app = _app_for(members["users"]["seller"], ("Sales User",))
     visitor_app = _app_for(members["users"]["visitor"], ("Visitor",))
 
-    # Sales User holds create on Customer: bulk create works.
+    # Sales User holds create on Widget: bulk create works.
     allowed = await _request(
         seller_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/bulk",
-        json={"mode": "create", "items": [{"customer_name": "Seller Bulk"}]},
+        f"/api/v1/resource/{WIDGET}/bulk",
+        json={"mode": "create", "items": [{"widget_name": "Seller Bulk"}]},
     )
     assert allowed.status_code == 201, allowed.text
 
@@ -458,22 +468,22 @@ async def test_bulk_respects_permissions(members: dict[str, Any]) -> None:
     refused = await _request(
         visitor_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/bulk",
-        json={"mode": "create", "items": [{"customer_name": "Nope"}]},
+        f"/api/v1/resource/{WIDGET}/bulk",
+        json={"mode": "create", "items": [{"widget_name": "Nope"}]},
     )
     assert refused.status_code == 403
-    assert CUSTOMER in refused.json()["title"]
+    assert WIDGET in refused.json()["title"]
 
     # Non-atomic permission failure is per item, not a blanket 403.
     doc = (
         await _request(
-            admin_app, "POST", f"/api/v1/resource/{CUSTOMER}", json={"customer_name": "Owned"}
+            admin_app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": "Owned"}
         )
     ).json()
     split = await _request(
         seller_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/bulk?atomic=false",
+        f"/api/v1/resource/{WIDGET}/bulk?atomic=false",
         json={
             "mode": "update",
             "items": [{"id": doc["id"], "version": doc["version"], "phone": "+31-6-12345678"}],
@@ -489,7 +499,7 @@ async def test_bulk_respects_record_rules(members: dict[str, Any]) -> None:
             "INSERT INTO meta.record_rule"
             " (entity_key, module, roles, apply_to, filter, is_active)"
             " VALUES ($1, '__test__', $2, $3, $4::jsonb, TRUE)",
-            CUSTOMER,
+            WIDGET,
             ["Sales User"],
             ["read", "write"],
             json.dumps({"field": "owner_id", "op": "=", "value": "$user.id"}),
@@ -500,7 +510,7 @@ async def test_bulk_respects_record_rules(members: dict[str, Any]) -> None:
 
         admin_doc = (
             await _request(
-                admin_app, "POST", f"/api/v1/resource/{CUSTOMER}", json={"customer_name": "Admin"}
+                admin_app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": "Admin"}
             )
         ).json()
 
@@ -508,7 +518,7 @@ async def test_bulk_respects_record_rules(members: dict[str, Any]) -> None:
         hidden = await _request(
             seller_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}/bulk",
+            f"/api/v1/resource/{WIDGET}/bulk",
             json={
                 "mode": "update",
                 "items": [{"id": admin_doc["id"], "version": 1, "phone": "+31-6-00000000"}],
@@ -519,13 +529,13 @@ async def test_bulk_respects_record_rules(members: dict[str, Any]) -> None:
         # Non-atomic: per-item 404, own rows still stored.
         seller_doc = (
             await _request(
-                seller_app, "POST", f"/api/v1/resource/{CUSTOMER}", json={"customer_name": "Seller"}
+                seller_app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": "Seller"}
             )
         ).json()
         split = await _request(
             seller_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}/bulk?atomic=false",
+            f"/api/v1/resource/{WIDGET}/bulk?atomic=false",
             json={
                 "mode": "update",
                 "items": [

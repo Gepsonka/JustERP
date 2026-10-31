@@ -22,6 +22,12 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import (
+    disable_modules,
+    drop_widget,
+    enable_modules,
+    ensure_widget,
+)
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -30,7 +36,7 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 COMPANY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
@@ -103,10 +109,12 @@ async def _add_user(
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id = tenant["tenant_id"]
     seller = await _add_user(admin, tenant_id, "seller", "Sales User")
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
+    await enable_modules(admin, tenant_id)
     try:
         yield {
             "tenant_id": tenant_id,
@@ -120,7 +128,7 @@ async def members() -> AsyncIterator[dict[str, Any]]:
         try:
             for table in (
                 "core.company",
-                "crm.customer",
+                "t99.widget",
                 "core.naming_counter",
                 "events.outbox",
                 "core.user_role",
@@ -128,12 +136,14 @@ async def members() -> AsyncIterator[dict[str, Any]]:
                 "audit.change_log",
             ):
                 await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
+            await disable_modules(admin, tenant_id)
             for uid in (tenant["user_id"], seller["user_id"], visitor["user_id"]):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             for uid in (tenant["user_id"], seller["user_id"], visitor["user_id"]):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -181,25 +191,27 @@ async def test_admin_sees_both_modules(members: dict[str, Any]) -> None:
     _assert_engine_shape(body)
     assert {entry["path"] for entry in body["navigation"]} >= {
         f"/app/{COMPANY}",
-        f"/app/{CUSTOMER}",
+        f"/app/{WIDGET}",
     }
-    assert set(body["enabled_modules"]) >= {"core", "crm"}
+    assert set(body["enabled_modules"]) >= {"core", "t99"}
     # Curated manifest entries carry sections and Lucide icons.
     by_path = {entry["path"]: entry for entry in body["navigation"]}
     assert by_path[f"/app/{COMPANY}"]["section"]
-    assert by_path[f"/app/{CUSTOMER}"]["section"]
-    assert by_path[f"/app/{CUSTOMER}"].get("icon") == "Users"
+    assert by_path[f"/app/{COMPANY}"].get("icon") == "Building2"
+    # Entities without a manifest entry get an automatic row (no icon).
+    assert by_path[f"/app/{WIDGET}"]["section"]
+    assert by_path[f"/app/{WIDGET}"].get("icon") is None
 
 
 async def test_seller_sees_only_granted_module(members: dict[str, Any]) -> None:
     body = (await _get(_app_for(members["users"]["seller"], ("Sales User",)))).json()
     _assert_engine_shape(body)
     paths = {entry["path"] for entry in body["navigation"]}
-    assert f"/app/{CUSTOMER}" in paths
+    assert f"/app/{WIDGET}" in paths
     # Sales User holds no grant on core.Company: hidden, never leaked.
     assert f"/app/{COMPANY}" not in paths
-    # The module list follows the visible items: only crm has any.
-    assert body["enabled_modules"] == ["crm"]
+    # The module list follows the visible items: only t99 has any.
+    assert body["enabled_modules"] == ["t99"]
 
 
 async def test_visitor_with_no_grants_gets_empty_menu(members: dict[str, Any]) -> None:
@@ -214,18 +226,18 @@ async def test_navigation_never_lists_child_entities(members: dict[str, Any]) ->
     try:
         # A child table row exists in the catalog but must never surface: the
         # menu query filters `NOT is_child`, so it never even reaches the
-        # permission check. `crm.customer` is reused as table_name because the
+        # permission check. `t99.widget` is reused as table_name because the
         # menu never touches the table itself.
         await admin.execute(
             "INSERT INTO meta.entity (key, module, table_name, label, is_child)"
-            " VALUES ('crm.__NavChild', 'crm', 'crm.customer', 'Nav Child', TRUE)"
+            " VALUES ('t99.__NavChild', 't99', 't99.widget', 'Nav Child', TRUE)"
         )
         body = (await _get(_app_for(members["users"]["admin"], ("Tenant Admin",)))).json()
         paths = {entry["path"] for entry in body["navigation"]}
-        assert "/app/crm.__NavChild" not in paths
-        assert f"/app/{CUSTOMER}" in paths
+        assert "/app/t99.__NavChild" not in paths
+        assert f"/app/{WIDGET}" in paths
     finally:
-        await admin.execute("DELETE FROM meta.entity WHERE key = 'crm.__NavChild'")
+        await admin.execute("DELETE FROM meta.entity WHERE key = 't99.__NavChild'")
         invalidate_all_cached()
         await admin.close()
 

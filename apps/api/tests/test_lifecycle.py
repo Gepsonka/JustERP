@@ -1,11 +1,11 @@
 """Lifecycle API tests: submit/cancel/amend, immutability, delete (issue #23).
 
 Runs against the shared local database with per-test tenants; everything
-seeded is deleted afterwards. The ``crm.Customer`` entity is flipped to
+seeded is deleted afterwards. The scratch ``t99.Widget`` entity is flipped to
 ``is_submittable`` with an ``allow_on_submit`` phone field for the test
 tenant fixture (reset in teardown), because the shipped metadata keeps
 every entity draft-only in v0. Tenant Admin already holds the
-submit/cancel rights on ``crm.Customer`` in the module grants.
+submit/cancel rights on ``t99.Widget`` come from the scratch grants.
 """
 
 from __future__ import annotations
@@ -26,6 +26,12 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from scratch import (
+    disable_modules,
+    drop_widget,
+    enable_modules,
+    ensure_widget,
+)
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -33,7 +39,7 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 COMPANY = "core.Company"
 
 
@@ -107,22 +113,24 @@ async def _add_user(
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id = tenant["tenant_id"]
     seller = await _add_user(admin, tenant_id, "seller", "Sales User")
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
+    await enable_modules(admin, tenant_id)
     users = {
         "admin": {"tenant_id": tenant_id, "user_id": tenant["user_id"]},
         "seller": seller,
         "visitor": visitor,
     }
-    # The shipped metadata keeps every entity draft-only; flip Customer to
+    # The scratch metadata keeps every entity draft-only; flip Widget to
     # submittable with an allow_on_submit phone field for these tests.
-    await admin.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", CUSTOMER)
+    await admin.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", WIDGET)
     await admin.execute(
         "UPDATE meta.field SET allow_on_submit = TRUE"
         " WHERE entity_key = $1 AND fieldname = 'phone'",
-        CUSTOMER,
+        WIDGET,
     )
     invalidate_all_cached()
     try:
@@ -135,7 +143,7 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("SET session_replication_role = 'replica'")
             try:
                 for table in (
-                    "crm.customer",
+                    "t99.widget",
                     "core.company",
                     "core.naming_counter",
                     "audit.change_log",
@@ -150,16 +158,18 @@ async def members() -> AsyncIterator[dict[str, Any]]:
                 for uid in (tenant["user_id"], seller["user_id"], visitor["user_id"]):
                     await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
                 await admin.execute(
-                    "UPDATE meta.entity SET is_submittable = FALSE WHERE key = $1", CUSTOMER
+                    "UPDATE meta.entity SET is_submittable = FALSE WHERE key = $1", WIDGET
                 )
                 await admin.execute(
                     "UPDATE meta.field SET allow_on_submit = FALSE"
                     " WHERE entity_key = $1 AND fieldname = 'phone'",
-                    CUSTOMER,
+                    WIDGET,
                 )
+                await disable_modules(admin, tenant_id)
             finally:
                 await admin.execute("RESET session_replication_role")
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -201,10 +211,8 @@ async def _admin_conn() -> asyncpg.Connection:
     return await asyncpg.connect(ADMIN_DSN)
 
 
-async def _create_customer(app: FastAPI, name: str = "Acme BV") -> Any:
-    created = await _request(
-        app, "POST", f"/api/v1/resource/{CUSTOMER}", json={"customer_name": name}
-    )
+async def _create_widget(app: FastAPI, name: str = "Acme BV") -> Any:
+    created = await _request(app, "POST", f"/api/v1/resource/{WIDGET}", json={"widget_name": name})
     assert created.status_code == 201, created.text
     data: Any = created.json()
     return data
@@ -213,13 +221,13 @@ async def _create_customer(app: FastAPI, name: str = "Acme BV") -> Any:
 async def test_submit_cancel_amend_happy_path(members: dict[str, Any]) -> None:
     """Draft -> submit -> cancel -> amend, with NAME-1 linked to the original."""
     app = _app_for(members["users"]["admin"], ("Tenant Admin",))
-    doc = await _create_customer(app)
+    doc = await _create_widget(app)
     assert doc["docstatus"] == 0
 
     submitted = await _request(
         app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/submit",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
         json={"version": doc["version"]},
     )
     assert submitted.status_code == 200, submitted.text
@@ -230,7 +238,7 @@ async def test_submit_cancel_amend_happy_path(members: dict[str, Any]) -> None:
     editable = await _request(
         app,
         "PATCH",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
         json={"phone": "+31-20-1234567", "version": submitted.json()["version"]},
     )
     assert editable.status_code == 200, editable.text
@@ -240,15 +248,15 @@ async def test_submit_cancel_amend_happy_path(members: dict[str, Any]) -> None:
     frozen = await _request(
         app,
         "PATCH",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}",
-        json={"customer_name": "Renamed", "version": editable.json()["version"]},
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
+        json={"widget_name": "Renamed", "version": editable.json()["version"]},
     )
     assert frozen.status_code == 400
 
     cancelled = await _request(
         app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/cancel",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/cancel",
         json={"version": editable.json()["version"]},
     )
     assert cancelled.status_code == 200, cancelled.text
@@ -258,7 +266,7 @@ async def test_submit_cancel_amend_happy_path(members: dict[str, Any]) -> None:
     read_only = await _request(
         app,
         "PATCH",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
         json={"phone": "+31-20-0000000", "version": cancelled.json()["version"]},
     )
     assert read_only.status_code == 400
@@ -266,16 +274,16 @@ async def test_submit_cancel_amend_happy_path(members: dict[str, Any]) -> None:
     amended = await _request(
         app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/amend",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/amend",
         json={"version": cancelled.json()["version"]},
     )
     assert amended.status_code == 200, amended.text
     amended_doc = amended.json()
     assert amended_doc["docstatus"] == 0
     assert amended_doc["name"] == f"{doc['name']}-1"
-    assert amended_doc["customer_name"] == "Acme BV"
+    assert amended_doc["widget_name"] == "Acme BV"
 
-    reread = await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc['id']}")
+    reread = await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")
     assert reread.status_code == 200
     assert reread.json()["docstatus"] == 2
 
@@ -285,35 +293,35 @@ async def test_submit_cancel_need_the_matching_right(members: dict[str, Any]) ->
     admin_app = _app_for(members["users"]["admin"], ("Tenant Admin",))
     seller_app = _app_for(members["users"]["seller"], ("Sales User",))
     visitor_app = _app_for(members["users"]["visitor"], ("Visitor",))
-    doc = await _create_customer(admin_app)
+    doc = await _create_widget(admin_app)
 
     refused = await _request(
         seller_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/submit",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
         json={"version": doc["version"]},
     )
     assert refused.status_code == 403
-    assert CUSTOMER in refused.json()["title"] and "submit" in refused.json()["title"]
+    assert WIDGET in refused.json()["title"] and "submit" in refused.json()["title"]
 
     stranger = await _request(
         visitor_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/submit",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
         json={"version": doc["version"]},
     )
     assert stranger.status_code == 403
 
     # The refused transition changed nothing.
-    reread = await _request(admin_app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc['id']}")
+    reread = await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")
     assert reread.json()["docstatus"] == 0
 
 
 async def test_lifecycle_state_guards(members: dict[str, Any]) -> None:
     """Wrong-state transitions are 400; bad versions are 400/409; unknown is 404."""
     app = _app_for(members["users"]["admin"], ("Tenant Admin",))
-    doc = await _create_customer(app)
-    base = f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions"
+    doc = await _create_widget(app)
+    base = f"/api/v1/resource/{WIDGET}/{doc['id']}/actions"
 
     assert (
         await _request(app, "POST", f"{base}/cancel", json={"version": doc["version"]})
@@ -338,7 +346,7 @@ async def test_lifecycle_state_guards(members: dict[str, Any]) -> None:
 
     assert (await _request(app, "POST", f"{base}/ship", json={"version": 1})).status_code == 404
     assert (
-        await _request(app, "POST", "/api/v1/resource/crm.Nope/x/actions/submit", json={})
+        await _request(app, "POST", "/api/v1/resource/nope.Nope/x/actions/submit", json={})
     ).status_code == 404
 
 
@@ -346,31 +354,31 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
     """Drafts delete outright; submitted need cancel first; cancelled soft-delete."""
     app = _app_for(members["users"]["admin"], ("Tenant Admin",))
 
-    draft = await _create_customer(app, "Draft BV")
+    draft = await _create_widget(app, "Draft BV")
     gone = await _request(
         app,
         "DELETE",
-        f"/api/v1/resource/{CUSTOMER}/{draft['id']}",
+        f"/api/v1/resource/{WIDGET}/{draft['id']}",
         json={"version": draft["version"]},
     )
     assert gone.status_code == 204, gone.text
     assert (
-        await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{draft['id']}")
+        await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{draft['id']}")
     ).status_code == 404
 
-    doc = await _create_customer(app, "Keep BV")
+    doc = await _create_widget(app, "Keep BV")
     submitted = (
         await _request(
             app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/submit",
+            f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
             json={"version": doc["version"]},
         )
     ).json()
     blocked = await _request(
         app,
         "DELETE",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
         json={"version": submitted["version"]},
     )
     assert blocked.status_code == 400
@@ -379,7 +387,7 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
         await _request(
             app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/cancel",
+            f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/cancel",
             json={"version": submitted["version"]},
         )
     ).json()
@@ -387,14 +395,12 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
     soft = await _request(
         app,
         "DELETE",
-        f"/api/v1/resource/{CUSTOMER}/{doc['id']}",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
         json={"version": cancelled["version"]},
     )
     assert soft.status_code == 200, soft.text
     assert soft.json()["deleted_at"] is not None
-    assert (
-        await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc['id']}")
-    ).status_code == 404
+    assert (await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")).status_code == 404
 
 
 async def test_trigger_rejects_direct_db_writes(members: dict[str, Any]) -> None:
@@ -402,19 +408,19 @@ async def test_trigger_rejects_direct_db_writes(members: dict[str, Any]) -> None
     admin = await _admin_conn()
     try:
         app = _app_for(members["users"]["admin"], ("Tenant Admin",))
-        doc = await _create_customer(app, "DB BV")
+        doc = await _create_widget(app, "DB BV")
         submitted = (
             await _request(
                 app,
                 "POST",
-                f"/api/v1/resource/{CUSTOMER}/{doc['id']}/actions/submit",
+                f"/api/v1/resource/{WIDGET}/{doc['id']}/actions/submit",
                 json={"version": doc["version"]},
             )
         ).json()
         assert submitted["docstatus"] == 1
         with pytest.raises(RaiseError) as exc:
             await admin.execute(
-                "UPDATE crm.customer SET customer_name = 'Bypass' WHERE id = $1",
+                "UPDATE t99.widget SET widget_name = 'Bypass' WHERE id = $1",
                 UUID(doc["id"]),
             )
         assert exc.value.sqlstate == "P0001"

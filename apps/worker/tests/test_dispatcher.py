@@ -178,9 +178,9 @@ async def test_dispatch_batch_sends_message_and_marks_dispatched(
     document_id = uuid.uuid4()
     event_id = await seed.emit(
         tenant_id,
-        "crm.Customer.created",
+        "test.Widget.created",
         {"name": "C-1"},
-        entity_key="crm.Customer",
+        entity_key="test.Widget",
         document_id=document_id,
     )
 
@@ -196,8 +196,8 @@ async def test_dispatch_batch_sends_message_and_marks_dispatched(
     assert bodies[0] == {
         "event_id": str(event_id),
         "tenant_id": str(tenant_id),
-        "event_type": "crm.Customer.created",
-        "entity_key": "crm.Customer",
+        "event_type": "test.Widget.created",
+        "entity_key": "test.Widget",
         "document_id": str(document_id),
         "payload": {"name": "C-1"},
     }
@@ -221,7 +221,7 @@ async def test_crash_between_send_and_commit_redelivers_same_event_id(
 ) -> None:
     """Rollback after pgmq.send keeps the row pending; redelivery reuses the event_id."""
     tenant_id = seed.new_tenant()
-    event_id = await seed.emit(tenant_id, "crm.Customer.updated", entity_key="crm.Customer")
+    event_id = await seed.emit(tenant_id, "test.Widget.updated", entity_key="test.Widget")
 
     transaction = worker.transaction()
     await transaction.start()
@@ -256,7 +256,7 @@ async def test_locked_rows_are_skipped_by_second_dispatcher(
     second = await asyncpg.connect(WORKER_DSN)
     try:
         tenant_id = seed.new_tenant()
-        await seed.emit(tenant_id, "crm.Customer.created", entity_key="crm.Customer")
+        await seed.emit(tenant_id, "test.Widget.created", entity_key="test.Widget")
 
         transaction = worker.transaction()
         await transaction.start()
@@ -283,7 +283,7 @@ async def test_concurrent_dispatchers_dispatch_each_row_once(
     try:
         tenant_id = seed.new_tenant()
         for index in range(12):
-            await seed.emit(tenant_id, f"crm.Customer.{'created' if index % 2 == 0 else 'updated'}")
+            await seed.emit(tenant_id, f"test.Widget.{'created' if index % 2 == 0 else 'updated'}")
 
         first_result, second_result = await asyncio.gather(
             dispatch_batch(worker, batch_size=12, tenant_ids=[tenant_id]),
@@ -305,7 +305,7 @@ async def test_one_worker_dispatches_rows_from_several_tenants(
 ) -> None:
     tenants = [seed.new_tenant() for _ in range(3)]
     for tenant_id in tenants:
-        await seed.emit(tenant_id, "crm.Customer.created", entity_key="crm.Customer")
+        await seed.emit(tenant_id, "test.Widget.created", entity_key="test.Widget")
         await seed.emit(tenant_id, "acme.loyalty.points_awarded", {"points": "10"})
 
     dispatched = await dispatch_batch(worker, batch_size=10, tenant_ids=tenants)
@@ -329,7 +329,7 @@ async def test_run_forever_dispatches_until_stopped(
     admin: asyncpg.Connection, seed: OutboxSeed
 ) -> None:
     tenant_id = seed.new_tenant()
-    await seed.emit(tenant_id, "crm.Customer.created", entity_key="crm.Customer")
+    await seed.emit(tenant_id, "test.Widget.created", entity_key="test.Widget")
     settings = DispatcherSettings(batch_size=10, poll_interval_seconds=0.05)
     stop = asyncio.Event()
 

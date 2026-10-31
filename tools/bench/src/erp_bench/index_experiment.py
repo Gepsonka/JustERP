@@ -45,6 +45,9 @@ async def _explain(admin: asyncpg.Connection, tenant_id: uuid.UUID, params: dict
 
 async def run(config: BenchConfig) -> dict[str, Any]:
     """Run the three-arm experiment; every arm is dropped before return."""
+    from erp_bench.seed import require_crm_installed
+
+    await require_crm_installed(config)
     os.environ.setdefault("ENGINE_DATABASE_URL", config.engine_dsn)
     ids = member_ids(config.seed)
     tenant_id = ids["tenant_id"]

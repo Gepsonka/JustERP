@@ -1,0 +1,91 @@
+import importlib.util
+import sys
+from pathlib import Path
+from types import ModuleType
+
+
+def _load_script(name: str) -> ModuleType:
+    path = Path(__file__).resolve().parents[1] / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+check = _load_script("check_minimal_distribution")
+
+
+def _clean_build(tmp_path: Path) -> Path:
+    build = tmp_path / "build"
+    (build / "frontend-modules").mkdir(parents=True)
+    (build / "Dockerfile.backend").write_text(
+        "FROM python:slim AS builder\n"
+        "COPY modules ./modules\n"
+        "FROM python:slim AS runtime\n"
+        "COPY --from=builder /src/modules/core ./modules/core\n",
+        encoding="utf-8",
+    )
+    (build / "Dockerfile.web").write_text(
+        "FROM node:slim AS builder\n"
+        "COPY modules ./modules\n"
+        "FROM nginx:alpine AS runtime\n"
+        "COPY build/frontend-modules/index.ts ./apps/web/src/modules/index.ts\n",
+        encoding="utf-8",
+    )
+    (build / "frontend-modules" / "index.ts").write_text(
+        'import type { FrontendModule } from "@justerp/engine";\n'
+        'import CoreModule from "@justerp/module-core";\n'
+        "export const frontendModules: FrontendModule[] = [\n"
+        "  CoreModule,\n"
+        "];\n",
+        encoding="utf-8",
+    )
+    (build / "docker-compose.yml").write_text("# Modules: core.\n", encoding="utf-8")
+    (build / "helm-values.yaml").write_text("modules:\n  - name: core\n", encoding="utf-8")
+    return build
+
+
+def test_clean_core_only_build_passes(tmp_path: Path) -> None:
+    assert check.check_build(_clean_build(tmp_path)) == []
+
+
+def test_crm_copy_is_reported(tmp_path: Path) -> None:
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "COPY modules/crm ./modules/crm\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("crm" in failure for failure in failures)
+
+
+def test_runtime_wholesale_copy_is_reported(tmp_path: Path) -> None:
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "COPY modules ./modules\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("runtime copies every module" in failure for failure in failures)
+
+
+def test_missing_file_is_reported(tmp_path: Path) -> None:
+    build = _clean_build(tmp_path)
+    (build / "Dockerfile.web").unlink()
+    failures = check.check_build(build)
+    assert any("missing generated file" in failure for failure in failures)
+
+
+def test_frontend_import_of_other_module_is_reported(tmp_path: Path) -> None:
+    build = _clean_build(tmp_path)
+    index = build / "frontend-modules" / "index.ts"
+    index.write_text(
+        index.read_text(encoding="utf-8") + 'import NotesModule from "@justerp/module-notes";\n',
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("NotesModule" in failure for failure in failures)

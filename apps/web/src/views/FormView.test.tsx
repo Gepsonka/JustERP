@@ -29,7 +29,7 @@ vi.mock("../app/supabaseClient.js", () => {
   return { getSupabase: () => ({ channel: () => stubChannel() }) };
 });
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function useBackend() {
   server.use(
@@ -116,7 +116,7 @@ describe("<FormView>", () => {
       http.post(`/api/v1/resource/${ENTITY}`, () =>
         HttpResponse.json(
           {
-            title: "Duplicate crm.Customer: email already exists",
+            title: "Duplicate test.Customer: email already exists",
             errors: [{ field: "email", code: "duplicate", message: "already exists" }],
             details: { constraint: "uq_customer_tenant_id_email", field: "email" },
           },
@@ -141,10 +141,10 @@ describe("<FormView>", () => {
     // the panel stays in its own loading state (issue 168 follow-up).
     useBackend();
     server.use(
-      http.get("/api/v1/resource/crm.Customer/rec-1/timeline", () => {
+      http.get("/api/v1/resource/test.Customer/rec-1/timeline", () => {
         return new Promise(() => {});
       }),
-      http.get("/api/v1/resource/crm.Customer/rec-1/mentionable", () => {
+      http.get("/api/v1/resource/test.Customer/rec-1/mentionable", () => {
         return HttpResponse.json({ title: "boom" }, { status: 500 });
       }),
     );
@@ -324,7 +324,7 @@ describe("<FormView>", () => {
     server.use(
       http.get(`/api/v1/resource/${ENTITY}/:id`, () =>
         HttpResponse.json(
-          { type: "forbidden", title: "crm.Customer: 'read' not allowed for role viewer" },
+          { type: "forbidden", title: "test.Customer: 'read' not allowed for role viewer" },
           { status: 403 },
         ),
       ),
@@ -333,7 +333,7 @@ describe("<FormView>", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load this record.");
-    expect(alert).toHaveTextContent("crm.Customer: 'read' not allowed for role viewer");
+    expect(alert).toHaveTextContent("test.Customer: 'read' not allowed for role viewer");
   });
 
   it("shows header chrome and discards unsaved changes", async () => {
@@ -344,7 +344,7 @@ describe("<FormView>", () => {
 
     expect(screen.getByRole("link", { name: "Back to Customer" })).toHaveAttribute(
       "href",
-      "/app/crm.Customer",
+      "/app/test.Customer",
     );
     // The header chip shows the naming-series `name`, never the UUID.
     expect(screen.getByText("CUST-00001")).toBeInTheDocument();

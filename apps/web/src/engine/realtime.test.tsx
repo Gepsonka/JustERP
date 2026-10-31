@@ -14,7 +14,7 @@ import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta, customerRecords } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function signedIn(): void {
   useSessionStore.getState().setSession({
@@ -119,7 +119,7 @@ describe("useRealtimeInvalidation", () => {
     );
 
     await waitFor(() => expect(requests.count).toBe(1));
-    expect(captured.names).toEqual(["tenant:tenant-1:crm.Customer"]);
+    expect(captured.names).toEqual(["tenant:tenant-1:test.Customer"]);
     expect(captured.handlers).toHaveLength(1);
 
     captured.handlers[0]?.({

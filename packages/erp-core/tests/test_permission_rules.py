@@ -27,7 +27,7 @@ from erp_core.permissions import (
     writable_fields,
 )
 
-ENTITY = "crm.Customer"
+ENTITY = "test.Widget"
 
 
 def _row(role: str, *rights: str, permlevel: int = 0, if_owner: bool = False) -> PermissionRow:
@@ -63,7 +63,9 @@ def test_default_deny_without_matching_grant() -> None:
     bundle = _bundle(_row("Sales User", "read"))
     assert not can(bundle, roles=["Tenant Admin"], user_id="u1", entity_key=ENTITY, right="read")
     assert not can(bundle, roles=["Sales User"], user_id="u1", entity_key=ENTITY, right="delete")
-    assert not can(bundle, roles=["Sales User"], user_id="u1", entity_key="crm.Order", right="read")
+    assert not can(
+        bundle, roles=["Sales User"], user_id="u1", entity_key="test.Order", right="read"
+    )
 
 
 def test_unknown_right_is_rejected() -> None:
@@ -230,7 +232,7 @@ def test_record_filter_skips_other_roles_rights_and_entities() -> None:
         rules=(
             _rule("Sales Manager"),
             _rule("Sales User", apply_to=("delete",)),
-            _rule(entity="crm.Order"),
+            _rule(entity="test.Order"),
         ),
     )
     assert (

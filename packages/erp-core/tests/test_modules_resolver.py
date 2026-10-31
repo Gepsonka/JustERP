@@ -54,9 +54,9 @@ def test_diamond_orders_shared_dependency_first() -> None:
 
 
 def test_independent_modules_order_alphabetically() -> None:
-    manifests = {"crm": manifest("crm"), "hr": manifest("hr"), "core": manifest("core")}
+    manifests = {"test": manifest("test"), "hr": manifest("hr"), "core": manifest("core")}
 
-    assert resolve(manifests).order == ("core", "crm", "hr")
+    assert resolve(manifests).order == ("core", "hr", "test")
 
 
 def test_dependencies_map_lists_only_declared_modules() -> None:
@@ -150,17 +150,17 @@ def test_longer_cycle_reports_the_path() -> None:
 
 def test_auto_install_selects_bridge_when_triggers_present() -> None:
     manifests = {
-        "bridge": manifest("bridge", depends=("sales",), auto_install=("sales", "crm")),
+        "bridge": manifest("bridge", depends=("sales",), auto_install=("sales", "test")),
         "sales": manifest("sales"),
-        "crm": manifest("crm"),
+        "test": manifest("test"),
     }
 
-    assert resolve_auto_install({"sales", "crm"}, manifests) == {"bridge"}
+    assert resolve_auto_install({"sales", "test"}, manifests) == {"bridge"}
 
 
 def test_auto_install_skipped_when_a_trigger_is_missing() -> None:
     manifests = {
-        "bridge": manifest("bridge", depends=("sales",), auto_install=("sales", "crm")),
+        "bridge": manifest("bridge", depends=("sales",), auto_install=("sales", "test")),
         "sales": manifest("sales"),
     }
 
@@ -169,12 +169,12 @@ def test_auto_install_skipped_when_a_trigger_is_missing() -> None:
 
 def test_auto_install_skips_already_enabled_modules() -> None:
     manifests = {
-        "bridge": manifest("bridge", auto_install=("sales", "crm")),
+        "bridge": manifest("bridge", auto_install=("sales", "test")),
         "sales": manifest("sales"),
-        "crm": manifest("crm"),
+        "test": manifest("test"),
     }
 
-    assert resolve_auto_install({"sales", "crm", "bridge"}, manifests) == set()
+    assert resolve_auto_install({"sales", "test", "bridge"}, manifests) == set()
 
 
 def test_auto_install_true_means_all_triggers() -> None:

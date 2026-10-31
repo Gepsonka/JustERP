@@ -23,7 +23,7 @@ import {
   writeActivityOpen,
 } from "./ActivityPanel.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";
 
 const PEOPLE: MentionableItem[] = [

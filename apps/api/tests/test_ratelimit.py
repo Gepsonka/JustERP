@@ -251,7 +251,7 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
     )
     await admin.execute(
         "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, scopes)"
-        " VALUES ($1, $2, TRUE, '{crm.read}')",
+        " VALUES ($1, $2, TRUE, '{t99.read}')",
         tenant_id,
         service_user_id,
     )

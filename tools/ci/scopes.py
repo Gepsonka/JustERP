@@ -5,7 +5,7 @@
     python3 tools/ci/scopes.py --files a.py b.ts           # scopes affected by these paths
 
 Prints `key=value` lines for $GITHUB_OUTPUT: JSON matrices `python`, `node`, `modules`, and
-`db`, `e2e`, `licenses` as true/false, plus a human-readable `summary`.
+`db`, `e2e`, `licenses`, `minimal` as true/false, plus a human-readable `summary`.
 Standard library only, so it runs before any dependency is installed.
 """
 
@@ -159,6 +159,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "e2e": flag("e2e"),
         "licenses": flag("licenses"),
         "docs": flag("docs"),
+        "minimal": flag("minimal"),
         "summary": ", ".join(s.name for s in chosen) or "nothing to test",
     }
 

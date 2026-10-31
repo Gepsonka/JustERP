@@ -7,7 +7,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const SUPABASE_USER = {
   id: "user-1",
   email: "test@example.com",
