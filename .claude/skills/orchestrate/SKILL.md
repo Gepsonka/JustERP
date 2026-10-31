@@ -63,9 +63,15 @@ When an agent finishes, read its final report at the end of `.orchestrator/issue
 .claude/skills/orchestrate/scripts/review.sh <issue-number>
 ```
 
-Add `--db` for tickets that touch the database. It applies the branch's migrations to the shared local Supabase database, reinstalls the `core` module and runs pgTAP. It never resets the database, because other agents work in it; CI's database job tests a fresh database on every PR.
+The Python tests (erp-core, remote-sdk, api, mcp, worker, erp-cli, ci tools) run in a **private database** built per review like CI's: the supabase shim (`review-db-shim.sql`), every migration of the branch from scratch, then `erp modules install --all`; it is dropped afterwards. Never run them against the shared dev database while agents work: its fixed-name scratch tables (`t99.widget`) and any agent's unmerged migrations make reviews fail at random.
 
-`review.sh` prints the commits, the diff stat and the result of every check (ruff, mypy, pytest, typecheck, unit tests, theme check, license check, and pgTAP with `--db`). Then read the full diff yourself:
+Flags:
+
+- `--db` for tickets that touch the database: also applies the branch's migrations to the shared local Supabase database, reinstalls `core` there and runs pgTAP (transactional, so it is safe to share). It never resets the shared database.
+- `--docs` builds the Docusaurus site (docs tickets).
+- `--e2e` runs every Playwright spec; it needs port 5173 free, so stop the dev web server first (Playwright reuses whatever answers there).
+
+`review.sh` prints the commits, the diff stat and the result of every check (ruff, mypy, pytest, typecheck, unit tests, theme check, license check, plus the flagged ones). Then read the full diff yourself:
 
 ```bash
 git -C ../JustERP-worktrees/issue-<n> diff origin/master...HEAD
@@ -162,6 +168,8 @@ Review again when it finishes. After **3 rounds** that still are not satisfactor
    ```bash
    .claude/skills/orchestrate/scripts/merge.sh <issue-number>
    ```
+
+   **Exception, only while GitHub Actions cannot start jobs** (billing block) **and only because the user said to merge on local results** (31 Oct 2026): `merge.sh <n> --local-green`. It replaces the CI gate with: `review.sh <n>` (with `--db`, `--docs` and `--e2e` as the change needs) passed on exactly the pushed branch head, with the current `master` already merged into it. After every merge, `master` moves, so each next PR must merge master, be re-reviewed and be pushed before it is merged. Still never `--admin`. When CI works again, go back to the normal rule. `merge.sh` ticks the epic only when the merge closed the issue.
 
    `merge.sh` refuses unless every check passed, then squash-merges, deletes the branch, runs `cleanup.sh` (worktree, local branch, archived logs) and ticks the ticket in its epic.
 5. Watch CI for a PR in the background with `scripts/watch-ci.sh <issue-number>`.
