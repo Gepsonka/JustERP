@@ -20,7 +20,7 @@ import tomllib
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import typer
 import yaml
@@ -1798,7 +1798,6 @@ def run_build(
         )
     named_sources: list[ModuleSource] = []
     named_origins: dict[str, str] = {}
-    chain: list[str] = []
     if base_name is not None:
         named_sources, named_origins, _chain = resolve_named_chain(
             base_name, repo_root, strict=strict
@@ -1958,24 +1957,28 @@ def build(
         "--cache-dir",
         help="Cache for fetched git/package sources (default: ~/.cache/erp/build).",
     ),
-    modules_opt: list[str] | None = typer.Option(
-        None,
-        "--modules",
-        help=(
-            "Comma-separated modules to include (repeatable). Added after the "
-            "named distribution and the deploy manifest; dependencies and "
-            "auto-install bridges are added last. The kernel is never listed."
+    modules_opt: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--modules",
+            help=(
+                "Comma-separated modules to include (repeatable). Added after the "
+                "named distribution and the deploy manifest; dependencies and "
+                "auto-install bridges are added last. The kernel is never listed."
+            ),
         ),
-    ),
-    without_opt: list[str] | None = typer.Option(
-        None,
-        "--without",
-        help=(
-            "Comma-separated modules to exclude (repeatable). Fails when another "
-            "kept module hard-depends on one, naming both and the chain; naming "
-            "the same module in --modules and --without fails."
+    ] = None,
+    without_opt: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--without",
+            help=(
+                "Comma-separated modules to exclude (repeatable). Fails when another "
+                "kept module hard-depends on one, naming both and the chain; naming "
+                "the same module in --modules and --without fails."
+            ),
         ),
-    ),
+    ] = None,
     distribution: str | None = typer.Option(
         None,
         "--distribution",
