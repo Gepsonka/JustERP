@@ -35,12 +35,23 @@ echo "installing dependencies in $WT"
   ( cd "$WT" && uv sync --all-packages --all-groups --quiet )
 } > "$STATE/setup.log" 2>&1 || { echo "dependency setup failed, see $STATE/setup.log" >&2; exit 1; }
 
+# A private Supabase stack for this branch (own database with the real auth schema, Auth, realtime), so
+# nothing the agent applies or breaks touches the shared dev stack or another branch.
+stack_note=""
+if [[ "${ORCH_STACK:-1}" == 1 ]] && "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE" > "$STATE/stack-up.log" 2>&1; then
+  stack_note="A private Supabase stack for this branch is running. Load its settings with: set -a; . $WT/.stack.env; set +a (database, Auth and API URLs; every command that touches a database must run with them). It already has the branch's migrations and all modules installed."
+else
+  stack_note="No private Supabase stack could be started (see $STATE/stack-up.log); create your own scratch database as described in your instructions and never use the shared dev database."
+fi
+
 {
   echo "Implement GitHub issue #$ISSUE: $(jq -r .title <<<"$issue_json")"
   echo
   echo "Milestone: $(jq -r '.milestone.title // "none"' <<<"$issue_json")"
   echo "Labels: $(jq -r '[.labels[].name] | join(", ")' <<<"$issue_json")"
   echo "Branch: $BRANCH (already checked out in this worktree, based on origin/$BASE)"
+  echo
+  echo "$stack_note"
   echo
   echo "--- Issue ---"
   jq -r .body <<<"$issue_json"

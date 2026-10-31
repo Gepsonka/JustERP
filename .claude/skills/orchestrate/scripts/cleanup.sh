@@ -7,6 +7,9 @@ require_issue "${1:-}"
 
 [[ "$(cat "$STATE/status" 2>/dev/null)" != "running" ]] || { echo "issue #$ISSUE is still running" >&2; exit 1; }
 
+# Free the ticket's private Supabase stack (containers and data); best effort.
+"$SKILL_DIR/scripts/branch-stack.sh" down "$ISSUE" > /dev/null 2>&1 || true
+
 if [[ -d "$WT" ]]; then
   if [[ -n "$(git -C "$WT" status --porcelain)" ]]; then
     echo "worktree $WT has uncommitted changes; not removing it" >&2

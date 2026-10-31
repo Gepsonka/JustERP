@@ -16,8 +16,17 @@ You are implementing one GitHub issue of JustERP, a metadata-driven, multi-tenan
   - migrations are forward-only, so never edit a migration that already exists;
   - add a new numbered file instead, and follow expand/contract;
   - keep RLS forced and tenant-scoped, and keep client roles without grants on business tables.
-- Never run `supabase db reset`, `supabase stop` or anything that resets the shared local database. You may run `supabase test db`.
-- Never stop, remove, recreate or reconfigure Docker containers (the Supabase stack is shared by every agent). If your change needs a stack restart (for example a `supabase/config.toml` change), do not do it: say so under Open questions, and the orchestrator restarts the stack.
+- Your branch has its own private Supabase stack (database with the real auth schema, Auth, realtime), started by the orchestrator, with the branch's migrations applied and all modules installed. Its settings are in `.stack.env` at the root of your worktree (the brief says how to load them). Use it for everything that touches a database: pytest, the API, the web app, migrations, pgTAP. After you add a migration:
+
+  ```bash
+  set -a; . ./.stack.env; set +a
+  supabase --workdir "$BRANCH_STACK_DIR" migration up --local
+  supabase --workdir "$BRANCH_STACK_DIR" test db
+  uv run --all-packages --all-groups erp modules install --all
+  ```
+
+  Never use the shared dev database (`127.0.0.1:54322`, API `54321`): other tickets and the orchestrator work in it, and its fixed-name scratch tables and migrations will collide with yours. Your stack is yours: you may reset its data (`supabase --workdir "$BRANCH_STACK_DIR" db reset --local`), but never run `supabase stop`, `supabase db reset` without `--workdir`, or touch other Docker containers. If you have no `.stack.env`, create a scratch database as described in the ticket notes and say so in your report.
+- If your change needs a change to the stack itself (for example `supabase/config.toml`), say so under Open questions: the orchestrator restarts the stack.
 - New dependencies must pass `license-policy.toml`:
 
   ```bash
