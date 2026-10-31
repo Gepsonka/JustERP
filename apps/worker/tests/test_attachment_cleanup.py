@@ -150,6 +150,10 @@ async def test_cleanup_purges_expired_pending_only(
     fresh_key = f"t/{tenant_id}/fresh"
     fake.objects[old_key] = b"old!"
     fake.objects[fresh_key] = b"fresh!"
+    # The job skips when no endpoint or bucket is configured: set both so the test does not
+    # depend on whatever S3 settings the environment happens to export.
+    monkeypatch.setenv("S3_ENDPOINT_URL", "http://s3.fake.test")
+    monkeypatch.setenv("S3_BUCKET", "fake-bucket")
     monkeypatch.setattr(job, "get_s3_client", lambda settings: fake)
 
     old_id = await _seed_attachment(
