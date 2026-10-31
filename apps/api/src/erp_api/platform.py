@@ -1,0 +1,1289 @@
+"""Platform API: deployment operators, not tenants (``ARCHITECTURE.md`` §15.1).
+
+Every route here needs the ``platform_admin`` JWT claim (``core.platform_admin``,
+stamped by the Custom Access Token Hook). A Tenant Admin is not a platform
+admin: anything without the claim fails with 403. A platform admin has **no
+tenant data access**: these routes never open a tenant transaction, never
+read business tables, and return only platform-level facts (names, states,
+counts of tenants per module). Documents, users' personal data, and
+per-tenant configuration never appear — tenant user emails are deliberately
+absent from every response (the create response echoes only the
+request-supplied admin email plus a one-time password).
+
+Database access uses owner-level connections (``DATABASE_URL``, like the
+``erp`` CLI), not the tenant-scoped engine pool: global tables such as
+``core.tenant`` are invisible to engine sessions scoped to one tenant, and
+``core.platform_job`` has no engine policy at all (tenant admins must not
+read platform jobs). The service key for the Supabase Auth Admin API is
+read from the environment only when creating a tenant admin login, is sent
+as a bearer header, and never appears in a response or a log.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import os
+import re
+import secrets
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Annotated, Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+from erp_core import errors
+from erp_core.deps import RequestContext, bearer_scheme, get_verifier
+from erp_core.modules.activation import plan_disable
+from erp_core.modules.errors import ModuleActivationError
+from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
+from erp_core.platform.modules import (
+    PlatformModuleError,
+    ensure_modules,
+    ordered_closure,
+)
+from erp_core.platform.tenants import (
+    PlatformTenantError,
+    enable_plan_for,
+    fetch_installed_names,
+    fetch_tenant_id,
+    is_valid_slug,
+)
+from fastapi import Depends, Query, Response
+from fastapi.routing import APIRouter
+from fastapi.security import HTTPAuthorizationCredentials
+from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/api/v1/platform", tags=["platform"])
+
+#: Tenant slugs for the uninstall preview: platform facts, not personal data.
+_SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
+
+#: Background module-operation tasks, kept so exceptions are never dropped
+#: silently (each task logs and records its own failure on its job row).
+_PLATFORM_TASKS: set[asyncio.Task[None]] = set()
+
+
+# ---------------------------------------------------------------------------
+# Auth: platform admins only, with or without a tenant claim
+# ---------------------------------------------------------------------------
+
+
+async def require_platform_admin(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> RequestContext:
+    """Verify the bearer token and require the ``platform_admin`` claim.
+
+    Unlike the tenant request context, this accepts operator tokens without
+    a ``tenant_id`` claim (a fresh deployment has no tenants for the
+    operator to belong to): the tenant field is a ``""`` placeholder that
+    is never used for data access — every query here runs on an
+    owner-level connection, never a tenant transaction. Anything without
+    ``platform_admin: true`` fails with 403, including tenant admins.
+    """
+    if (
+        credentials is None
+        or credentials.scheme.lower() != "bearer"
+        or not credentials.credentials.strip()
+    ):
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing bearer token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    from erp_core.auth import TokenVerificationError
+
+    try:
+        claims = await get_verifier().verify_token(credentials.credentials.strip())
+    except TokenVerificationError as exc:
+        logger.info("rejected platform bearer token: %s", exc)
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+    if claims.get("platform_admin") is not True:
+        raise errors.PermissionDenied("Platform admin access required")
+    subject = claims.get("sub")
+    if not isinstance(subject, str) or not subject:
+        from fastapi import HTTPException, status
+
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    tenant_claim = claims.get("tenant_id")
+    tenant_id = tenant_claim if isinstance(tenant_claim, str) and tenant_claim else ""
+    roles_claim = claims.get("roles", ())
+    roles: tuple[str, ...] = (
+        tuple(roles_claim)
+        if isinstance(roles_claim, (list, tuple)) and all(isinstance(r, str) for r in roles_claim)
+        else ()
+    )
+    return RequestContext(
+        user_id=subject,
+        tenant_id=tenant_id,
+        roles=roles,
+        platform_admin=True,
+        principal_type="user",
+        scopes=(),
+    )
+
+
+PlatformContext = Annotated[RequestContext, Depends(require_platform_admin)]
+
+
+# ---------------------------------------------------------------------------
+# Owner connections, manifests, Supabase Auth
+# ---------------------------------------------------------------------------
+
+
+def _owner_dsn() -> str:
+    """Owner Postgres URL (platform paths bypass RLS like the CLI)."""
+    url = os.environ.get("DATABASE_URL", "")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not configured for the platform API")
+    return url
+
+
+def _modules_dir() -> Path | None:
+    """Locate the ``modules/`` checkout (same search as the catalog)."""
+    override = os.environ.get("JUSTERP_MODULES_DIR")
+    if override:
+        candidate = Path(override)
+        return candidate if candidate.is_dir() else None
+    image_dir = Path("/app/modules")
+    if image_dir.is_dir():
+        return image_dir
+    repo_dir = Path(__file__).resolve().parents[4] / "modules"
+    return repo_dir if repo_dir.is_dir() else None
+
+
+def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest]:
+    """Every manifest in the distribution, keyed by module name."""
+    directory = modules_dir if modules_dir is not None else _modules_dir()
+    if directory is None:
+        return {}
+    manifests: dict[str, ModuleManifest] = {}
+    for candidate in sorted(directory.glob("*/module.yaml")):
+        try:
+            manifest = load_manifest(candidate)
+        except Exception:
+            continue
+        manifests[manifest.name] = manifest
+    return manifests
+
+
+def _supabase_settings() -> tuple[str, str]:
+    """Auth Admin API base URL and service key (never logged, never returned)."""
+    url = os.environ.get("SUPABASE_URL", "").rstrip("/")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+    if not url or not key:
+        raise RuntimeError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not configured")
+    return url, key
+
+
+#: Injectable Supabase user creator: tests set a fake so no network or real
+#: credentials are involved; production calls the Auth Admin API.
+AuthUserCreator = Callable[[str, str], Awaitable[str]]
+_auth_user_creator: AuthUserCreator | None = None
+
+
+def set_auth_user_creator(creator: AuthUserCreator | None) -> None:
+    """Override the Supabase Admin user creation (tests only)."""
+    global _auth_user_creator
+    _auth_user_creator = creator
+
+
+async def _create_auth_user(email: str, password: str) -> str:
+    """Create a Supabase Auth user via the Admin API; return its id."""
+    if _auth_user_creator is not None:
+        return await _auth_user_creator(email, password)
+    base_url, key = _supabase_settings()
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                f"{base_url}/auth/v1/admin/users",
+                json={"email": email, "password": password, "email_confirm": True},
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+    except httpx.HTTPError as exc:
+        raise errors.ValidationError(f"auth admin API is unreachable: {exc}") from exc
+    if response.status_code >= 400:
+        raise errors.ValidationError(
+            f"auth admin API rejected the admin email ({response.status_code})"
+        )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise errors.ValidationError("auth admin API returned an unexpected response") from exc
+    user_id = payload.get("id") if isinstance(payload, dict) else None
+    if not isinstance(user_id, str) or not user_id:
+        raise errors.ValidationError("auth admin API did not return a user id")
+    return user_id
+
+
+async def _delete_auth_user(user_id: str) -> None:
+    """Best-effort cleanup when tenant creation fails after the auth insert."""
+    if _auth_user_creator is not None:
+        return
+    try:
+        base_url, key = _supabase_settings()
+    except RuntimeError:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            await client.delete(
+                f"{base_url}/auth/v1/admin/users/{user_id}",
+                headers={"apikey": key, "Authorization": f"Bearer {key}"},
+            )
+    except httpx.HTTPError as exc:
+        logger.warning("platform tenant cleanup could not delete auth user: %s", exc)
+
+
+# ---------------------------------------------------------------------------
+# Models
+# ---------------------------------------------------------------------------
+
+
+class HealthOut(BaseModel):
+    status: str = "ok"
+    database: str = "ok"
+    installed_modules: int = 0
+    tenants: int = 0
+
+
+class TenantSummaryOut(BaseModel):
+    slug: str
+    name: str
+    status: str
+    enabled_modules: list[str] = Field(default_factory=list)
+    users: int = 0
+
+
+class TenantCreateRequest(BaseModel):
+    slug: str = Field(min_length=2, max_length=63)
+    name: str | None = Field(default=None, max_length=200)
+    admin_email: str = Field(min_length=3, max_length=320)
+    modules: list[str] = Field(default_factory=list)
+
+
+class TenantCreateOut(BaseModel):
+    slug: str
+    name: str
+    status: str = "active"
+    enabled_modules: list[str] = Field(default_factory=list)
+    admin_email: str
+    admin_password_once: str = Field(
+        description="Generated one-time password: store it now, it is never stored or shown again."
+    )
+
+
+class TenantDetailOut(BaseModel):
+    slug: str
+    name: str
+    status: str
+    enabled_modules: list[str] = Field(default_factory=list)
+    users: int = 0
+
+
+class TenantModuleEnableRequest(BaseModel):
+    preview: bool = False
+
+
+class TenantModuleEnableOut(BaseModel):
+    requested: str
+    to_enable: list[str] = Field(default_factory=list)
+    already_enabled: list[str] = Field(default_factory=list)
+    applied: bool = False
+
+
+class TenantModuleDisableRequest(BaseModel):
+    preview: bool = False
+    force: bool = False
+
+
+class TenantModuleDisableOut(BaseModel):
+    target: str
+    to_disable: list[str] = Field(default_factory=list)
+    unaffected: list[str] = Field(default_factory=list)
+    applied: bool = False
+
+
+class PlatformModuleOut(BaseModel):
+    name: str
+    title: str
+    application: bool = False
+    available_version: str | None = None
+    installed_version: str | None = None
+    state: str = "available"
+    tenants_using: int = 0
+
+
+class ModulePlanOut(BaseModel):
+    module: str
+    to_install: list[str] = Field(default_factory=list)
+    already_installed: list[str] = Field(default_factory=list)
+    pending_migrations: dict[str, int] = Field(default_factory=dict)
+    applied: bool = False
+
+
+class JobOut(BaseModel):
+    id: str
+    operation: str
+    module: str
+    state: str
+    progress: dict[str, Any] = Field(default_factory=dict)
+    log: str = ""
+    error: str | None = None
+    requested_by: str | None = None
+    created_at: str = ""
+    updated_at: str = ""
+    finished_at: str | None = None
+
+
+class UninstallPreviewOut(BaseModel):
+    module: str
+    dependents: list[str] = Field(default_factory=list)
+    enabled_tenants: list[str] = Field(default_factory=list)
+    enabled_tenants_count: int = 0
+    requires_confirm: str = ""
+    applied: bool = False
+
+
+class UninstallRequest(BaseModel):
+    confirm: str | None = None
+    purge: bool = False
+
+
+# ---------------------------------------------------------------------------
+# Small DB helpers (owner connections, parameterized throughout)
+# ---------------------------------------------------------------------------
+
+
+def _job_out(row: asyncpg.Record) -> JobOut:
+    import json as _json
+
+    progress = row["progress"]
+    if isinstance(progress, str):
+        try:
+            parsed: Any = _json.loads(progress)
+        except ValueError:
+            parsed = {}
+        progress_obj = parsed if isinstance(parsed, dict) else {}
+    elif isinstance(progress, dict):
+        progress_obj = dict(progress)
+    else:
+        progress_obj = {}
+    requested = row["requested_by"]
+    return JobOut(
+        id=str(row["id"]),
+        operation=str(row["operation"]),
+        module=str(row["module"]),
+        state=str(row["state"]),
+        progress=progress_obj,
+        log=str(row["log"] or ""),
+        error=str(row["error"]) if row["error"] is not None else None,
+        requested_by=str(requested) if requested is not None else None,
+        created_at=row["created_at"].isoformat() if row["created_at"] is not None else "",
+        updated_at=row["updated_at"].isoformat() if row["updated_at"] is not None else "",
+        finished_at=row["finished_at"].isoformat() if row["finished_at"] is not None else None,
+    )
+
+
+def _check_module_name(name: str) -> None:
+    """Whitelist a module name before it reaches the filesystem or SQL."""
+    if not is_valid_module_name(name):
+        raise errors.ValidationError(f"invalid module name: {name!r}")
+
+
+async def _running_job(conn: asyncpg.Connection) -> asyncpg.Record | None:
+    return await conn.fetchrow(
+        "select id, operation, module from core.platform_job"
+        " where state in ('queued', 'running') order by created_at limit 1"
+    )
+
+
+async def _append_log(conn: asyncpg.Connection, job_id: UUID, line: str) -> None:
+    await conn.execute(
+        "update core.platform_job set log = log || $2, updated_at = now() where id = $1",
+        job_id,
+        line if line.endswith("\n") else line + "\n",
+    )
+
+
+async def _set_job(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    *,
+    state: str,
+    progress: dict[str, Any] | None = None,
+    error: str | None = None,
+    finish: bool = False,
+) -> None:
+    import json as _json
+
+    if progress is None:
+        await conn.execute(
+            "update core.platform_job set state = $2, error = $3,"
+            " finished_at = case when $4 then now() else finished_at end,"
+            " updated_at = now() where id = $1",
+            job_id,
+            state,
+            error,
+            finish,
+        )
+    else:
+        await conn.execute(
+            "update core.platform_job set state = $2, progress = $3::jsonb, error = $4,"
+            " finished_at = case when $5 then now() else finished_at end,"
+            " updated_at = now() where id = $1",
+            job_id,
+            state,
+            _json.dumps(progress),
+            error,
+            finish,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Health and tenants
+# ---------------------------------------------------------------------------
+
+
+@router.get("/health", response_model=HealthOut)
+async def platform_health(ctx: PlatformContext) -> HealthOut:
+    """Deployment health for operators: database plus platform-level counts."""
+    del ctx  # the platform_admin claim already gated this route.
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        await conn.fetchval("select 1")
+        installed = await conn.fetchval("select count(*) from meta.installed_module") or 0
+        tenants = await conn.fetchval("select count(*) from core.tenant") or 0
+    finally:
+        await conn.close()
+    return HealthOut(installed_modules=int(installed), tenants=int(tenants))
+
+
+@router.get("/tenants", response_model=list[TenantSummaryOut])
+async def platform_list_tenants(ctx: PlatformContext) -> list[TenantSummaryOut]:
+    """List tenants: slugs, names, statuses, enabled modules, user counts.
+
+    No personal data: user emails and ids never appear, only the count.
+    """
+    del ctx
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        rows = await conn.fetch(
+            "select t.slug, t.name, t.status,"
+            " (select count(*) from meta.tenant_module m"
+            " where m.tenant_id = t.id and m.state = 'enabled') as modules,"
+            " (select count(distinct user_id) from core.user_role r"
+            " where r.tenant_id = t.id) as users"
+            " from core.tenant t order by t.slug"
+        )
+        out: list[TenantSummaryOut] = []
+        for record in rows:
+            tenant_id = await fetch_tenant_id(conn, str(record["slug"]))
+            enabled: list[str] = []
+            if tenant_id is not None:
+                mod_rows = await conn.fetch(
+                    "select module from meta.tenant_module"
+                    " where tenant_id = $1 and state = 'enabled' order by module",
+                    tenant_id,
+                )
+                enabled = [str(r["module"]) for r in mod_rows]
+            out.append(
+                TenantSummaryOut(
+                    slug=str(record["slug"]),
+                    name=str(record["name"]),
+                    status=str(record["status"]),
+                    enabled_modules=enabled,
+                    users=int(record["users"] or 0),
+                )
+            )
+        return out
+    finally:
+        await conn.close()
+
+
+@router.post("/tenants", response_model=TenantCreateOut, status_code=201)
+async def platform_create_tenant(
+    ctx: PlatformContext, body: TenantCreateRequest
+) -> TenantCreateOut:
+    """Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).
+
+    Enables ``core`` plus the requested modules through the activation
+    planner, creates the admin as a Supabase Auth user through the Auth
+    Admin API, and returns the generated password **once** — it is never
+    stored or logged. Re-running with the same slug fails with 409.
+    """
+    slug = body.slug.strip()
+    if not is_valid_slug(slug):
+        raise errors.ValidationError(
+            f"invalid tenant slug: {body.slug!r} (2-63 chars, lowercase, digits, dashes)"
+        )
+    email = body.admin_email.strip()
+    if "@" not in email or len(email) > 320:
+        raise errors.ValidationError(f"invalid admin email: {body.admin_email!r}")
+    display_name = (body.name or slug).strip() or slug
+    if not 1 <= len(display_name) <= 200:
+        raise errors.ValidationError("tenant name must be 1-200 characters")
+
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        if await fetch_tenant_id(conn, slug) is not None:
+            raise errors.ConflictError(f"tenant {slug!r} already exists")
+        manifests = _load_manifests()
+        installed = await fetch_installed_names(conn)
+        try:
+            plan = enable_plan_for(list(body.modules), manifests, installed)
+        except PlatformTenantError as exc:
+            raise errors.ValidationError(str(exc)) from exc
+    finally:
+        await conn.close()
+
+    password = secrets.token_urlsafe(18)
+    auth_user_id = await _create_auth_user(email, password)
+    try:
+        auth_uuid = UUID(auth_user_id)
+    except ValueError as exc:
+        await _delete_auth_user(auth_user_id)
+        raise errors.ValidationError("auth admin API returned an invalid user id") from exc
+
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        # Re-check the slug inside the write transaction: two concurrent
+        # creates race here, and the unique constraint is the arbiter.
+        async with conn.transaction():
+            existing = await conn.fetchval("select id from core.tenant where slug = $1", slug)
+            if existing is not None:
+                raise errors.ConflictError(f"tenant {slug!r} already exists")
+            tenant_id = UUID(
+                str(
+                    await conn.fetchval(
+                        "insert into core.tenant (name, slug) values ($1, $2) returning id",
+                        display_name,
+                        slug,
+                    )
+                )
+            )
+            role_id = await conn.fetchval(
+                "insert into core.role (tenant_id, name, description)"
+                " values ($1, 'Tenant Admin', 'Full tenant administration') returning id",
+                tenant_id,
+            )
+            await conn.execute(
+                'insert into core."user" (id, active_tenant_id, display_name) values ($1, $2, $3)',
+                auth_uuid,
+                tenant_id,
+                email,
+            )
+            await conn.execute(
+                "insert into core.user_role (tenant_id, user_id, role_id) values ($1, $2, $3)",
+                tenant_id,
+                auth_uuid,
+                role_id,
+            )
+            for name in plan:
+                await conn.execute(
+                    "insert into meta.tenant_module (tenant_id, module, state)"
+                    " values ($1, $2, 'enabled')"
+                    " on conflict (tenant_id, module) do update set state = 'enabled',"
+                    " updated_at = now()",
+                    tenant_id,
+                    name,
+                )
+    except Exception:
+        await _delete_auth_user(auth_user_id)
+        raise
+    finally:
+        await conn.close()
+    # The password travels in this response only; nothing above logged it.
+    _ = ctx
+    return TenantCreateOut(
+        slug=slug,
+        name=display_name,
+        enabled_modules=plan,
+        admin_email=email,
+        admin_password_once=password,
+    )
+
+
+@router.get("/tenants/{slug}", response_model=TenantDetailOut)
+async def platform_get_tenant(ctx: PlatformContext, slug: str) -> TenantDetailOut:
+    """One tenant: identity, enabled modules, and user count (no personal data)."""
+    del ctx
+    if not is_valid_slug(slug):
+        raise errors.NotFound(f"Unknown tenant: {slug!r}")
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        row = await conn.fetchrow("select id, name, status from core.tenant where slug = $1", slug)
+        if row is None:
+            raise errors.NotFound(f"Unknown tenant: {slug!r}")
+        tenant_id = UUID(str(row["id"]))
+        mod_rows = await conn.fetch(
+            "select module from meta.tenant_module"
+            " where tenant_id = $1 and state = 'enabled' order by module",
+            tenant_id,
+        )
+        users = await conn.fetchval(
+            "select count(distinct user_id) from core.user_role where tenant_id = $1", tenant_id
+        )
+        return TenantDetailOut(
+            slug=slug,
+            name=str(row["name"]),
+            status=str(row["status"]),
+            enabled_modules=[str(r["module"]) for r in mod_rows],
+            users=int(users or 0),
+        )
+    finally:
+        await conn.close()
+
+
+@router.post("/tenants/{slug}/modules/{module}/enable", response_model=TenantModuleEnableOut)
+async def platform_enable_tenant_module(
+    ctx: PlatformContext, slug: str, module: str, body: TenantModuleEnableRequest
+) -> TenantModuleEnableOut:
+    """Enable a module for a tenant (same plan semantics as the tenant API)."""
+    del ctx
+    if not is_valid_slug(slug):
+        raise errors.NotFound(f"Unknown tenant: {slug!r}")
+    _check_module_name(module)
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        tenant_id = await fetch_tenant_id(conn, slug)
+        if tenant_id is None:
+            raise errors.NotFound(f"Unknown tenant: {slug!r}")
+        manifests = _load_manifests()
+        if module not in manifests:
+            raise errors.NotFound(f"Unknown module: {module!r}")
+        enabled_rows = await conn.fetch(
+            "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
+            tenant_id,
+        )
+        enabled = {str(r["module"]) for r in enabled_rows}
+        installed = await fetch_installed_names(conn)
+        try:
+            plan = enable_plan_for([module], manifests, installed, already_enabled=enabled)
+        except PlatformTenantError as exc:
+            raise errors.ValidationError(str(exc)) from exc
+        already = [module] if module in enabled else []
+        if not body.preview and plan:
+            for name in plan:
+                await conn.execute(
+                    "insert into meta.tenant_module (tenant_id, module, state)"
+                    " values ($1, $2, 'enabled')"
+                    " on conflict (tenant_id, module) do update set state = 'enabled',"
+                    " updated_at = now()",
+                    tenant_id,
+                    name,
+                )
+        return TenantModuleEnableOut(
+            requested=module, to_enable=plan, already_enabled=already, applied=not body.preview
+        )
+    finally:
+        await conn.close()
+
+
+@router.post("/tenants/{slug}/modules/{module}/disable", response_model=TenantModuleDisableOut)
+async def platform_disable_tenant_module(
+    ctx: PlatformContext, slug: str, module: str, body: TenantModuleDisableRequest
+) -> TenantModuleDisableOut:
+    """Disable a module for a tenant (data kept; same force semantics as the tenant API)."""
+    del ctx
+    if not is_valid_slug(slug):
+        raise errors.NotFound(f"Unknown tenant: {slug!r}")
+    _check_module_name(module)
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        tenant_id = await fetch_tenant_id(conn, slug)
+        if tenant_id is None:
+            raise errors.NotFound(f"Unknown tenant: {slug!r}")
+        manifests = _load_manifests()
+        if module not in manifests:
+            raise errors.NotFound(f"Unknown module: {module!r}")
+        enabled_rows = await conn.fetch(
+            "select module from meta.tenant_module where tenant_id = $1 and state = 'enabled'",
+            tenant_id,
+        )
+        enabled = {str(r["module"]) for r in enabled_rows}
+        if module not in enabled:
+            return TenantModuleDisableOut(target=module, unaffected=sorted(enabled), applied=True)
+        try:
+            plan = plan_disable(module, enabled, manifests)
+        except ModuleActivationError as exc:
+            raise errors.ValidationError(str(exc)) from exc
+        if body.preview:
+            return TenantModuleDisableOut(
+                target=module,
+                to_disable=list(plan.to_disable),
+                unaffected=list(plan.unaffected),
+                applied=False,
+            )
+        extra = [name for name in plan.to_disable if name != module]
+        if extra and not body.force and module != "core":
+            conflict = errors.ConflictError(
+                f"refusing to disable {module!r} while {', '.join(extra)} need it;"
+                " re-run with force=true to disable them too (data is kept)"
+            )
+            conflict.details["target"] = module
+            conflict.details["to_disable"] = list(plan.to_disable)
+            conflict.details["unaffected"] = list(plan.unaffected)
+            raise conflict
+        for name in plan.to_disable:
+            await conn.execute(
+                "update meta.tenant_module set state = 'disabled', updated_at = now()"
+                " where tenant_id = $1 and module = $2",
+                tenant_id,
+                name,
+            )
+        return TenantModuleDisableOut(
+            target=module,
+            to_disable=list(plan.to_disable),
+            unaffected=list(plan.unaffected),
+            applied=True,
+        )
+    finally:
+        await conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Module catalog (database state) and background install/upgrade/uninstall
+# ---------------------------------------------------------------------------
+
+
+@router.get("/modules", response_model=list[PlatformModuleOut])
+async def platform_list_modules(ctx: PlatformContext) -> list[PlatformModuleOut]:
+    """Database-level catalog: available vs installed versions plus tenant counts.
+
+    Counts of tenants per module are platform facts; no per-tenant
+    configuration or personal data is returned.
+    """
+    del ctx
+    manifests = _load_manifests()
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        installed_rows = await conn.fetch("select name, version, state from meta.installed_module")
+        installed = {str(r["name"]): (str(r["version"]), str(r["state"])) for r in installed_rows}
+        count_rows = await conn.fetch(
+            "select module, count(*)::int as tenants from meta.tenant_module"
+            " where state = 'enabled' group by module"
+        )
+        counts = {str(r["module"]): int(r["tenants"]) for r in count_rows}
+        names = sorted(set(manifests) | set(installed))
+        out: list[PlatformModuleOut] = []
+        for name in names:
+            manifest = manifests.get(name)
+            version, state = installed.get(name, ("", "available"))
+            out.append(
+                PlatformModuleOut(
+                    name=name,
+                    title=(manifest.title if manifest else None) or name,
+                    application=manifest.application if manifest else False,
+                    available_version=str(manifest.version) if manifest else None,
+                    installed_version=version or None if name in installed else None,
+                    state=state if name in installed else "available",
+                    tenants_using=counts.get(name, 0),
+                )
+            )
+        return out
+    finally:
+        await conn.close()
+
+
+async def _pending_migrations(
+    conn: asyncpg.Connection, names: list[str], modules_dir: Path
+) -> dict[str, int]:
+    """Pending (on-disk but unapplied) migration counts per module."""
+    from erp_core.modules.migrations import migration_files, read_applied
+
+    pending: dict[str, int] = {}
+    for name in names:
+        files = migration_files(modules_dir / name / "migrations")
+        applied = await read_applied(conn, name)
+        pending[name] = len([p for p in files if p.name not in applied])
+    return pending
+
+
+@router.post("/modules/{name}/install", response_model=JobOut | ModulePlanOut)
+async def platform_install_module(
+    ctx: PlatformContext,
+    name: str,
+    preview: Annotated[bool, Query()] = False,
+    response: Response | None = None,
+) -> JobOut | ModulePlanOut:
+    """Install a module at database level as a background job (202 + job id).
+
+    ``?preview=true`` returns the dependency-ordered plan with pending
+    migration counts and runs nothing. Otherwise a job row is created and
+    the operation runs in the background; poll ``GET /platform/jobs/{id}``.
+    One module operation runs at a time: a queued or running job elsewhere
+    fails this call with 409.
+    """
+    _check_module_name(name)
+    manifests = _load_manifests()
+    if name not in manifests:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    try:
+        ordered = ordered_closure([name], manifests)
+    except PlatformModuleError as exc:
+        raise errors.ValidationError(str(exc)) from exc
+    modules_dir = _modules_dir()
+    if modules_dir is None:
+        raise errors.ValidationError("no modules directory is available on this deployment")
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        if preview:
+            pending = await _pending_migrations(conn, ordered, modules_dir)
+            installed = await fetch_installed_names(conn)
+            if response is not None:
+                response.status_code = 200
+            return ModulePlanOut(
+                module=name,
+                to_install=[m for m in ordered if m not in installed],
+                already_installed=[m for m in ordered if m in installed],
+                pending_migrations=pending,
+            )
+        busy = await _running_job(conn)
+        if busy is not None:
+            conflict = errors.ConflictError(
+                f"module operation {busy['operation']} on {busy['module']!r} is already running;"
+                " one module operation at a time"
+            )
+            conflict.details["job_id"] = str(busy["id"])
+            raise conflict
+        try:
+            requested_by = UUID(ctx.user_id)
+        except ValueError:
+            requested_by = None
+        row = await conn.fetchrow(
+            "insert into core.platform_job (operation, module, state, requested_by, progress)"
+            " values ('install', $1, 'queued', $2, '{}') returning *",
+            name,
+            requested_by,
+        )
+        assert row is not None
+        job = _job_out(row)
+    finally:
+        await conn.close()
+    _launch_job(UUID(job.id), "install", name, str(modules_dir), ctx.user_id)
+    if response is not None:
+        response.status_code = 202
+    return job
+
+
+@router.post("/modules/{name}/upgrade", response_model=JobOut | ModulePlanOut)
+async def platform_upgrade_module(
+    ctx: PlatformContext,
+    name: str,
+    preview: Annotated[bool, Query()] = False,
+    response: Response | None = None,
+) -> JobOut | ModulePlanOut:
+    """Upgrade a module at database level as a background job (202 + job id).
+
+    Same preview and single-operation semantics as install. The job is
+    idempotent: a repeat run with no new migrations and no YAML change is
+    a no-op success.
+    """
+    _check_module_name(name)
+    manifests = _load_manifests()
+    if name not in manifests:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    try:
+        ordered = ordered_closure([name], manifests)
+    except PlatformModuleError as exc:
+        raise errors.ValidationError(str(exc)) from exc
+    modules_dir = _modules_dir()
+    if modules_dir is None:
+        raise errors.ValidationError("no modules directory is available on this deployment")
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        if preview:
+            pending = await _pending_migrations(conn, ordered, modules_dir)
+            installed = await fetch_installed_names(conn)
+            if response is not None:
+                response.status_code = 200
+            return ModulePlanOut(
+                module=name,
+                to_install=[m for m in ordered if m not in installed],
+                already_installed=[m for m in ordered if m in installed],
+                pending_migrations=pending,
+            )
+        busy = await _running_job(conn)
+        if busy is not None:
+            conflict = errors.ConflictError(
+                f"module operation {busy['operation']} on {busy['module']!r} is already running;"
+                " one module operation at a time"
+            )
+            conflict.details["job_id"] = str(busy["id"])
+            raise conflict
+        try:
+            requested_by = UUID(ctx.user_id)
+        except ValueError:
+            requested_by = None
+        row = await conn.fetchrow(
+            "insert into core.platform_job (operation, module, state, requested_by, progress)"
+            " values ('upgrade', $1, 'queued', $2, '{}') returning *",
+            name,
+            requested_by,
+        )
+        assert row is not None
+        job = _job_out(row)
+    finally:
+        await conn.close()
+    _launch_job(UUID(job.id), "upgrade", name, str(modules_dir), ctx.user_id)
+    if response is not None:
+        response.status_code = 202
+    return job
+
+
+def _uninstall_dependents(target: str, manifests: dict[str, ModuleManifest]) -> list[str]:
+    """Installed-or-distributed modules that require ``target`` (sorted)."""
+    dependents: list[str] = []
+    for name, manifest in manifests.items():
+        if name == target:
+            continue
+        required = {req.name for req in manifest.requirements}
+        if target in required:
+            dependents.append(name)
+    return sorted(dependents)
+
+
+@router.post("/modules/{name}/uninstall", response_model=JobOut | UninstallPreviewOut)
+async def platform_uninstall_module(
+    ctx: PlatformContext,
+    name: str,
+    body: UninstallRequest | None = None,
+    preview: Annotated[bool, Query()] = False,
+    response: Response | None = None,
+) -> JobOut | UninstallPreviewOut:
+    """Uninstall a module at database level as a background job (202 + job id).
+
+    ``?preview=true`` lists the installed dependents and the tenants that
+    have the module enabled, and runs nothing. Otherwise the body must
+    carry ``{"confirm": "<module>"}`` naming the module explicitly;
+    uninstalling while installed dependents remain fails with 409
+    (uninstall dependents first). Uninstall never drops data: it disables
+    the module for every tenant and marks it ``to_remove`` (hidden from
+    navigation); destroying tables is a separate ``purge`` step that this
+    slice deliberately does not offer (``purge: true`` is refused).
+    """
+    _check_module_name(name)
+    if name == "core":
+        raise errors.ValidationError("the core module cannot be uninstalled")
+    manifests = _load_manifests()
+    if name not in manifests:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        installed_rows = await conn.fetch(
+            "select name from meta.installed_module where name = $1", name
+        )
+        installed_dependents = [
+            dep
+            for dep in _uninstall_dependents(name, manifests)
+            if await conn.fetchval(
+                "select 1 from meta.installed_module where name = $1 and state = 'installed'", dep
+            )
+            is not None
+        ]
+        tenant_rows = await conn.fetch(
+            "select t.slug from meta.tenant_module m join core.tenant t on t.id = m.tenant_id"
+            " where m.module = $1 and m.state = 'enabled' order by t.slug",
+            name,
+        )
+        enabled_tenants = [str(r["slug"]) for r in tenant_rows]
+        if preview:
+            if response is not None:
+                response.status_code = 200
+            return UninstallPreviewOut(
+                module=name,
+                dependents=installed_dependents,
+                enabled_tenants=enabled_tenants,
+                enabled_tenants_count=len(enabled_tenants),
+                requires_confirm=name,
+            )
+        payload = body or UninstallRequest()
+        if payload.purge:
+            raise errors.ValidationError(
+                "purge (destroying tables) is not offered in this slice:"
+                " uninstall keeps all data; re-enable the module to restore it"
+            )
+        if payload.confirm != name:
+            conflict = errors.ConflictError(
+                f"uninstall of {name!r} needs an explicit confirm field naming the module"
+            )
+            conflict.details["module"] = name
+            conflict.details["dependents"] = installed_dependents
+            conflict.details["enabled_tenants"] = enabled_tenants
+            conflict.details["requires_confirm"] = name
+            raise conflict
+        if installed_dependents:
+            conflict = errors.ConflictError(
+                f"refusing to uninstall {name!r} while {', '.join(installed_dependents)}"
+                " are still installed; uninstall dependents first"
+            )
+            conflict.details["module"] = name
+            conflict.details["dependents"] = installed_dependents
+            conflict.details["enabled_tenants"] = enabled_tenants
+            raise conflict
+        if not installed_rows:
+            raise errors.ValidationError(f"module {name!r} is not installed; nothing to uninstall")
+        busy = await _running_job(conn)
+        if busy is not None:
+            conflict = errors.ConflictError(
+                f"module operation {busy['operation']} on {busy['module']!r} is already running;"
+                " one module operation at a time"
+            )
+            conflict.details["job_id"] = str(busy["id"])
+            raise conflict
+        try:
+            requested_by = UUID(ctx.user_id)
+        except ValueError:
+            requested_by = None
+        row = await conn.fetchrow(
+            "insert into core.platform_job (operation, module, state, requested_by, progress)"
+            " values ('uninstall', $1, 'queued', $2, '{}') returning *",
+            name,
+            requested_by,
+        )
+        assert row is not None
+        job = _job_out(row)
+    finally:
+        await conn.close()
+    _launch_job(UUID(job.id), "uninstall", name, "", ctx.user_id)
+    if response is not None:
+        response.status_code = 202
+    return job
+
+
+@router.get("/jobs/{job_id}", response_model=JobOut)
+async def platform_get_job(ctx: PlatformContext, job_id: str) -> JobOut:
+    """One platform job: state, progress, safe log, and failure reason.
+
+    Job ids are unguessable UUIDs; tenant admins (non-platform tokens)
+    fail with 403 before any lookup, so platform jobs are never visible
+    outside operators.
+    """
+    del ctx
+    try:
+        job_uuid = UUID(job_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown job: {job_id!r}") from exc
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        row = await conn.fetchrow("select * from core.platform_job where id = $1", job_uuid)
+    finally:
+        await conn.close()
+    if row is None:
+        raise errors.NotFound(f"Unknown job: {job_id!r}")
+    return _job_out(row)
+
+
+# ---------------------------------------------------------------------------
+# Background runner (poll-friendly progress, failed is explicit, re-runnable)
+# ---------------------------------------------------------------------------
+
+
+def _launch_job(job_id: UUID, operation: str, module: str, modules_dir: str, actor: str) -> None:
+    """Schedule a module operation without blocking the 202 response."""
+    task = asyncio.create_task(_run_module_job(job_id, operation, module, modules_dir, actor))
+    _PLATFORM_TASKS.add(task)
+    task.add_done_callback(_PLATFORM_TASKS.discard)
+
+
+async def _run_module_job(
+    job_id: UUID, operation: str, module: str, modules_dir: str, actor: str
+) -> None:
+    """Execute one platform job, updating progress so polling sees it run."""
+    del actor  # recorded on the job row at creation; the runner needs no identity.
+    conn = await asyncpg.connect(_owner_dsn())
+    try:
+        locked = await conn.fetchval("select pg_try_advisory_lock($1)", PLATFORM_MODULE_LOCK_KEY)
+        if not locked:
+            await _set_job(
+                conn,
+                job_id,
+                state="failed",
+                progress={"step": "lock", "detail": "another module operation is running"},
+                error="another module operation is running; retry when it finishes",
+                finish=True,
+            )
+            return
+        try:
+            await _set_job(
+                conn, job_id, state="running", progress={"step": "start", "module": module}
+            )
+            if operation in ("install", "upgrade"):
+                await _run_ensure(conn, job_id, operation, module, Path(modules_dir))
+            elif operation == "uninstall":
+                await _run_uninstall(conn, job_id, module)
+            else:  # pragma: no cover - guarded by the table check constraint
+                raise RuntimeError(f"unknown platform operation {operation!r}")
+        finally:
+            await conn.execute("select pg_advisory_unlock($1)", PLATFORM_MODULE_LOCK_KEY)
+    except Exception as exc:
+        safe = f"{type(exc).__name__}: {exc}"
+        logger.warning("platform job %s (%s %s) failed: %s", job_id, operation, module, safe)
+        try:
+            await _set_job(conn, job_id, state="failed", error=safe[:2000], finish=True)
+            await _append_log(conn, job_id, f"failed: {safe[:500]}")
+            await _mark_to_upgrade(conn, module)
+        except Exception:
+            logger.exception("platform job %s could not record its failure", job_id)
+    finally:
+        await conn.close()
+
+
+async def _run_ensure(
+    conn: asyncpg.Connection, job_id: UUID, operation: str, module: str, modules_dir: Path
+) -> None:
+    """Run install/upgrade stepwise, reporting migration x of y as it goes."""
+    manifests = _load_manifests(modules_dir if str(modules_dir) else None)
+    if module not in manifests:
+        raise PlatformModuleError(f"unknown module: {module!r}")
+    ordered = ordered_closure([module], manifests)
+    from erp_core.modules.migrations import migration_files, read_applied
+
+    totals = {name: len(migration_files(modules_dir / name / "migrations")) for name in ordered}
+    await _append_log(conn, job_id, f"{operation} {module}: plan {', '.join(ordered)}")
+    await _set_job(
+        conn,
+        job_id,
+        state="running",
+        progress={
+            "step": "verify",
+            "modules_total": len(ordered),
+            "modules_done": 0,
+            "migrations_total": sum(totals.values()),
+            "migrations_done": 0,
+            "detail": "verifying migration checksums",
+        },
+    )
+    from erp_core.modules.migrations import verify_module_migrations
+
+    await verify_module_migrations(conn, [(n, modules_dir / n / "migrations") for n in ordered])
+    done_migrations = 0
+    for index, target in enumerate(ordered):
+        applied_before = await read_applied(conn, target)
+        pending = [
+            p
+            for p in migration_files(modules_dir / target / "migrations")
+            if p.name not in applied_before
+        ]
+        await _set_job(
+            conn,
+            job_id,
+            state="running",
+            progress={
+                "step": "migrate",
+                "modules_total": len(ordered),
+                "modules_done": index,
+                "migrations_total": sum(totals.values()),
+                "migrations_done": done_migrations,
+                "detail": f"migrating {target} ({len(pending)} pending)",
+            },
+        )
+        outcomes, warnings = await ensure_modules(conn, [target], modules_dir)
+        outcome = outcomes[target]
+        done_migrations += outcome.migrations_applied
+        await _append_log(
+            conn,
+            job_id,
+            f"{target}: {outcome.migrations_applied} migration(s) applied,"
+            f" version {outcome.sync.version}",
+        )
+        for warning in warnings:
+            await _append_log(conn, job_id, f"warning: {warning[:500]}")
+        await _set_job(
+            conn,
+            job_id,
+            state="running",
+            progress={
+                "step": "sync",
+                "modules_total": len(ordered),
+                "modules_done": index + 1,
+                "migrations_total": sum(totals.values()),
+                "migrations_done": done_migrations,
+                "detail": f"metadata synced for {target}",
+            },
+        )
+    await _append_log(conn, job_id, f"{operation} {module}: done")
+    await _set_job(
+        conn,
+        job_id,
+        state="succeeded",
+        progress={
+            "step": "done",
+            "modules_total": len(ordered),
+            "modules_done": len(ordered),
+            "migrations_total": sum(totals.values()),
+            "migrations_done": done_migrations,
+            "detail": f"{operation} {module} succeeded",
+        },
+        finish=True,
+    )
+
+
+async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) -> None:
+    """Disable for every tenant and mark ``to_remove`` (data kept, no DDL)."""
+    await _set_job(
+        conn, job_id, state="running", progress={"step": "disable_tenants", "module": module}
+    )
+    disabled = await conn.fetchval(
+        "update meta.tenant_module set state = 'disabled', updated_at = now()"
+        " where module = $1 and state = 'enabled'",
+        module,
+    )
+    _ = disabled
+    count = await conn.fetchval(
+        "select count(*) from meta.tenant_module where module = $1 and state = 'disabled'", module
+    )
+    await _append_log(conn, job_id, f"{module}: disabled for tenants ({int(count or 0)} rows kept)")
+    await _set_job(
+        conn, job_id, state="running", progress={"step": "mark_removed", "module": module}
+    )
+    await conn.execute(
+        "update meta.installed_module set state = 'to_remove', updated_at = now() where name = $1",
+        module,
+    )
+    await _append_log(
+        conn, job_id, f"{module}: marked to_remove (data kept, hidden from navigation)"
+    )
+    await _set_job(
+        conn,
+        job_id,
+        state="succeeded",
+        progress={"step": "done", "module": module, "detail": f"uninstall {module} succeeded"},
+        finish=True,
+    )
+
+
+async def _mark_to_upgrade(conn: asyncpg.Connection, module: str) -> None:
+    """Leave a failed module in ``to_upgrade`` so the failure stays visible.
+
+    Best-effort: never masks the original job error. A re-run is
+    idempotent (pending migrations resume, metadata re-syncs).
+    """
+    try:
+        manifests = _load_manifests()
+        version = str(manifests[module].version) if module in manifests else "0.0.0"
+        await conn.execute(
+            "insert into meta.installed_module (name, version, state)"
+            " values ($1, $2, 'to_upgrade')"
+            " on conflict (name) do update set state = 'to_upgrade', updated_at = now()",
+            module,
+            version,
+        )
+    except Exception:
+        logger.exception("platform job could not mark %s to_upgrade", module)
