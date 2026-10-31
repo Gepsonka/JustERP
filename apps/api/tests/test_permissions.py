@@ -334,8 +334,14 @@ async def test_tenant_permission_rule_tightens_module_grant(
             "delete": False,
             "submit": False,
             "cancel": False,
+            "amend": False,
+            "email": False,
+            "report": False,
+            "import": False,
             "export": False,
             "print": False,
+            "share": False,
+            "set_user_permissions": False,
         }
         await admin.execute(
             "INSERT INTO meta.customization (tenant_id, target, kind, payload)"

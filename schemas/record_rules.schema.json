@@ -25,7 +25,22 @@
             "minItems": 1,
             "items": {
               "type": "string",
-              "enum": ["read", "write", "create", "delete", "submit", "cancel", "export", "print"]
+              "enum": [
+                "read",
+                "write",
+                "create",
+                "delete",
+                "submit",
+                "cancel",
+                "amend",
+                "email",
+                "report",
+                "import",
+                "export",
+                "print",
+                "share",
+                "set_user_permissions"
+              ]
             }
           },
           "filter": { "type": "object", "minProperties": 1 }

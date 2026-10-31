@@ -4,11 +4,13 @@ sidebar_position: 2
 ---
 
 Access is controlled by **roles**: a named set of rights on each record
-type (read, create, write, delete, plus submit, cancel, export, and print
-where they apply). Your roles travel in your sign-in token, so the API
-checks them on every request — there is no way around them through the
-web app or the API. If a check fails you get a 403 naming the missing
-right, for example when opening a list you may not read.
+type (read, create, write, delete, plus submit, cancel, and the document
+rights amend, email, report, import, export, print, share, and
+set user permissions where they apply). Your roles travel in your sign-in
+token, so the API checks them on every request — there is no way around
+them through the web app or the API. If a check fails you get a 403
+naming the missing right, for example when opening a list you may not
+read.
 
 ## The roles that exist today
 

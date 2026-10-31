@@ -101,8 +101,9 @@ permissions:
 ```
 
 Rights vocabulary: `create`, `read`, `write`, `delete`, `submit`,
-`cancel`, `export`, `print` (plus `if_owner` to scope row rights to owned
-rows). Omitted rights are denied. Grants are
+`cancel`, `amend`, `email`, `report`, `import`, `export`, `print`,
+`share`, `set_user_permissions` (plus `if_owner` to scope row rights to
+owned rows). Omitted rights are denied. Grants are
 enforced on every generic and module-router request and gate the
 per-tenant OpenAPI document.
 
@@ -120,7 +121,8 @@ record_rules:
 ```
 
 `apply_to` is a subset of `create`, `read`, `write`, `delete`,
-`submit`, `cancel`, `export`, `print`; `filter` is a filters-DSL
+`submit`, `cancel`, `amend`, `email`, `report`, `import`, `export`,
+`print`, `share`, `set_user_permissions`; `filter` is a filters-DSL
 expression (see the [API guide](../api/index.md)).
 
 ## Migrations (`migrations/*.sql`)

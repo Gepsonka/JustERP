@@ -55,8 +55,23 @@ __all__ = [
     "writable_fields",
 ]
 
-#: Rights the engine checks, in canonical order (§15.2).
-RIGHTS: Final = ("read", "write", "create", "delete", "submit", "cancel", "export", "print")
+#: Rights the engine checks, in canonical order (§15.2, issue #92).
+RIGHTS: Final = (
+    "read",
+    "write",
+    "create",
+    "delete",
+    "submit",
+    "cancel",
+    "amend",
+    "email",
+    "report",
+    "import",
+    "export",
+    "print",
+    "share",
+    "set_user_permissions",
+)
 
 _VALID_RIGHTS: Final = frozenset(RIGHTS)
 
@@ -463,7 +478,9 @@ class PermissionStore:
             for record in await connection.fetch(
                 "SELECT entity_key, role, permlevel, if_owner,"
                 " can_read, can_write, can_create, can_delete,"
-                " can_submit, can_cancel, can_export, can_print"
+                " can_submit, can_cancel, can_amend, can_email,"
+                " can_report, can_import, can_export, can_print,"
+                " can_share, can_set_user_permissions"
                 " FROM meta.permission WHERE entity_key = $1 AND is_active",
                 entity_key,
             )
@@ -526,8 +543,14 @@ _RIGHT_COLUMNS: Final = (
     ("delete", "can_delete"),
     ("submit", "can_submit"),
     ("cancel", "can_cancel"),
+    ("amend", "can_amend"),
+    ("email", "can_email"),
+    ("report", "can_report"),
+    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
+    ("share", "can_share"),
+    ("set_user_permissions", "can_set_user_permissions"),
 )
 
 
