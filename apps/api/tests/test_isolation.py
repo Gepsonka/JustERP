@@ -1250,9 +1250,7 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
     """Tenant B can neither share A's documents nor see or revoke A's shares."""
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
-    created = await _request(
-        app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET)
-    )
+    created = await _request(app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET))
     assert created.status_code == 201, created.text
     document_id = created.json()["id"]
 

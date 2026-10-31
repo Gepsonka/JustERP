@@ -843,7 +843,7 @@ async def create_view_patch(
     entity: str, body: ViewPatchCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> ViewPatchResponse:
     """Validate ops against the compiled layout, then store them as one row."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, body.view)
     document = await _compiled_view(entity, view_key, ctx, tx)
     existing = await tx.connection.fetch(
@@ -890,7 +890,7 @@ async def update_view_patch(
     entity: str, view: str, body: ViewPatchUpdate, ctx: CurrentContext, tx: TransactionContext
 ) -> ViewPatchResponse:
     """Dry-run the new ops against the layout without the old patch, then replace it."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, view)
     rows = await tx.connection.fetch(
         "select id, payload, is_orphaned from meta.customization"
@@ -937,7 +937,7 @@ async def delete_view_patch(
     entity: str, view: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Remove every patch row for the view; the compiled layout falls back to default."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, view)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
@@ -964,7 +964,7 @@ async def create_property_override(
     entity: str, body: PropertyOverrideCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> PropertyOverrideResponse:
     """Tighten-only: validated against the registry and the module's base value."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx)
     field = _compiled_field(document, body.field, source=f"override on {entity!r}")
     prop = _check_overridable(body.property)
@@ -1024,7 +1024,7 @@ async def update_property_override(
     tx: TransactionContext,
 ) -> PropertyOverrideResponse:
     """Re-check the new value against the module base (without the old row)."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     prop = _check_overridable(prop)
     row = await tx.connection.fetchrow(
         "select id, payload, is_orphaned from meta.customization where target = $1 and kind = $2"
@@ -1070,7 +1070,7 @@ async def delete_property_override(
     entity: str, field: str, prop: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Delete the override row; the compiled field falls back to the module value."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
         "delete from meta.customization where target = $1 and kind = $2"
@@ -1099,7 +1099,7 @@ async def preview_customization(
     entity: str, body: CustomizationPreviewRequest, ctx: CurrentContext, tx: TransactionContext
 ) -> dict[str, Any]:
     """Dry-run the change against the compiled metadata; nothing is persisted."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     if body.kind == _VIEW_PATCH_KIND:
         if body.view is None or body.operations is None:
             raise _field_error("kind", "view_patch preview needs 'view' and 'operations'")
@@ -1206,7 +1206,7 @@ async def discard_customization(
     entity: str, customization_id: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Delete the row by id after checking it sits in this entity's scope."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     try:
         row_id = UUID(customization_id)
@@ -1245,7 +1245,7 @@ async def repoint_customization(
     The new target is validated with the same dry run as a fresh write;
     the orphan flag clears only because the target is live again.
     """
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     try:
         row_id = UUID(customization_id)
