@@ -1,0 +1,59 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP tenant configuration",
+  "description": "Configuration as code for one tenant (issue #106): versioned desired state covering every customization layer, role and profile definitions, settings documents, webhook subscriptions without secrets, and enabled modules. Secrets travel as env:VAR references only. Validated first against this schema, then by each kind's normal validators on apply.",
+  "type": "object",
+  "required": ["format_version", "kinds"],
+  "properties": {
+    "format_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "Config format version; only 1 exists today."
+    },
+    "tenant": {
+      "type": "string",
+      "description": "Exported tenant slug (informational; apply always targets the caller)."
+    },
+    "exported_at": { "type": "string" },
+    "metadata_hash": {
+      "type": "object",
+      "description": "Per-entity compiled-metadata hashes recorded at export.",
+      "additionalProperties": { "type": "string" }
+    },
+    "combined_hash": { "type": "string" },
+    "kinds_present": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "kinds": {
+      "type": "object",
+      "properties": {
+        "modules": { "$ref": "#/definitions/itemList" },
+        "roles": { "$ref": "#/definitions/itemList" },
+        "role_profiles": { "$ref": "#/definitions/itemList" },
+        "module_profiles": { "$ref": "#/definitions/itemList" },
+        "customizations": { "$ref": "#/definitions/itemList" },
+        "settings": { "$ref": "#/definitions/itemList" },
+        "webhooks": { "$ref": "#/definitions/itemList" }
+      },
+      "additionalProperties": false
+    }
+  },
+  "definitions": {
+    "itemList": {
+      "type": "array",
+      "maxItems": 10000,
+      "items": { "$ref": "#/definitions/item" }
+    },
+    "item": {
+      "type": "object",
+      "description": "Either a wrapped file item {identifier, fingerprint, data} or a bare data mapping.",
+      "properties": {
+        "identifier": { "type": "string" },
+        "fingerprint": { "type": ["string", "null"] },
+        "data": { "type": "object" }
+      },
+      "additionalProperties": true
+    }
+  }
+}
