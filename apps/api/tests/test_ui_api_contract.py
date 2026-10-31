@@ -70,8 +70,12 @@ def _method_after(text: str, at: int) -> str:
     ``fetch(`` call starts, within a small window: api-client calls declare
     the method in the options object right after the path.
     """
-    window = text[at : at + 400]
+    window = text[at : at + 700]
     following = _CALL_START.search(window, 1)
+    # A path built into a variable first (``const path = cond ? `/a` : `/b`;``)
+    # is used by the call that follows the assignment: look past that call start.
+    if following and re.search(r"(?:const|let|var)\s+\w+\s*=[^;(]*$", text[max(0, at - 200) : at]):
+        following = _CALL_START.search(window, following.end())
     horizon = following.start() if following else len(window)
     match = _METHOD.search(window[:horizon])
     if match and match.group(1) in _METHODS:
