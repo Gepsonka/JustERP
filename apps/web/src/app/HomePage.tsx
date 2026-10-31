@@ -12,8 +12,16 @@ import * as React from "react";
 import { Link } from "react-router-dom";
 import type { JSX } from "react";
 import { ChartColumn, LayoutGrid } from "lucide-react";
-import { LazyBarChartCard, LazyDonutChartCard, Skeleton, Icon, type ChartDatum } from "@justerp/ui";
+import {
+  LazyBarChartCard,
+  LazyDonutChartCard,
+  Skeleton,
+  Icon,
+  ErrorBoundary,
+  type ChartDatum,
+} from "@justerp/ui";
 import { useNavigation } from "../engine/navigation.js";
+import { reportError } from "./reportError.js";
 import { useEntityMeta } from "../engine/metadata.js";
 import { useAggregate } from "../engine/aggregate.js";
 
@@ -152,7 +160,17 @@ export function HomePage(): JSX.Element {
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
             {visible.map((entity) => (
-              <EntityChart key={entity} entity={entity} onSettled={onSettled} />
+              // One chart card crashing (bad aggregate shape, a recharts
+              // throw) degrades to its own fallback — never the page.
+              <ErrorBoundary
+                key={entity}
+                name={`home-chart:${entity}`}
+                onError={(error) =>
+                  reportError(error, { route: "/", boundary: `home-chart:${entity}` })
+                }
+              >
+                <EntityChart entity={entity} onSettled={onSettled} />
+              </ErrorBoundary>
             ))}
           </div>
         )}

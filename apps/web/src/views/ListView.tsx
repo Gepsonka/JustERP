@@ -21,6 +21,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  ErrorBoundary,
   Input,
   Label,
   Select,
@@ -45,6 +46,7 @@ import {
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
+import { reportError } from "../app/reportError.js";
 
 interface ColumnSpec {
   field: string;
@@ -299,7 +301,18 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
             <Download className="size-4" aria-hidden="true" />
             Export
           </Button>
-          <CustomizeButton entity={entity} entityLabel={meta.label} />
+          <ErrorBoundary
+            name="customize-dialog"
+            onError={(error) =>
+              reportError(error, {
+                route: window.location.pathname,
+                entity,
+                boundary: "customize-dialog",
+              })
+            }
+          >
+            <CustomizeButton entity={entity} entityLabel={meta.label} />
+          </ErrorBoundary>
           <NewButton entity={entity} />
         </div>
       </div>

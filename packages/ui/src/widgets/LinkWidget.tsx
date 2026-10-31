@@ -13,6 +13,7 @@ import {
   CommandList,
 } from "../components/ui/command.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { ErrorBoundary } from "../components/error-boundary.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 
 /** One searchable target of a `link` field. */
@@ -264,68 +265,82 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-          <Command
-            value={activeValue}
-            onValueChange={setActiveValue}
-            shouldFilter={extraRef.current.onSearch === undefined}
-            label={`Search ${props.fieldLabel}`}
+          {/* A bad search payload must blank the option list, never the
+              form: the popover owns its boundary with an inline retry. */}
+          <ErrorBoundary
+            name="link-popover"
+            fallback={({ reset }) => (
+              <div role="alert" className="flex flex-col items-start gap-1 p-3 text-sm">
+                <p className="text-muted-foreground">Could not load options.</p>
+                <Button type="button" variant="outline" size="sm" onClick={reset}>
+                  Retry
+                </Button>
+              </div>
+            )}
           >
-            <CommandInput
-              value={query}
-              placeholder={extra.searchPlaceholder ?? props.placeholder}
-              onValueChange={setQuery}
-              onKeyDown={(event) => {
-                if (event.key === "Home") {
-                  event.preventDefault();
-                  jumpToEdge("first");
-                } else if (event.key === "End") {
-                  event.preventDefault();
-                  jumpToEdge("last");
-                }
-              }}
-            />
-            <CommandList aria-label={props.fieldLabel}>
-              <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
-              {options.map((option) => (
-                <CommandItem
-                  key={option.id}
-                  value={optionText(option)}
-                  keywords={[option.label, option.name ?? "", option.id]}
-                  onSelect={() => pick(option)}
-                >
-                  <Check
-                    className={cn(
-                      "size-4 shrink-0",
-                      option.id === selectedId ? "opacity-100" : "opacity-0",
+            <Command
+              value={activeValue}
+              onValueChange={setActiveValue}
+              shouldFilter={extraRef.current.onSearch === undefined}
+              label={`Search ${props.fieldLabel}`}
+            >
+              <CommandInput
+                value={query}
+                placeholder={extra.searchPlaceholder ?? props.placeholder}
+                onValueChange={setQuery}
+                onKeyDown={(event) => {
+                  if (event.key === "Home") {
+                    event.preventDefault();
+                    jumpToEdge("first");
+                  } else if (event.key === "End") {
+                    event.preventDefault();
+                    jumpToEdge("last");
+                  }
+                }}
+              />
+              <CommandList aria-label={props.fieldLabel}>
+                <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
+                {options.map((option) => (
+                  <CommandItem
+                    key={option.id}
+                    value={optionText(option)}
+                    keywords={[option.label, option.name ?? "", option.id]}
+                    onSelect={() => pick(option)}
+                  >
+                    <Check
+                      className={cn(
+                        "size-4 shrink-0",
+                        option.id === selectedId ? "opacity-100" : "opacity-0",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">{option.label}</span>
+                    {option.name !== undefined && option.name !== null && option.name !== "" && (
+                      <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                        {option.name}
+                      </span>
                     )}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{option.label}</span>
-                  {option.name !== undefined && option.name !== null && option.name !== "" && (
-                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
-                      {option.name}
-                    </span>
-                  )}
-                </CommandItem>
-              ))}
-            </CommandList>
-          </Command>
-          {pending ? (
-            <p
-              className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
-              role="status"
-            >
-              Searching…
-            </p>
-          ) : null}
-          {searchFailed && !pending ? (
-            <p
-              className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
-              role="status"
-            >
-              Search failed — try again.
-            </p>
-          ) : null}
+                  </CommandItem>
+                ))}
+              </CommandList>
+            </Command>
+            {pending ? (
+              <p
+                className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
+                role="status"
+              >
+                Searching…
+              </p>
+            ) : null}
+            {searchFailed && !pending ? (
+              <p
+                className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
+                role="status"
+              >
+                Search failed — try again.
+              </p>
+            ) : null}
+          </ErrorBoundary>
         </PopoverContent>
       </Popover>
       {selectedId !== null && !props.locked ? (
