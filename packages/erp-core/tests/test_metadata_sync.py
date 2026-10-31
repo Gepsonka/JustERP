@@ -6,6 +6,7 @@ database and are marked @pytest.mark.db.
 
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -168,6 +169,92 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
         await conn.execute("delete from meta.field where module = 'testmod'")
         await conn.execute("delete from meta.entity where module = 'testmod'")
         await conn.execute("delete from meta.installed_module where name = 'testmod'")
+        await conn.close()
+
+
+@pytest.mark.db
+async def test_sync_deactivates_removed_permissions_and_record_rules(tmp_path: Path) -> None:
+    """Removing a permission or record rule from YAML deactivates its row (issue #169)."""
+    module = "sync169mod"
+    module_dir = _make_module(tmp_path, module)
+    (module_dir / "metadata" / "entities" / "widget.yaml").write_text(
+        f"entity: Widget\nmodule: {module}\ntable: {module}.widget\nlabel: Widget\n"
+        "fields:\n  - name: title\n    type: data\n"
+    )
+    keeper_perm = (
+        f"  - entity: {module}.Widget\n    role: Keeper\n    read: true\n    write: true\n"
+    )
+    watcher_perm = f"  - entity: {module}.Widget\n    role: Watcher\n    read: true\n"
+    keeper_rule = (
+        f"  - entity: {module}.Widget\n    roles: [Keeper]\n    apply_to: [read]\n"
+        "    filter: {country: {eq: DE}}\n"
+    )
+    watcher_rule = (
+        f"  - entity: {module}.Widget\n    roles: [Watcher]\n    apply_to: [read]\n"
+        "    filter: {country: {eq: FR}}\n"
+    )
+    perms_yaml = module_dir / "metadata" / "permissions.yaml"
+    rules_yaml = module_dir / "metadata" / "record_rules.yaml"
+    perms_yaml.write_text("permissions:\n" + keeper_perm + watcher_perm)
+    rules_yaml.write_text("record_rules:\n" + keeper_rule + watcher_rule)
+    conn = await _connect()
+    try:
+        first = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert (first.permissions, first.record_rules) == (2, 2)
+        assert first.deactivated_permissions == 0
+        assert first.deactivated_record_rules == 0
+
+        perms_yaml.write_text("permissions:\n" + keeper_perm)
+        rules_yaml.write_text("record_rules:\n" + keeper_rule)
+        second = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert second.changed is True
+        assert (second.permissions, second.record_rules) == (1, 1)
+        assert second.deactivated_permissions == 1
+        assert second.deactivated_record_rules == 1
+        perm_state = {
+            record["role"]: bool(record["is_active"])
+            for record in await conn.fetch(
+                "select role, is_active from meta.permission where module = $1", module
+            )
+        }
+        assert perm_state == {"Keeper": True, "Watcher": False}
+        active_filters = {
+            json.dumps(json.loads(record["filter"]), sort_keys=True)
+            for record in await conn.fetch(
+                "select filter from meta.record_rule where module = $1 and is_active", module
+            )
+        }
+        assert active_filters == {json.dumps({"country": {"eq": "DE"}}, sort_keys=True)}
+        inactive_filter = await conn.fetchval(
+            "select filter::text from meta.record_rule where module = $1 and not is_active",
+            module,
+        )
+        assert json.loads(str(inactive_filter)) == {"country": {"eq": "FR"}}
+
+        third = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert third.changed is False
+        assert third.deactivated_permissions == 0
+        assert third.deactivated_record_rules == 0
+
+        # Re-adding a removed permission re-activates its row instead of inserting.
+        perms_yaml.write_text("permissions:\n" + keeper_perm + watcher_perm)
+        fourth = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert fourth.changed is True
+        assert fourth.permissions == 2
+        assert fourth.deactivated_permissions == 0
+        assert (
+            await conn.fetchval(
+                "select count(*) from meta.permission where module = $1 and is_active",
+                module,
+            )
+            == 2
+        )
+    finally:
+        await conn.execute("delete from meta.permission where module = 'sync169mod'")
+        await conn.execute("delete from meta.record_rule where module = 'sync169mod'")
+        await conn.execute("delete from meta.field where module = 'sync169mod'")
+        await conn.execute("delete from meta.entity where module = 'sync169mod'")
+        await conn.execute("delete from meta.installed_module where name = 'sync169mod'")
         await conn.close()
 
 
