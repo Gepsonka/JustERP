@@ -43,3 +43,10 @@ export const activityKeys = {
   mentionable: (entity: string, id: string, query: string) =>
     [...activityKeys.all, entity, id, "mentionable", query] as const,
 };
+
+/** Apps catalog cache keys (`GET /api/v1/modules`, issue #84). */
+export const moduleKeys = {
+  all: ["modules"] as const,
+  list: () => [...moduleKeys.all, "list"] as const,
+  detail: (name: string) => [...moduleKeys.all, "detail", name] as const,
+};
