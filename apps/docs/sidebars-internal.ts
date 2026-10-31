@@ -31,7 +31,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "API",
       link: { type: "doc", id: "api/generic-api" },
-      items: ["api/generic-api"],
+      items: ["api/generic-api", "api/comments"],
     },
     {
       type: "category",
