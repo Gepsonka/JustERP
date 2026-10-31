@@ -3,6 +3,7 @@ import type { SidebarsConfig } from "@docusaurus/plugin-content-docs";
 const sidebars: SidebarsConfig = {
   internal: [
     "index",
+    "custom-fields",
     {
       type: "category",
       label: "Contributing",

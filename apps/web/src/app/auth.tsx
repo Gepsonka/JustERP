@@ -38,6 +38,7 @@ async function syncSession(session: SupabaseSession | null): Promise<void> {
     userId: me.user_id,
     email: session.user.email ?? undefined,
     accessToken: session.access_token,
+    roles: Array.isArray(me.roles) ? me.roles : [],
   });
 }
 

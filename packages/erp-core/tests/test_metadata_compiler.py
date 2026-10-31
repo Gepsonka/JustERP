@@ -198,6 +198,62 @@ def test_appends_custom_fields_with_custom_storage() -> None:
     assert "nickname" in _layout_field_names(document.views["form"])
 
 
+def test_injects_custom_fields_into_stored_layouts() -> None:
+    form_layout = [
+        {
+            "section": {"id": "sec_main", "columns": 2},
+            "children": [{"field": {"id": "f_customer_name", "field": "customer_name"}}],
+        }
+    ]
+    list_layout = [
+        {
+            "table": {"id": "tbl_main"},
+            "children": [{"column": {"id": "c_customer_name", "field": "customer_name"}}],
+        }
+    ]
+    document = _compile(
+        customizations=[
+            {
+                "id": "cust-4",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "loyalty_tier", "type": "select", "in_list_view": True},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+            {
+                "id": "cust-5",
+                "target": "crm.Customer",
+                "kind": "custom_field",
+                "payload": {"name": "internal_note", "type": "text"},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            },
+        ],
+        views=[
+            {"key": "crm.Customer.form", "view_type": "form", "layout": form_layout},
+            {"key": "crm.Customer.list", "view_type": "list", "layout": list_layout},
+        ],
+    )
+
+    assert _layout_field_names(document.views["form"]) == [
+        "customer_name",
+        "loyalty_tier",
+        "internal_note",
+    ]
+    table_children = document.views["list"].layout[0].get("children")
+    assert isinstance(table_children, list)
+    columns: list[str] = []
+    for child in table_children:
+        if not isinstance(child, dict):
+            continue
+        ref = child.get("column")
+        if not isinstance(ref, dict):
+            continue
+        name = ref.get("field")
+        if isinstance(name, str):
+            columns.append(name)
+    assert columns == ["customer_name", "loyalty_tier"]
+
+
 def test_ignores_non_custom_field_customization_kinds() -> None:
     document = _compile(
         customizations=[

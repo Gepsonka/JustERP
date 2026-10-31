@@ -3,6 +3,9 @@ import type { NavigationResponse } from "./navigation.js";
 import type {
   CompiledView,
   ConflictDetails,
+  CustomField,
+  CustomFieldCreate,
+  CustomFieldPatch,
   Document,
   EntityMeta,
   FieldValidationError,
@@ -208,8 +211,8 @@ export function createApiClient(opts: ApiClientOptions) {
   }
 
   return {
-    getMe: (): Promise<{ user_id: string; tenant_id: string }> =>
-      request<{ user_id: string; tenant_id: string }>("/api/v1/me"),
+    getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
+      request<{ user_id: string; tenant_id: string; roles: string[] }>("/api/v1/me"),
 
     /**
      * Shell navigation for the tenant's enabled modules
@@ -247,6 +250,37 @@ export function createApiClient(opts: ApiClientOptions) {
      */
     listTenants: (): Promise<TenantMembership[]> =>
       request<TenantMembership[]>("/api/v1/session/tenants"),
+
+    /**
+     * The tenant's custom fields for one entity (#13): the admin dialog
+     * lists them, and the compiled metadata merges them into the entity.
+     */
+    listCustomFields: (entity: string): Promise<CustomField[]> =>
+      request<CustomField[]>(`/api/v1/meta/${entity}/custom-fields`),
+
+    /** Add one tenant custom field (#13); 400 carries `fieldErrors`. */
+    createCustomField: (entity: string, payload: CustomFieldCreate): Promise<CustomField> =>
+      request<CustomField>(`/api/v1/meta/${entity}/custom-fields`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Update a custom field; type and name are immutable (#13). */
+    updateCustomField: (
+      entity: string,
+      name: string,
+      patch: CustomFieldPatch,
+    ): Promise<CustomField> =>
+      request<CustomField>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /** Deactivate a custom field; stored values stay in the JSONB (#13). */
+    deleteCustomField: (entity: string, name: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
+        method: "DELETE",
+      }),
 
     getMeta: async (
       entity: string,
