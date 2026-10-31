@@ -103,11 +103,19 @@ def _resolve_dev_selection(
         raise typer.BadParameter(
             f"module {name!r} is both included (--modules) and excluded (--without)"
         )
-    for name in (*wanted, *excluded):
+    for name in wanted:
         if name not in manifests:
             raise typer.BadParameter(
                 f"unknown module {name!r} (known modules: {', '.join(known) or '(none)'})"
             )
+    # Excluding an absent module is a no-op: warn and ignore (ARCH 9.13).
+    filtered_excluded: list[str] = []
+    for name in excluded:
+        if name not in manifests:
+            typer.echo(f"warning: --without {name!r} matches no known module; ignoring.")
+            continue
+        filtered_excluded.append(name)
+    excluded = filtered_excluded
     if "core" in excluded:
         raise typer.BadParameter("cannot exclude 'core': it is always included (ARCH 9.11)")
     if distribution is not None:

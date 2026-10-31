@@ -886,11 +886,16 @@ def apply_module_selection(
             raise BuildError(
                 f"unknown module '{name}': known modules are {', '.join(known) or '(none)'}."
             )
+    # Excluding an absent module is a no-op (ARCH 9.13): warn and ignore so
+    # `--without webhooks` works before the webhooks extraction lands and
+    # after it is removed. `--modules` unknown still fails above.
+    filtered_excluded: list[str] = []
     for name in excluded:
         if name not in fetched and name not in repo_modules:
-            raise BuildError(
-                f"unknown module '{name}': known modules are {', '.join(known) or '(none)'}."
-            )
+            typer.echo(f"warning: --without '{name}' matches no known module; ignoring.")
+            continue
+        filtered_excluded.append(name)
+    excluded = filtered_excluded
     # Auto-fetch explicit ``--modules`` names that live in the repo but were
     # not listed (ARCH 9.13: explicit list combinable with any base).
     if repo_root is not None:
