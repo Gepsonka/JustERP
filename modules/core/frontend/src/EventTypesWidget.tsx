@@ -19,8 +19,7 @@ function asStringList(value: unknown): string[] {
  */
 export function EventTypesWidget(props: WidgetProps): JSX.Element {
   const { def, value, onChange, error } = props;
-  const locked =
-    props.readOnly === true || props.disabled === true || def.read_only === true;
+  const locked = props.readOnly === true || props.disabled === true || def.read_only === true;
   const selected = asStringList(value);
   const controlId = useId();
   const errorId = useId();
@@ -46,9 +45,7 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
   };
 
   const visible =
-    options === null
-      ? selected
-      : [...options, ...selected.filter((s) => !options.includes(s))];
+    options === null ? selected : [...options, ...selected.filter((s) => !options.includes(s))];
   const shownError = error ?? loadError ?? undefined;
 
   return (
@@ -72,8 +69,8 @@ export function EventTypesWidget(props: WidgetProps): JSX.Element {
         </span>
         {loadError !== null && options === null && selected.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            Event types could not be loaded. Save the subscription with a JSON list
-            instead, e.g. [&quot;*&quot;].
+            Event types could not be loaded. Save the subscription with a JSON list instead, e.g.
+            [&quot;*&quot;].
           </p>
         ) : (
           visible.map((option) => (

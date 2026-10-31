@@ -8,14 +8,14 @@ Implementation notes for the webhook subsystem (issue #55,
 
 ## Pieces
 
-| Piece | Location |
-| ----- | -------- |
-| Signing, SSRF guard, settings, secrets, catalog, service, delivery jobs | `packages/erp-core/src/erp_core/webhooks/` |
-| Hook validation + array binding | same package, `hooks.py`, registered by `CoreModule` |
-| Metadata entity + permissions + navigation | `modules/core/metadata/`, `modules/core/module.yaml` |
-| Tables | `supabase/migrations/0027_*`, `0028_*`, `0029_*`; entity table in `modules/core/migrations/0005_*` (+ `0006_*` title follow-up) |
-| Tenant Admin REST endpoints | `apps/api/src/erp_api/webhooks.py` |
-| Admin UI (widget + log panel) | `modules/core/frontend/src/`, slot outlet in `apps/web/src/views/FormView.tsx` |
+| Piece                                                                   | Location                                                                                                                        |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Signing, SSRF guard, settings, secrets, catalog, service, delivery jobs | `packages/erp-core/src/erp_core/webhooks/`                                                                                      |
+| Hook validation + array binding                                         | same package, `hooks.py`, registered by `CoreModule`                                                                            |
+| Metadata entity + permissions + navigation                              | `modules/core/metadata/`, `modules/core/module.yaml`                                                                            |
+| Tables                                                                  | `supabase/migrations/0027_*`, `0028_*`, `0029_*`; entity table in `modules/core/migrations/0005_*` (+ `0006_*` title follow-up) |
+| Tenant Admin REST endpoints                                             | `apps/api/src/erp_api/webhooks.py`                                                                                              |
+| Admin UI (widget + log panel)                                           | `modules/core/frontend/src/`, slot outlet in `apps/web/src/views/FormView.tsx`                                                  |
 
 ## Secrets and settings
 
@@ -29,13 +29,13 @@ secrets — rotate each subscription afterwards.
 
 Delivery-time behaviour is tuned with:
 
-| Variable | Default | Meaning |
-| -------- | ------- | ------- |
-| `JUSTERP_WEBHOOK_ALLOW_HTTP` | `false` | allow plain HTTP targets (development only) |
-| `JUSTERP_WEBHOOK_ALLOW_HOSTS` | — | comma list of hosts/CIDRs exempt from SSRF blocks (development) |
-| `JUSTERP_WEBHOOK_TIMEOUT_SECONDS` | `10` | per-attempt request timeout |
-| `JUSTERP_WEBHOOK_MAX_BODY_BYTES` | `262144` | signed body cap before the truncation stub |
-| `JUSTERP_WEBHOOK_RETENTION_DAYS` | `90` | prune terminal rows older than this (`core.webhooks.prune`, daily) |
+| Variable                          | Default  | Meaning                                                            |
+| --------------------------------- | -------- | ------------------------------------------------------------------ |
+| `JUSTERP_WEBHOOK_ALLOW_HTTP`      | `false`  | allow plain HTTP targets (development only)                        |
+| `JUSTERP_WEBHOOK_ALLOW_HOSTS`     | —        | comma list of hosts/CIDRs exempt from SSRF blocks (development)    |
+| `JUSTERP_WEBHOOK_TIMEOUT_SECONDS` | `10`     | per-attempt request timeout                                        |
+| `JUSTERP_WEBHOOK_MAX_BODY_BYTES`  | `262144` | signed body cap before the truncation stub                         |
+| `JUSTERP_WEBHOOK_RETENTION_DAYS`  | `90`     | prune terminal rows older than this (`core.webhooks.prune`, daily) |
 
 ## SSRF posture
 

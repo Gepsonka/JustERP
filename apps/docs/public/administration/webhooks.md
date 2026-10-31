@@ -35,11 +35,11 @@ pending deliveries as dead — a disabled subscription delivers nothing.
 
 Every POST carries:
 
-| Header            | Value                                                        |
-| ----------------- | ------------------------------------------------------------ |
-| `X-ERP-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`  |
+| Header            | Value                                                       |
+| ----------------- | ----------------------------------------------------------- |
+| `X-ERP-Signature` | `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">` |
 | `X-ERP-Event`     | the event type, e.g. `crm.Customer.created`                 |
-| `X-ERP-Delivery`  | stable delivery id, identical across retries                 |
+| `X-ERP-Delivery`  | stable delivery id, identical across retries                |
 
 Reject any delivery whose timestamp is more than **5 minutes** from now
 (replay window), then compare the digest in constant time:
@@ -67,10 +67,7 @@ export function verify(secret, body, signature) {
   if (!tPart?.startsWith("t=") || !vPart) throw new Error("malformed signature");
   const timestamp = Number(tPart.slice(2));
   if (Math.abs(Date.now() / 1000 - timestamp) > 300) throw new Error("replay window");
-  const expected = createHmac("sha256", secret)
-    .update(`${timestamp}.`)
-    .update(body)
-    .digest("hex");
+  const expected = createHmac("sha256", secret).update(`${timestamp}.`).update(body).digest("hex");
   if (!timingSafeEqual(Buffer.from(expected), Buffer.from(vPart))) {
     throw new Error("bad signature");
   }
@@ -88,9 +85,9 @@ A failed attempt (network error, timeout, HTTP 429 or 5xx) is retried
 with full-jitter exponential backoff; HTTP 4xx other than 429 is
 terminal. The ceilings between attempts:
 
-| Attempt | 1  | 2   | 3   | 4    | 5    | 6    | 7     | 8      |
-| ------- | -- | --- | --- | ---- | ---- | ---- | ----- | ------ |
-| Ceiling | 30s| 2m  | 10m | 30m  | 1h   | 2h   | 6h    | 12h    |
+| Attempt | 1   | 2   | 3   | 4   | 5   | 6   | 7   | 8   |
+| ------- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Ceiling | 30s | 2m  | 10m | 30m | 1h  | 2h  | 6h  | 12h |
 
 After the 9th attempt the delivery is `dead`. The subscription form's
 **Webhook deliveries** panel lists recent deliveries with status,

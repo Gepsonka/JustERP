@@ -55,9 +55,7 @@ beforeEach(() => {
 
 describe("WebhookDeliveriesPanel", () => {
   it("renders nothing for other entities", () => {
-    const { container } = render(
-      <WebhookDeliveriesPanel entity="crm.Customer" documentId="x" />,
-    );
+    const { container } = render(<WebhookDeliveriesPanel entity="crm.Customer" documentId="x" />);
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -92,9 +90,7 @@ describe("WebhookDeliveriesPanel", () => {
   });
 
   it("shows a rotated secret once with a copy affordance", async () => {
-    mockFetch((url) =>
-      url.endsWith("/secret/rotate") ? { secret: "whsec_abc" } : DELIVERIES,
-    );
+    mockFetch((url) => (url.endsWith("/secret/rotate") ? { secret: "whsec_abc" } : DELIVERIES));
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     });

@@ -2,7 +2,15 @@ import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
 import { Copy, FlaskConical, KeyRound, RefreshCw } from "lucide-react";
 import type { SlotProps } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle, StatusBadge, type StatusTone } from "@justerp/ui";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  StatusBadge,
+  type StatusTone,
+} from "@justerp/ui";
 import {
   fetchDeliveries,
   redeliver,
@@ -145,7 +153,10 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
           )}
         </div>
         {shownSecret !== null && (
-          <div role="alert" className="rounded-md border border-border bg-warning-soft p-3 text-warning-soft-foreground">
+          <div
+            role="alert"
+            className="rounded-md border border-border bg-warning-soft p-3 text-warning-soft-foreground"
+          >
             <p className="text-sm font-medium">
               Copy this secret now: it is shown once and never again.
             </p>
@@ -178,21 +189,21 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
                 key={delivery.delivery_id}
                 className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-border px-3 py-2 text-sm"
               >
-                <StatusBadge tone={STATUS_TONE[delivery.status]}>
-                  {delivery.status}
-                </StatusBadge>
+                <StatusBadge tone={STATUS_TONE[delivery.status]}>{delivery.status}</StatusBadge>
                 <code className="font-mono text-xs text-muted-foreground">
                   {delivery.event_type}
                 </code>
                 <span className="text-xs text-muted-foreground">
                   {delivery.attempts} attempt{delivery.attempts === 1 ? "" : "s"}
-                  {delivery.last_status_code !== null &&
-                    ` · HTTP ${delivery.last_status_code}`}
+                  {delivery.last_status_code !== null && ` · HTTP ${delivery.last_status_code}`}
                   {" · "}
                   {formatWhen(delivery.created_at)}
                 </span>
                 {delivery.last_error !== null && delivery.last_error.length > 0 && (
-                  <span className="w-full truncate text-xs text-destructive" title={delivery.last_error}>
+                  <span
+                    className="w-full truncate text-xs text-destructive"
+                    title={delivery.last_error}
+                  >
                     {delivery.last_error}
                   </span>
                 )}

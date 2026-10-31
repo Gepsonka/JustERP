@@ -615,11 +615,7 @@ function FormBody({
             })
           }
         >
-          <Slot
-            name={`${entity}.form.footer`}
-            entity={entity}
-            documentId={documentId}
-          />
+          <Slot name={`${entity}.form.footer`} entity={entity} documentId={documentId} />
         </ErrorBoundary>
       )}
     </section>
