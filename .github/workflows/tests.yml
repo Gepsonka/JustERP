@@ -38,6 +38,15 @@ on:
           Run the core-only distribution gate (no non-core content)
         type: boolean
         default: false
+      upgrade:
+        description: >
+          Run the metadata upgrade suite (issue #42): scratch modules
+          at v1 plus every customization kind, upgraded to v2 with a
+          before/after compiled-metadata comparison, plus the
+          previous-release upgrade (newest v* tag to this checkout),
+          on a fresh database
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -207,9 +216,66 @@ jobs:
         env:
           DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
           ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
+        # The metadata upgrade suite (test_module_upgrade.py) runs in the
+        # dedicated `upgrade` job below on its own fresh database.
         run: >
           uv run pytest -m db packages/erp-core/tests apps/api/tests
           apps/worker/tests tools/erp-cli/tests modules/crm/tests -q
+          --ignore=packages/erp-core/tests/test_module_upgrade.py
+
+  upgrade:
+    if: inputs.upgrade
+    name: upgrade (metadata upgrade suite)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          # The previous-release mode archives an older tag: it needs
+          # the full history, not a shallow checkout.
+          fetch-depth: 0
+      # v1.7.3
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.98.2
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: start Postgres and apply platform migrations
+        run: |
+          supabase db start
+          supabase migration up --local
+      - name: install every module (core first)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: |
+          uv run erp modules install core
+          for dir in modules/*/; do
+            name="$(basename "$dir")"
+            [ "$name" = core ] || uv run erp modules install "$name"
+          done
+      - name: previous-release upgrade (oldest v* tag -> this checkout)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: >
+          uv run python tools/ci/upgrade_from_ref.py
+          --database-url "$DATABASE_URL"
+          --out-dir /tmp/prev-release
+      - name: metadata upgrade suite (v1 + all customization kinds -> v2)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+          ENGINE_DATABASE_URL: postgresql://erp_engine:postgres@127.0.0.1:54322/postgres
+        run: >
+          uv run pytest -m db
+          packages/erp-core/tests/test_module_upgrade.py -q
+      - name: snapshot every entity on the real database (compile --check style)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:54322/postgres
+        run: >
+          uv run python tools/ci/upgrade_snapshot.py
+          --out /tmp/upgrade-snapshot.json
 
   e2e:
     if: inputs.e2e
