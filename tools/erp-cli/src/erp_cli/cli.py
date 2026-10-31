@@ -5,6 +5,7 @@ from __future__ import annotations
 import typer
 
 from erp_cli.build import build as build_command
+from erp_cli.config import config_app
 from erp_cli.dev import dev
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
@@ -17,6 +18,7 @@ app = typer.Typer(
         "check compiled metadata, run the dev loop."
     ),
 )
+app.add_typer(config_app)
 app.add_typer(modules_app)
 app.add_typer(tenant_app)
 app.add_typer(metadata_app)
