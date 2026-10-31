@@ -807,6 +807,60 @@
           }
         ]
       },
+      "MatrixCellSave": {
+        "additionalProperties": false,
+        "description": "Save one cell: the full 14-right grant for a role x level x owner.",
+        "properties": {
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          },
+          "if_owner": {
+            "default": false,
+            "title": "If Owner",
+            "type": "boolean"
+          },
+          "permlevel": {
+            "default": 0,
+            "title": "Permlevel",
+            "type": "integer"
+          },
+          "rights": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Rights",
+            "type": "object"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "entity",
+          "role",
+          "rights"
+        ],
+        "title": "MatrixCellSave",
+        "type": "object"
+      },
+      "MemberBody": {
+        "additionalProperties": false,
+        "description": "Assign one tenant member to a profile.",
+        "properties": {
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "MemberBody",
+        "type": "object"
+      },
       "ModuleDetailOut": {
         "description": "Catalog row plus the full manifest for the detail drawer.",
         "properties": {
@@ -963,6 +1017,84 @@
           "version"
         ],
         "title": "ModuleDetailOut",
+        "type": "object"
+      },
+      "ModuleProfileCreate": {
+        "additionalProperties": false,
+        "description": "Create a blocked-modules bundle (members assigned separately).",
+        "properties": {
+          "blocked_modules": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Blocked Modules",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "ModuleProfileCreate",
+        "type": "object"
+      },
+      "ModuleProfilePatch": {
+        "additionalProperties": false,
+        "description": "Rename a profile, edit its blurb, or replace its blocked list.",
+        "properties": {
+          "blocked_modules": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocked Modules"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "ModuleProfilePatch",
         "type": "object"
       },
       "ModuleSummaryOut": {
@@ -1317,6 +1449,156 @@
         "title": "RepointRequest",
         "type": "object"
       },
+      "RoleCreate": {
+        "additionalProperties": false,
+        "description": "Create one custom tenant role. Standard names are reserved.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "desk_access": {
+            "default": true,
+            "title": "Desk Access",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RoleCreate",
+        "type": "object"
+      },
+      "RolePatch": {
+        "additionalProperties": false,
+        "description": "Rename a role (custom roles only), edit its blurb or desk access.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "desk_access": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Desk Access"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "RolePatch",
+        "type": "object"
+      },
+      "RoleProfileCreate": {
+        "additionalProperties": false,
+        "description": "Create a named bundle of roles (members assigned separately).",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "RoleProfileCreate",
+        "type": "object"
+      },
+      "RoleProfilePatch": {
+        "additionalProperties": false,
+        "description": "Rename a profile, edit its blurb, or replace its role bundle.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          }
+        },
+        "title": "RoleProfilePatch",
+        "type": "object"
+      },
       "SavedFilter": {
         "additionalProperties": false,
         "description": "One named saved filter; the DSL is validated against the entity.",
@@ -1618,6 +1900,99 @@
         "title": "ThemeResponse",
         "type": "object"
       },
+      "UserPermissionBulk": {
+        "additionalProperties": false,
+        "description": "Apply one restriction to many users (bulk assignment).",
+        "properties": {
+          "apply_to_all": {
+            "default": true,
+            "title": "Apply To All",
+            "type": "boolean"
+          },
+          "entities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "entity_key": {
+            "title": "Entity Key",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "user_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "User Ids",
+            "type": "array"
+          },
+          "value": {
+            "format": "uuid",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_ids",
+          "entity_key",
+          "value"
+        ],
+        "title": "UserPermissionBulk",
+        "type": "object"
+      },
+      "UserPermissionCreate": {
+        "additionalProperties": false,
+        "description": "Restrict one user to specific records of a linked entity.",
+        "properties": {
+          "apply_to_all": {
+            "default": true,
+            "title": "Apply To All",
+            "type": "boolean"
+          },
+          "entities": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Entities",
+            "type": "array"
+          },
+          "entity_key": {
+            "title": "Entity Key",
+            "type": "string"
+          },
+          "is_default": {
+            "default": false,
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          },
+          "value": {
+            "format": "uuid",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "entity_key",
+          "value"
+        ],
+        "title": "UserPermissionCreate",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -1754,6 +2129,1398 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/access/matrix": {
+      "get": {
+        "description": "One entity's rights matrix: module default beside tenant override.\n\nCells exist per tenant role x module (permlevel, if_owner) combo, plus\noverride-only rows the module no longer grants (orphans). ``effective``\nis the override when present, else the module grant — the same\nintersection the engine enforces.",
+        "operationId": "get_matrix_api_v1_access_matrix_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Entity",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Matrix",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/matrix/cells": {
+      "delete": {
+        "description": "Reset one cell to the module default (delete the override row).",
+        "operationId": "reset_matrix_cell_api_v1_access_matrix_cells_delete",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "role",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "title": "Role",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "permlevel",
+            "required": true,
+            "schema": {
+              "maximum": 9,
+              "minimum": 0,
+              "title": "Permlevel",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "if_owner",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "If Owner",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown entity, or no tenant override."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset Matrix Cell",
+        "tags": [
+          "access"
+        ]
+      },
+      "put": {
+        "description": "Save one cell as a tenant ``permission_rule`` (tighten-only).\n\nRights the module never granted are a 400 naming each right (§8);\nsaving exactly the module grant deletes the override row (reset).",
+        "operationId": "save_matrix_cell_api_v1_access_matrix_cells_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MatrixCellSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unknown role, bad level, or above the ceiling."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save Matrix Cell",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/module-profiles": {
+      "get": {
+        "description": "Every module profile with its blocked modules and member count.",
+        "operationId": "list_module_profiles_api_v1_access_module_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Module Profiles",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Create a blocked-modules bundle; assigning a user hides those modules.",
+        "operationId": "create_module_profile_api_v1_access_module_profiles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Blank or duplicate name, or bad module name."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Module Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/module-profiles/{profile_id}": {
+      "delete": {
+        "description": "Delete a module profile; members keep their roles, blocks lift.",
+        "operationId": "delete_module_profile_api_v1_access_module_profiles__profile_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown module profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Module Profile",
+        "tags": [
+          "access"
+        ]
+      },
+      "get": {
+        "description": "One module profile with its blocked modules and assigned members.",
+        "operationId": "get_module_profile_api_v1_access_module_profiles__profile_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown module profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Module Profile",
+        "tags": [
+          "access"
+        ]
+      },
+      "patch": {
+        "description": "Rename a profile or replace its blocked list (applies next request).",
+        "operationId": "update_module_profile_api_v1_access_module_profiles__profile_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModuleProfilePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Duplicate name or bad module name."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown module profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Module Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/module-profiles/{profile_id}/members": {
+      "post": {
+        "description": "Assign one member; their next request enforces the blocked list.",
+        "operationId": "assign_module_profile_api_v1_access_module_profiles__profile_id__members_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unknown user, or already assigned."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown module profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign Module Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/module-profiles/{profile_id}/members/{user_id}": {
+      "delete": {
+        "description": "Unassign one member; blocked modules return on their next request.",
+        "operationId": "unassign_module_profile_api_v1_access_module_profiles__profile_id__members__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown module profile or assignment."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unassign Module Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/role-profiles": {
+      "get": {
+        "description": "Every role profile with its roles and assigned-user count.",
+        "operationId": "list_role_profiles_api_v1_access_role_profiles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Role Profiles",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Create a role profile; assign users through its members routes.",
+        "operationId": "create_role_profile_api_v1_access_role_profiles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Blank or duplicate name, or unknown role."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Role Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/role-profiles/{profile_id}": {
+      "delete": {
+        "description": "Delete a profile; synced grants go with it, direct grants stay.",
+        "operationId": "delete_role_profile_api_v1_access_role_profiles__profile_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Role Profile",
+        "tags": [
+          "access"
+        ]
+      },
+      "get": {
+        "description": "One role profile with its roles and assigned members.",
+        "operationId": "get_role_profile_api_v1_access_role_profiles__profile_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Role Profile",
+        "tags": [
+          "access"
+        ]
+      },
+      "patch": {
+        "description": "Rename a profile or replace its bundle (members re-sync on save).",
+        "operationId": "update_role_profile_api_v1_access_role_profiles__profile_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleProfilePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Duplicate name or unknown role."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Role Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/role-profiles/{profile_id}/members": {
+      "post": {
+        "description": "Assign one member; the sync trigger grants the bundle's roles.",
+        "operationId": "assign_role_profile_api_v1_access_role_profiles__profile_id__members_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unknown user, or already assigned."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role profile."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Assign Role Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/role-profiles/{profile_id}/members/{user_id}": {
+      "delete": {
+        "description": "Unassign one member; profile-derived roles go, direct grants stay.",
+        "operationId": "unassign_role_profile_api_v1_access_role_profiles__profile_id__members__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "profile_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Profile Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Removing the last Administrator."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role profile or assignment."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Unassign Role Profile",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/roles": {
+      "get": {
+        "description": "Every tenant role with its member count and standard marking.",
+        "operationId": "list_roles_api_v1_access_roles_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Roles",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Create one custom tenant role (standard names are reserved).",
+        "operationId": "create_role_api_v1_access_roles_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoleCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Blank, reserved, or duplicate name."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create Role",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/roles/{role_id}": {
+      "delete": {
+        "description": "Delete a custom role; standard roles and the last admin stay put.",
+        "operationId": "delete_role_api_v1_access_roles__role_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Role Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Standard role, or the last Administrator grant."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete Role",
+        "tags": [
+          "access"
+        ]
+      },
+      "patch": {
+        "description": "Edit a role; standard roles keep their names (desk access editable).",
+        "operationId": "update_role_api_v1_access_roles__role_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "role_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Role Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RolePatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Standard role rename, or duplicate name."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update Role",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/user-permissions": {
+      "get": {
+        "description": "A member's User Permissions (or every member's when unfiltered).",
+        "operationId": "list_user_permissions_api_v1_access_user_permissions_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "user_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List User Permissions",
+        "tags": [
+          "access"
+        ]
+      },
+      "post": {
+        "description": "Restrict one user to one record; applies on their next request.",
+        "operationId": "create_user_permission_api_v1_access_user_permissions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPermissionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unknown user, entity, or bad scope."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create User Permission",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/user-permissions/bulk": {
+      "post": {
+        "description": "Apply one restriction to many users (at most 100 per call).",
+        "operationId": "bulk_user_permissions_api_v1_access_user_permissions_bulk_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPermissionBulk"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unknown user, entity, or bad scope."
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Bulk User Permissions",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/user-permissions/{permission_id}": {
+      "delete": {
+        "description": "Lift one restriction; the member's next request sees every record.",
+        "operationId": "delete_user_permission_api_v1_access_user_permissions__permission_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "permission_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Permission Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "404": {
+            "description": "Unknown User Permission."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete User Permission",
+        "tags": [
+          "access"
+        ]
+      }
+    },
+    "/api/v1/access/users": {
+      "get": {
+        "description": "Tenant members with their role names, for admin user pickers.",
+        "operationId": "list_users_api_v1_access_users_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a tenant admin."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Users",
+        "tags": [
+          "access"
+        ]
+      }
+    },
     "/api/v1/config/apply": {
       "post": {
         "description": "Validate (schema, then each kind), plan, and apply; reports what was applied.",
