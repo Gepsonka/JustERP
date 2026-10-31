@@ -66,9 +66,7 @@ async def attachment_cleanup(ctx: HandlerContext) -> dict[str, Any]:
     """Purge expired attachment rows and their storage objects (§20)."""
     s3_settings = s3_settings_from_env()
     if not s3_settings.endpoint_url or not s3_settings.bucket:
-        logger.info(
-            "attachment cleanup skipped for tenant %s: S3 is not configured", ctx.tenant_id
-        )
+        logger.info("attachment cleanup skipped for tenant %s: S3 is not configured", ctx.tenant_id)
         return {"skipped": "s3_not_configured"}
     s3 = get_s3_client(s3_settings)
 
