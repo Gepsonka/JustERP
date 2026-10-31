@@ -9,6 +9,13 @@ import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
 import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
+import { AccessLayout } from "./access/AccessLayout.js";
+import { InspectorPage } from "./access/InspectorPage.js";
+import { MatrixPage } from "./access/MatrixPage.js";
+import { ModuleProfilesPage } from "./access/ModuleProfilesPage.js";
+import { RoleProfilesPage } from "./access/RoleProfilesPage.js";
+import { RolesPage } from "./access/RolesPage.js";
+import { UserPermissionsPage } from "./access/UserPermissionsPage.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { WidgetGallery } from "./gallery.js";
@@ -72,6 +79,64 @@ export function AppRoutes(): JSX.Element {
             </RouteBoundary>
           }
         />
+        <Route
+          path="/app/admin/access"
+          element={
+            <RouteBoundary name="route:access">
+              <AccessLayout />
+            </RouteBoundary>
+          }
+        >
+          <Route index element={<Navigate to="matrix" replace />} />
+          <Route
+            path="matrix"
+            element={
+              <RouteBoundary name="route:access-matrix">
+                <MatrixPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="roles"
+            element={
+              <RouteBoundary name="route:access-roles">
+                <RolesPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="role-profiles"
+            element={
+              <RouteBoundary name="route:access-role-profiles">
+                <RoleProfilesPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="module-profiles"
+            element={
+              <RouteBoundary name="route:access-module-profiles">
+                <ModuleProfilesPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="user-permissions"
+            element={
+              <RouteBoundary name="route:access-user-permissions">
+                <UserPermissionsPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="inspector"
+            element={
+              <RouteBoundary name="route:access-inspector">
+                <InspectorPage />
+              </RouteBoundary>
+            }
+          />
+        </Route>
         <Route
           path="/app/:entity"
           element={
