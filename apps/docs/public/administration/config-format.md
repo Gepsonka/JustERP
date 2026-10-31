@@ -39,7 +39,7 @@ conflict-detection base), and the `data` mapping:
   data:
     target: crm.Customer
     kind: custom_field
-    payload: {name: x_note, type: data, label: Note}
+    payload: { name: x_note, type: data, label: Note }
 ```
 
 ## Plan actions
@@ -53,15 +53,15 @@ recorded it — re-export, merge, or re-apply with `--force`), and `skip`
 
 ## Kinds and identifiers
 
-| Kind | Source | Identifier |
-| ---- | ------ | ---------- |
-| `modules` | enabled `meta.tenant_module` flags | module name (`core` is always enabled and never disabled) |
-| `roles` | `core.role` definitions | role name |
-| `role_profiles` | `core.role_profile` + member role names | profile name |
-| `module_profiles` | `core.module_profile` | profile name |
-| `customizations` | `meta.customization`, every kind | `target#kind#natural-key`: field name, `field.property`, `role@permlevel`, or the view key; keyless rule sets use a fingerprint suffix and plan edits as delete + create |
-| `settings` | singleton entity documents | entity key (the document name re-derives from the naming series) |
-| `webhooks` | `core.webhook_subscription` | subscription name, plus `secret_ref: "env:VAR_NAME"` |
+| Kind              | Source                                  | Identifier                                                                                                                                                               |
+| ----------------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `modules`         | enabled `meta.tenant_module` flags      | module name (`core` is always enabled and never disabled)                                                                                                                |
+| `roles`           | `core.role` definitions                 | role name                                                                                                                                                                |
+| `role_profiles`   | `core.role_profile` + member role names | profile name                                                                                                                                                             |
+| `module_profiles` | `core.module_profile`                   | profile name                                                                                                                                                             |
+| `customizations`  | `meta.customization`, every kind        | `target#kind#natural-key`: field name, `field.property`, `role@permlevel`, or the view key; keyless rule sets use a fingerprint suffix and plan edits as delete + create |
+| `settings`        | singleton entity documents              | entity key (the document name re-derives from the naming series)                                                                                                         |
+| `webhooks`        | `core.webhook_subscription`             | subscription name, plus `secret_ref: "env:VAR_NAME"`                                                                                                                     |
 
 Validation on apply mirrors the admin endpoints for the same kind: the
 tighten-only rules and the permission ceiling for overrides and rules,

@@ -172,10 +172,27 @@ def parse_desired(document: Mapping[str, Any]) -> TenantConfig:
                         {"field": f"kinds.{kind_name}[{index}]", "message": "must be a mapping"}
                     ],
                 )
-            data = dict(raw.get("data", raw))
-            # File items may carry their identifier/fingerprint alongside
-            # the data; inline API items are bare data mappings.
-            data.pop("identifier", None)
+            # File items wrap the data with identifier/fingerprint; inline
+            # items are bare data mappings (no kind uses a top-level
+            # "data" key, so the wrapped shape is unambiguous).
+            if "data" in raw:
+                if not isinstance(raw["data"], Mapping):
+                    raise errors.ValidationError(
+                        f"config kind {kind_name!r} item {index} 'data' must be a mapping",
+                        field_errors=[
+                            {
+                                "field": f"kinds.{kind_name}[{index}].data",
+                                "message": "must be a mapping",
+                            }
+                        ],
+                    )
+                data = dict(raw["data"])
+            else:
+                data = {
+                    key: value
+                    for key, value in raw.items()
+                    if key not in ("identifier", "fingerprint")
+                }
             stored_fp = raw.get("fingerprint")
             if stored_fp is not None and not isinstance(stored_fp, str):
                 raise errors.ValidationError(
