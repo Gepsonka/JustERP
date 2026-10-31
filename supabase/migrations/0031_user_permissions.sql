@@ -1,4 +1,4 @@
--- Migration 0028: User Permissions (link-value restrictions, issue #92).
+-- Migration 0031: User Permissions (link-value restrictions, issue #92).
 --
 -- A row restricts one user to specific records of one linked entity, e.g.
 -- Company = Acme: the engine compiles every such row into record-rule

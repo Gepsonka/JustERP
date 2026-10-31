@@ -1,4 +1,4 @@
--- 0027: extend the permission model with the ERPNext rights from issue #92.
+-- 0030: extend the permission model with the ERPNext rights from issue #92.
 --
 -- `meta.permission` gains one boolean column per new right: amend, email,
 -- report, import, share and set_user_permissions. All default to false, so

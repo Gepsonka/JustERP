@@ -1,5 +1,5 @@
 -- Role Profiles and Module Profiles (issue #92, slice 1).
--- Forward-only (never edit 0001–0028).
+-- Forward-only (never edit 0001–0031).
 --
 -- A Role Profile is a named bundle of roles: assigning it to users keeps
 -- their memberships in sync when the bundle changes. Sync is a database
