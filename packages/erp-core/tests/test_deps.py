@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import os
+import uuid
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
+import asyncpg
 import pytest
+import pytest_asyncio
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
+from erp_core.db import close_pool
 from erp_core.deps import (
     INVALID_TOKEN_DETAIL,
     configure_verifier,
@@ -23,6 +28,20 @@ def _reset_verifier() -> Iterator[None]:
     configure_verifier(None)
     yield
     configure_verifier(None)
+
+
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _close_engine_pool() -> AsyncIterator[None]:
+    # get_request_context now resolves roles from the database: close the
+    # process-wide pool after every test so a pool bound to one
+    # function-scoped event loop never leaks into the next test.
+    yield
+    await close_pool()
 
 
 def _credentials(scheme: str | None, token: str | None) -> HTTPAuthorizationCredentials | None:
@@ -237,7 +256,9 @@ async def test_valid_token_builds_context() -> None:
 
     assert ctx.user_id == "user-123"
     assert ctx.tenant_id == "tenant-abc"
-    assert ctx.roles == ("Tenant Admin",)
+    # No user_role rows exist for these stub ids, so the JWT hint is
+    # refreshed to the truthful empty set (issue #92: the claim is a hint).
+    assert ctx.roles == ()
 
 
 async def test_valid_service_token_builds_service_context() -> None:
@@ -269,3 +290,77 @@ async def test_valid_service_token_builds_service_context() -> None:
     assert ctx.user_id == "svc-remote-module"
     assert ctx.principal_type == "service"
     assert ctx.scopes == ("stock.read",)
+
+
+async def test_stale_role_hint_is_refreshed_from_database() -> None:
+    """A stale JWT roles claim does not survive contact with the database.
+
+    The token hints at a role the user no longer holds; the context
+    carries the current ``core.user_role`` names instead, so role changes
+    apply to the next request without a token refresh (issue #92).
+    """
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    try:
+        await admin.execute(
+            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+            user_id,
+            f"res92-roles-{user_id.hex}@test.example",
+        )
+        await admin.execute(
+            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
+            tenant_id,
+            "Res92 Roles",
+            f"r92-roles-{tenant_id.hex[:12]}",
+        )
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
+            user_id,
+            tenant_id,
+        )
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
+            uuid.uuid4(),
+            tenant_id,
+        )
+        role_id = await admin.fetchval("SELECT id FROM core.role WHERE tenant_id = $1", tenant_id)
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+            tenant_id,
+            user_id,
+            role_id,
+        )
+        stub = StubJwks()
+        stub.document = {"keys": [RSA_JWK]}
+        configure_verifier(
+            JwtVerifier(
+                JwtSettings(
+                    jwks_url="https://issuer.test/jwks.json",
+                    audience="authenticated",
+                    issuer="https://issuer.test/auth/v1",
+                ),
+                loader=stub,
+            )
+        )
+        token = sign_token(
+            make_claims(
+                sub=str(user_id),
+                tenant_id=str(tenant_id),
+                roles=["Stale Role"],
+            ),
+            RSA_PEM,
+            "RS256",
+            "test-rsa-1",
+        )
+
+        ctx = await get_request_context(_credentials("Bearer", token))
+
+        assert ctx.roles == ("Tenant Admin",)
+    finally:
+        await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
+        await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
+        await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
+        await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
+        await admin.close()

@@ -11,14 +11,20 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
-from erp_core.db import EngineTransaction, MembershipRevokedError, engine_transaction_for
+from erp_core.db import (
+    EngineTransaction,
+    MembershipRevokedError,
+    current_roles_for,
+    engine_transaction_for,
+    get_pool,
+)
 
 __all__ = [
     "CurrentContext",
@@ -53,6 +59,12 @@ class RequestContext:
     Custom Access Token Hook; ``platform_admin`` mirrors the
     ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
     access to platform endpoints only, never to tenant data.
+
+    For user principals ``roles`` is refreshed from ``core.user_role`` on
+    every request (issue #92): the JWT claim is only a hint, so role and
+    Role Profile changes apply to the next request without waiting for a
+    token refresh. Service accounts keep the token hint: they hold no
+    ``core.user_role`` rows and authorize from token claims + scopes.
     """
 
     user_id: str
@@ -149,7 +161,10 @@ async def get_request_context(
         )
     try:
         claims = await get_verifier().verify_token(credentials.credentials.strip())
-        return request_context_from_claims(claims)
+        ctx = request_context_from_claims(claims)
+        if ctx.principal_type == "user":
+            ctx = replace(ctx, roles=await _current_user_roles(ctx.tenant_id, ctx.user_id))
+        return ctx
     except TokenVerificationError as exc:
         logger.info("rejected bearer token: %s", exc)
         raise HTTPException(
@@ -160,6 +175,30 @@ async def get_request_context(
 
 
 CurrentContext = Annotated[RequestContext, Depends(get_request_context)]
+
+
+async def _current_user_roles(tenant_id: str, user_id: str) -> tuple[str, ...]:
+    """Resolve a user's current role names from ``core.user_role``.
+
+    Runs on a pooled connection scoped to the token's tenant, so forced
+    RLS confines the read exactly like the request transaction will. A
+    short transaction keeps the ``set_config`` call transaction-local:
+    ``set_config(..., true)`` outside a transaction would leak the tenant
+    onto the pooled session for its next borrower.
+    """
+    pool = await get_pool()
+    connection = await pool.acquire()
+    try:
+        async with connection.transaction():
+            await connection.execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
+            try:
+                return await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
+            except ValueError:
+                # Not parseable as UUIDs: no user_role row can match, and
+                # the membership check rejects the token afterwards.
+                return ()
+    finally:
+        await pool.release(connection)
 
 
 async def get_request_transaction(
