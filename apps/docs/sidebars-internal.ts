@@ -32,7 +32,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "API",
       link: { type: "doc", id: "api/generic-api" },
-      items: ["api/generic-api", "custom-fields"],
+      items: ["api/generic-api", "api/module-routes", "custom-fields"],
     },
     {
       type: "category",
