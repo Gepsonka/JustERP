@@ -144,6 +144,12 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
                 "responses": {"200": {"description": "Matching documents"}},
             }
         }
+        paths[f"/api/v1/resource/{entity_key}/aggregate"] = {
+            "get": {
+                "summary": f"Aggregate {entity_key} rows by a groupable field",
+                "responses": {"200": {"description": "Groups plus the overall total"}},
+            }
+        }
         paths[f"/api/v1/resource/{entity_key}/{{document_id}}"] = {
             "get": {
                 "summary": f"Read one {entity_key} document",
