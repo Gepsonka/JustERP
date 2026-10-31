@@ -7,11 +7,18 @@ import type {
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomizationItem,
+  CustomizationPreview,
   Document,
   EntityMeta,
   FieldValidationError,
   ListResponse,
+  PropertyOverride,
+  PropertyOverrideCreate,
   TenantMembership,
+  ViewPatch,
+  ViewPatchCreate,
+  ViewPatchUpdate,
 } from "./types.js";
 
 /**
@@ -387,6 +394,94 @@ export function createApiClient(opts: ApiClientOptions) {
     deleteCustomField: (entity: string, name: string): Promise<void> =>
       request<void>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
         method: "DELETE",
+      }),
+
+    /**
+     * The tenant's customization rows in entity scope (#41): view patches,
+     * property overrides and custom fields, with orphan flags and reasons.
+     */
+    listCustomizations: (entity: string, kind?: string): Promise<CustomizationItem[]> => {
+      const query = kind !== undefined ? `?kind=${encodeURIComponent(kind)}` : "";
+      return request<CustomizationItem[]>(`/api/v1/meta/${entity}/customizations${query}`);
+    },
+
+    /** Save the tenant's patch for one view; one row per view (#41). */
+    createViewPatch: (entity: string, payload: ViewPatchCreate): Promise<ViewPatch> =>
+      request<ViewPatch>(`/api/v1/meta/${entity}/view-patches`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Replace the tenant's patch for one view (#41). */
+    updateViewPatch: (entity: string, view: string, payload: ViewPatchUpdate): Promise<ViewPatch> =>
+      request<ViewPatch>(`/api/v1/meta/${entity}/view-patches/${view}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Reset a view to default (delete the tenant's patches for it, #41). */
+    deleteViewPatch: (entity: string, view: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/view-patches/${view}`, {
+        method: "DELETE",
+      }),
+
+    /** Override one property of a module-defined field (#41). */
+    createPropertyOverride: (
+      entity: string,
+      payload: PropertyOverrideCreate,
+    ): Promise<PropertyOverride> =>
+      request<PropertyOverride>(`/api/v1/meta/${entity}/property-overrides`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Change an existing property override (#41). */
+    updatePropertyOverride: (
+      entity: string,
+      field: string,
+      property: string,
+      value: unknown,
+    ): Promise<PropertyOverride> =>
+      request<PropertyOverride>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
+        method: "PATCH",
+        body: JSON.stringify({ value }),
+      }),
+
+    /** Remove a property override (the module default applies again, #41). */
+    deletePropertyOverride: (entity: string, field: string, property: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/property-overrides/${field}/${property}`, {
+        method: "DELETE",
+      }),
+
+    /** Dry-run a patch or override without persisting it (#41). */
+    previewCustomization: (
+      entity: string,
+      payload: Record<string, unknown>,
+    ): Promise<CustomizationPreview> =>
+      request<CustomizationPreview>(`/api/v1/meta/${entity}/customizations/preview`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Orphaned customizations whose target a module upgrade removed (#41). */
+    listOrphans: (entity: string): Promise<CustomizationItem[]> =>
+      request<CustomizationItem[]>(`/api/v1/meta/${entity}/orphans`),
+
+    /** Discard one customization row (orphaned or live, #41). */
+    discardCustomization: (entity: string, id: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/customizations/${id}`, {
+        method: "DELETE",
+      }),
+
+    /** Re-point an orphaned customization at a live target (#41). */
+    repointCustomization: (
+      entity: string,
+      id: string,
+      payload: { target?: string; field?: string },
+    ): Promise<CustomizationItem> =>
+      request<CustomizationItem>(`/api/v1/meta/${entity}/customizations/${id}/repoint`, {
+        method: "POST",
+        body: JSON.stringify(payload),
       }),
 
     getMeta: async (

@@ -21,8 +21,6 @@ feature. Ticket numbers refer to the JustERP issue tracker.
   from the in-app catalog (see [Managing modules](administration/modules.md),
   ticket #84). Installing, upgrading, and uninstalling module code has
   no UI and stays with the platform operator.
-- **Form-layout editor** — the Customize dialog adds data fields only;
-  visually rearranging forms is ticket #41.
 - **Settings in the bundled apps** — the sidebar can show a Settings
   area, but it stays hidden until an enabled app provides a settings
   page, and none of the bundled apps does yet.

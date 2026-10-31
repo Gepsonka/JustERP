@@ -140,6 +140,25 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/meta/{entity}/custom-fields/{field_name}": (
         "test_custom_field_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/meta/{entity}/customizations": ("test_layout_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/view-patches": ("test_layout_routes_are_tenant_scoped",),
+    "PATCH /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/property-overrides": ("test_layout_routes_are_tenant_scoped",),
+    "PATCH /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/meta/{entity}/customizations/preview": ("test_layout_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/{entity}/orphans": ("test_layout_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/customizations/{customization_id}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/meta/{entity}/customizations/{customization_id}/repoint": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
     "GET /api/v1/openapi.json": (
         "test_tenant_openapi_never_leaks_custom_fields",
@@ -753,6 +772,133 @@ async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> No
     assert listed_a.status_code == 200, listed_a.text
     assert [item["name"] for item in listed_a.json()] == ["vip_code"]
     assert listed_a.json()[0]["label"] == "VIP"
+
+
+async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B can neither see nor touch tenant A's layout rows (issue #41)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    try:
+        created_patch = await _request(
+            app_a,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/view-patches",
+            json={"view": "form", "operations": [{"op": "hide", "ref": "f_phone"}]},
+        )
+        assert created_patch.status_code == 201, created_patch.text
+        patch_id = created_patch.json()["id"]
+        created_override = await _request(
+            app_a,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/property-overrides",
+            json={"field": "email", "property": "required", "value": True},
+        )
+        assert created_override.status_code == 201, created_override.text
+
+        # B's lists are empty: A's rows never leak.
+        for path in (
+            f"/api/v1/meta/{WIDGET}/customizations",
+            f"/api/v1/meta/{WIDGET}/orphans",
+        ):
+            listed_b = await _request(app_b, "GET", path)
+            assert listed_b.status_code == 200, listed_b.text
+            assert listed_b.json() == []
+
+        # B's writes against A's rows miss: A's rows stay untouched.
+        assert (
+            await _request(
+                app_b,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/view-patches/form",
+                json={"operations": [{"op": "hide", "ref": "f_email"}]},
+            )
+        ).status_code == 404
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/view-patches/form")
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/property-overrides/email/required",
+                json={"value": False},
+            )
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b, "DELETE", f"/api/v1/meta/{WIDGET}/property-overrides/email/required"
+            )
+        ).status_code == 404
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{patch_id}")
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b,
+                "POST",
+                f"/api/v1/meta/{WIDGET}/customizations/{patch_id}/repoint",
+                json={"target": "form"},
+            )
+        ).status_code == 404
+
+        # B's preview is a dry run against B's own metadata: 200, nothing persists.
+        preview = await _request(
+            app_b,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/customizations/preview",
+            json={
+                "kind": "view_patch",
+                "view": "form",
+                "operations": [{"op": "hide", "ref": "f_email"}],
+            },
+        )
+        assert preview.status_code == 200, preview.text
+        listed_b = await _request(app_b, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert listed_b.status_code == 200, listed_b.text
+        assert listed_b.json() == []
+
+        # A's rows are untouched, and A can update, re-point and discard its own.
+        listed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert listed_a.status_code == 200, listed_a.text
+        assert sorted(item["kind"] for item in listed_a.json()) == [
+            "property_override",
+            "view_patch",
+        ]
+        assert (
+            await _request(
+                app_a,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/view-patches/form",
+                json={"operations": [{"op": "hide", "ref": "f_phone"}]},
+            )
+        ).status_code == 200
+        # The update replaces the row, so the patch has a new id: refetch it.
+        refreshed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert refreshed_a.status_code == 200, refreshed_a.text
+        patch_id = next(item["id"] for item in refreshed_a.json() if item["kind"] == "view_patch")
+        assert (
+            await _request(
+                app_a,
+                "POST",
+                f"/api/v1/meta/{WIDGET}/customizations/{patch_id}/repoint",
+                json={"target": "form"},
+            )
+        ).status_code == 200
+        override_id = next(
+            item["id"] for item in listed_a.json() if item["kind"] == "property_override"
+        )
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}")
+        ).status_code == 204
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
 
 
 async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) -> None:
