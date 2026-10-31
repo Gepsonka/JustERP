@@ -356,6 +356,9 @@ async def _delete_created(config: BenchConfig, created_ids: list[str]) -> int:
 
 async def run_all(config: BenchConfig) -> dict[str, Any]:
     """Run every scenario and return the JSON-serializable report (no cleanup)."""
+    from erp_bench.seed import require_crm_installed
+
+    await require_crm_installed(config)
     os.environ.setdefault("ENGINE_DATABASE_URL", config.engine_dsn)
     ids = member_ids(config.seed)
     app = _app_for(ids["tenant_id"], ids["user_id"])
