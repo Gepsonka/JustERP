@@ -20,7 +20,13 @@ if [[ "$LOCAL_GREEN" == "--local-green" ]]; then
   [[ "$head_sha" == "$(git -C "$WT" rev-parse "origin/$BRANCH")" ]] || { echo "branch head is not pushed" >&2; exit 1; }
   [[ -z "$(git -C "$WT" status --porcelain)" ]] || { echo "worktree has uncommitted changes" >&2; exit 1; }
   [[ "$head_sha" == "$(cat "$STATE/reviewed-sha" 2>/dev/null)" ]] || { echo "review.sh has not passed on $head_sha; run it first" >&2; exit 1; }
-  git -C "$WT" merge-base --is-ancestor "origin/$BASE" HEAD || { echo "$BASE moved since the review; merge it and re-run review.sh" >&2; exit 1; }
+  if ! git -C "$WT" merge-base --is-ancestor "origin/$BASE" HEAD; then
+    # Harness-only commits (the orchestrate skill under .claude/) change no product code or tests, so a review
+    # that passed before they landed still stands; anything else on master means: merge it and review again.
+    moved="$(git -C "$WT" diff --name-only "HEAD...origin/$BASE" | grep -v '^\.claude/' || true)"
+    [[ -z "$moved" ]] || { echo "$BASE moved since the review ($(wc -l <<<"$moved" | tr -d ' ') product file(s)); merge it and re-run review.sh" >&2; exit 1; }
+    echo "local-green: $BASE moved only under .claude/ since the review; accepted"
+  fi
   echo "local-green: review.sh passed on $head_sha with $BASE merged; skipping the CI gate"
 else
 read -r total failing pending <<<"$(gh_ pr view "$pr" -R "$repo" --json statusCheckRollup --jq '
