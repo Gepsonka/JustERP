@@ -43,6 +43,7 @@ from erp_core.metadata.compiler import (
     invalidate_all_cached,
 )
 from fastapi import FastAPI
+from scratch import delete_widget_rows, drop_widget, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -51,7 +52,7 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 ENTITY = "core.Company"
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
@@ -98,6 +99,7 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 @pytest_asyncio.fixture
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant_a = await _make_member(admin, "a")
     tenant_b = await _make_member(admin, "b")
     try:
@@ -109,9 +111,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
-                await admin.execute(
-                    "DELETE FROM crm.customer WHERE tenant_id = $1", tenant["tenant_id"]
-                )
+                await delete_widget_rows(admin, tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -134,6 +134,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             for tenant in (tenant_a, tenant_b):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -189,7 +190,12 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
 async def _create(
     app: FastAPI, body: dict[str, Any] | None = None, entity: str = ENTITY
 ) -> httpx.Response:
-    default_body = {"company_name": "Acme"} if entity == ENTITY else {}
+    if entity == ENTITY:
+        default_body = {"company_name": "Acme"}
+    elif entity == WIDGET:
+        default_body = {"widget_name": "Acme"}
+    else:
+        default_body = {}
     return await _request(app, "POST", f"/api/v1/resource/{entity}", json=body or default_body)
 
 
@@ -589,8 +595,8 @@ async def test_controller_validate_runs_in_lifecycle(seed: dict[str, Any]) -> No
     assert created.json()["company_name"] == "LOWER"
 
 
-def _customer_body(name: str, email: str | None = None) -> dict[str, Any]:
-    body: dict[str, Any] = {"customer_name": name, "status": "Lead"}
+def _widget_body(name: str, email: str | None = None) -> dict[str, Any]:
+    body: dict[str, Any] = {"widget_name": name, "status": "Lead"}
     if email is not None:
         body["email"] = email
     return body
@@ -600,38 +606,38 @@ async def test_duplicate_email_returns_409_with_documented_series_gap(
     seed: dict[str, Any],
 ) -> None:
     app = _app_for(seed["tenant_a"])
-    first = await _create(app, _customer_body("A Corp", "dup@example.com"), entity=CUSTOMER)
+    first = await _create(app, _widget_body("A Corp", "dup@example.com"), entity=WIDGET)
     assert first.status_code == 201, first.text
-    assert first.json()["name"] == "CUST-00001"
+    assert first.json()["name"] == "WDG-00001"
 
-    duplicate = await _create(app, _customer_body("B Corp", "dup@example.com"), entity=CUSTOMER)
+    duplicate = await _create(app, _widget_body("B Corp", "dup@example.com"), entity=WIDGET)
     assert duplicate.status_code == 409, duplicate.text
     body = duplicate.json()
     assert body["type"] == "conflict"
-    assert body["details"]["constraint"] == "uq_customer_tenant_id_email"
+    assert body["details"]["constraint"] == "uq_widget_tenant_id_email"
     assert body["details"]["field"] == "email"
     assert body["errors"] == [{"field": "email", "code": "duplicate", "message": "already exists"}]
     assert "email" in body["title"]
-    assert CUSTOMER in body["title"]
+    assert WIDGET in body["title"]
 
     admin = await _admin()
     try:
         count = await admin.fetchval(
-            "SELECT count(*) FROM crm.customer WHERE tenant_id = $1", seed["tenant_a"]["tenant_id"]
+            "SELECT count(*) FROM t99.widget WHERE tenant_id = $1", seed["tenant_a"]["tenant_id"]
         )
         assert count == 1
     finally:
         await admin.close()
 
-    # Issue #27 default mode: the 409 rollback burns CUST-00002 in the separate
-    # counter transaction, so the retry takes CUST-00003 (gaps allowed, ARCH §24).
-    retry = await _create(app, _customer_body("C Corp", "other@example.com"), entity=CUSTOMER)
+    # Issue #27 default mode: the 409 rollback burns WDG-00002 in the separate
+    # counter transaction, so the retry takes WDG-00003 (gaps allowed, ARCH §24).
+    retry = await _create(app, _widget_body("C Corp", "other@example.com"), entity=WIDGET)
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "CUST-00003"
+    assert retry.json()["name"] == "WDG-00003"
 
 
 async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:
-    """30 concurrent customer creates through the API stay distinct (issue #27).
+    """30 concurrent widget creates through the API stay distinct (issue #27).
 
     Each request holds a request-pool connection while allocating its name;
     the dedicated naming pool keeps this from deadlocking (10 request-pool
@@ -639,7 +645,7 @@ async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) ->
     app = _app_for(seed["tenant_a"])
 
     async def _create_one(index: int) -> str:
-        response = await _create(app, _customer_body(f"Load {index:02d}"), entity=CUSTOMER)
+        response = await _create(app, _widget_body(f"Load {index:02d}"), entity=WIDGET)
         assert response.status_code == 201, response.text
         name = response.json()["name"]
         assert isinstance(name, str)
@@ -652,24 +658,24 @@ async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) ->
 async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     alpha = (
-        await _create(app, _customer_body("Alpha", "alpha@example.com"), entity=CUSTOMER)
+        await _create(app, _widget_body("Alpha", "alpha@example.com"), entity=WIDGET)
     ).json()
-    beta = (await _create(app, _customer_body("Beta", "beta@example.com"), entity=CUSTOMER)).json()
+    beta = (await _create(app, _widget_body("Beta", "beta@example.com"), entity=WIDGET)).json()
 
     conflicted = await _request(
         app,
         "PATCH",
-        f"/api/v1/resource/{CUSTOMER}/{beta['id']}",
+        f"/api/v1/resource/{WIDGET}/{beta['id']}",
         json={"version": beta["version"], "email": "alpha@example.com"},
     )
     assert conflicted.status_code == 409
-    assert conflicted.json()["details"]["constraint"] == "uq_customer_tenant_id_email"
+    assert conflicted.json()["details"]["constraint"] == "uq_widget_tenant_id_email"
     assert conflicted.json()["details"]["field"] == "email"
     assert conflicted.json()["errors"] == [
         {"field": "email", "code": "duplicate", "message": "already exists"}
     ]
 
-    reread = await _request(app, "GET", f"/api/v1/resource/{CUSTOMER}/{beta['id']}")
+    reread = await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{beta['id']}")
     assert reread.status_code == 200
     assert reread.json()["email"] == "beta@example.com"
     assert reread.json()["version"] == beta["version"]
@@ -678,7 +684,7 @@ async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any])
 
 def test_unique_conflict_names_single_field() -> None:
     conflict = unique_conflict_error(
-        "crm.Customer",
+        "t99.Widget",
         "customer_tenant_id_name_key",
         ["tenant_id", "name"],
         {"customer_name", "name", "email", "status"},
@@ -693,13 +699,13 @@ def test_unique_conflict_names_single_field() -> None:
 
 def test_unique_conflict_derives_expression_field_from_name() -> None:
     conflict = unique_conflict_error(
-        "crm.Customer",
-        "uq_customer_tenant_id_email",
+        "t99.Widget",
+        "uq_widget_tenant_id_email",
         ["tenant_id", None],
         {"customer_name", "email", "status"},
     )
     assert "email" in str(conflict)
-    assert conflict.details["constraint"] == "uq_customer_tenant_id_email"
+    assert conflict.details["constraint"] == "uq_widget_tenant_id_email"
     assert conflict.details["field"] == "email"
     assert conflict.field_errors == [
         {"field": "email", "code": "duplicate", "message": "already exists"}
@@ -717,29 +723,29 @@ def test_unique_conflict_generic_when_untellable() -> None:
 
 
 def test_data_violation_error_with_and_without_column() -> None:
-    with_column = data_violation_error("crm.Customer", column="status")
+    with_column = data_violation_error("t99.Widget", column="status")
     assert with_column.field_errors == [{"field": "status", "message": "rejected by the database"}]
-    generic = data_violation_error("crm.Customer", column=None)
+    generic = data_violation_error("t99.Widget", column=None)
     assert generic.field_errors == [{"field": "body", "message": "rejected by the database"}]
 
 
 def test_reraise_db_error_maps_and_passes_through() -> None:
     with pytest.raises(ConflictError):
         reraise_db_error(
-            "crm.Customer",
+            "t99.Widget",
             asyncpg.UniqueViolationError("duplicate key value violates unique constraint"),
             unique_columns={},
             field_names={"email"},
         )
     with pytest.raises(ValidationError):
         reraise_db_error(
-            "crm.Customer",
+            "t99.Widget",
             asyncpg.CheckViolationError("failing row contains bad status"),
             unique_columns={},
             field_names=set(),
         )
     with pytest.raises(RuntimeError, match="boom"):
-        reraise_db_error("crm.Customer", RuntimeError("boom"), unique_columns={}, field_names=set())
+        reraise_db_error("t99.Widget", RuntimeError("boom"), unique_columns={}, field_names=set())
 
 
 def test_parse_order_by_rejects_hostile_column() -> None:
