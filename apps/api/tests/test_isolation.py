@@ -18,6 +18,7 @@ are forced into this suite.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import uuid
@@ -32,9 +33,11 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_api.main import create_app
+from erp_api.resource.attachments import attachment_store
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.storage import S3Settings
 from erp_core.webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 from scratch import (
@@ -118,6 +121,24 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "DELETE /api/v1/resource/{entity}/{document_id}/comments/{comment_id}": (
         "test_comments_cross_tenant_are_404_and_unchanged",
+    ),
+    "POST /api/v1/resource/{entity}/attachments/uploads": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
+    ),
+    "POST /api/v1/resource/{entity}/{document_id}/attachments/uploads": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
+    ),
+    "POST /api/v1/resource/{entity}/attachments/{attachment_id}/finalize": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
+    ),
+    "GET /api/v1/resource/{entity}/{document_id}/attachments": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
+    ),
+    "GET /api/v1/resource/{entity}/attachments/{attachment_id}": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
+    ),
+    "DELETE /api/v1/resource/{entity}/attachments/{attachment_id}": (
+        "test_attachments_cross_tenant_are_404_and_unchanged",
     ),
     "GET /api/v1/resource/{entity}/{document_id}/mentionable": (
         "test_mentionable_cross_tenant_is_404_and_unchanged",
@@ -333,6 +354,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
+                    "DELETE FROM core.attachment WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
                     "DELETE FROM core.comment WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
@@ -526,6 +550,136 @@ async def test_comments_cross_tenant_are_404_and_unchanged(
                 seed["tenant_b"]["tenant_id"],
             )
             == 0
+        )
+    finally:
+        await admin.close()
+
+
+class _FakeS3:
+    """In-memory S3 double for the isolation attachment scenario (no network)."""
+
+    def __init__(self) -> None:
+        self.objects: dict[str, bytes] = {}
+
+    def generate_presigned_url(self, operation: str, Params: dict[str, Any], ExpiresIn: int) -> str:
+        return f"https://fake-s3.test/{operation}/{Params['Key']}?exp={ExpiresIn}"
+
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        if Key not in self.objects:
+            raise _FakeMissing()
+        return {"ContentLength": len(self.objects[Key])}
+
+    def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
+        if Key not in self.objects:
+            raise _FakeMissing()
+        return {"Body": io.BytesIO(self.objects[Key])}
+
+    def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        self.objects.pop(Key, None)
+        return {}
+
+
+class _FakeMissing(Exception):
+    """Missing-key error shaped like botocore's (``response`` + name)."""
+
+    def __init__(self) -> None:
+        super().__init__("NoSuchKey")
+        self.response = {"Error": {"Code": "NoSuchKey"}}
+
+
+def _app_with_fake_s3(member: dict[str, UUID], fake: _FakeS3) -> FastAPI:
+    app = _app_for(member)
+
+    def _override_store() -> tuple[_FakeS3, S3Settings]:
+        return fake, S3Settings(
+            endpoint_url="https://fake-s3.test",
+            access_key="test",
+            secret_key="test",
+            bucket="justerp-test",
+        )
+
+    app.dependency_overrides[attachment_store] = _override_store
+    return app
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_attachments_cross_tenant_are_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's token gets 404 on tenant A's files and changes nothing."""
+    fake = _FakeS3()
+    app_a = _app_with_fake_s3(seed["tenant_a"], fake)
+    app_b = _app_with_fake_s3(seed["tenant_b"], fake)
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document_id = created.json()["id"]
+    uploads = f"/api/v1/resource/{entity}/{document_id}/attachments/uploads"
+
+    requested = await _request(
+        app_a,
+        "POST",
+        uploads,
+        json={"filename": "own.pdf", "size": 5, "content_type": "application/pdf"},
+    )
+    assert requested.status_code == 201, requested.text
+    attachment_id = requested.json()["id"]
+    item = f"/api/v1/resource/{entity}/attachments/{attachment_id}"
+
+    admin = await _admin()
+    try:
+        key = await admin.fetchval(
+            "SELECT storage_key FROM core.attachment WHERE id = $1", UUID(attachment_id)
+        )
+    finally:
+        await admin.close()
+    fake.objects[str(key)] = b"hello"
+    finalized = await _request(app_a, "POST", f"{item}/finalize", json={})
+    assert finalized.status_code == 200, finalized.text
+
+    # Every route touching A's file or document 404s for B...
+    assert (
+        await _request(app_b, "GET", f"/api/v1/resource/{entity}/{document_id}/attachments")
+    ).status_code == 404
+    assert (await _request(app_b, "GET", item)).status_code == 404
+    assert (await _request(app_b, "DELETE", item)).status_code == 404
+    assert (
+        await _request(
+            app_b,
+            "POST",
+            uploads,
+            json={"filename": "evil.pdf", "size": 5, "content_type": "application/pdf"},
+        )
+    ).status_code == 404
+    assert (await _request(app_b, "POST", f"{item}/finalize", json={})).status_code == 404
+    # ...while a parentless upload lands in B's own tenant, like any create.
+    own = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/resource/{entity}/attachments/uploads",
+        json={"filename": "mine.pdf", "size": 5, "content_type": "application/pdf"},
+    )
+    assert own.status_code == 201, own.text
+
+    # A's file is unchanged and downloadable; B holds only its own pending row.
+    listed = await _request(app_a, "GET", f"/api/v1/resource/{entity}/{document_id}/attachments")
+    assert listed.status_code == 200, listed.text
+    assert [row["id"] for row in listed.json()["items"]] == [attachment_id]
+    admin = await _admin()
+    try:
+        assert (
+            await admin.fetchval(
+                "SELECT status FROM core.attachment WHERE id = $1", UUID(attachment_id)
+            )
+            == "attached"
+        )
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM core.attachment WHERE tenant_id = $1",
+                seed["tenant_b"]["tenant_id"],
+            )
+            == 1
         )
     finally:
         await admin.close()

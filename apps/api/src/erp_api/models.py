@@ -90,6 +90,14 @@ def _select_choices(field: CompiledField) -> list[str] | None:
 
 def python_type_for(field: CompiledField) -> Any:
     """Map a metadata field type onto a Pydantic field annotation (§7.2)."""
+    if field.type == "attachment":
+        # Virtual field (§20): files live in ``core.attachment`` and are
+        # bound to the parent by the resource layer, so the parent model
+        # only carries the claimed attachment ids.
+        return list[str] | None
+    if field.type == "image":
+        # Virtual field (§20): one attachment id or null, like ``attachment``.
+        return str | None
     if field.type in _TEXT_TYPES:
         return str
     if field.type == "int":
@@ -137,6 +145,10 @@ class WriteSpec:
         #: ``table`` field name -> child entity key. Table fields are
         #: writable but live in the child table, never in a parent column.
         self.child_targets: dict[str, str] = {}
+        #: ``attachment``/``image`` field name -> field type. Attachment fields
+        #: are writable but virtual (§20): the ids live in ``core.attachment``
+        #: and are claimed by the resource layer, never stored on the parent.
+        self.attachment_fields: dict[str, str] = {}
         self.is_child: bool = entity.is_child
         #: Column fields flagged ``in_list_view``: the metadata sync keeps a
         #: ``(tenant_id, column, id)`` access-path index for each (ADR 0006),
@@ -158,6 +170,16 @@ class WriteSpec:
                     self.required.add(item.name)
                 # Rows are validated and stored by the resource layer, so the
                 # parent model accepts an omitted table field as no rows.
+                definitions[item.name] = (python_type_for(item), Field(default=None))
+                continue
+            if item.type in ("attachment", "image"):
+                self.attachment_fields[item.name] = item.type
+                if item.allow_on_submit:
+                    self.allow_on_submit.add(item.name)
+                if item.required:
+                    self.required.add(item.name)
+                # Claimed by the resource layer after the write; the parent
+                # model accepts the ids (attachment) or one id (image).
                 definitions[item.name] = (python_type_for(item), Field(default=None))
                 continue
             if item.allow_on_submit:
@@ -201,12 +223,16 @@ class WriteSpec:
 
         ``table`` values are excluded from both: child rows live in the
         child table and are written by the resource layer, never as parent
-        columns.
+        columns. ``attachment``/``image`` values are excluded the same way:
+        their ids live in ``core.attachment`` and are claimed after the write.
         """
         custom_names = set(self.custom_fields)
         table_names = set(self.child_targets)
+        attachment_names = set(self.attachment_fields)
         columns = {
-            k: v for k, v in values.items() if k not in custom_names and k not in table_names
+            k: v
+            for k, v in values.items()
+            if k not in custom_names and k not in table_names and k not in attachment_names
         }
         custom = {k: v for k, v in values.items() if k in custom_names}
         return columns, custom

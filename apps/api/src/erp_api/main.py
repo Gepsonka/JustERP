@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -10,6 +11,7 @@ from erp_core import db, errors
 from erp_core.deps import CurrentContext
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.registration import RouterRegistration
+from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -44,6 +46,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Warm up the ``erp_engine`` pool; listen for metadata invalidation."""
     del app  # the pool is process-wide (see ``erp_core.db``).
     await db.get_pool()
+    await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
     try:
         yield
@@ -53,6 +56,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             with suppress(asyncio.CancelledError):
                 await listener
         await db.close_pool()
+
+
+async def _ensure_storage_bucket() -> None:
+    """Create the attachments bucket when S3 is configured (``ARCHITECTURE.md`` §20).
+
+    Best-effort at boot so `docker compose up` leaves a usable bucket
+    behind: storage hiccups warn and never block the API itself.
+    """
+    try:
+        settings = s3_settings_from_env()
+        if not settings.endpoint_url or not settings.bucket:
+            return
+        await asyncio.to_thread(ensure_bucket, get_s3_client(settings), settings.bucket)
+    except Exception:
+        logging.getLogger(__name__).warning("storage bucket check skipped", exc_info=True)
 
 
 def create_app(

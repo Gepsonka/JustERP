@@ -9,6 +9,10 @@
     "label": { "type": "string" },
     "submittable": { "type": "boolean" },
     "singleton": { "type": "boolean" },
+    "attachments": {
+      "type": "boolean",
+      "description": "Show the attachments section on the document form (§20). Files are stored in core.attachment on RustFS/S3, never on the document row."
+    },
     "naming": {
       "type": "object",
       "properties": {

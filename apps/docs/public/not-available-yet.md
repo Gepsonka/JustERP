@@ -31,7 +31,6 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 - **Reports** (#53) and **print formats** (#51) — there is no report
   builder or print rendering yet.
-- **Attachments** — records have no file attachments yet (#34).
 
 ## Modules
 

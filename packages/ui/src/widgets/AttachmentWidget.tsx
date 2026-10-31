@@ -6,12 +6,26 @@ import { X } from "lucide-react";
 import { Button } from "../components/ui/button.js";
 import { FieldShell, isLocked } from "./field.js";
 
+/** Size and finalize date under a file name (`(12 KB, 2026-10-26)`). */
+function FileMeta({ ref }: { ref: AttachmentRef }): JSX.Element | null {
+  const size = formatSize(ref.size);
+  // ISO date part only: deterministic across locales, no timezone shift.
+  const date = ref.attachedAt !== undefined ? ref.attachedAt.slice(0, 10) : "";
+  const text = [size, date].filter((part) => part.length > 0).join(", ");
+  if (text.length === 0) return null;
+  return <span className="text-muted-foreground"> ({text})</span>;
+}
+
 /** A file attached to an `attachment` or `image` field. */
 export interface AttachmentRef {
+  /** Storage id once uploaded (absent for local-only files). */
+  id?: string;
   name: string;
   url?: string;
   size?: number;
   type?: string;
+  /** Finalize time (ISO) once stored; shown as the file's date. */
+  attachedAt?: string;
 }
 
 /** Extra props the renderer may pass; all optional so registry use still works. */
@@ -60,6 +74,7 @@ export function AttachmentWidget(
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
   const [pending, setPending] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const refs = asRefs(value);
   const accept =
     props.acceptOverride ??
@@ -68,6 +83,7 @@ export function AttachmentWidget(
   const takeFiles = (files: FileList | File[]): void => {
     const list = Array.from(files);
     if (list.length === 0) return;
+    setUploadError(null);
     if (props.onUpload === undefined) {
       const local = list.map((file) => ({
         name: file.name,
@@ -86,7 +102,9 @@ export function AttachmentWidget(
         onChange(props.single === true ? (uploaded[0] ?? null) : [...refs, ...uploaded]);
       })
       .catch(() => {
-        // Failed uploads keep the previous attachments.
+        // Failed uploads keep the previous attachments and say so: the
+        // files stay selectable, so retrying is one more picker open.
+        setUploadError("Upload failed. Check the file and try again.");
       })
       .finally(() => setPending(false));
   };
@@ -144,6 +162,11 @@ export function AttachmentWidget(
                   Uploading…
                 </p>
               ) : null}
+              {uploadError !== null ? (
+                <p className="mt-1 text-sm text-destructive" role="alert">
+                  {uploadError}
+                </p>
+              ) : null}
             </div>
           )}
           {refs.length === 0 ? (
@@ -171,10 +194,19 @@ export function AttachmentWidget(
                     />
                   ) : null}
                   <span className="min-w-0 flex-1 truncate text-sm text-foreground">
-                    {ref.name}
-                    {formatSize(ref.size).length > 0 ? (
-                      <span className="text-muted-foreground"> ({formatSize(ref.size)})</span>
-                    ) : null}
+                    {ref.url !== undefined ? (
+                      <a
+                        href={ref.url}
+                        download={ref.name}
+                        className="underline"
+                        aria-label={`Download ${ref.name}`}
+                      >
+                        {ref.name}
+                      </a>
+                    ) : (
+                      ref.name
+                    )}
+                    <FileMeta ref={ref} />
                   </span>
                   {locked ? null : (
                     <Button

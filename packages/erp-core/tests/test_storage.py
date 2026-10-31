@@ -28,6 +28,15 @@ class StubClient:
         self.created.append(Bucket)
         return {}
 
+    def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        raise _client_error("404")
+
+    def get_object(self, Bucket: str, Key: str, Range: str | None = None) -> dict[str, Any]:
+        raise _client_error("NoSuchKey")
+
+    def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+        return {}
+
 
 def _client_error(code: str) -> ClientError:
     return ClientError({"Error": {"Code": code, "Message": "test"}}, "HeadBucket")

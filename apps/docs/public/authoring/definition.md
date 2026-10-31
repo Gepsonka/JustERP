@@ -55,6 +55,7 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 | `label`         | string   | Human-readable label                                                                                                                |
 | `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                             |
 | `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                  |
+| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row       |
 | `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation |
 | `title_field`   | string   | Field shown as the document title                                                                                                   |
 | `search_fields` | string[] | Fields the search endpoint matches                                                                                                  |
@@ -82,6 +83,14 @@ Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `select`, `multi_select`, `link`, `dynamic_link`, `table`, `attachment`,
 `image`, `json`, `computed`. `computed` is reserved — nothing reads it
 yet; compute derived values in a `before_validate` hook instead.
+
+`attachment` holds many files, `image` holds one picture. Both are
+virtual: no column is created and the form reads/writes attachment ids
+(a list for `attachment`, one id or null for `image`) while the files
+themselves live in `core.attachment` on RustFS/S3 (see the [storage and
+security notes](/internal/api/attachments)). Pictures are
+verified as real PNG/JPEG/GIF/WebP images at upload — anything else,
+including SVG, is refused for `image` fields.
 
 ### Importability
 

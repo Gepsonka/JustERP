@@ -20,6 +20,11 @@ from erp_core.settings import (
 )
 
 from erp_api.models import get_write_spec
+from erp_api.resource.attachments import (
+    claim_attachment_fields,
+    parse_attachment_claims,
+    sync_attachment_fields,
+)
 from erp_api.resource.children import (
     _insert_child_rows,
     _prepare_child_rows,
@@ -414,6 +419,13 @@ async def create_document(
             parent_field=field_name,
             rows=rows,
         )
+    if spec.attachment_fields:
+        # Bind claimed uploads to the new document (§20); misuse (another
+        # tenant's id, an attached row) fails the whole write (400/404).
+        claims = parse_attachment_claims(validated, set(spec.attachment_fields), spec.field_types)
+        await claim_attachment_fields(
+            engine, entity_key=entity_key, document_id=document_id, claims=claims
+        )
 
     await hooks.dispatch(entity_key, "after_insert", doc, ctx, controller=controller)
     if ctx.document_id is None:
@@ -522,11 +534,24 @@ async def patch_document(
         writable=writable,
         known={name for name, _ in levels},
     )
-    if not validated and not prepared_children:
+    cleared_attachments = {
+        field_name
+        for field_name in spec.attachment_fields
+        if field_name in body and body[field_name] is None
+    }
+    if not validated and not prepared_children and not cleared_attachments:
         raise errors.ValidationError(
             f"PATCH {entity_key} carries no changes",
             field_errors=[{"field": "body", "message": "at least one writable field is required"}],
         )
+    attachment_claims: dict[str, list[str]] = {}
+    if spec.attachment_fields:
+        # Explicit null clears the field; omitted fields stay untouched.
+        attachment_claims = parse_attachment_claims(
+            validated, set(spec.attachment_fields), spec.field_types
+        )
+        for field_name in cleared_attachments:
+            attachment_claims[field_name] = []
     await _validate_link_values(
         engine,
         entity_key=entity_key,
@@ -615,6 +640,16 @@ async def patch_document(
             child_bundle=child_bundle,
             parent_id=document_id,
             incoming=rows,
+        )
+    if attachment_claims:
+        # Claim new uploads, soft-delete ids removed from each field (§20).
+        await sync_attachment_fields(
+            engine,
+            entity_key=entity_key,
+            document_id=document_id,
+            claims=attachment_claims,
+            attachment_fields=set(spec.attachment_fields),
+            field_types=spec.field_types,
         )
 
     await hooks.dispatch(entity_key, "after_update", doc, ctx, controller=controller)
