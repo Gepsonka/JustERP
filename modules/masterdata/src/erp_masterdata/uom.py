@@ -10,8 +10,9 @@ convert — mixing mass and length is a data error, not a factor of one
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Mapping
 from decimal import Decimal
-from typing import TYPE_CHECKING, Final, Mapping
+from typing import TYPE_CHECKING, Final
 from uuid import UUID
 
 from erp_masterdata.errors import (
@@ -115,8 +116,7 @@ async def convert_uom(
         tenant_id,
     )
     units = await connection.fetch(
-        "select id, category from masterdata.uom"
-        " where tenant_id = $1 and deleted_at is null",
+        "select id, category from masterdata.uom where tenant_id = $1 and deleted_at is null",
         tenant_id,
     )
     graph: dict[UUID, GraphNode] = {
@@ -124,9 +124,7 @@ async def convert_uom(
     }
     for row in rows:
         if str(row["from_category"]) != str(row["to_category"]):
-            raise UomCategoryError(
-                "A stored conversion connects two categories; fix the data."
-            )
+            raise UomCategoryError("A stored conversion connects two categories; fix the data.")
         source = UUID(str(row["from_uom"]))
         node = graph.get(source)
         if node is None:  # pragma: no cover - join keeps rows consistent

@@ -43,9 +43,7 @@ from erp_masterdata.money import round_currency
         ("0", 2, "half_up", "0.00"),
     ],
 )
-def test_round_currency_table(
-    amount: str | int, places: int, rounding: str, expected: str
-) -> None:
+def test_round_currency_table(amount: str | int, places: int, rounding: str, expected: str) -> None:
     assert round_currency(Decimal(amount), decimal_places=places, rounding=rounding) == Decimal(
         expected
     )

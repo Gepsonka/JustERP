@@ -34,8 +34,8 @@ from erp_masterdata.uom import UOM_SERVICE, UomService, convert_uom, resolve_fac
 __all__ = [
     "CURRENCY_SERVICE",
     "UOM_SERVICE",
-    "MasterdataModule",
     "MasterdataError",
+    "MasterdataModule",
     "MissingConversionError",
     "MissingRateError",
     "UnknownCurrencyError",

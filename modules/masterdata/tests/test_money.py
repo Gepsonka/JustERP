@@ -45,15 +45,14 @@ async def tenant() -> AsyncIterator[UUID]:
             f"Masterdata45 {tenant_id.hex[:12]}",
             f"md45-{tenant_id.hex[:12]}",
         )
-        await conn.execute('INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
-                           user_id, tenant_id)
+        await conn.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+        )
         await ensure_fixtures(conn, tenant_id=tenant_id, user_id=user_id)
         yield tenant_id
     finally:
         for table in ("currency_rate", "currency", "uom_conversion", "uom", "country"):
-            await conn.execute(
-                f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id
-            )
+            await conn.execute(f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id)
         await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await conn.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         await conn.execute("DELETE FROM auth.users WHERE id = $1", user_id)
@@ -93,20 +92,32 @@ async def test_rate_lookup_prefers_latest_and_inverse(tenant: UUID) -> None:
             Decimal("0.92"),
         )
         assert await get_rate(
-            conn, tenant_id=tenant, from_currency=ids["USD"], to_currency=ids["EUR"],
+            conn,
+            tenant_id=tenant,
+            from_currency=ids["USD"],
+            to_currency=ids["EUR"],
             on_date=date(2026, 2, 15),
         ) == Decimal("0.92")
         assert await get_rate(
-            conn, tenant_id=tenant, from_currency=ids["USD"], to_currency=ids["EUR"],
+            conn,
+            tenant_id=tenant,
+            from_currency=ids["USD"],
+            to_currency=ids["EUR"],
             on_date=date(2026, 1, 15),
         ) == Decimal("0.90")
         # The inverse pair derives EUR -> USD without a stored row.
         assert await get_rate(
-            conn, tenant_id=tenant, from_currency=ids["EUR"], to_currency=ids["USD"],
+            conn,
+            tenant_id=tenant,
+            from_currency=ids["EUR"],
+            to_currency=ids["USD"],
             on_date=date(2026, 2, 15),
         ) == pytest.approx(Decimal("1") / Decimal("0.92"))
         assert await get_rate(
-            conn, tenant_id=tenant, from_currency=ids["USD"], to_currency=ids["USD"],
+            conn,
+            tenant_id=tenant,
+            from_currency=ids["USD"],
+            to_currency=ids["USD"],
             on_date=date(2026, 2, 15),
         ) == Decimal(1)
     finally:
@@ -119,15 +130,21 @@ async def test_rate_lookup_missing_raises(tenant: UUID) -> None:
         ids = await _ids(conn, tenant)
         with pytest.raises(MissingRateError):
             await get_rate(
-                conn, tenant_id=tenant, from_currency=ids["USD"],
-                to_currency=ids["EUR"], on_date=date(2026, 1, 1),
+                conn,
+                tenant_id=tenant,
+                from_currency=ids["USD"],
+                to_currency=ids["EUR"],
+                on_date=date(2026, 1, 1),
             )
         # Unknown ids simply match no quote; conversion names the bad id
         # when a quote exists (see the convert test below).
         with pytest.raises(MissingRateError):
             await get_rate(
-                conn, tenant_id=tenant, from_currency=uuid.uuid4(),
-                to_currency=ids["EUR"], on_date=date(2026, 1, 1),
+                conn,
+                tenant_id=tenant,
+                from_currency=uuid.uuid4(),
+                to_currency=ids["EUR"],
+                on_date=date(2026, 1, 1),
             )
     finally:
         await conn.close()
@@ -148,8 +165,12 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
             Decimal("0.90"),
         )
         converted = await convert_currency(
-            conn, tenant_id=tenant, amount=Decimal("10"), from_currency=ids["USD"],
-            to_currency=ids["EUR"], on_date=date(2026, 3, 2),
+            conn,
+            tenant_id=tenant,
+            amount=Decimal("10"),
+            from_currency=ids["USD"],
+            to_currency=ids["EUR"],
+            on_date=date(2026, 3, 2),
         )
         assert converted == Decimal("9.00")
         # JPY keeps whole yen: 10 USD at 149.6 JPY/USD rounds to 1496.
@@ -164,8 +185,12 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
             Decimal("149.6"),
         )
         assert await convert_currency(
-            conn, tenant_id=tenant, amount=Decimal("10"), from_currency=ids["USD"],
-            to_currency=ids["JPY"], on_date=date(2026, 3, 2),
+            conn,
+            tenant_id=tenant,
+            amount=Decimal("10"),
+            from_currency=ids["USD"],
+            to_currency=ids["JPY"],
+            on_date=date(2026, 3, 2),
         ) == Decimal("1496")
         # With a quote present, a deleted currency is named, not hidden.
         await conn.execute(
@@ -175,8 +200,11 @@ async def test_convert_currency_rounds_to_target(tenant: UUID) -> None:
         )
         with pytest.raises(UnknownCurrencyError):
             await convert_currency(
-                conn, tenant_id=tenant, amount=Decimal("10"),
-                from_currency=ids["USD"], to_currency=ids["EUR"],
+                conn,
+                tenant_id=tenant,
+                amount=Decimal("10"),
+                from_currency=ids["USD"],
+                to_currency=ids["EUR"],
                 on_date=date(2026, 3, 2),
             )
     finally:

@@ -68,14 +68,13 @@ async def tenant() -> AsyncIterator[tuple[asyncpg.Connection, UUID, UUID]]:
             f"Fixtures45 {tenant_id.hex[:12]}",
             f"fix45-{tenant_id.hex[:12]}",
         )
-        await conn.execute('INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)',
-                           user_id, tenant_id)
+        await conn.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+        )
         yield conn, tenant_id, user_id
     finally:
         for table in ("currency_rate", "currency", "uom_conversion", "uom", "country"):
-            await conn.execute(
-                f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id
-            )
+            await conn.execute(f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant_id)
         await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
         await conn.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         await conn.execute("DELETE FROM auth.users WHERE id = $1", user_id)
@@ -102,11 +101,13 @@ async def test_ensure_fixtures_seeds_everything(
     assert usd["symbol"] == "$"
     assert usd["decimal_places"] == 2
     assert usd["rounding"] == "half_up"
-    assert await conn.fetchval(
-        "select decimal_places from masterdata.currency"
-        " where tenant_id = $1 and code = 'JPY'",
-        tenant_id,
-    ) == 0
+    assert (
+        await conn.fetchval(
+            "select decimal_places from masterdata.currency where tenant_id = $1 and code = 'JPY'",
+            tenant_id,
+        )
+        == 0
+    )
     germany = await conn.fetchrow(
         "select alpha2, alpha3, country_name, numeric_code, calling_code, currency"
         " from masterdata.country where tenant_id = $1 and alpha2 = 'DE'",
@@ -136,9 +137,12 @@ async def test_ensure_fixtures_is_idempotent(
     assert sum(first.values()) > 0
     second = await ensure_fixtures(conn, tenant_id=tenant_id, user_id=user_id)
     assert second == {"currency": 0, "uom": 0, "country": 0, "uom_conversion": 0}
-    assert await conn.fetchval(
-        "select count(*) from masterdata.currency where tenant_id = $1", tenant_id
-    ) == first["currency"]
+    assert (
+        await conn.fetchval(
+            "select count(*) from masterdata.currency where tenant_id = $1", tenant_id
+        )
+        == first["currency"]
+    )
 
 
 async def test_ensure_fixtures_keeps_tenant_edits(

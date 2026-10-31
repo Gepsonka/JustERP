@@ -9,9 +9,10 @@ issue #45).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from datetime import date
-from decimal import Decimal, InvalidOperation, ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP
-from typing import TYPE_CHECKING, Any, Final, Mapping
+from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, Decimal, InvalidOperation
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from erp_masterdata.errors import MasterdataError, MissingRateError, UnknownCurrencyError
@@ -50,9 +51,7 @@ def _coerce_amount(amount: Decimal | str | int) -> Decimal:
             return Decimal(amount)
         except InvalidOperation as exc:
             raise MasterdataError(f"Invalid amount {amount!r}: not a decimal number.") from exc
-    raise MasterdataError(
-        f"Invalid amount {amount!r}: expected Decimal, str or int, never float."
-    )
+    raise MasterdataError(f"Invalid amount {amount!r}: expected Decimal, str or int, never float.")
 
 
 def round_currency(
@@ -99,7 +98,7 @@ async def _currency_or_raise(
     )
     if row is None:
         raise UnknownCurrencyError(f"Unknown currency {currency_id} for this tenant.")
-    return row
+    return {key: row[key] for key in row.keys()}  # noqa: SIM118
 
 
 async def get_rate(
@@ -145,9 +144,7 @@ async def get_rate(
     )
     if inverse is not None:
         return Decimal(1) / Decimal(inverse["rate"])
-    raise MissingRateError(
-        f"No rate for this currency pair on or before {on_date.isoformat()}."
-    )
+    raise MissingRateError(f"No rate for this currency pair on or before {on_date.isoformat()}.")
 
 
 async def convert_currency(

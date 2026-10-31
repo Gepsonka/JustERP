@@ -40,9 +40,7 @@ pytestmark = pytest.mark.db
 TABLES = ("currency_rate", "currency", "uom_conversion", "uom", "country")
 
 
-async def _make_member(
-    admin: asyncpg.Connection, tag: str, roles: list[str]
-) -> dict[str, Any]:
+async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     await admin.execute(
@@ -134,13 +132,9 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
                     await admin.execute(
                         f"DELETE FROM masterdata.{table} WHERE tenant_id = $1", tenant
                     )
-                await admin.execute(
-                    "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant
-                )
+                await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant)
-                await admin.execute(
-                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant
-                )
+                await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant)
@@ -286,9 +280,7 @@ async def test_rows_never_cross_tenants(tenants: dict[str, Any]) -> None:
     assert listing.status_code == 200, listing.text
     assert len(listing.json()["items"]) == 0
 
-    fetched = await _request(
-        theirs, "GET", f"/api/v1/resource/masterdata.Currency/{created['id']}"
-    )
+    fetched = await _request(theirs, "GET", f"/api/v1/resource/masterdata.Currency/{created['id']}")
     assert fetched.status_code == 404
 
 
@@ -329,9 +321,7 @@ def test_module_registers_named_services() -> None:
         root = Path(__file__).resolve().parents[3] / "modules"
         entries = {
             "core": ModuleEntry(load_manifest(root / "core" / "module.yaml"), CoreModule()),
-            "masterdata": ModuleEntry(
-                load_manifest(root / "masterdata" / "module.yaml"), module
-            ),
+            "masterdata": ModuleEntry(load_manifest(root / "masterdata" / "module.yaml"), module),
         }
         result = await register_modules(entries)
         assert result.order == ("core", "masterdata")
