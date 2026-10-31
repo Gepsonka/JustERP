@@ -19,6 +19,12 @@ export interface ModuleSummary {
   dependents: string[];
 }
 
+/** One entity a module provides: its key plus the display label. */
+export interface ProvidedEntity {
+  key: string;
+  label: string;
+}
+
 /** Full detail: everything in the summary plus manifest metadata. */
 export interface ModuleDetail extends ModuleSummary {
   description: string | null;
@@ -28,6 +34,8 @@ export interface ModuleDetail extends ModuleSummary {
   depends: string[];
   auto_install: boolean | string[];
   demo: string[];
+  provides_entities: ProvidedEntity[];
+  provides_roles: string[];
 }
 
 /** Result of `POST /api/v1/modules/{name}/enable` (preview or apply). */

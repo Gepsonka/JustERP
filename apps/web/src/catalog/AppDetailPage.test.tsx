@@ -32,6 +32,8 @@ function detail(overrides: Partial<ModuleDetail> = {}): ModuleDetail {
     depends: ["stock"],
     auto_install: false,
     demo: [],
+    provides_entities: [{ key: "crm.Customer", label: "Customers" }],
+    provides_roles: ["Sales User"],
     ...overrides,
   };
 }
@@ -116,6 +118,23 @@ describe("AppDetailPage", () => {
     expect(screen.getByText("Disabled")).toBeVisible();
     expect(screen.getByText("https://example.com/crm")).toBeVisible();
     expect(screen.getByRole("link", { name: "← Back to Apps" })).toHaveAttribute("href", "/apps");
+  });
+
+  it("renders provided entities and roles with labels", async () => {
+    stubBackend(detail(), []);
+    renderDetail();
+
+    expect(await screen.findByText("Provides")).toBeVisible();
+    expect(screen.getByText("Customers")).toBeVisible();
+    expect(screen.getByText("Sales User")).toBeVisible();
+  });
+
+  it("shows an empty state when the module provides nothing", async () => {
+    stubBackend(detail({ provides_entities: [], provides_roles: [] }), []);
+    renderDetail();
+
+    expect(await screen.findByText("Provides")).toBeVisible();
+    expect(screen.getByText("This module does not provide entities or roles.")).toBeVisible();
   });
 
   it("shows the operator note instead of Enable for not-installed modules", async () => {

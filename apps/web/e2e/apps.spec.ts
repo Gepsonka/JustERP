@@ -35,6 +35,8 @@ interface StubModule {
   version: string;
   depends: string[];
   description: string;
+  provides_entities: { key: string; label: string }[];
+  provides_roles: string[];
 }
 
 const BASE_MODULES: StubModule[] = [
@@ -50,6 +52,8 @@ const BASE_MODULES: StubModule[] = [
     version: "1.4.0",
     depends: ["stock"],
     description: "Full pipeline management for sales teams.",
+    provides_entities: [{ key: "crm.Lead", label: "Leads" }],
+    provides_roles: ["Sales User"],
   },
   {
     name: "stock",
@@ -63,6 +67,8 @@ const BASE_MODULES: StubModule[] = [
     version: "2.1.0",
     depends: [],
     description: "Warehouses, stock moves and counts.",
+    provides_entities: [],
+    provides_roles: [],
   },
 ];
 
@@ -233,11 +239,15 @@ test("tenant admin enables an app end to end (desktop, light)", async ({ page })
   await expect(main.getByRole("link", { name: /CRM — Disabled/ })).toBeVisible();
   await expect(main.getByRole("link", { name: /Inventory/ })).toHaveCount(0);
 
-  // Detail page: description, version, dependencies and the Enable action.
+  // Detail page: description, version, dependencies, provides and the
+  // Enable action. The breadcrumb shows the module title, not its key.
   await main.getByRole("link", { name: /CRM — Disabled/ }).click();
   await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
   await expect(page.getByText("Full pipeline management for sales teams.")).toBeVisible();
   await expect(page.getByText("1.4.0")).toBeVisible();
+  await expect(page.getByText("Leads", { exact: true })).toBeVisible();
+  await expect(page.getByText("Sales User")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("CRM");
 
   // Preview first: the dialog names the dependency, then applies.
   await page.getByRole("button", { name: "Enable", exact: true }).click();
@@ -270,6 +280,8 @@ test("disabling previews the cascade and needs acknowledgement (desktop, dark)",
 
   await page.goto("/apps/stock");
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await expect(page.getByText("This module does not provide entities or roles.")).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Inventory");
   await page.getByRole("button", { name: "Disable", exact: true }).click();
 
   // The preview names the dependent first; confirmation stays disabled
@@ -297,6 +309,7 @@ test("catalog and detail render at 375px (light)", async ({ page }) => {
   await page.getByRole("link", { name: /Inventory — Enabled/ }).click();
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
   await expect(page.getByText("Warehouses, stock moves and counts.")).toBeVisible();
+  await expect(page.getByText("This module does not provide entities or roles.")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

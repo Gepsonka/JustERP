@@ -186,6 +186,42 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
+          <CardTitle>Provides</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {module.provides_entities.length === 0 && module.provides_roles.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              This module does not provide entities or roles.
+            </p>
+          ) : (
+            <div className="space-y-4">
+              {module.provides_entities.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-medium">Entities</h3>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                    {module.provides_entities.map((entity) => (
+                      <li key={entity.key}>{entity.label}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {module.provides_roles.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-medium">Roles</h3>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                    {module.provides_roles.map((role) => (
+                      <li key={role}>{role}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
           <CardTitle>Manage</CardTitle>
         </CardHeader>
         <CardContent>

@@ -37,6 +37,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useNavigation } from "../engine/navigation.js";
 import { useDocument, useEntityMeta } from "../engine/metadata.js";
+import { useModuleDetail } from "../catalog/useModules.js";
 
 type ThemeMode = "light" | "dark" | "system";
 
@@ -107,6 +108,12 @@ function useCrumbs(): { label: string; path: string | null }[] {
   // earlier return would change the hook order between routes (#84).
   const metaQuery = useEntityMeta(docEntity);
   const docQuery = useDocument(docEntity, docId);
+  // Module title for the detail crumb: disabled everywhere except
+  // /apps/:name, and the detail page shares the cached query, so this
+  // adds no request. It must stay with the hooks above — any branch
+  // between hook calls changes the hook order between routes (#84).
+  const appName = /^\/apps\/([^/]+)$/.exec(location.pathname)?.[1];
+  const moduleQuery = useModuleDetail(appName ?? "");
   // The Apps catalog (issue #84) is a static shell entry, not a
   // navigation response entry, so it gets its own crumbs.
   if (location.pathname === "/apps") {
@@ -115,12 +122,11 @@ function useCrumbs(): { label: string; path: string | null }[] {
       { label: "Apps catalog", path: null },
     ];
   }
-  const appName = /^\/apps\/([^/]+)$/.exec(location.pathname)?.[1];
   if (appName !== undefined) {
     return [
       { label: "Home", path: "/" },
       { label: "Apps catalog", path: "/apps" },
-      { label: appName, path: null },
+      { label: moduleQuery.data?.title ?? appName, path: null },
     ];
   }
   if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
