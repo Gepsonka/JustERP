@@ -51,6 +51,22 @@ export const activityKeys = {
     [...activityKeys.all, entity, id, "mentionable", query] as const,
 };
 
+/** Role and access cache keys (`GET /api/v1/access/*`, issue #92). */
+export const accessKeys = {
+  all: ["access"] as const,
+  users: (query: string) => [...accessKeys.all, "users", query] as const,
+  roles: () => [...accessKeys.all, "roles"] as const,
+  roleProfiles: () => [...accessKeys.all, "role-profiles"] as const,
+  roleProfile: (id: string) => [...accessKeys.roleProfiles(), id] as const,
+  moduleProfiles: () => [...accessKeys.all, "module-profiles"] as const,
+  moduleProfile: (id: string) => [...accessKeys.moduleProfiles(), id] as const,
+  userPermissions: (userId: string | null) =>
+    [...accessKeys.all, "user-permissions", userId ?? "all"] as const,
+  matrix: (entity: string) => [...accessKeys.all, "matrix", entity] as const,
+  shares: (entity: string, documentId: string) =>
+    [...accessKeys.all, "shares", entity, documentId] as const,
+};
+
 /** Apps catalog cache keys (`GET /api/v1/modules`, issue #84). */
 export const moduleKeys = {
   all: ["modules"] as const,

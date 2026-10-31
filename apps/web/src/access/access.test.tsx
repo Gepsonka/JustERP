@@ -1,0 +1,329 @@
+import userEvent from "@testing-library/user-event";
+import { screen, waitFor, within } from "@testing-library/react";
+import { http, HttpResponse } from "msw";
+import { describe, expect, it } from "vitest";
+import { useSessionStore } from "@justerp/engine";
+import { server } from "../test/msw/server.js";
+import { renderWithProviders } from "../test/render.js";
+import { AccessLayout } from "./AccessLayout.js";
+import { InspectorPage } from "./InspectorPage.js";
+import { MatrixPage } from "./MatrixPage.js";
+import { RolesPage } from "./RolesPage.js";
+import { ShareDialog } from "./ShareDialog.js";
+
+const ADMIN = { tenantId: "tenant-1", userId: "user-1", roles: ["Tenant Admin"] as string[] };
+
+const NAVIGATION = {
+  navigation: [{ section: "Selling", label: "Customers", path: "/app/crm.Customer" }],
+};
+
+const ROLES = [
+  {
+    id: "role-admin",
+    name: "Tenant Admin",
+    description: null,
+    desk_access: true,
+    standard: true,
+    member_count: 1,
+    created_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "role-staff",
+    name: "Warehouse Staff",
+    description: "Moves boxes",
+    desk_access: false,
+    standard: false,
+    member_count: 0,
+    created_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+const RIGHTS = [
+  "read",
+  "write",
+  "create",
+  "delete",
+  "submit",
+  "cancel",
+  "amend",
+  "email",
+  "report",
+  "import",
+  "export",
+  "print",
+  "share",
+  "set_user_permissions",
+];
+
+function rightsGrant(overrides: Record<string, boolean> = {}): Record<string, boolean> {
+  return Object.fromEntries(RIGHTS.map((right) => [right, overrides[right] ?? false]));
+}
+
+const MATRIX = {
+  entity: "crm.Customer",
+  rights: RIGHTS,
+  roles: ROLES,
+  cells: [
+    {
+      role: "Tenant Admin",
+      permlevel: 0,
+      if_owner: false,
+      module: rightsGrant({ read: true, write: true, create: true, delete: true }),
+      tenant: null,
+      effective: rightsGrant({ read: true, write: true, create: true, delete: true }),
+    },
+  ],
+};
+
+function stubAccessBackend(handlers?: {
+  onPutCell?: (body: Record<string, unknown>) => unknown;
+  onPostShare?: (body: Record<string, unknown>) => unknown;
+}): {
+  seenPut: () => Record<string, unknown> | null;
+  seenShare: () => Record<string, unknown> | null;
+} {
+  let seenPut: Record<string, unknown> | null = null;
+  let seenShare: Record<string, unknown> | null = null;
+  server.use(
+    http.get("/api/v1/meta/navigation", () => HttpResponse.json(NAVIGATION)),
+    http.get("/api/v1/access/users", () =>
+      HttpResponse.json({
+        items: [{ id: "user-2", label: "Sam Seller", roles: ["Warehouse Staff"] }],
+      }),
+    ),
+    http.get("/api/v1/access/roles", () => HttpResponse.json(ROLES)),
+    http.post("/api/v1/access/roles", async ({ request }) =>
+      HttpResponse.json(
+        { id: "role-new", standard: false, member_count: 0, created_at: "", desk_access: true, ...((await request.json()) as object) },
+        { status: 201 },
+      ),
+    ),
+    http.get("/api/v1/access/matrix", () => HttpResponse.json(MATRIX)),
+    http.put("/api/v1/access/matrix/cells", async ({ request }) => {
+      seenPut = (await request.json()) as Record<string, unknown>;
+      if (handlers?.onPutCell) return HttpResponse.json(handlers.onPutCell(seenPut));
+      return HttpResponse.json({ reset: false, entity: "crm.Customer" });
+    }),
+    http.delete("/api/v1/access/matrix/cells", () =>
+      HttpResponse.json({ reset: true, entity: "crm.Customer" }),
+    ),
+    http.get("/api/v1/permissions/inspect", () =>
+      HttpResponse.json({
+        user_id: "user-2",
+        entity_key: "crm.Customer",
+        right: "read",
+        document_id: null,
+        allowed: true,
+        layers: [
+          { layer: "module_profile", effect: "neutral", detail: {} },
+          { layer: "role_rights", effect: "allow", detail: { granting_roles: ["Sales User"] } },
+        ],
+      }),
+    ),
+    http.get("/api/v1/shares", () => HttpResponse.json([])),
+    http.post("/api/v1/shares", async ({ request }) => {
+      seenShare = (await request.json()) as Record<string, unknown>;
+      if (handlers?.onPostShare) return HttpResponse.json(handlers.onPostShare(seenShare));
+      return HttpResponse.json({ id: "share-1", ...seenShare }, { status: 201 });
+    }),
+    http.delete("/api/v1/shares/:id", () => new HttpResponse(null, { status: 204 })),
+  );
+  return { seenPut: () => seenPut, seenShare: () => seenShare };
+}
+
+function signInAsAdmin(): void {
+  useSessionStore.getState().setSession(ADMIN);
+}
+
+describe("AccessLayout", () => {
+  it("shows a 403 message to non-admins and tabs to admins", async () => {
+    const { unmount } = renderWithProviders(<AccessLayout />);
+    expect(
+      screen.getByRole("alert", { name: "Access management unavailable" }),
+    ).toBeInTheDocument();
+    unmount();
+
+    server.use(http.get("/api/v1/meta/navigation", () => HttpResponse.json(NAVIGATION)));
+    renderWithProviders(<AccessLayout />);
+    signInAsAdmin();
+    expect(await screen.findByRole("link", { name: "Permission matrix" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Inspector" })).toHaveAttribute(
+      "href",
+      "/app/admin/access/inspector",
+    );
+  });
+});
+
+describe("RolesPage", () => {
+  it("lists roles with standard marking and member counts", async () => {
+    stubAccessBackend();
+    renderWithProviders(<RolesPage />);
+    signInAsAdmin();
+
+    expect(await screen.findByText("Warehouse Staff")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Tenant Admin is a standard role"),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete Tenant Admin" })).toBeDisabled();
+  });
+
+  it("creates a custom role with desk access", async () => {
+    stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<RolesPage />);
+    signInAsAdmin();
+    await screen.findByText("Warehouse Staff");
+
+    await user.click(screen.getByRole("button", { name: "Create role" }));
+    await user.type(screen.getByLabelText("Name"), "Counter Staff");
+    await user.click(screen.getByRole("button", { name: "Create role" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name")).not.toBeInTheDocument());
+  });
+});
+
+describe("MatrixPage", () => {
+  it("renders the module default and previews a draft edit", async () => {
+    stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<MatrixPage />);
+    signInAsAdmin();
+
+    const writeBox = await screen.findByRole("checkbox", {
+      name: "Tenant Admin, level 0, write",
+    });
+    expect(writeBox).toBeChecked();
+
+    await user.click(writeBox);
+    expect(writeBox).not.toBeChecked();
+    expect(await screen.findByText("Preview (1)")).toBeInTheDocument();
+    expect(screen.getByRole("listitem")).toHaveTextContent("write");
+  });
+
+  it("explains the ceiling when a draft exceeds the module grant", async () => {
+    stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<MatrixPage />);
+    signInAsAdmin();
+
+    const amendBox = await screen.findByRole("checkbox", {
+      name: "Tenant Admin, level 0, amend",
+    });
+    await user.click(amendBox);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/never granted amend/);
+    expect(screen.getByRole("button", { name: "Save Tenant Admin level 0" })).toBeDisabled();
+  });
+
+  it("saves a tightened cell and reloads the override", async () => {
+    const { seenPut } = stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<MatrixPage />);
+    signInAsAdmin();
+
+    const deleteBox = await screen.findByRole("checkbox", {
+      name: "Tenant Admin, level 0, delete",
+    });
+    await user.click(deleteBox);
+    await user.click(screen.getByRole("button", { name: "Save Tenant Admin level 0" }));
+    await waitFor(() => {
+      const body = seenPut();
+      expect(body).not.toBeNull();
+      expect((body?.["rights"] as Record<string, boolean>)["delete"]).toBe(false);
+    });
+  });
+
+  it("moves between cells with arrow keys", async () => {
+    stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<MatrixPage />);
+    signInAsAdmin();
+
+    const readBox = await screen.findByRole("checkbox", {
+      name: "Tenant Admin, level 0, read",
+    });
+    readBox.focus();
+    await user.keyboard("{ArrowRight}");
+    expect(
+      screen.getByRole("checkbox", { name: "Tenant Admin, level 0, write" }),
+    ).toHaveFocus();
+    await user.keyboard("{ArrowLeft}");
+    expect(readBox).toHaveFocus();
+  });
+});
+
+describe("InspectorPage", () => {
+  it("shows the verdict with one entry per layer", async () => {
+    stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<InspectorPage />);
+    signInAsAdmin();
+
+    const memberSelect = screen.getByLabelText("Member");
+    await within(memberSelect).findByText("Sam Seller");
+    await user.selectOptions(memberSelect, "user-2");
+    await user.selectOptions(screen.getByLabelText("Entity"), "crm.Customer");
+    await user.click(screen.getByRole("button", { name: "Inspect" }));
+
+    expect(await screen.findByText("Verdict: allowed")).toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Role rights" })).toHaveTextContent("allow");
+    expect(screen.getByText("granting_roles", { exact: false })).toBeInTheDocument();
+  });
+});
+
+describe("ShareDialog", () => {
+  it("lists shares and shares with the whole tenant", async () => {
+    const { seenShare } = stubAccessBackend();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ShareDialog entity="crm.Customer" documentId="doc-1" open onOpenChange={() => {}} />,
+    );
+    signInAsAdmin();
+
+    expect(await screen.findByText("Not shared with anyone yet.")).toBeInTheDocument();
+    await user.click(screen.getByLabelText("Share with everyone in the tenant"));
+    await user.click(screen.getByRole("button", { name: "Share" }));
+    await waitFor(() => {
+      expect(seenShare()).toMatchObject({ shared_with_user_id: null });
+    });
+  });
+
+  it("revokes a share with confirm", async () => {
+    const live = [
+      {
+        id: "share-9",
+        entity_key: "crm.Customer",
+        document_id: "doc-1",
+        shared_with_user_id: null,
+        can_write: false,
+        can_submit: false,
+        can_share: false,
+        created_by: null,
+        created_at: "",
+      },
+    ];
+    server.use(
+      http.get("/api/v1/meta/navigation", () => HttpResponse.json(NAVIGATION)),
+      http.get("/api/v1/access/users", () => HttpResponse.json({ items: [] })),
+      http.get("/api/v1/shares", () => HttpResponse.json(live)),
+      http.delete("/api/v1/shares/:id", ({ params }) => {
+        const index = live.findIndex((share) => share.id === params["id"]);
+        if (index >= 0) live.splice(index, 1);
+        return new HttpResponse(null, { status: 204 });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(
+      <ShareDialog entity="crm.Customer" documentId="doc-1" open onOpenChange={() => {}} />,
+    );
+    signInAsAdmin();
+
+    await screen.findByRole("button", { name: "Revoke this share" });
+    await user.click(screen.getByRole("button", { name: "Revoke this share" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Revoke share" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: "Revoke this share" }),
+      ).not.toBeInTheDocument(),
+    );
+  });
+});

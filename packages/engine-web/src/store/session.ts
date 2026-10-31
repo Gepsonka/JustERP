@@ -40,7 +40,15 @@ export const useSessionStore = create<SessionState>()((set) => ({
     set({ tenantId: null, userId: null, email: null, accessToken: null, roles: [] }),
 }));
 
-/** Whether the signed-in user may manage tenant custom fields (#13). */
+/**
+ * Whether the signed-in user may manage the tenant (issue #92): the
+ * legacy `Tenant Admin` seed plus the `Administrator` / `System Manager`
+ * standards the access endpoints accept. Gates every admin UI.
+ */
 export function useIsTenantAdmin(): boolean {
-  return useSessionStore((state) => state.roles.includes("Tenant Admin"));
+  return useSessionStore((state) =>
+    state.roles.some((role) =>
+      role === "Tenant Admin" || role === "Administrator" || role === "System Manager",
+    ),
+  );
 }
