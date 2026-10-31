@@ -269,6 +269,8 @@ async def scratch_upgrade(
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
         await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", module)
+        # Left behind, it makes every later `erp tenant create` on this database fail with "unknown module".
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", module)
         await admin.execute("DELETE FROM meta.permission WHERE module = $1", module)
         await admin.execute("DELETE FROM meta.view WHERE module = $1", module)
         await admin.execute("DELETE FROM meta.field WHERE module = $1", module)
