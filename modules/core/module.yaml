@@ -2,6 +2,7 @@
 name: core
 title: Core Base Entities
 version: 0.1.0
+application: false
 python_package: erp_core
 frontend_package: "@justerp/module-core"
 depends: []

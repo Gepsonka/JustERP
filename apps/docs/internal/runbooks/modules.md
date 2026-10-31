@@ -73,13 +73,24 @@ or update the customization, then re-run.
 ## Enable and disable for a tenant
 
 ```bash
-uv run erp tenant enable demo crm         # installs dependencies and auto-install bridges first
-uv run erp tenant disable demo crm        # keeps all data; the module can be re-enabled
+uv run erp tenant enable demo crm          # dependencies and auto-install bridges first
+uv run erp tenant enable demo crm --preview # show the ordered plan, change nothing
+uv run erp tenant disable demo crm --preview # show the cascade, change nothing
+uv run erp tenant disable demo crm --force   # also disable dependents and broken bridges
 ```
 
-Enable/disable flips availability for one tenant; it never touches another
-tenant's data. Disabling keeps the tables and rows, so re-enabling restores
-access.
+Enable resolves and enables missing dependencies first (so enabling
+`inventory` while `sales` is already enabled also enables the
+`sales_inventory` bridge), and refuses modules that are not installed in
+the database. Disable previews every enabled module that would also be
+disabled — dependents plus `auto_install` bridges whose triggers break —
+and needs `--force` to proceed while others are affected. Both refuse
+`core`: it is always enabled, refused by the planner as well as by the
+database backstop (migrations `0025`–`0026` refuse any `UPDATE` that would
+flip a tenant's `core` row away from `enabled`; row deletion stays
+possible so tenant deletion and flag cleanup keep working). Disabling keeps the tables and
+rows, so re-enabling restores access losslessly. The same plans back the
+[module catalog API](../api/modules.md) the Apps UI (#84) builds on.
 
 ## Uninstall (planned)
 

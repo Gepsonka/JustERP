@@ -11,6 +11,7 @@ __all__ = [
     "DependencyCycleError",
     "ManifestError",
     "MissingModuleError",
+    "ModuleActivationError",
     "ModuleDefinitionError",
     "ModuleDiscoveryError",
     "ModuleError",
@@ -40,6 +41,15 @@ class ModuleDiscoveryError(ModuleError):
 
 class ModuleLoadError(ModuleDiscoveryError):
     """An ``erp.modules`` entry point could not be imported or is not a Module."""
+
+
+class ModuleActivationError(ModuleError):
+    """A per-tenant enable/disable plan failed (§9.7).
+
+    Raised for unknown modules, missing dependencies, disabling ``core``
+    (always enabled), or disabling a module the tenant does not have
+    enabled. Carries what the caller asked for and what to do instead.
+    """
 
 
 class ModuleDefinitionError(ModuleError):

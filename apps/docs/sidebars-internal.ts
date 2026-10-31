@@ -38,6 +38,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "api/generic-api",
         "api/module-routes",
+        "api/modules",
         "api/settings",
         "api/comments",
         "custom-fields",

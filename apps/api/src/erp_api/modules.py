@@ -1,0 +1,319 @@
+"""Module catalog and per-tenant activation (``ARCHITECTURE.md`` §9).
+
+``GET /api/v1/modules`` is the catalog the Apps admin UI (#84) is built
+on: every module in the distribution with its manifest fields (``application``,
+``category``, ``summary``, ``icon``), its database state from
+``meta.installed_module``, its tenant state from ``meta.tenant_module``,
+and the enabled dependents that block disabling it. ``POST
+.../enable`` / ``.../disable`` preview (``preview: true``) and apply the
+same dependency closure, auto-install bridge, and cascade plans the CLI
+uses (``erp_core.modules.activation``), so the UI and the CLI cannot
+diverge.
+
+Auth: reading the catalog needs any authenticated tenant member;
+enabling or disabling needs the ``Tenant Admin`` role (same gate as the
+customization endpoints). Install/upgrade/uninstall stay platform-admin
+CLI operations until the background-job API lands (follow-up): the
+catalog marks modules that are not installed so the UI never offers to
+enable them.
+
+Manifests are read fresh on every request (no cache): the catalog is an
+admin screen, not a hot path, and tests point ``JUSTERP_MODULES_DIR`` at
+throwaway manifests without fighting a cold ``lru_cache``.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Final
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
+from erp_core.modules.errors import ModuleActivationError
+from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.permissions import forbidden
+from fastapi import Depends
+from fastapi.routing import APIRouter
+from pydantic import BaseModel, Field
+
+from erp_api.ratelimit import require_rate_limit
+
+router = APIRouter(
+    prefix="/api/v1/modules", tags=["modules"], dependencies=[Depends(require_rate_limit)]
+)
+
+_ADMIN_ROLE: Final = "Tenant Admin"
+
+
+class ModuleSummaryOut(BaseModel):
+    """One catalog row: manifest display fields plus both states."""
+
+    name: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    application: bool = False
+    category: str | None = None
+    summary: str | None = None
+    icon: str | None = None
+    installed: bool = False
+    enabled: bool = False
+    dependents: list[str] = Field(default_factory=list)
+
+
+class ModuleDetailOut(ModuleSummaryOut):
+    """Catalog row plus the full manifest for the detail drawer."""
+
+    description: str | None = None
+    author: str | None = None
+    website: str | None = None
+    version: str = Field(min_length=1)
+    depends: list[str] = Field(default_factory=list)
+    auto_install: bool | list[str] = False
+    demo: list[str] = Field(default_factory=list)
+
+
+class EnableRequest(BaseModel):
+    """``preview=true`` returns the plan without writing anything."""
+
+    preview: bool = False
+
+
+class EnableResultOut(BaseModel):
+    """Dependency-ordered enable plan, applied unless previewed."""
+
+    requested: str = Field(min_length=1)
+    to_enable: list[str] = Field(default_factory=list)
+    already_enabled: list[str] = Field(default_factory=list)
+    applied: bool = False
+
+
+class DisableRequest(BaseModel):
+    """``preview=true`` shows the cascade; ``force=true`` applies it."""
+
+    preview: bool = False
+    force: bool = False
+
+
+class DisableResultOut(BaseModel):
+    """Cascade plan: the target plus every dependent disabled with it."""
+
+    target: str = Field(min_length=1)
+    to_disable: list[str] = Field(default_factory=list)
+    unaffected: list[str] = Field(default_factory=list)
+    applied: bool = False
+
+
+def _modules_dir() -> Path | None:
+    """Locate the ``modules/`` checkout (same search as navigation)."""
+    override = os.environ.get("JUSTERP_MODULES_DIR")
+    if override:
+        candidate = Path(override)
+        return candidate if candidate.is_dir() else None
+    image_dir = Path("/app/modules")
+    if image_dir.is_dir():
+        return image_dir
+    # ``erp_api/modules.py`` -> src -> api -> apps -> repo root.
+    repo_dir = Path(__file__).resolve().parents[4] / "modules"
+    return repo_dir if repo_dir.is_dir() else None
+
+
+def _load_manifests() -> dict[str, ModuleManifest]:
+    """Every manifest in the distribution, keyed by module name."""
+    directory = _modules_dir()
+    if directory is None:
+        return {}
+    manifests: dict[str, ModuleManifest] = {}
+    for candidate in sorted(directory.glob("*/module.yaml")):
+        try:
+            manifest = load_manifest(candidate)
+        except Exception:
+            continue
+        manifests[manifest.name] = manifest
+    return manifests
+
+
+async def _tenant_enabled(tx: TransactionContext, tenant_id: UUID) -> set[str]:
+    rows = await tx.connection.fetch(
+        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+        tenant_id,
+    )
+    return {str(row["module"]) for row in rows}
+
+
+async def _installed(tx: TransactionContext) -> dict[str, str]:
+    rows = await tx.connection.fetch("SELECT name, state FROM meta.installed_module")
+    return {str(row["name"]): str(row["state"]) for row in rows}
+
+
+def _dependents(name: str, enabled: set[str], manifests: dict[str, ModuleManifest]) -> list[str]:
+    """Enabled modules that would break if ``name`` were disabled."""
+    try:
+        plan = plan_disable(name, enabled, manifests)
+    except ModuleActivationError:
+        return sorted(enabled - {name})
+    return sorted(set(plan.to_disable) - {name})
+
+
+def _summarize(
+    name: str,
+    manifest: ModuleManifest,
+    *,
+    installed: dict[str, str],
+    enabled: set[str],
+    manifests: dict[str, ModuleManifest],
+) -> ModuleSummaryOut:
+    return ModuleSummaryOut(
+        name=name,
+        title=manifest.title or name,
+        application=manifest.application,
+        category=manifest.category,
+        summary=manifest.summary,
+        icon=manifest.icon,
+        installed=installed.get(name) == "installed",
+        enabled=name in enabled,
+        dependents=_dependents(name, enabled, manifests) if name in enabled else [],
+    )
+
+
+def _require_admin(ctx: CurrentContext, name: str, right: str) -> None:
+    if _ADMIN_ROLE not in ctx.roles:
+        raise forbidden(f"module:{name}", right)
+
+
+@router.get("", response_model=list[ModuleSummaryOut])
+async def list_modules(ctx: CurrentContext, tx: TransactionContext) -> list[ModuleSummaryOut]:
+    """Catalog every module in the distribution with both states (§9.2)."""
+    manifests = _load_manifests()
+    tenant_id = UUID(ctx.tenant_id)
+    installed = await _installed(tx)
+    enabled = await _tenant_enabled(tx, tenant_id)
+    return [
+        _summarize(name, manifest, installed=installed, enabled=enabled, manifests=manifests)
+        for name, manifest in sorted(manifests.items())
+    ]
+
+
+@router.get("/{name}", response_model=ModuleDetailOut)
+async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) -> ModuleDetailOut:
+    """Full manifest plus states for one module (404 when not distributed)."""
+    manifests = _load_manifests()
+    manifest = manifests.get(name)
+    if manifest is None:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    tenant_id = UUID(ctx.tenant_id)
+    installed = await _installed(tx)
+    enabled = await _tenant_enabled(tx, tenant_id)
+    summary = _summarize(name, manifest, installed=installed, enabled=enabled, manifests=manifests)
+    return ModuleDetailOut(
+        **summary.model_dump(),
+        description=manifest.description,
+        author=manifest.author,
+        website=manifest.website,
+        version=str(manifest.version),
+        depends=list(manifest.depends),
+        auto_install=list(manifest.auto_install)
+        if isinstance(manifest.auto_install, tuple)
+        else manifest.auto_install,
+        demo=list(manifest.demo),
+    )
+
+
+@router.post("/{name}/enable", response_model=EnableResultOut)
+async def enable_module(
+    name: str, body: EnableRequest, ctx: CurrentContext, tx: TransactionContext
+) -> EnableResultOut:
+    """Enable a module, resolving and enabling missing dependencies first.
+
+    Enabling ``inventory`` while ``sales`` is already enabled also enables
+    the ``sales_inventory`` bridge. Only modules installed in the database
+    can be enabled; ``preview=true`` returns the ordered plan unchanged.
+    """
+    _require_admin(ctx, name, "write")
+    manifests = _load_manifests()
+    if name not in manifests:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    tenant_id = UUID(ctx.tenant_id)
+    enabled = await _tenant_enabled(tx, tenant_id)
+    try:
+        plan = plan_enable({name}, enabled, manifests)
+    except ModuleActivationError as exc:
+        raise errors.ValidationError(str(exc)) from exc
+    if not body.preview and plan.to_enable:
+        installed = await _installed(tx)
+        missing = [item for item in plan.to_enable if installed.get(item) != "installed"]
+        if missing:
+            raise errors.ValidationError(
+                f"module(s) not installed (run `erp modules install` first): {', '.join(missing)}"
+            )
+        for item in plan.to_enable:
+            await tx.connection.execute(
+                "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+                " VALUES ($1, $2, 'enabled')"
+                " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled',"
+                " updated_at = now()",
+                tenant_id,
+                item,
+            )
+    return EnableResultOut(
+        requested=name,
+        to_enable=list(plan.to_enable),
+        already_enabled=list(plan.already_enabled),
+        applied=not body.preview,
+    )
+
+
+@router.post("/{name}/disable", response_model=DisableResultOut)
+async def disable_module(
+    name: str, body: DisableRequest, ctx: CurrentContext, tx: TransactionContext
+) -> DisableResultOut:
+    """Disable a module, keeping its data so it can be re-enabled.
+
+    Disabling previews every enabled module that would also be disabled
+    (dependents plus ``auto_install`` bridges whose triggers break) and
+    needs ``force=true`` to proceed while others are affected; ``core``
+    is always enabled and cannot be disabled.
+    """
+    _require_admin(ctx, name, "write")
+    manifests = _load_manifests()
+    if name not in manifests:
+        raise errors.NotFound(f"Unknown module: {name!r}")
+    tenant_id = UUID(ctx.tenant_id)
+    enabled = await _tenant_enabled(tx, tenant_id)
+    if name not in enabled:
+        return DisableResultOut(target=name, unaffected=sorted(enabled), applied=True)
+    try:
+        plan = plan_disable(name, enabled, manifests)
+    except ModuleActivationError as exc:
+        raise errors.ValidationError(str(exc)) from exc
+    if body.preview:
+        return DisableResultOut(
+            target=name,
+            to_disable=list(plan.to_disable),
+            unaffected=list(plan.unaffected),
+            applied=False,
+        )
+    extra = [item for item in plan.to_disable if item != name]
+    if extra and not body.force and name != CORE_MODULE:
+        conflict = errors.ConflictError(
+            f"refusing to disable {name!r} while {', '.join(extra)} need it;"
+            " re-run with force=true to disable them too (data is kept)"
+        )
+        conflict.details["target"] = name
+        conflict.details["to_disable"] = list(plan.to_disable)
+        conflict.details["unaffected"] = list(plan.unaffected)
+        raise conflict
+    for item in plan.to_disable:
+        await tx.connection.execute(
+            "UPDATE meta.tenant_module SET state = 'disabled', updated_at = now()"
+            " WHERE tenant_id = $1 AND module = $2",
+            tenant_id,
+            item,
+        )
+    return DisableResultOut(
+        target=name,
+        to_disable=list(plan.to_disable),
+        unaffected=list(plan.unaffected),
+        applied=True,
+    )

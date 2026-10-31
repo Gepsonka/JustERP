@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
+from erp_api.modules import router as modules_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
 from erp_api.preferences import router as preferences_router
@@ -109,6 +110,7 @@ def create_app(
     app.include_router(customization_router)
     app.include_router(preferences_router)
     app.include_router(meta_router)
+    app.include_router(modules_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)
     app.include_router(session_router)
