@@ -211,6 +211,29 @@ class ServiceRegistry:
             self._check_protocol(name, impl, protocol)
         return impl
 
+    def optional(self, name: str, protocol: type[Any] | None = None) -> Any | None:
+        """Return the active implementation of ``name``, or ``None`` when absent.
+
+        Never raises for an absent provider (``ARCHITECTURE.md`` §9.12:
+        ``ctx.services.optional(name)`` degrades instead of failing): an
+        unfrozen registry, an unknown service, or an implementation that
+        does not satisfy ``protocol`` all read as ``None``. Use :meth:`get`
+        when the service is a hard requirement and a startup-shaped error
+        is what the caller needs.
+        """
+        if not self._frozen:
+            return None
+        records = self._records.get(name)
+        if not records:
+            return None
+        impl: Any = records[-1].impl
+        if protocol is not None:
+            try:
+                self._check_protocol(name, impl, protocol)
+            except IncompatibleServiceError:
+                return None
+        return impl
+
     def history(self, name: str) -> tuple[str, ...]:
         """Return the module names behind ``name``: provider first, then overriders.
 

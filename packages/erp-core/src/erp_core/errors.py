@@ -76,3 +76,31 @@ class ImmutableDocument(ConflictError):
 
 class IntegrationError(DomainError):
     pass
+
+
+class FeatureUnavailable(DomainError):
+    """A code path needs a feature whose provider is absent (``ARCHITECTURE.md`` §9.12).
+
+    Raised only when the caller's ``uses`` fallback is ``error``: that code
+    path cannot work without the feature. The API maps this to HTTP 503
+    ``feature_unavailable`` problem+json so callers can distinguish "the
+    deployment lacks this capability" from a bug. Carries the feature id,
+    the absent provider (if any module in the build offers it), and why it
+    is unavailable in ``details``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: str | None = None,
+        *,
+        feature: str,
+        provider: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message, path)
+        self.details["feature"] = feature
+        if provider is not None:
+            self.details["provider"] = provider
+        if reason is not None:
+            self.details["reason"] = reason
