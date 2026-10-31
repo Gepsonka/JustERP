@@ -234,6 +234,28 @@ async def _resolve_dot_target(
     )
 
 
+def indexed_sort_fields(spec: WriteSpec) -> list[str]:
+    """Sort fields backed by a per-tenant access-path index (ADR 0006).
+
+    ``id`` and ``modified_at`` have dedicated ``(tenant_id, ...)`` indexes,
+    ``name`` is covered by the ``(tenant_id, name)`` unique index, child
+    tables sort by ``idx`` through ``(parent_id, parent_field, idx)``, and
+    every other entry is a sortable ``in_list_view``/``search_field`` column
+    the metadata sync keeps a ``(tenant_id, column, id)`` index for.
+    """
+    ordered = ["id", "name", "modified_at"]
+    if spec.is_child:
+        ordered.append("idx")
+    for name in list(spec.in_list_view) + list(spec.search_fields):
+        if (
+            name not in ordered
+            and name in spec.column_fields
+            and _FILTERABLE_TYPES.get(spec.field_types.get(name, "")) is not None
+        ):
+            ordered.append(name)
+    return sorted(ordered)
+
+
 def _require_dot_sortable(
     spec: WriteSpec, *, final_name: str, field_path: str, order_by: str | None
 ) -> None:
@@ -245,14 +267,17 @@ def _require_dot_sortable(
         return
     if final_name in spec.custom_fields:
         raise errors.ValidationError(
-            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0",
+            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
+            " (no per-tenant index covers custom-field sorts)."
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = _FILTERABLE_TYPES.get(spec.field_types.get(final_name, ""))
     if final_name and final_name in spec.column_fields and mapped is not None:
         return
     raise errors.ValidationError(
-        f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}",
+        f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}."
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
         field_errors=[
             {"field": "order_by", "message": f"unknown or unsortable field {field_path!r}"}
         ],
@@ -714,15 +739,20 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         return _check_identifier("column", name), direction, _SORTABLE_STANDARD[name]
     if spec.is_child and name in _CHILD_SORTABLE:
         return _check_identifier("column", name), direction, _CHILD_SORTABLE[name]
-    if name in spec.custom_fields:
+    if name in spec.custom_fields or (
+        name.startswith("custom.") and name[len("custom."):] in spec.custom_fields
+    ):
         raise errors.ValidationError(
-            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0",
+            f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
+            " (no per-tenant index covers custom-field sorts)."
+            f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = _FILTERABLE_TYPES.get(spec.field_types.get(name, ""))
     if name and name in spec.column_fields and mapped is not None:
         return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
-        f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}",
+        f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}."
+        f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
         field_errors=[{"field": "order_by", "message": f"unknown or unsortable field {name!r}"}],
     )

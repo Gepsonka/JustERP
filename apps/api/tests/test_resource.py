@@ -32,6 +32,7 @@ from erp_api.resource import (
     reraise_db_error,
     unique_conflict_error,
 )
+from erp_api.resource.filters import indexed_sort_fields
 from erp_core.controllers import Controller, ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
@@ -757,3 +758,65 @@ def test_parse_order_by_rejects_hostile_column() -> None:
         spec.field_types[hostile] = "text"
         with pytest.raises(IntegrationError):
             _parse_order_by(spec, hostile)
+
+
+def _indexed_sort_spec() -> WriteSpec:
+    """Scratch entity with list-view, search and custom fields (issue #173)."""
+    entity = CompiledEntity(
+        key="t.Sortable",
+        module="t",
+        table="t.sortable",
+        label="Sortable",
+        metadata_version=1,
+        search_fields=["title"],
+        fields=[
+            CompiledField(
+                name="title", type="data", label="Title",
+                storage="column", module="t", in_list_view=True,
+            ),
+            CompiledField(
+                name="notes", type="text", label="Notes",
+                storage="column", module="t",
+            ),
+            CompiledField(
+                name="score", type="int", label="Score",
+                storage="column", module="t", in_list_view=True,
+            ),
+            CompiledField(
+                name="tier", type="data", label="Tier",
+                storage="custom", module="t", in_filter=True,
+            ),
+        ],
+    )
+    return WriteSpec(entity)
+
+
+def test_indexed_sort_fields_lists_only_index_backed_columns() -> None:
+    assert indexed_sort_fields(_indexed_sort_spec()) == [
+        "id",
+        "modified_at",
+        "name",
+        "score",
+        "title",
+    ]
+
+
+def test_parse_order_by_allows_indexed_list_view_columns() -> None:
+    spec = _indexed_sort_spec()
+    assert _parse_order_by(spec, "title")[0] == "title"
+    assert _parse_order_by(spec, "-score")[0:2] == ("score", "desc")
+    # Unindexed columns stay sortable (ADR 0006 §2): the access-path indexes
+    # make the hot paths fast without breaking the contract.
+    assert _parse_order_by(spec, "notes")[0] == "notes"
+
+
+def test_parse_order_by_unknown_field_lists_indexed_sorts() -> None:
+    with pytest.raises(
+        ValidationError, match="Indexed sort fields: id, modified_at, name, score, title"
+    ):
+        _parse_order_by(_indexed_sort_spec(), "nope")
+
+
+def test_parse_order_by_custom_sort_mentions_index_path() -> None:
+    with pytest.raises(ValidationError, match="no per-tenant index covers custom-field sorts"):
+        _parse_order_by(_indexed_sort_spec(), "custom.tier")
