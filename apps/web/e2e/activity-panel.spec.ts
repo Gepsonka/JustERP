@@ -47,6 +47,9 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
   void page.route("**/auth/v1/token**", async (route) => json(route, 200, SESSION));
   void page.route("**/auth/v1/user**", async (route) => json(route, 200, { user: SUPABASE_USER }));
   void page.route("**/auth/v1/logout**", async (route) => route.fulfill({ status: 204, body: "" }));
+  // The form probes the share list to decide whether to offer "Share" (#92): answer it
+  // like any other route, an unanswered request is logged as a console error.
+  void page.route("**/api/v1/shares**", async (route) => json(route, 200, []));
   void page.route("**/api/v1/me", async (route) =>
     json(route, 200, { user_id: "user-1", tenant_id: "tenant-1" }),
   );
