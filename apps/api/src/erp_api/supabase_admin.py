@@ -21,14 +21,16 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Final, Protocol
 
 import httpx
 from erp_core import errors
 
 __all__ = [
     "AuthAdminClient",
+    "AuthSettings",
     "AuthUserExistsError",
     "AuthUserInfo",
     "get_admin_client",
@@ -36,6 +38,11 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+#: How long the public Auth settings are trusted (fail-closed invitation
+#: gate, issue #215). A short TTL keeps a settings change effective
+#: within a minute without a settings fetch on every invitation call.
+SETTINGS_CACHE_TTL_SECONDS: Final = 60.0
 
 
 class AuthUserExistsError(ValueError):
@@ -50,6 +57,20 @@ class AuthUserInfo:
     email: str | None
     last_sign_in_at: str | None = None
     created_at: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AuthSettings:
+    """The two public GoTrue settings the invitation gate reads.
+
+    Invitations only proceed when sign-up is disabled (``disable_signup``)
+    or new addresses cannot sign in without proving ownership
+    (``mailer_autoconfirm`` off): otherwise a verified JWT email proves
+    the token signature but not that the address belongs to the holder.
+    """
+
+    disable_signup: bool = False
+    mailer_autoconfirm: bool = True
 
 
 class AuthAdminClient(Protocol):
@@ -68,6 +89,10 @@ class AuthAdminClient(Protocol):
         self, email: str, *, password: str | None = None, email_confirm: bool = False
     ) -> str:
         """Provision a user without sending email; return its id."""
+        ...
+
+    async def auth_settings(self) -> AuthSettings:
+        """Read the public GoTrue settings for the invitation gate."""
         ...
 
     async def get_user(self, user_id: str) -> AuthUserInfo:
@@ -90,6 +115,7 @@ class HttpxAuthAdminClient:
         self._base_url = base_url
         self._service_key = service_key
         self._anon_key = anon_key
+        self._settings_cache: tuple[float, AuthSettings] | None = None
 
     def _headers(self, *, service: bool) -> dict[str, str]:
         key = self._service_key if service else self._anon_key
@@ -163,6 +189,45 @@ class HttpxAuthAdminClient:
         if response.status_code in (400, 422) and self._already_registered(payload):
             raise AuthUserExistsError(email)
         raise errors.ValidationError(f"auth admin API rejected the user ({response.status_code})")
+
+    async def auth_settings(self) -> AuthSettings:
+        """Read the public GoTrue settings, cached for 60 s (fail closed).
+
+        ``GET /auth/v1/settings`` is public but needs the anon key header.
+        Any transport or shape problem raises :class:`IntegrationError` so
+        callers refuse invitation work instead of trusting stale unknowns.
+        """
+        now = time.monotonic()
+        cached = self._settings_cache
+        if cached is not None and now - cached[0] < SETTINGS_CACHE_TTL_SECONDS:
+            return cached[1]
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                response = await client.get(
+                    f"{self._base_url}/auth/v1/settings",
+                    headers={"apikey": self._anon_key},
+                )
+        except httpx.HTTPError as exc:
+            raise errors.IntegrationError(f"auth settings are unreachable: {exc}") from exc
+        if response.status_code >= 400:
+            raise errors.IntegrationError(
+                f"auth settings rejected the lookup ({response.status_code})"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise errors.IntegrationError("auth settings returned an unexpected response") from exc
+        if not isinstance(payload, dict):
+            raise errors.IntegrationError("auth settings returned an unexpected response")
+        disable_signup = payload.get("disable_signup")
+        mailer_autoconfirm = payload.get("mailer_autoconfirm")
+        if not isinstance(disable_signup, bool) or not isinstance(mailer_autoconfirm, bool):
+            raise errors.IntegrationError("auth settings are missing the signup flags")
+        settings = AuthSettings(
+            disable_signup=disable_signup, mailer_autoconfirm=mailer_autoconfirm
+        )
+        self._settings_cache = (now, settings)
+        return settings
 
     async def get_user(self, user_id: str) -> AuthUserInfo:
         try:

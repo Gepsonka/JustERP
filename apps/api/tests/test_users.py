@@ -27,8 +27,14 @@ import pytest_asyncio
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from erp_api.main import create_app
-from erp_api.supabase_admin import AuthUserExistsError, AuthUserInfo, set_admin_client
+from erp_api.supabase_admin import (
+    AuthSettings,
+    AuthUserExistsError,
+    AuthUserInfo,
+    set_admin_client,
+)
 from erp_api.users import VerifiedClaims, get_verified_claims
+from erp_core import errors as core_errors
 from erp_core.auth import JwtSettings, JwtVerifier
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
@@ -53,6 +59,15 @@ class FakeAdminClient:
         self.users: dict[str, dict[str, Any]] = {}
         self.invite_calls: list[str] = []
         self.sent_recovery: list[str] = []
+        # Safe by default (sign-up disabled); tests flip this to unsafe.
+        self.auth_settings_value: AuthSettings | BaseException = AuthSettings(
+            disable_signup=True, mailer_autoconfirm=False
+        )
+
+    async def auth_settings(self) -> AuthSettings:
+        if isinstance(self.auth_settings_value, BaseException):
+            raise self.auth_settings_value
+        return self.auth_settings_value
 
     async def invite_user(self, email: str) -> str | None:
         if email in self.users:
@@ -75,9 +90,7 @@ class FakeAdminClient:
         for user in self.users.values():
             if user["id"] == user_id:
                 return AuthUserInfo(id=user_id, email=user["email"])
-        from erp_core import errors
-
-        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+        raise core_errors.NotFound(f"Unknown user {user_id} in this tenant")
 
     async def delete_user(self, user_id: str) -> None:
         self.users = {mail: user for mail, user in self.users.items() if user["id"] != user_id}
@@ -108,6 +121,61 @@ def _real_verifier_off() -> Any:
         yield
     finally:
         configure_verifier(None)
+
+
+class _TokenMinter:
+    """Real JWT verifier over a stub JWKS, plus a token minter.
+
+    Produces exactly the attack shape: a validly signed token whose email
+    claim the holder never proved (open sign-up hands such tokens out).
+    """
+
+    def __init__(self) -> None:
+        private = ec.generate_private_key(ec.SECP256R1())
+        self._pem = private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        ).decode("ascii")
+
+        def _b64url(raw: bytes) -> str:
+            return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+        numbers = private.public_key().public_numbers()
+        size = (private.key_size + 7) // 8
+        jwk = {
+            "kty": "EC",
+            "kid": "test-ec-1",
+            "crv": "P-256",
+            "x": _b64url(numbers.x.to_bytes(size, "big")),
+            "y": _b64url(numbers.y.to_bytes(size, "big")),
+        }
+
+        async def _loader() -> dict[str, Any]:
+            return {"keys": [jwk]}
+
+        settings = JwtSettings(
+            jwks_url="https://issuer.test/jwks.json",
+            audience="authenticated",
+            issuer="https://issuer.test/auth/v1",
+        )
+        configure_verifier(JwtVerifier(settings, loader=_loader))
+        self._now = int(time.time())
+
+    def __call__(self, sub: str, email: str, tenant_id: str | None = None) -> str:
+        payload: dict[str, Any] = {
+            "sub": sub,
+            "roles": ["Sales User"],
+            "email": email,
+            "iat": self._now,
+            "exp": self._now + 300,
+            "aud": "authenticated",
+            "iss": "https://issuer.test/auth/v1",
+        }
+        if tenant_id is not None:
+            payload["tenant_id"] = tenant_id
+        token: str = jwt.encode(payload, self._pem, algorithm="ES256", headers={"kid": "test-ec-1"})
+        return token
 
 
 # ---------------------------------------------------------------------------
@@ -706,56 +774,13 @@ async def test_deactivated_token_fails_verification_time(
             await admin.post(f"/api/v1/users/{tenant['member_id']}/deactivate")
         ).status_code == 200
 
-    private = ec.generate_private_key(ec.SECP256R1())
-    pem = private.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.NoEncryption(),
-    ).decode("ascii")
-
-    def _b64url(raw: bytes) -> str:
-        return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
-
-    numbers = private.public_key().public_numbers()
-    size = (private.key_size + 7) // 8
-    jwk = {
-        "kty": "EC",
-        "kid": "test-ec-1",
-        "crv": "P-256",
-        "x": _b64url(numbers.x.to_bytes(size, "big")),
-        "y": _b64url(numbers.y.to_bytes(size, "big")),
-    }
-
-    async def _loader() -> dict[str, Any]:
-        return {"keys": [jwk]}
-
-    settings = JwtSettings(
-        jwks_url="https://issuer.test/jwks.json",
-        audience="authenticated",
-        issuer="https://issuer.test/auth/v1",
-    )
-    configure_verifier(JwtVerifier(settings, loader=_loader))
-    now = int(time.time())
+    mint = _TokenMinter()
 
     def _member_token() -> str:
-        return _token(str(tenant["member_id"]), str(tenant["tenant_id"]))
+        return mint(str(tenant["member_id"]), "member@test.example", str(tenant["tenant_id"]))
 
     def _admin_token() -> str:
-        return _token(str(tenant["admin_id"]), str(tenant["tenant_id"]))
-
-    def _token(sub: str, tenant_id: str) -> str:
-        payload: dict[str, Any] = {
-            "sub": sub,
-            "tenant_id": tenant_id,
-            "roles": ["Sales User"],
-            "email": "member@test.example",
-            "iat": now,
-            "exp": now + 300,
-            "aud": "authenticated",
-            "iss": "https://issuer.test/auth/v1",
-        }
-        token: str = jwt.encode(payload, pem, algorithm="ES256", headers={"kid": "test-ec-1"})
-        return token
+        return mint(str(tenant["admin_id"]), "member@test.example", str(tenant["tenant_id"]))
 
     live_app = create_app()
     async with httpx.AsyncClient(
@@ -903,3 +928,225 @@ async def test_profile_sign_out_everywhere(setup: dict[str, Any], monkeypatch: A
         assert calls["base_url"] == "https://auth.test"
         assert calls["anon_key"] == "anon-key"
         assert calls["token"] == "test-token"
+
+
+# ---------------------------------------------------------------------------
+# Invitation safety gate (unsafe Auth configuration refuses everything)
+# ---------------------------------------------------------------------------
+
+UNSAFE_SETTINGS = AuthSettings(disable_signup=False, mailer_autoconfirm=True)
+SAFE_AUTOCONFIRM_OFF = AuthSettings(disable_signup=False, mailer_autoconfirm=False)
+
+
+async def test_unsafe_auth_refuses_invite(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    admin_client.auth_settings_value = UNSAFE_SETTINGS
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
+        response = await client.post(
+            "/api/v1/users/invite",
+            json={"email": "victim@test.example", "role_ids": [str(tenant["sales_role"])]},
+        )
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["type"] == "invitations_unsafe_auth_configuration"
+        assert body["status"] == 409
+        assert "enable_signup" in body["title"]
+        assert "mailer_autoconfirm" in body["title"]
+        # Nothing was stored: the list stays empty.
+        assert (await client.get("/api/v1/invitations")).json()["total"] == 0
+
+
+async def test_safe_modes_allow_invite(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    # Sign-up disabled (the default fake) is covered everywhere else; the
+    # other safe shape is auto-confirm off with sign-up on.
+    admin_client.auth_settings_value = SAFE_AUTOCONFIRM_OFF
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
+        response = await client.post(
+            "/api/v1/users/invite",
+            json={"email": "safe@test.example", "role_ids": [str(tenant["sales_role"])]},
+        )
+        assert response.status_code == 201, response.text
+
+
+async def test_unreadable_auth_settings_refuse(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    admin_client.auth_settings_value = core_errors.IntegrationError("settings down")
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
+        response = await client.post(
+            "/api/v1/users/invite",
+            json={"email": "victim@test.example", "role_ids": [str(tenant["sales_role"])]},
+        )
+        assert response.status_code == 409
+        assert response.json()["type"] == "invitations_unsafe_auth_configuration"
+        assert "could not be verified" in response.json()["title"]
+
+
+async def test_unsafe_auth_refuses_resend_pending_and_accept(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        invitation_id = await conn.fetchval(
+            "INSERT INTO core.invitation (tenant_id, email) VALUES ($1, $2) RETURNING id",
+            tenant["tenant_id"],
+            "victim215@test.example",
+        )
+    finally:
+        await conn.close()
+    victim_id = uuid.uuid4()
+    admin_client.auth_settings_value = UNSAFE_SETTINGS
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as client:
+        assert (await client.post(f"/api/v1/invitations/{invitation_id}/resend")).status_code == 409
+    async with _claims_client(victim_id, "victim215@test.example") as claims:
+        pending = await claims.get("/api/v1/invitations/pending")
+        assert pending.status_code == 409
+        assert pending.json()["type"] == "invitations_unsafe_auth_configuration"
+        accepted = await claims.post(
+            "/api/v1/invitations/accept", json={"invitation_id": str(invitation_id)}
+        )
+        assert accepted.status_code == 409
+        assert accepted.json()["type"] == "invitations_unsafe_auth_configuration"
+
+
+async def test_unconfirmed_preexisting_account_cannot_accept(
+    setup: dict[str, Any], admin_client: FakeAdminClient
+) -> None:
+    tenant = setup["a"]
+    attacker_id = uuid.uuid4()
+    victim = f"victim-{attacker_id.hex}@test.example"
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        # The victim address already has a Supabase user (never confirmed).
+        await conn.execute(
+            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+            attacker_id,
+            victim,
+        )
+    finally:
+        await conn.close()
+    setup.setdefault("extra_auth_ids", []).append(attacker_id)
+    async with _client_for(_ctx_for(tenant["tenant_id"], tenant["admin_id"])) as admin:
+        created = await admin.post(
+            "/api/v1/users/invite",
+            json={"email": victim, "role_ids": [str(tenant["sales_role"])]},
+        )
+        assert created.status_code == 201, created.text
+    # Whoever signs in with the unconfirmed address cannot accept.
+    async with _claims_client(attacker_id, victim) as claims:
+        refused = await claims.post(
+            "/api/v1/invitations/accept", json={"invitation_id": created.json()["id"]}
+        )
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["title"] == "This account's email address is not confirmed"
+    # After the legitimate owner confirms the address, acceptance works.
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await conn.execute(
+            "UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", attacker_id
+        )
+    finally:
+        await conn.close()
+    async with _claims_client(attacker_id, victim) as claims:
+        accepted = await claims.post(
+            "/api/v1/invitations/accept", json={"invitation_id": created.json()["id"]}
+        )
+        assert accepted.status_code == 200, accepted.text
+
+
+async def test_preregistered_attacker_cannot_accept(
+    setup: dict[str, Any], admin_client: FakeAdminClient, _real_verifier_off: Any
+) -> None:
+    """Regression: pre-registered address takeover is refused (issue #215).
+
+    The reported attack: with open sign-up and auto-confirm, the attacker
+    holds a validly signed JWT for the victim's address, and the old accept
+    trusted the email claim. Now the unsafe configuration refuses every
+    invitation endpoint (409); with safe settings the unconfirmed account is
+    refused (403); confirming the address unblocks acceptance (200).
+    """
+    tenant = setup["a"]
+    attacker_id = uuid.uuid4()
+    victim = f"victim-{attacker_id.hex}@test.example"
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        # Step 1 of the attack: the attacker holds the victim's address
+        # (auto-confirmed sign-up on the unsafe stack).
+        await conn.execute(
+            "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+            attacker_id,
+            victim,
+        )
+        # Step 2 (as it happened before the fix): an invitation exists.
+        invitation_id = await conn.fetchval(
+            "INSERT INTO core.invitation (tenant_id, email, role_ids, preexisting_auth_user)"
+            " VALUES ($1, $2, $3::uuid[], true) RETURNING id",
+            tenant["tenant_id"],
+            victim,
+            [tenant["sales_role"]],
+        )
+    finally:
+        await conn.close()
+    setup.setdefault("extra_auth_ids", []).append(attacker_id)
+
+    mint = _TokenMinter()
+    attacker_token = mint(str(attacker_id), victim)
+    live_app = create_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=live_app), base_url="http://test"
+    ) as live:
+        headers = {"Authorization": f"Bearer {attacker_token}"}
+        # Unsafe configuration: every step of the attack now fails closed.
+        admin_client.auth_settings_value = UNSAFE_SETTINGS
+        refused = await live.post(
+            "/api/v1/invitations/accept", json={"invitation_id": str(invitation_id)}
+        )
+        assert refused.status_code == 401  # no token on this call
+        refused = await live.post(
+            "/api/v1/invitations/accept",
+            json={"invitation_id": str(invitation_id)},
+            headers=headers,
+        )
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["type"] == "invitations_unsafe_auth_configuration"
+        pending = await live.get("/api/v1/invitations/pending", headers=headers)
+        assert pending.status_code == 409
+
+        # Safe configuration: the unconfirmed account still cannot accept.
+        admin_client.auth_settings_value = AuthSettings(
+            disable_signup=True, mailer_autoconfirm=False
+        )
+        unconfirmed = await live.post(
+            "/api/v1/invitations/accept",
+            json={"invitation_id": str(invitation_id)},
+            headers=headers,
+        )
+        assert unconfirmed.status_code == 403, unconfirmed.text
+        assert unconfirmed.json()["title"] == "This account's email address is not confirmed"
+
+    # The legitimate owner confirms the address, then acceptance works.
+    conn = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await conn.execute(
+            "UPDATE auth.users SET email_confirmed_at = now() WHERE id = $1", attacker_id
+        )
+    finally:
+        await conn.close()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=live_app), base_url="http://test"
+    ) as live:
+        headers = {"Authorization": f"Bearer {attacker_token}"}
+        accepted = await live.post(
+            "/api/v1/invitations/accept",
+            json={"invitation_id": str(invitation_id)},
+            headers=headers,
+        )
+        assert accepted.status_code == 200, accepted.text
+        assert accepted.json() == {"tenant_id": str(tenant["tenant_id"])}

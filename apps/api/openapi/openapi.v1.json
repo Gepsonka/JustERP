@@ -3774,10 +3774,13 @@
             "description": "Revoked, expired or already-accepted invitation."
           },
           "403": {
-            "description": "Invitation issued to a different email address."
+            "description": "Invitation issued to a different email address, or unconfirmed."
           },
           "404": {
             "description": "Unknown invitation."
+          },
+          "409": {
+            "description": "Auth allows open sign-up with auto-confirm."
           },
           "422": {
             "content": {
@@ -3822,6 +3825,9 @@
           },
           "401": {
             "description": "Missing or invalid token."
+          },
+          "409": {
+            "description": "Auth allows open sign-up with auto-confirm."
           }
         },
         "security": [
@@ -3870,6 +3876,9 @@
           },
           "404": {
             "description": "Unknown invitation in this tenant."
+          },
+          "409": {
+            "description": "Auth allows open sign-up with auto-confirm."
           },
           "422": {
             "content": {
@@ -8550,6 +8559,9 @@
           },
           "403": {
             "description": "Caller is not a tenant admin."
+          },
+          "409": {
+            "description": "Auth allows open sign-up with auto-confirm."
           },
           "422": {
             "content": {

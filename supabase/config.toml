@@ -11,14 +11,20 @@ max_rows = 1000
 port = 54322
 major_version = 17
 
+# Invitations (issue #215) are only safe when an Auth email address proves
+# account ownership: either sign-up is disabled (users are created by the
+# Admin API and join through the invite email link) or every new address
+# must confirm its email before it can sign in. The users API refuses all
+# invitation work while neither holds (fail closed).
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:5173"
-enable_signup = true
+enable_signup = false
 jwt_expiry = 3600
 
 [auth.email]
-enable_signup = true
+enable_signup = false
+enable_confirmations = true
 
 [auth.hook.custom_access_token]
 enabled = true

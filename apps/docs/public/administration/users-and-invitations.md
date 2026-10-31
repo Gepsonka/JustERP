@@ -19,6 +19,16 @@ roles you chose. Inviting someone who already uses JustERP in another
 tenant works the same way: they accept with their existing account and
 gain a second membership — no new login needed.
 
+> **Self-hosting requirement.** Invitations are only safe when a Supabase
+> Auth email address proves its owner: either disable public sign-up
+> (`[auth] enable_signup = false`) or require every new address to confirm
+> its email before it can sign in (`mailer_autoconfirm = false`). While
+> neither holds, inviting, resending, listing your own pending invitations
+> and accepting all refuse with a `409
+invitations_unsafe_auth_configuration` error, and invitations created
+> for an address that already has an unconfirmed user can only be accepted
+> after that address is confirmed.
+
 - An invitation can be **resent** (pending only) and **revoked**.
   Revoked or expired invitations can never be accepted.
 - Invitations expire after 7 days.

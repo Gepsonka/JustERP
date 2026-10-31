@@ -2,7 +2,7 @@
 -- Seeds as the table owner (bypasses RLS), then runs guardrail and
 -- isolation assertions as erp_engine, following 024_role_module_profiles_test.sql.
 begin;
-select plan(46);
+select plan(48);
 
 select has_table('core', 'tenant_member', 'core.tenant_member exists');
 select has_table('core', 'invitation', 'core.invitation exists');
@@ -232,6 +232,35 @@ select lives_ok(
       where tenant_id = '11111111-1111-1111-1111-111111111111' and email = 'invited@example.com'),
     'dddddddd-0000-0000-0000-000000000004', 'invited@example.com')$$,
   'accepting twice is a harmless replay');
+
+-- A pre-existing account accepts only with a confirmed email (issue #215
+-- follow-up): UM2's address already had a Supabase user when invited.
+-- Owner writes need the owner role back briefly (auth.* is owner-only).
+reset role;
+insert into core.invitation (tenant_id, email, role_ids, preexisting_auth_user)
+  select '11111111-1111-1111-1111-111111111111', 'um2@example.com',
+    array[id], true
+  from core.role
+  where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'System Manager';
+set local role erp_engine;
+select throws_ok(
+  $$select core.accept_invitation(
+    (select id from core.invitation
+      where tenant_id = '11111111-1111-1111-1111-111111111111'
+        and email = 'um2@example.com' and status = 'pending'),
+    'bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com')$$,
+  '42501'::char(5), null::text, 'an unconfirmed pre-existing account cannot accept');
+reset role;
+update auth.users set email_confirmed_at = now()
+  where id = 'bbbbbbbb-0000-0000-0000-000000000002';
+set local role erp_engine;
+select lives_ok(
+  $$select core.accept_invitation(
+    (select id from core.invitation
+      where tenant_id = '11111111-1111-1111-1111-111111111111'
+        and email = 'um2@example.com' and status = 'pending'),
+    'bbbbbbbb-0000-0000-0000-000000000002', 'um2@example.com')$$,
+  'confirming the address unblocks acceptance');
 
 -- Every lifecycle change is audited (§19).
 select ok(

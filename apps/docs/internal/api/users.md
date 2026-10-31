@@ -8,6 +8,31 @@ Kernel user management lives in the platform, not a module: the tenant
 directory, the invitation lifecycle, deactivation, sessions, and the
 self-service profile (`apps/api/src/erp_api/users.py`, migration `0041`).
 
+## Threat model: the email claim proves nothing
+
+A verified JWT email proves the token signature, not that the address
+belongs to the holder. With open sign-up and email auto-confirm (`[auth]
+`enable_signup = true`` with the default `mailer_autoconfirm = true`),
+anyone can register anyone else's address, receive a session for it, and
+— before this fix — accept an invitation issued to that address and join
+the tenant with its roles.
+
+Two layers, both fail-closed:
+
+1. **Configuration gate** (`_require_safe_invitations`, cached 60 s
+   reads of `GET /auth/v1/settings`): invitation creation, resend,
+   pending listing, and acceptance all refuse with `409
+invitations_unsafe_auth_configuration` unless sign-up is disabled
+   (`disable_signup`) or auto-confirm is off (`mailer_autoconfirm`).
+   Unreadable settings refuse too. The shipped `supabase/config.toml`
+   disables sign-up and requires confirmations.
+2. **Per-invitation ownership** (`preexisting_auth_user` + the confirmed
+   check in `core.accept_invitation`): when the invited address already
+   had a Supabase user at creation, acceptance additionally requires that
+   account's `email_confirmed_at`. Accounts provisioned by the invite
+   itself postdate it and skip the check (this keeps local development
+   without a mailer working).
+
 ## Data model
 
 - `core.tenant_member` — one row per (tenant, user): `is_active`,

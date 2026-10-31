@@ -34,7 +34,7 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_api.main import create_app
 from erp_api.resource.attachments import attachment_store
-from erp_api.supabase_admin import AuthUserInfo, set_admin_client
+from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
 from erp_api.users import VerifiedClaims, get_verified_claims
 from erp_core import errors
 from erp_core.db import close_pool
@@ -2197,6 +2197,9 @@ class _FakeAdminClient:
     ) -> str:
         return str(uuid.uuid4())
 
+    async def auth_settings(self) -> AuthSettings:
+        return AuthSettings(disable_signup=True, mailer_autoconfirm=False)
+
     async def get_user(self, user_id: str) -> AuthUserInfo:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
 
@@ -2296,12 +2299,25 @@ async def test_users_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         set_admin_client(None)
 
 
-async def test_users_self_service_is_caller_scoped(seed: dict[str, Any], monkeypatch: Any) -> None:
+@pytest_asyncio.fixture
+async def _stubbed_safe_auth() -> AsyncIterator[None]:
+    """Stub the Auth Admin client with safe settings (isolation, not the gate)."""
+    set_admin_client(_FakeAdminClient())
+    try:
+        yield
+    finally:
+        set_admin_client(None)
+
+
+async def test_users_self_service_is_caller_scoped(
+    seed: dict[str, Any], monkeypatch: Any, _stubbed_safe_auth: None
+) -> None:
     """Profile, pending invitations and acceptance are caller-scoped (#215).
 
     Each caller reads and edits only their own profile; pending invitations
     match the verified email only; accepting with another email is 403 and
-    unknown ids are 404 (never another tenant's emails).
+    unknown ids are 404 (never another tenant's emails). The Auth settings
+    are stubbed safe so the scenarios exercise isolation, not the gate.
     """
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])

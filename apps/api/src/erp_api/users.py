@@ -74,6 +74,34 @@ def _require_admin(ctx: CurrentContext) -> None:
         raise errors.PermissionDenied("User management needs the Tenant Admin role")
 
 
+async def _require_safe_invitations() -> None:
+    """Refuse invitation work while Auth cannot prove email ownership.
+
+    A verified JWT email proves the token signature, not that the address
+    belongs to the holder: with open sign-up and email auto-confirm anyone
+    can hold any address. Invitations only proceed when sign-up is disabled
+    or auto-confirm is off; unreadable settings refuse as well (fail
+    closed). Raises :class:`InvitationsUnsafeError` (409
+    ``invitations_unsafe_auth_configuration``).
+    """
+    try:
+        settings = await get_admin_client().auth_settings()
+    except errors.IntegrationError as exc:
+        raise errors.InvitationsUnsafeError(
+            "Invitations are unavailable: the Supabase Auth configuration could not"
+            " be verified. Set [auth] enable_signup=false or require email"
+            " confirmation (mailer_autoconfirm=false)."
+        ) from exc
+    if settings.disable_signup or not settings.mailer_autoconfirm:
+        return
+    raise errors.InvitationsUnsafeError(
+        "Invitations are unavailable: Supabase Auth allows open sign-up with automatic"
+        f" email confirmation (disable_signup={str(settings.disable_signup).lower()},"
+        f" mailer_autoconfirm={str(settings.mailer_autoconfirm).lower()}). Set [auth]"
+        " enable_signup=false or require email confirmation (mailer_autoconfirm=false)."
+    )
+
+
 def normalize_email(raw: str) -> str:
     """Trim and lowercase an address; reject malformed values (§23)."""
     email = raw.strip().lower()
@@ -111,6 +139,8 @@ def _reraise_membership_error(exc: BaseException) -> None:
     if isinstance(exc, asyncpg.NoDataFoundError):
         raise errors.NotFound("Unknown invitation in this tenant") from exc
     if isinstance(exc, asyncpg.InsufficientPrivilegeError):
+        if "not confirmed" in str(exc):
+            raise errors.PermissionDenied("This account's email address is not confirmed") from exc
         raise errors.PermissionDenied(
             "This invitation was issued to a different email address"
         ) from exc
@@ -1114,12 +1144,14 @@ async def force_password_reset(user_id: UUID, ctx: CurrentContext, tx: Transacti
         201: {"description": "The stored invitation (never a token)."},
         400: {"description": "Invalid email, grants, or user type."},
         403: {"description": "Caller is not a tenant admin."},
+        409: {"description": "Auth allows open sign-up with auto-confirm."},
         429: {"description": "Invitation cap exceeded for this hour."},
     },
 )
 async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContext) -> InvitationOut:
     """Invite a colleague to the caller's tenant."""
     _require_admin(ctx)
+    await _require_safe_invitations()
     tenant_id = UUID(ctx.tenant_id)
     email = normalize_email(body.email)
     if body.user_type not in _USER_TYPES:
@@ -1148,6 +1180,10 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
         )
     client = get_admin_client()
     raw_auth_id = await tx.connection.fetchval("SELECT core.find_auth_user_id_by_email($1)", email)
+    # Whether the address already had a Supabase user at creation: acceptance
+    # later requires that account's email to be confirmed. Set once here, so
+    # a re-invited provisioned account keeps its original (safe) value.
+    preexisting_auth_user = raw_auth_id is not None
     email_sent = False
     if raw_auth_id is None:
         try:
@@ -1170,14 +1206,16 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
                     raise errors.ValidationError(
                         "This address was just registered; invite again"
                     ) from None
+                # Registered by someone else in the meantime: treat as pre-existing.
+                preexisting_auth_user = True
     # Only link the id once its core.user row exists (created at accept).
     auth_user_id = await _invitation_auth_user(tx, raw_auth_id)
     try:
         row = await tx.connection.fetchrow(
             "INSERT INTO core.invitation"
             " (tenant_id, email, role_ids, role_profile_id, module_profile_id,"
-            " user_type, auth_user_id, invited_by)"
-            " VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8)"
+            " user_type, auth_user_id, invited_by, preexisting_auth_user)"
+            " VALUES ($1, $2, $3::uuid[], $4, $5, $6, $7, $8, $9)"
             " ON CONFLICT (tenant_id, email) WHERE status = 'pending'"
             " DO UPDATE SET role_ids = excluded.role_ids,"
             " role_profile_id = excluded.role_profile_id,"
@@ -1193,6 +1231,7 @@ async def invite_user(body: InviteIn, ctx: CurrentContext, tx: TransactionContex
             body.user_type,
             auth_user_id,
             UUID(ctx.user_id),
+            preexisting_auth_user,
         )
     except BaseException as exc:
         _reraise_membership_error(exc)
@@ -1256,6 +1295,7 @@ async def list_invitations(
         400: {"description": "Not a pending invitation."},
         403: {"description": "Caller is not a tenant admin."},
         404: {"description": "Unknown invitation in this tenant."},
+        409: {"description": "Auth allows open sign-up with auto-confirm."},
     },
 )
 async def resend_invitation(
@@ -1263,6 +1303,7 @@ async def resend_invitation(
 ) -> InvitationOut:
     """Resend a pending invitation's email."""
     _require_admin(ctx)
+    await _require_safe_invitations()
     tenant_id = UUID(ctx.tenant_id)
     row = await tx.connection.fetchrow(
         "SELECT * FROM core.invitation WHERE tenant_id = $1 AND id = $2",
@@ -1358,10 +1399,12 @@ async def revoke_invitation(
     responses={
         200: {"description": "The caller's own pending invitations."},
         401: {"description": "Missing or invalid token."},
+        409: {"description": "Auth allows open sign-up with auto-confirm."},
     },
 )
 async def my_pending_invitations(claims: VerifiedContext) -> list[PendingInvitationOut]:
     """List the caller's own pending invitations by verified email."""
+    await _require_safe_invitations()
     pool = await db.get_pool()
     async with pool.acquire() as connection:
         rows = await connection.fetch("SELECT * FROM core.my_pending_invitations($1)", claims.email)
@@ -1395,12 +1438,14 @@ async def my_pending_invitations(claims: VerifiedContext) -> list[PendingInvitat
     responses={
         200: {"description": "The joined tenant."},
         400: {"description": "Revoked, expired or already-accepted invitation."},
-        403: {"description": "Invitation issued to a different email address."},
+        403: {"description": "Invitation issued to a different email address, or unconfirmed."},
         404: {"description": "Unknown invitation."},
+        409: {"description": "Auth allows open sign-up with auto-confirm."},
     },
 )
 async def accept_invitation(body: AcceptIn, claims: VerifiedContext) -> AcceptOut:
     """Accept an invitation by id (emails must match)."""
+    await _require_safe_invitations()
     pool = await db.get_pool()
     try:
         async with pool.acquire() as connection:

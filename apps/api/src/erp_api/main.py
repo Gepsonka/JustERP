@@ -239,6 +239,12 @@ def create_app(
             headers=headers,
         )
 
+    @app.exception_handler(errors.InvitationsUnsafeError)
+    async def invitations_unsafe_handler(
+        _req: Request, exc: errors.InvitationsUnsafeError
+    ) -> JSONResponse:
+        return problem_response(409, "invitations_unsafe_auth_configuration", str(exc))
+
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:
         return problem_response(

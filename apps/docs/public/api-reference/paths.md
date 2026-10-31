@@ -258,8 +258,9 @@ Request body: `AcceptIn`
 | --- | --- |
 | `200` | The joined tenant. |
 | `400` | Revoked, expired or already-accepted invitation. |
-| `403` | Invitation issued to a different email address. |
+| `403` | Invitation issued to a different email address, or unconfirmed. |
 | `404` | Unknown invitation. |
+| `409` | Auth allows open sign-up with auto-confirm. |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations/pending`
@@ -276,6 +277,7 @@ Tags: `users`
 | --- | --- |
 | `200` | The caller's own pending invitations. |
 | `401` | Missing or invalid token. |
+| `409` | Auth allows open sign-up with auto-confirm. |
 
 ## `/api/v1/invitations/{invitation_id}/resend`
 
@@ -297,6 +299,7 @@ Tags: `users`
 | `400` | Not a pending invitation. |
 | `403` | Caller is not a tenant admin. |
 | `404` | Unknown invitation in this tenant. |
+| `409` | Auth allows open sign-up with auto-confirm. |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations/{invitation_id}/revoke`
@@ -1885,6 +1888,7 @@ Request body: `InviteIn`
 | `201` | The stored invitation (never a token). |
 | `400` | Invalid email, grants, or user type. |
 | `403` | Caller is not a tenant admin. |
+| `409` | Auth allows open sign-up with auto-confirm. |
 | `422` | Validation Error |
 | `429` | Invitation cap exceeded for this hour. |
 
