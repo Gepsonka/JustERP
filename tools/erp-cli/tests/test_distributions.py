@@ -255,7 +255,7 @@ def test_without_absent_is_noop(tmp_path: Path) -> None:
         tmp_path / "justerp.deploy.yaml",
         [{"name": "core", "source": "builtin"}, {"name": "alpha", "source": "builtin"}],
     )
-    written = run_build(
+    run_build(
         manifest=manifest,
         out=tmp_path / "out",
         lock_path=tmp_path / "justerp.lock",
