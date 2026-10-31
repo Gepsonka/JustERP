@@ -42,7 +42,7 @@ from erp_core import errors
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.children import _child_request
-from erp_api.resource.comments import read_target_comments
+from erp_api.resource.comments import _actor_labels, read_target_comments
 from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_entity_key,
@@ -332,6 +332,26 @@ async def read_timeline(
 
     items.sort(key=lambda item: (item["at"], item["id"]), reverse=True)
     page = items[:limit]
+    # Actor display names (issue #168), additive: callers that ignore
+    # ``label`` see exactly the old ``{id}`` shape. Unknown or unset
+    # names stay absent so the UI falls back to "Someone".
+    actor_ids: list[UUID] = []
+    for item in page:
+        actor = item.get("actor") or {}
+        raw = actor.get("id")
+        if raw is not None:
+            try:
+                actor_ids.append(UUID(str(raw)))
+            except ValueError:
+                continue
+    labels_by_id = await _actor_labels(engine, actor_ids)
+    for item in page:
+        actor = item.get("actor") or {}
+        raw = actor.get("id")
+        if raw is not None and str(raw) in labels_by_id:
+            name = labels_by_id[str(raw)]
+            if isinstance(name, str) and name.strip() != "":
+                item["actor"] = {"id": str(raw), "label": name.strip()[:200]}
     next_cursor = (
         _encode_timeline_cursor(datetime.fromisoformat(page[-1]["at"]), UUID(page[-1]["id"]))
         if len(items) > limit and page

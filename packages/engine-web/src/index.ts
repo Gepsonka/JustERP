@@ -56,7 +56,7 @@ export {
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
-export { resourceKeys, metaKeys, navigationKeys } from "./query-keys.js";
+export { activityKeys, resourceKeys, metaKeys, navigationKeys } from "./query-keys.js";
 export {
   navigationEntrySchema,
   navigationResponseSchema,
@@ -72,9 +72,18 @@ export { ApiError, createApiClient } from "./api-client.js";
 export type {
   ApiClient,
   ApiClientOptions,
+  CommentItem,
+  CommentListResponse,
   EtagResult,
+  LinkSearchItem,
+  LinkSearchResult,
   ListParams,
+  MentionableItem,
   RequestOptions,
+  SearchLinksOptions,
+  TimelineChange,
+  TimelineItem,
+  TimelineResponse,
 } from "./api-client.js";
 export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

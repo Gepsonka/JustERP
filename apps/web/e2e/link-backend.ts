@@ -1,4 +1,5 @@
 import { expect, type Page, type Route } from "@playwright/test";
+import { stubEmptyActivity } from "./activity-stubs.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -168,6 +169,10 @@ export async function installBackend(page: Page): Promise<void> {
     (url) => url.pathname === "/api/v1/resource/crm.Customer/c1",
     async (route) => json(route, 200, ACME),
   );
+  // Record forms mount the Activity panel; the stubbed backend has no
+  // timeline, so answer the documented empty shapes instead of falling
+  // through to a real server.
+  await stubEmptyActivity(page);
 }
 
 export async function signIn(page: Page): Promise<void> {

@@ -63,6 +63,11 @@ _COMMENT_MENTIONS_MAX = 20
 
 _COMMENT_NAMING_SERIES = "COMM-.#####"
 
+_MENTIONABLE_LIMIT_DEFAULT = 20
+_MENTIONABLE_LIMIT_MAX = 20
+# Candidates scanned per request before the may-read filter; the response
+# itself never exceeds _MENTIONABLE_LIMIT_MAX.
+
 _ADMIN_ROLE = "Tenant Admin"
 
 
@@ -247,6 +252,113 @@ async def _validate_mentions(
     return seen
 
 
+async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[str, str | None]:
+    """Display names for timeline actors (issue #168), one query.
+
+    Returns ``{str(id): display_name or None}``; unknown ids are absent so
+    callers fall back to ``"Someone"`` instead of showing a raw UUID.
+    Email is not readable here (``auth.users`` is invisible to the engine
+    role), so the label is the ``core.\"user\".display_name`` when set.
+    """
+    unique = list(dict.fromkeys(user_ids))
+    if not unique:
+        return {}
+    rows = await engine.tx.connection.fetch(
+        'SELECT id, display_name FROM core."user" WHERE id = ANY($1::uuid[])',
+        unique,
+    )
+    return {str(row["id"]): row["display_name"] for row in rows}
+
+
+def _display_label(display_name: Any) -> str:
+    """Human label for a member; never a raw UUID (issue #168)."""
+    if isinstance(display_name, str) and display_name.strip() != "":
+        return display_name.strip()[:200]
+    return "Someone"
+
+
+def _clean_label(labels: dict[str, str | None], row: Any) -> str | None:
+    """Author label for a comment row, or None when unknown.
+
+    Takes the display name from a ``_actor_labels`` map keyed by string
+    id; blank and missing names yield None so ``_comment_item`` omits
+    the additive ``label`` key instead of sending a blank label.
+    """
+    created_by = row["created_by"]
+    if created_by is None:
+        return None
+    name = labels.get(str(created_by))
+    if isinstance(name, str) and name.strip() != "":
+        return name.strip()[:200]
+    return None
+
+
+async def list_mentionable(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    q: str | None = None,
+    limit: int = _MENTIONABLE_LIMIT_DEFAULT,
+) -> dict[str, Any]:
+    """Members of the current tenant who may read the document (issue #168).
+
+    ``GET /api/v1/resource/{entity}/{id}/mentionable`` backs the comment
+    mention picker: at most ``limit`` (default 20, max 20) ``{id, label}``
+    rows for tenant members who pass the same visibility rule
+    ``_validate_mentions`` enforces, optionally matching ``q`` against the
+    display name (case-insensitive substring). The target resolves exactly
+    like a read (404 when hidden), so other tenants' documents — and their
+    members — are never visible. Email is not readable by the engine role,
+    so ``label`` is the display name, or ``"Someone"`` when unset.
+    """
+    if not 1 <= limit <= _MENTIONABLE_LIMIT_MAX:
+        raise errors.ValidationError(
+            f"Invalid limit {limit}: must be between 1 and {_MENTIONABLE_LIMIT_MAX}",
+            field_errors=[{"field": "limit", "message": "must be between 1 and 20"}],
+        )
+    needle = q.strip() if isinstance(q, str) else ""
+    if len(needle) > 200:
+        raise errors.ValidationError(
+            "Invalid q: must be at most 200 characters",
+            field_errors=[{"field": "q", "message": "must be at most 200 characters"}],
+        )
+    bundle = await _assert_comment_target(engine, entity_key, document_id)
+    pattern = f"%{needle}%" if needle != "" else None
+    rows = await engine.tx.connection.fetch(
+        "SELECT DISTINCT u.id AS id, u.display_name AS display_name"
+        ' FROM core."user" u'
+        " JOIN core.user_role ur ON ur.user_id = u.id"
+        " WHERE ur.tenant_id = $1"
+        + (" AND u.display_name ILIKE $2" if pattern else "")
+        + " ORDER BY u.display_name NULLS LAST, u.id LIMIT 100",
+        *([engine.tenant_id] + ([pattern] if pattern is not None else [])),
+    )
+    items: list[dict[str, str]] = []
+    for row in rows:
+        if len(items) >= limit:
+            break
+        candidate = row["id"]
+        role_rows = await engine.tx.connection.fetch(
+            "SELECT r.name FROM core.role r"
+            " JOIN core.user_role ur ON ur.role_id = r.id"
+            " WHERE ur.tenant_id = $1 AND ur.user_id = $2",
+            engine.tenant_id,
+            candidate,
+        )
+        if not await _user_may_read(
+            engine,
+            bundle,
+            entity_key=entity_key,
+            document_id=document_id,
+            user_id=candidate,
+            roles=[role_row["name"] for role_row in role_rows],
+        ):
+            continue
+        items.append({"id": str(candidate), "label": _display_label(row["display_name"])})
+    return {"items": items}
+
+
 def _parse_mentions_column(value: Any) -> list[str]:
     """Read the ``mentions`` jsonb column back as a list of id strings."""
     if value is None:
@@ -260,12 +372,21 @@ def _parse_mentions_column(value: Any) -> list[str]:
     return [str(item) for item in parsed]
 
 
-def _comment_item(row: Any) -> dict[str, Any]:
-    """Serialize one comment row (never a deleted row; see tombstones)."""
+def _comment_item(row: Any, *, author_label: str | None = None) -> dict[str, Any]:
+    """Serialize one comment row (never a deleted row; see tombstones).
+
+    ``author_label`` is the author's display name when known; the key is
+    omitted otherwise so older clients keep seeing plain ``{id}``.
+    """
     edited_at = row["edited_at"]
+    author: dict[str, Any] = {
+        "id": str(row["created_by"]) if row["created_by"] is not None else None
+    }
+    if author_label is not None:
+        author["label"] = author_label
     return {
         "id": str(row["id"]),
-        "author": {"id": str(row["created_by"]) if row["created_by"] is not None else None},
+        "author": author,
         "at": row["created_at"].isoformat(),
         "edited": edited_at is not None,
         "edited_at": edited_at.isoformat() if edited_at is not None else None,
@@ -331,7 +452,9 @@ async def list_comments(
             + ([since[0], since[1]] if since is not None else [])
         ),
     )
-    items = [_comment_item(row) for row in rows[:limit]]
+    author_ids = [row["created_by"] for row in rows[:limit] if row["created_by"] is not None]
+    labels = await _actor_labels(engine, author_ids)
+    items = [_comment_item(row, author_label=_clean_label(labels, row)) for row in rows[:limit]]
     next_cursor = (
         _encode_comment_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["id"])
         if len(rows) > limit
@@ -414,7 +537,8 @@ async def create_comment(
             entity_key="core.Comment",
             document_id=comment_id,
         )
-    return _comment_item(row)
+    labels = await _actor_labels(engine, [row["created_by"]])
+    return _comment_item(row, author_label=_clean_label(labels, row))
 
 
 async def patch_comment(
@@ -477,7 +601,8 @@ async def patch_comment(
         entity_key="core.Comment",
         document_id=comment_id,
     )
-    return _comment_item(row)
+    labels = await _actor_labels(engine, [row["created_by"]])
+    return _comment_item(row, author_label=_clean_label(labels, row))
 
 
 async def delete_comment(

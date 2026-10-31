@@ -100,6 +100,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/resource/{entity}/{document_id}/comments/{comment_id}": (
         "test_comments_cross_tenant_are_404_and_unchanged",
     ),
+    "GET /api/v1/resource/{entity}/{document_id}/mentionable": (
+        "test_mentionable_cross_tenant_is_404_and_unchanged",
+    ),
     "POST /api/v1/resource/{entity}/bulk": ("test_bulk_cross_tenant_is_404_and_unchanged",),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
@@ -428,6 +431,27 @@ async def test_comments_cross_tenant_are_404_and_unchanged(
         )
     finally:
         await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_mentionable_cross_tenant_is_404_and_unchanged(
+    seed: dict[str, Any], entity: str
+) -> None:
+    """Tenant B's token gets 404 on tenant A's mentionable and learns nothing."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    document = created.json()
+    base = f"/api/v1/resource/{entity}/{document['id']}/mentionable"
+
+    foreign = await _request(app_b, "GET", base)
+    assert foreign.status_code == 404
+
+    own = await _request(app_a, "GET", base)
+    assert own.status_code == 200, own.text
+    assert own.json()["items"], "the owner's mentionable lists its members"
 
 
 @pytest.mark.parametrize("entity", ENTITIES)

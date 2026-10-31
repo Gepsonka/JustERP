@@ -18,6 +18,7 @@ from erp_api.resource.comments import (
     create_comment,
     delete_comment,
     list_comments,
+    list_mentionable,
     patch_comment,
 )
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
@@ -241,6 +242,31 @@ async def list_resource_comments(
     result = await list_comments(
         _engine(ctx, tx, registries), entity, wanted, limit=limit, cursor=cursor
     )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}/mentionable",
+    responses={
+        400: {"description": "Bad q or limit"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_resource_mentionable(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    q: str | None = None,
+    limit: int = 20,
+) -> JSONResponse:
+    """Tenant members who may read the document, for @mentions (§20)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_mentionable(_engine(ctx, tx, registries), entity, wanted, q=q, limit=limit)
     return JSONResponse(content=result)
 
 

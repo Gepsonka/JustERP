@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
+import { stubEmptyActivity } from "./activity-stubs.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -83,6 +84,8 @@ async function installBackend(page: Page): Promise<void> {
     }
     return json(route, 200, { items: records, next_cursor: null });
   });
+  // The panel feeds on the documented empty shapes, not document lists.
+  await stubEmptyActivity(page);
 }
 
 async function signIn(page: Page): Promise<void> {

@@ -35,6 +35,7 @@ from erp_api.resource.comments import (
     create_comment,
     delete_comment,
     list_comments,
+    list_mentionable,
     patch_comment,
 )
 from erp_api.resource.common import CHILD_LINK_COLUMNS
@@ -71,6 +72,7 @@ __all__ = [
     "delete_document",
     "list_comments",
     "list_documents",
+    "list_mentionable",
     "patch_comment",
     "patch_document",
     "read_document",
