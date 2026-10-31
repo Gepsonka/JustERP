@@ -1754,6 +1754,168 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/config/apply": {
+      "post": {
+        "description": "Validate (schema, then each kind), plan, and apply; reports what was applied.",
+        "operationId": "apply_config_api_v1_config_apply_post",
+        "parameters": [
+          {
+            "description": "Overwrite conflicted items",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Overwrite conflicted items",
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Delete items absent in the document",
+            "in": "query",
+            "name": "prune",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Delete items absent in the document",
+              "title": "Prune",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid document, conflict, or a failed layer."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Apply a config document to the caller's tenant (transactional per kind)",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/export": {
+      "get": {
+        "description": "Export every kind (customizations, roles, profiles, settings, webhooks, modules).",
+        "operationId": "export_config_api_v1_config_export_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export the caller's tenant configuration as one JSON document",
+        "tags": [
+          "config"
+        ]
+      }
+    },
+    "/api/v1/config/plan": {
+      "post": {
+        "description": "Diff the uploaded document against the tenant; never writes anything.",
+        "operationId": "plan_config_api_v1_config_plan_post",
+        "parameters": [
+          {
+            "description": "Overwrite conflicted items",
+            "in": "query",
+            "name": "force",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Overwrite conflicted items",
+              "title": "Force",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Report deletions as applying",
+            "in": "query",
+            "name": "prune",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Report deletions as applying",
+              "title": "Prune",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid document, or an unresolvable secret reference."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Dry-run a config document against the caller's tenant (change plan)",
+        "tags": [
+          "config"
+        ]
+      }
+    },
     "/api/v1/export/{entity}": {
       "post": {
         "description": "Export the list's current view as a finished-file job (§18).",

@@ -601,6 +601,7 @@ source = { editable = "apps/api" }
 dependencies = [
     { name = "erp-core" },
     { name = "fastapi" },
+    { name = "jsonschema" },
     { name = "openpyxl" },
     { name = "pydantic-settings" },
     { name = "uvicorn", extra = ["standard"] },
@@ -619,6 +620,7 @@ dev = [
 requires-dist = [
     { name = "erp-core", editable = "packages/erp-core" },
     { name = "fastapi", specifier = ">=0.115" },
+    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },

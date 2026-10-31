@@ -1,0 +1,122 @@
+"""Safe YAML handling for untrusted configuration files (issue #106).
+
+The config file is untrusted input: exports move between deployments and
+may be hand-edited, so loading uses YAML safe loading only, with size and
+depth limits plus a ban on anchors and aliases (the classic billion-laughs
+bomb). Values are still validated by each kind's normal validators after
+loading — this module only makes parsing itself safe. Secret values are
+never part of any document handled here (webhooks carry ``secret_ref``
+references; see :mod:`erp_core.config.kinds`).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Final
+
+import yaml
+
+__all__ = [
+    "MAX_CONFIG_BYTES",
+    "MAX_DEPTH",
+    "MAX_FILE_BYTES",
+    "MAX_NODES",
+    "ConfigFileError",
+    "dump_yaml",
+    "load_yaml_document",
+    "read_kind_dir",
+]
+
+#: Largest single YAML file accepted (per-file bomb guard).
+MAX_FILE_BYTES: Final = 1_000_000
+
+#: Largest total across a whole export directory.
+MAX_CONFIG_BYTES: Final = 5_000_000
+
+#: Deepest nesting accepted in a loaded document.
+MAX_DEPTH: Final = 50
+
+#: Most nodes (mappings, lists, scalars) accepted in one document.
+MAX_NODES: Final = 100_000
+
+
+class ConfigFileError(ValueError):
+    """A config file that is unsafe or unreadable (always a 400, never a 500)."""
+
+
+class _NoAliasLoader(yaml.SafeLoader):  # type: ignore[misc]
+    """Safe loading that rejects anchors and aliases outright."""
+
+    def compose_node(self, parent: Any, index: Any) -> Any:
+        if self.check_event(yaml.events.AliasEvent):
+            raise ConfigFileError("YAML anchors and aliases are not allowed in config files")
+        node = super().compose_node(parent, index)
+        self._node_count = getattr(self, "_node_count", 0) + 1
+        if self._node_count > MAX_NODES:
+            raise ConfigFileError(f"config document exceeds {MAX_NODES} nodes")
+        return node
+
+
+def _check_depth(document: Any, depth: int = 0) -> None:
+    if depth > MAX_DEPTH:
+        raise ConfigFileError(f"config document nests deeper than {MAX_DEPTH} levels")
+    if isinstance(document, dict):
+        for value in document.values():
+            _check_depth(value, depth + 1)
+    elif isinstance(document, list):
+        for value in document:
+            _check_depth(value, depth + 1)
+
+
+def load_yaml_document(path: Path) -> Any:
+    """Load one YAML file with the bomb guards above (safe loading only)."""
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise ConfigFileError(f"cannot read config file {path.name}: {exc}") from exc
+    if size > MAX_FILE_BYTES:
+        raise ConfigFileError(f"config file {path.name} exceeds {MAX_FILE_BYTES} bytes")
+    try:
+        raw = path.read_bytes()
+    except OSError as exc:
+        raise ConfigFileError(f"cannot read config file {path.name}: {exc}") from exc
+    try:
+        document = yaml.load(raw, Loader=_NoAliasLoader)
+    except ConfigFileError:
+        raise
+    except yaml.YAMLError as exc:
+        raise ConfigFileError(f"config file {path.name} is not valid YAML: {exc}") from exc
+    _check_depth(document)
+    return document
+
+
+def dump_yaml(document: Any) -> str:
+    """Serialize one document deterministically (sorted keys, block style)."""
+    rendered: str = yaml.safe_dump(
+        document, sort_keys=True, default_flow_style=False, allow_unicode=True
+    )
+    return rendered
+
+
+def read_kind_dir(directory: Path, *, allowed: frozenset[str]) -> dict[str, Any]:
+    """Read an export directory without path traversal (issue #106 §5).
+
+    Only ``allowed`` file names inside ``directory`` are ever opened: the
+    names come from the kind registry, never from the request, so a
+    malicious ``../`` entry cannot escape. Unknown ``*.yaml`` files are
+    ignored (forward compatibility); the total size is bounded.
+    """
+    resolved = directory.resolve()
+    if not resolved.is_dir():
+        raise ConfigFileError(f"config directory {directory} does not exist")
+    documents: dict[str, Any] = {}
+    total = 0
+    for name in sorted(allowed):
+        candidate = (resolved / name).resolve()
+        if candidate.parent != resolved or not candidate.is_file():
+            continue
+        total += candidate.stat().st_size
+        if total > MAX_CONFIG_BYTES:
+            raise ConfigFileError(f"config directory exceeds {MAX_CONFIG_BYTES} bytes in total")
+        documents[name] = load_yaml_document(candidate)
+    return documents
