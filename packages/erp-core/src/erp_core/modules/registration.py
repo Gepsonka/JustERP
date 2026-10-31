@@ -9,8 +9,8 @@ registration to the calling module, so call sites stay clean
 registries keep the module information they need for ordering and
 dependency checks (``ARCHITECTURE.md`` sections 9.4, 10.4, 10.7).
 
-After every module registered, the loader freezes the controller, hook
-and service registries with the resolved order and declared dependencies.
+After every module registered, the loader freezes the controller, hook,
+service and router registries with the resolved order and declared dependencies.
 Hooks register directly on the shared :class:`HookRegistry` with the
 calling module attached, so priority / module-dependency ordering and
 freeze validation are the registry's job (``ARCHITECTURE.md`` section
@@ -39,6 +39,7 @@ from erp_core.jobs import JobRegistry, JobSpec, ScheduleRegistry, ScheduleSpec
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.resolver import ResolvedModules, resolve
+from erp_core.modules.routers import RouterRegistration, RouterRegistry
 from erp_core.services import ServiceRegistry
 
 __all__ = [
@@ -108,16 +109,6 @@ class ModuleEntry:
 
     manifest: ModuleManifest
     module: Module
-
-
-@dataclass(frozen=True, slots=True)
-class RouterRegistration:
-    """One module router to mount (mounting itself happens in the API app)."""
-
-    module: str
-    router: APIRouter
-    prefix: str = ""
-    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -200,17 +191,15 @@ class BoundHooks:
 
 
 class BoundRouters:
-    """Per-module router collection."""
+    """Per-module router collection (``ARCHITECTURE.md`` §9.4, §10.6)."""
 
-    def __init__(self, module: str, sink: list[RouterRegistration]) -> None:
+    def __init__(self, module: str, registry: RouterRegistry) -> None:
         self._module = module
-        self._sink = sink
+        self._registry = registry
 
     def add(self, router: APIRouter, *, prefix: str = "", tags: Sequence[str] = ()) -> None:
         """Collect ``router`` to be mounted under ``/api/v1/m/<module>`` + prefix."""
-        self._sink.append(
-            RouterRegistration(module=self._module, router=router, prefix=prefix, tags=tuple(tags))
-        )
+        self._registry.register(router, module=self._module, prefix=prefix, tags=tuple(tags))
 
 
 class BoundSchedules:
@@ -339,6 +328,7 @@ class RegistrationResult:
     jobs_registry: JobRegistry = field(default_factory=JobRegistry)
     schedules: ScheduleRegistry = field(default_factory=ScheduleRegistry)
     event_handlers: EventHandlerRegistry = field(default_factory=EventHandlerRegistry)
+    router_registry: RouterRegistry = field(default_factory=RouterRegistry)
     routers: tuple[RouterRegistration, ...] = ()
     jobs: tuple[JobRegistration, ...] = ()
     scheduled: tuple[ScheduledRegistration, ...] = ()
@@ -354,6 +344,7 @@ async def register_modules(
     job_registry: JobRegistry | None = None,
     schedule_registry: ScheduleRegistry | None = None,
     event_handler_registry: EventHandlerRegistry | None = None,
+    router_registry: RouterRegistry | None = None,
 ) -> RegistrationResult:
     """Resolve, register in dependency order, and freeze every registry.
 
@@ -367,6 +358,9 @@ async def register_modules(
         default, kept on the result).
     :param schedule_registry: Registry to register schedules on.
     :param event_handler_registry: Registry to register event handlers on.
+    :param router_registry: Registry to collect routers on (a fresh one by
+        default, kept on the result). Frozen with the resolved order; the
+        ordered registrations are also returned as ``routers``.
     :raises ModuleDefinitionError: A ``Module.name`` or manifest name does
         not match its entry key.
     :raises ModuleRegistrationError: A ``register`` method failed.
@@ -394,10 +388,10 @@ async def register_modules(
     handlers = (
         event_handler_registry if event_handler_registry is not None else EventHandlerRegistry()
     )
+    routers = router_registry if router_registry is not None else RouterRegistry()
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
 
-    router_sink: list[RouterRegistration] = []
     job_sink: list[JobRegistration] = []
     scheduled_sink: list[ScheduledRegistration] = []
     handlers_sink: list[EventHandlerRegistration] = []
@@ -407,7 +401,7 @@ async def register_modules(
             controllers=BoundControllers(name, controller_registry),
             hooks=BoundHooks(name, hooks),
             services=BoundServices(name, service_registry),
-            routers=BoundRouters(name, router_sink),
+            routers=BoundRouters(name, routers),
             jobs=BoundJobs(
                 name,
                 job_sink,
@@ -431,6 +425,7 @@ async def register_modules(
     jobs.freeze()
     schedules.freeze()
     handlers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
+    routers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     return RegistrationResult(
         order=tuple(order),
         dependencies=dict(resolved.dependencies),
@@ -441,7 +436,8 @@ async def register_modules(
         jobs_registry=jobs,
         schedules=schedules,
         event_handlers=handlers,
-        routers=tuple(router_sink),
+        router_registry=routers,
+        routers=routers.ordered(),
         jobs=tuple(job_sink),
         scheduled=tuple(scheduled_sink),
         handlers=tuple(handlers_sink),
