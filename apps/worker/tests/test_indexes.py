@@ -125,7 +125,7 @@ async def test_maintenance_proposes_and_sweeps(
     await admin.execute(
         "insert into meta.customization (tenant_id, target, kind, payload)"
         " values ($1, 'tst.Widx', 'custom_field',"
-        " '{\"name\": \"tier\", \"type\": \"data\", \"in_filter\": true}')",
+        ' \'{"name": "tier", "type": "data", "in_filter": true}\')',
         tenant_id,
     )
     try:
@@ -149,16 +149,13 @@ async def test_maintenance_proposes_and_sweeps(
             tenant_id,
         )
         await admin.execute(
-            "delete from meta.customization where tenant_id = $1"
-            " and payload ->> 'name' = 'tier'",
+            "delete from meta.customization where tenant_id = $1 and payload ->> 'name' = 'tier'",
             tenant_id,
         )
         third = await _run_index_maintenance(engine_pool, tenant_id)
         assert third["dropped"] == [name]
     finally:
-        await admin.execute(
-            "delete from meta.customization where tenant_id = $1", tenant_id
-        )
+        await admin.execute("delete from meta.customization where tenant_id = $1", tenant_id)
         await admin.execute(
             "delete from core.custom_field_index_proposal where tenant_id = $1", tenant_id
         )

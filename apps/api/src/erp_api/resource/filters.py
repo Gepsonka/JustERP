@@ -740,7 +740,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
     if spec.is_child and name in _CHILD_SORTABLE:
         return _check_identifier("column", name), direction, _CHILD_SORTABLE[name]
     if name in spec.custom_fields or (
-        name.startswith("custom.") and name[len("custom."):] in spec.custom_fields
+        name.startswith("custom.") and name[len("custom.") :] in spec.custom_fields
     ):
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"

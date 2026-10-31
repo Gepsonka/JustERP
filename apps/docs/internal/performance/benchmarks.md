@@ -222,11 +222,11 @@ everything again. The run upgrades the seed's `tier` customization with
 `in_filter: true` in place because the real function only indexes flagged
 fields, and restores it afterwards.
 
-|                     | p50     | p95     | Plan                                                        |
-| ------------------- | ------- | ------- | ----------------------------------------------------------- |
-| Before (run D)      | 63.1 ms | 81.2 ms | Modified-sort index scan, rows est 2008 vs 32073 actual     |
-| Stats only          | 60.2 ms | 85.5 ms | Same plan, rows est 30940 vs 32073 actual                   |
-| After (+ `ANALYZE`) | 41.2 ms | 85.5 ms | Same plan; partial index created and picked where useful    |
+|                     | p50     | p95     | Plan                                                     |
+| ------------------- | ------- | ------- | -------------------------------------------------------- |
+| Before (run D)      | 63.1 ms | 81.2 ms | Modified-sort index scan, rows est 2008 vs 32073 actual  |
+| Stats only          | 60.2 ms | 85.5 ms | Same plan, rows est 30940 vs 32073 actual                |
+| After (+ `ANALYZE`) | 41.2 ms | 85.5 ms | Same plan; partial index created and picked where useful |
 
 The extended statistics fix the estimate miss outright (2,008 → 30,940
 estimated vs 32,073 actual) — that half of the ticket's question is

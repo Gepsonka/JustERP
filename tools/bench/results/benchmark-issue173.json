@@ -33,16 +33,9 @@
     ],
     "list_iterations": 200,
     "save_iterations": 100,
-    "deep_pages": [
-      100,
-      100
-    ],
+    "deep_pages": [100, 100],
     "concurrency": {
-      "levels": [
-        1,
-        8,
-        32
-      ],
+      "levels": [1, 8, 32],
       "requests_per_client": 25
     },
     "repeat": 1
