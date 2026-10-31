@@ -176,7 +176,7 @@ export async function installBackend(page: Page): Promise<void> {
 }
 
 export async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  await page.goto("/login?next=%2Fapp%2Ftest.Customer");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
