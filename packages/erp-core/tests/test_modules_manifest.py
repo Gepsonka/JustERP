@@ -84,13 +84,13 @@ trust: first_party
 
 def test_auto_install_trigger_list(tmp_path: Path) -> None:
     path = write_manifest(
-        tmp_path, "bridge", "version: 0.1.0\ndepends: [sales]\nauto_install: [sales, crm]\n"
+        tmp_path, "bridge", "version: 0.1.0\ndepends: [sales]\nauto_install: [sales, test]\n"
     )
 
     manifest = load_manifest(path)
 
-    assert manifest.auto_install == ("sales", "crm")
-    assert manifest.auto_install_triggers() == ("sales", "crm")
+    assert manifest.auto_install == ("sales", "test")
+    assert manifest.auto_install_triggers() == ("sales", "test")
 
 
 def test_missing_name_fails(tmp_path: Path) -> None:

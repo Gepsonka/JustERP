@@ -16,6 +16,7 @@ import json
 import os
 import shutil
 import subprocess
+import tomllib
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -556,6 +557,127 @@ def resolve_distribution(fetched: dict[str, FetchedModule]) -> list[str]:
         ) from exc
 
 
+def parse_module_csv(value: str) -> list[str]:
+    """Split a ``--modules/--without`` CSV value into clean module names."""
+    return [item.strip() for item in value.split(",") if item.strip()]
+
+
+def _load_fetched_manifests(fetched: dict[str, FetchedModule]) -> dict[str, ModuleManifest]:
+    """Load ``module.yaml`` for every fetched module or raise ``BuildError``."""
+    manifests: dict[str, ModuleManifest] = {}
+    for name, fetched_module in fetched.items():
+        try:
+            manifests[name] = load_manifest(fetched_module.source_dir / "module.yaml")
+        except Exception as exc:
+            raise BuildError(f"Module '{name}': invalid module.yaml: {exc}") from exc
+    return manifests
+
+
+def _dependency_chain(
+    manifests: dict[str, ModuleManifest], start: str, goal: str
+) -> list[str] | None:
+    """One dependency path ``start -> ... -> goal`` (required + present optional)."""
+    queue: list[tuple[str, list[str]]] = [(start, [start])]
+    visited = {start}
+    while queue:
+        current, path = queue.pop(0)
+        manifest = manifests.get(current)
+        if manifest is None:
+            continue
+        deps = [req.name for req in manifest.requirements]
+        deps += [req.name for req in manifest.optional_requirements if req.name in manifests]
+        for dep in deps:
+            if dep == goal:
+                return [*path, dep]
+            if dep not in visited and dep in manifests:
+                visited.add(dep)
+                queue.append((dep, [*path, dep]))
+    return None
+
+
+def apply_module_selection(
+    dist: Distribution,
+    fetched: dict[str, FetchedModule],
+    *,
+    modules: list[str] | None = None,
+    without: list[str] | None = None,
+) -> tuple[Distribution, list[str], dict[str, FetchedModule]]:
+    """Filter a fetched distribution to ``--modules``/``--without`` (ARCH 9.11).
+
+    ``core`` is always included. Dependencies resolve automatically: selecting
+    a module pulls in what it needs. Excluding a module another selected module
+    needs fails with the dependency chain. Unknown names fail listing known ones.
+    Returns the filtered distribution, dependency order, and fetched modules.
+    """
+    wanted = list(modules) if modules else []
+    excluded = list(without) if without else []
+    if not wanted and not excluded:
+        order = resolve_distribution(fetched)
+        return dist, order, fetched
+    known = sorted(fetched)
+    for name in (*wanted, *excluded):
+        if name not in fetched:
+            raise BuildError(
+                f"unknown module '{name}': known modules are {', '.join(known) or '(none)'}."
+            )
+    if "core" not in fetched:
+        raise BuildError(
+            "Distribution manifest must list 'core' (ARCH 9.11: only core is required)."
+        )
+    if "core" in excluded:
+        raise BuildError("cannot exclude 'core': it is always included (ARCH 9.11).")
+    selected: set[str] = set(wanted) | {"core"} if wanted else set(known)
+    selected -= set(excluded)
+    manifests = _load_fetched_manifests(fetched)
+    # Transitive closure over required + present-optional dependencies.
+    closure = set(selected)
+    stack = list(selected)
+    while stack:
+        current = stack.pop()
+        manifest = manifests.get(current)
+        if manifest is None:
+            continue
+        for req in (*manifest.requirements, *manifest.optional_requirements):
+            dep = req.name
+            if dep not in fetched:
+                if any(dep == r.name for r in manifest.requirements):
+                    raise BuildError(
+                        f"module '{current}' needs missing module '{dep}': "
+                        f"add it to 'modules' in the distribution manifest."
+                    )
+                continue
+            if dep not in closure:
+                closure.add(dep)
+                stack.append(dep)
+    pulled_back = closure & set(excluded)
+    if pulled_back:
+        missing = sorted(pulled_back)[0]
+        chain: list[str] | None = None
+        for start in sorted(selected):
+            chain = _dependency_chain(manifests, start, missing)
+            if chain is not None:
+                break
+        detail = f" (chain: {' -> '.join(chain)})" if chain else ""
+        raise BuildError(f"cannot exclude '{missing}': another selected module needs it{detail}.")
+    selected = closure
+    filtered_fetched = {name: fetched[name] for name in selected}
+    order = resolve_distribution(filtered_fetched)
+    filtered_sources = tuple(source for source in dist.modules if source.name in selected)
+    filtered_enabled = tuple(name for name in dist.enabled_for_new_tenants if name in selected)
+    filtered = Distribution(
+        name=dist.name,
+        version=dist.version,
+        platform=dist.platform,
+        modules=filtered_sources,
+        remote_modules=dist.remote_modules,
+        enabled_for_new_tenants=filtered_enabled,
+        registry=dist.registry,
+        image_name=dist.image_name,
+        platforms=dist.platforms,
+    )
+    return filtered, order, filtered_fetched
+
+
 def check_metadata(fetched: dict[str, FetchedModule]) -> None:
     """Statically check metadata: entities parse, patch targets resolve.
 
@@ -787,15 +909,102 @@ def render_backend_requirements(
     return "".join(f"{line}\n" for line in lines)
 
 
+def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
+    """Whether a workspace member is copied by the main builder COPY lines."""
+    return any(
+        candidate == prefix.rstrip("/") or candidate.startswith(prefix) for prefix in prefixes
+    )
+
+
+def _workspace_builder_copies(repo_root: Path) -> tuple[list[str], list[str]]:
+    """Builder-only COPY lines completing the uv/pnpm workspaces (ARCH 9.11).
+
+    Returns ``(uv_copies, pnpm_copies)``. ``uv sync --locked`` and ``pnpm
+    install --frozen-lockfile`` verify the lockfile against the whole
+    workspace, so every workspace member must exist in the build context —
+    even members the distribution does not ship. These copies land in the
+    discarded builder stage only; the runtime stage copies exactly the
+    selected modules. Members whose source is copied anyway (platform
+    packages, apps, ``modules/``) are skipped. Only manifests are copied
+    for pnpm extras: their source is never built with the web filter.
+    """
+    uv_copies: list[str] = []
+    try:
+        root = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        members = root["tool"]["uv"]["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        members = []
+    covered = ("apps/api", "apps/mcp", "apps/worker", "packages/", "tools/erp-cli", "modules/")
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        if member.endswith("/*"):
+            candidates = sorted(
+                str(p.relative_to(repo_root))
+                for p in (repo_root / member[:-2]).glob("*")
+                if p.is_dir() and (p / "pyproject.toml").is_file()
+            )
+        else:
+            candidates = [member]
+        for candidate in candidates:
+            if _covered(candidate, covered):
+                continue
+            if (repo_root / candidate).is_dir():
+                uv_copies.append(f"COPY {candidate} ./{candidate}")
+    pnpm_copies: list[str] = []
+    try:
+        import yaml as _yaml
+
+        workspace = _yaml.safe_load((repo_root / "pnpm-workspace.yaml").read_text(encoding="utf-8"))
+        patterns = workspace.get("packages", []) if isinstance(workspace, dict) else []
+    except OSError:
+        patterns = []
+    pnpm_covered = ("packages/", "apps/web", "modules/")
+    for pattern in patterns:
+        if not isinstance(pattern, str):
+            continue
+        for path in sorted(repo_root.glob(pattern)):
+            if not path.is_dir() or not (path / "package.json").is_file():
+                continue
+            candidate = str(path.relative_to(repo_root))
+            if _covered(candidate, pnpm_covered):
+                continue
+            pnpm_copies.append(f"COPY {candidate}/package.json ./{candidate}/package.json")
+    return uv_copies, pnpm_copies
+
+
+def _builder_modules_copy() -> str:
+    """Wholesale modules COPY for the builder stage only (ARCH 9.11).
+
+    ``uv sync --locked`` and ``pnpm install --frozen-lockfile`` verify the
+    lockfile against the whole workspace, so the builder needs every module
+    source present for dependency resolution. The builder stage is discarded:
+    the runtime stage copies exactly the selected modules (see
+    ``runtime_modules``), so the shipped image contains no other module.
+    """
+    return (
+        "# Builder-only: the full workspace is required for lockfile\n"
+        "# resolution (uv/pnpm verify the whole workspace). The runtime\n"
+        "# stage below copies exactly the selected modules.\n"
+        "COPY modules ./modules\n"
+    )
+
+
 def render_backend_dockerfile(
     dist: Distribution,
     order: list[str],
     fetched: dict[str, FetchedModule],
     out_prefix: str,
     staging_prefix: str,
+    repo_root: Path | None = None,
 ) -> str:
     """Multi-stage Dockerfile: one image for api, worker, and migrate."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
+    extra_uv, _ = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
+    builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_uv)
+    runtime_modules = "".join(
+        f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
+    )
     requirements_block = ""
     if render_backend_requirements(order, fetched, staging_prefix) is not None:
         req = _ctx_path(out_prefix, "backend-requirements.txt")
@@ -819,7 +1028,7 @@ COPY apps/api ./apps/api
 COPY apps/mcp ./apps/mcp
 COPY apps/worker ./apps/worker
 COPY tools/erp-cli ./tools/erp-cli
-COPY modules ./modules
+{builtins}
 {staged}RUN --mount=type=cache,target=/root/.cache/uv \\
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
 {requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
@@ -829,8 +1038,8 @@ WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
 COPY --from=builder /src/apps ./apps
-COPY --from=builder /src/modules ./modules
-COPY --from=builder /src/tools ./tools
+{runtime_modules}
+COPY --from=builder /src/tools/erp-cli ./tools/erp-cli
 COPY --from=builder /src/pyproject.toml /src/uv.lock ./
 COPY {_ctx_path(out_prefix, "entrypoint.sh")} ./entrypoint.sh
 USER app
@@ -889,9 +1098,12 @@ def render_web_dockerfile(
     fetched: dict[str, FetchedModule],
     out_prefix: str,
     staging_prefix: str,
+    repo_root: Path | None = None,
 ) -> str:
     """Dockerfile building the React app with the generated module list."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
+    _, extra_pnpm = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
+    builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_pnpm)
     specs = _extra_frontends(order, fetched)
     wire = (
         "RUN pnpm --filter @justerp/web add " + " ".join(specs) + " --lockfile-only\n"
@@ -916,8 +1128,7 @@ WORKDIR /src
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json ./
 COPY packages ./packages
 COPY apps/web ./apps/web
-COPY modules ./modules
-{staged}{wire}COPY {index_src} ./apps/web/src/modules/index.ts
+{builtins}{staged}{wire}COPY {index_src} ./apps/web/src/modules/index.ts
 RUN --mount=type=cache,target=/root/.cache/pnpm \\
   pnpm install --frozen-lockfile --filter @justerp/web...
 RUN pnpm --filter @justerp/web build
@@ -1131,6 +1342,8 @@ def run_build(
     push: bool,
     repo_root: Path,
     cache_dir: Path,
+    modules: list[str] | None = None,
+    without: list[str] | None = None,
 ) -> dict[str, Path]:
     """Run the full ``erp build`` pipeline; return written file paths."""
     manifest = manifest.resolve()
@@ -1149,7 +1362,7 @@ def run_build(
         lock=lock,
         frozen=frozen,
     )
-    order = resolve_distribution(fetched)
+    dist, order, fetched = apply_module_selection(dist, fetched, modules=modules, without=without)
     check_metadata(fetched)
     if frozen:
         check_lock_fresh(
@@ -1191,9 +1404,11 @@ def run_build(
     }
     contents = {
         "backend_dockerfile": render_backend_dockerfile(
-            dist, order, fetched, out_prefix, staging_prefix
+            dist, order, fetched, out_prefix, staging_prefix, repo_root
         ),
-        "web_dockerfile": render_web_dockerfile(dist, order, fetched, out_prefix, staging_prefix),
+        "web_dockerfile": render_web_dockerfile(
+            dist, order, fetched, out_prefix, staging_prefix, repo_root
+        ),
         "entrypoint": render_entrypoint_sh(dist, order),
         "frontend_index": render_frontend_index(dist, order, fetched),
         "compose": render_compose(dist, order, fetched, out_prefix, build_context),
@@ -1253,8 +1468,22 @@ def build(
         "--cache-dir",
         help="Cache for fetched git/package sources (default: ~/.cache/erp/build).",
     ),
+    modules_opt: str = typer.Option(
+        "",
+        "--modules",
+        help="Module subset for this build (core always included; deps auto).",
+    ),
+    without_opt: str = typer.Option(
+        "",
+        "--without",
+        help="Modules to exclude (fails when another selected module needs one).",
+    ),
 ) -> None:
-    """Build a deployment from justerp.deploy.yaml (ARCH 9.8, ADR 0001)."""
+    """Build a deployment from justerp.deploy.yaml (ARCH 9.8, ADR 0001).
+
+    Selection precedence: ``--modules``/``--without`` flags, then the manifest,
+    then the default (every listed module). ``core`` is always included.
+    """
     try:
         written = run_build(
             manifest=Path(manifest),
@@ -1264,6 +1493,8 @@ def build(
             push=push,
             repo_root=Path(repo_root_opt),
             cache_dir=Path(cache_dir) if cache_dir else _DEFAULT_CACHE_DIR,
+            modules=parse_module_csv(modules_opt) or None,
+            without=parse_module_csv(without_opt) or None,
         )
     except BuildError as exc:
         typer.echo(f"error: {exc}")

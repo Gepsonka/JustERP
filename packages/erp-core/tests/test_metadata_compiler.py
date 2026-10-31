@@ -39,9 +39,9 @@ from erp_core.metadata.compiler import (
 
 def _entity_row(**overrides: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
-        "key": "crm.Customer",
-        "module": "crm",
-        "table_name": "crm.customer",
+        "key": "test.Widget",
+        "module": "test",
+        "table_name": "test.widget",
         "label": "Customer",
         "is_child": False,
         "is_submittable": False,
@@ -52,8 +52,8 @@ def _entity_row(**overrides: Any) -> dict[str, Any]:
         "definition": json.dumps(
             {
                 "entity": "Customer",
-                "module": "crm",
-                "table": "crm.customer",
+                "module": "test",
+                "table": "test.widget",
                 "label": "Customer",
                 "fields": [
                     {"name": "customer_name", "type": "data"},
@@ -69,9 +69,9 @@ def _entity_row(**overrides: Any) -> dict[str, Any]:
 
 def _field_row(fieldname: str, fieldtype: str = "data", **overrides: Any) -> dict[str, Any]:
     row: dict[str, Any] = {
-        "entity_key": "crm.Customer",
+        "entity_key": "test.Widget",
         "fieldname": fieldname,
-        "module": "crm",
+        "module": "test",
         "fieldtype": fieldtype,
         "label": fieldname.replace("_", " ").title(),
         "storage": "column",
@@ -132,14 +132,14 @@ def _layout_field_names(view: CompiledView) -> list[str]:
 def test_compiles_base_fields_with_entity_properties() -> None:
     document = _compile()
 
-    assert document.key == "crm.Customer"
-    assert document.module == "crm"
-    assert document.table == "crm.customer"
+    assert document.key == "test.Widget"
+    assert document.module == "test"
+    assert document.table == "test.widget"
     assert document.metadata_version == 7
     assert [field.name for field in document.fields] == ["customer_name", "email"]
     assert document.fields[0].required is True
     assert document.fields[0].storage == "column"
-    assert document.fields[0].module == "crm"
+    assert document.fields[0].module == "test"
     assert document.search_fields == ["customer_name", "email"]
 
 
@@ -147,14 +147,14 @@ def test_synthesizes_form_and_list_views() -> None:
     document = _compile()
 
     form = document.views["form"]
-    assert form.key == "crm.Customer.form"
+    assert form.key == "test.Widget.form"
     assert _layout_field_names(form) == ["customer_name", "email"]
     assert _layout_field_names(document.views["list"]) == ["customer_name"]
 
 
 def test_stored_views_win_over_synthesized_ones() -> None:
     layout = [{"tab": {"id": "tab_main"}, "children": []}]
-    document = _compile(views=[{"key": "crm.Customer.form", "view_type": "form", "layout": layout}])
+    document = _compile(views=[{"key": "test.Widget.form", "view_type": "form", "layout": layout}])
 
     assert document.views["form"].layout == layout
     assert "list" in document.views  # the missing one is still synthesized
@@ -166,7 +166,7 @@ def test_applies_module_entity_patches() -> None:
             {
                 "module": "loyalty",
                 "payload": {
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "add_fields": [{"name": "loyalty_tier", "type": "select"}],
                     "modify_fields": [{"name": "email", "required": True}],
                 },
@@ -188,7 +188,7 @@ def test_appends_custom_fields_with_custom_storage() -> None:
         customizations=[
             {
                 "id": "cust-1",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "nickname", "type": "data", "in_list_view": True},
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -220,22 +220,22 @@ def test_injects_custom_fields_into_stored_layouts() -> None:
         customizations=[
             {
                 "id": "cust-4",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "loyalty_tier", "type": "select", "in_list_view": True},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
             {
                 "id": "cust-5",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "internal_note", "type": "text"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
         ],
         views=[
-            {"key": "crm.Customer.form", "view_type": "form", "layout": form_layout},
-            {"key": "crm.Customer.list", "view_type": "list", "layout": list_layout},
+            {"key": "test.Widget.form", "view_type": "form", "layout": form_layout},
+            {"key": "test.Widget.list", "view_type": "list", "layout": list_layout},
         ],
     )
 
@@ -264,7 +264,7 @@ def test_ignores_customization_kinds_without_a_consumer() -> None:
         customizations=[
             {
                 "id": "cust-2",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "theme",
                 "payload": {"primary": "#ff0000"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -288,7 +288,7 @@ def test_custom_field_collision_is_a_validation_error() -> None:
             customizations=[
                 {
                     "id": "cust-3",
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "kind": "custom_field",
                     "payload": {"name": "email", "type": "data"},
                     "updated_at": "2026-01-01T00:00:00+00:00",
@@ -303,7 +303,7 @@ def test_custom_field_with_unknown_type_is_a_validation_error() -> None:
             customizations=[
                 {
                     "id": "cust-4",
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "kind": "custom_field",
                     "payload": {"name": "nickname", "type": "telepathy"},
                     "updated_at": "2026-01-01T00:00:00+00:00",
@@ -318,7 +318,7 @@ def test_fingerprint_and_etag_track_customization_state() -> None:
 
     customization = {
         "id": "cust-5",
-        "target": "crm.Customer",
+        "target": "test.Widget",
         "kind": "custom_field",
         "payload": {"name": "nickname", "type": "data"},
         "updated_at": "2026-01-01T00:00:00+00:00",
@@ -353,14 +353,14 @@ def test_two_patches_apply_in_dependency_order() -> None:
                 "payload": {"add_fields": [{"name": "core_flag", "type": "check"}]},
             },
             {
-                "module": "crm",
-                "payload": {"add_fields": [{"name": "crm_flag", "type": "check"}]},
+                "module": "test",
+                "payload": {"add_fields": [{"name": "test_flag", "type": "check"}]},
             },
         ],
-        module_order=["core", "crm"],
+        module_order=["core", "test"],
     )
 
-    assert [field.name for field in document.fields][2:] == ["core_flag", "crm_flag"]
+    assert [field.name for field in document.fields][2:] == ["core_flag", "test_flag"]
 
 
 def test_patch_sequence_violation_is_a_layer_error() -> None:
@@ -368,20 +368,20 @@ def test_patch_sequence_violation_is_a_layer_error() -> None:
         _compile(
             entity_patches=[
                 {
-                    "module": "crm",
-                    "payload": {"add_fields": [{"name": "crm_flag", "type": "check"}]},
+                    "module": "test",
+                    "payload": {"add_fields": [{"name": "test_flag", "type": "check"}]},
                 },
                 {
                     "module": "core",
                     "payload": {"add_fields": [{"name": "core_flag", "type": "check"}]},
                 },
             ],
-            module_order=["core", "crm"],
+            module_order=["core", "test"],
         )
 
-    assert excinfo.value.entity_key == "crm.Customer"
+    assert excinfo.value.entity_key == "test.Widget"
     assert excinfo.value.layer == "module-patch:core"
-    assert "crm.Customer" in str(excinfo.value)
+    assert "test.Widget" in str(excinfo.value)
     assert "module-patch:core" in str(excinfo.value)
 
 
@@ -396,7 +396,7 @@ def test_patch_targeting_a_missing_field_is_a_layer_error() -> None:
             ]
         )
 
-    assert excinfo.value.entity_key == "crm.Customer"
+    assert excinfo.value.entity_key == "test.Widget"
     assert excinfo.value.layer == "module-patch:loyalty"
 
 
@@ -416,7 +416,7 @@ def test_patch_from_unknown_module_is_a_layer_error() -> None:
 
 
 def test_set_module_order_global_applies_to_compilation() -> None:
-    set_module_order(["loyalty", "crm"])
+    set_module_order(["loyalty", "test"])
     try:
         document = _compile(
             entity_patches=[
@@ -443,14 +443,14 @@ def test_base_patch_and_customization_combine() -> None:
         customizations=[
             {
                 "id": "cust-10",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "nickname", "type": "data"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
             {
                 "id": "cust-11",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "property_override",
                 "payload": {
                     "field": "tier",
@@ -476,21 +476,21 @@ def test_property_override_tightens_and_retitles() -> None:
         customizations=[
             {
                 "id": "cust-20",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "property_override",
                 "payload": {"field": "email", "property": "label", "value": "E-mail"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
             {
                 "id": "cust-21",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "property_override",
                 "payload": {"field": "email", "property": "required", "value": True},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
             {
                 "id": "cust-22",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "property_override",
                 "payload": {"property": "label", "value": "Client"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -510,7 +510,7 @@ def test_property_override_rejects_loosening_unknown_and_structural() -> None:
             customizations=[
                 {
                     "id": "cust-30",
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "kind": "property_override",
                     "payload": {
                         "field": "customer_name",
@@ -528,7 +528,7 @@ def test_property_override_rejects_loosening_unknown_and_structural() -> None:
             customizations=[
                 {
                     "id": "cust-31",
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "kind": "property_override",
                     "payload": {"field": "nope", "property": "label", "value": "X"},
                     "updated_at": "2026-01-01T00:00:00+00:00",
@@ -541,7 +541,7 @@ def test_property_override_rejects_loosening_unknown_and_structural() -> None:
             customizations=[
                 {
                     "id": "cust-32",
-                    "target": "crm.Customer",
+                    "target": "test.Widget",
                     "kind": "property_override",
                     "payload": {"field": "email", "property": "type", "value": "int"},
                     "updated_at": "2026-01-01T00:00:00+00:00",
@@ -555,14 +555,14 @@ def test_property_override_retargets_a_custom_field() -> None:
         customizations=[
             {
                 "id": "cust-40",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "property_override",
                 "payload": {"field": "nickname", "property": "label", "value": "Nick"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
             },
             {
                 "id": "cust-41",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "nickname", "type": "data"},
                 "updated_at": "2026-01-02T00:00:00+00:00",
@@ -579,7 +579,7 @@ def test_module_view_patch_retargets_the_layout() -> None:
         view_patches=[
             {
                 "module": "loyalty",
-                "target": "crm.Customer.form",
+                "target": "test.Widget.form",
                 "payload": {"operations": [{"op": "hide", "ref": "f_email"}]},
             }
         ]
@@ -602,7 +602,7 @@ def test_module_view_patch_retargets_the_layout() -> None:
             view_patches=[
                 {
                     "module": "loyalty",
-                    "target": "crm.Customer.calendar",
+                    "target": "test.Widget.calendar",
                     "payload": {"operations": [{"op": "hide", "ref": "f_email"}]},
                 }
             ]
@@ -615,7 +615,7 @@ def test_tenant_view_patch_runs_after_module_layers() -> None:
         customizations=[
             {
                 "id": "cust-50",
-                "target": "crm.Customer.form",
+                "target": "test.Widget.form",
                 "kind": "view_patch",
                 "payload": [{"op": "remove", "ref": "f_customer_name"}],
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -637,7 +637,7 @@ def test_compile_is_deterministic_and_byte_identical() -> None:
         customizations=[
             {
                 "id": "cust-60",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "nickname", "type": "data"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -654,7 +654,7 @@ def test_compile_is_deterministic_and_byte_identical() -> None:
         customizations=[
             {
                 "id": "cust-60",
-                "target": "crm.Customer",
+                "target": "test.Widget",
                 "kind": "custom_field",
                 "payload": {"name": "nickname", "type": "data"},
                 "updated_at": "2026-01-01T00:00:00+00:00",
@@ -725,22 +725,22 @@ def test_compiled_fields_carry_the_zod_contract() -> None:
 def test_listener_evicts_only_the_notified_scope() -> None:
     invalidate_all_cached()
     document = _compile()
-    compiler._cache[("t1", "crm.Customer", 7, "f")] = (document, '"7:f"')
-    compiler._cache[("t2", "crm.Customer", 7, "f")] = (document, '"7:f"')
-    compiler._cache[("t1", "crm.Order", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t1", "test.Widget", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t2", "test.Widget", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t1", "test.Order", 7, "f")] = (document, '"7:f"')
     try:
         compiler._handle_notification(
             None,
             0,
             "meta_changed",
-            json.dumps({"tenant_id": "t1", "entity_key": "crm.Customer"}),
+            json.dumps({"tenant_id": "t1", "entity_key": "test.Widget"}),
         )
         assert set(compiler._cache) == {
-            ("t2", "crm.Customer", 7, "f"),
-            ("t1", "crm.Order", 7, "f"),
+            ("t2", "test.Widget", 7, "f"),
+            ("t1", "test.Order", 7, "f"),
         }
         # Legacy bare-module payloads (sync) evict everything.
-        compiler._handle_notification(None, 0, "meta_changed", "crm")
+        compiler._handle_notification(None, 0, "meta_changed", "test")
         assert compiler._cache == {}
     finally:
         invalidate_all_cached()
@@ -749,7 +749,7 @@ def test_listener_evicts_only_the_notified_scope() -> None:
 async def test_burst_invalidations_coalesce_and_stay_bounded(monkeypatch: Any) -> None:
     invalidate_all_cached()
     document = _compile()
-    compiler._cache[("t0", "crm.Customer", 7, "f")] = (document, '"7:f"')
+    compiler._cache[("t0", "test.Widget", 7, "f")] = (document, '"7:f"')
     monkeypatch.setattr(compiler, "_PENDING_SCOPE_CAP", 4)
     try:
         for index in range(200):
@@ -1073,11 +1073,18 @@ async def test_db_storage_order_is_sorted_into_dependency_order(
 ) -> None:
     """Patches apply in module order even when stored in the reverse."""
     entity_key = meta_seed["entity_key"]
+    # The 'test' patch applies wherever the installed-module fallback is in
+    # effect (mirrors the scoping in test_db_disabled_module_patch_is_absent).
+    await admin.execute(
+        "INSERT INTO meta.installed_module (name, version, state)"
+        " VALUES ('test', '0.1.0', 'installed')"
+        " ON CONFLICT (name) DO UPDATE SET state = 'installed'"
+    )
     await admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
-        " VALUES ('crm', $1, 'entity_patch', $2::jsonb)",
+        " VALUES ('test', $1, 'entity_patch', $2::jsonb)",
         entity_key,
-        json.dumps({"modify_fields": [{"name": "title", "label": "Crm"}]}),
+        json.dumps({"modify_fields": [{"name": "title", "label": "Test"}]}),
     )
     await admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
@@ -1094,11 +1101,12 @@ async def test_db_storage_order_is_sorted_into_dependency_order(
             )
     finally:
         await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = 'test'")
         invalidate_all_cached()
 
-    # Storage order was [crm, core]; dependency order [core, crm] wins.
+    # Storage order was [test, core]; dependency order [core, test] wins.
     title = next(field for field in document.fields if field.name == "title")
-    assert title.label == "Crm"
+    assert title.label == "Test"
 
 
 @pytest.mark.db
@@ -1108,6 +1116,13 @@ async def test_db_disabled_module_patch_is_absent(
     """Only patches from the tenant's enabled modules apply."""
     entity_key = meta_seed["entity_key"]
     tenant_a = meta_seed["tenant_a"]
+    # A second installed module the tenant has not enabled: the 'test'
+    # patch applies wherever the fallback (all installed) is in effect.
+    await admin.execute(
+        "INSERT INTO meta.installed_module (name, version, state)"
+        " VALUES ('test', '0.1.0', 'installed')"
+        " ON CONFLICT (name) DO UPDATE SET state = 'installed'"
+    )
     await admin.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'core', 'enabled')",
         tenant_a,
@@ -1120,9 +1135,9 @@ async def test_db_disabled_module_patch_is_absent(
     )
     await admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
-        " VALUES ('crm', $1, 'entity_patch', $2::jsonb)",
+        " VALUES ('test', $1, 'entity_patch', $2::jsonb)",
         entity_key,
-        json.dumps({"add_fields": [{"name": "crm_extra", "type": "data"}]}),
+        json.dumps({"add_fields": [{"name": "test_extra", "type": "data"}]}),
     )
     try:
         async with engine_transaction_for(
@@ -1137,6 +1152,7 @@ async def test_db_disabled_module_patch_is_absent(
             )
     finally:
         await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = 'test'")
         await admin.execute(
             "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
             tenant_a,
@@ -1147,7 +1163,7 @@ async def test_db_disabled_module_patch_is_absent(
     assert [field.name for field in unscoped.fields] == [
         "title",
         "core_extra",
-        "crm_extra",
+        "test_extra",
     ]
 
 

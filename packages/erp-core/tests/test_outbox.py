@@ -128,9 +128,9 @@ async def test_emit_event_inserts_row_inside_transaction(
         async with engine_transaction_for(user_id=str(user_id), tenant_id=str(tenant_id)) as tx:
             document_id = uuid.uuid4()
             event_id = await tx.emit(
-                event_type("crm.Customer", "created"),
+                event_type("test.Widget", "created"),
                 {"name": "C-1"},
-                entity_key="crm.Customer",
+                entity_key="test.Widget",
                 document_id=document_id,
             )
             assert isinstance(event_id, UUID)
@@ -141,8 +141,8 @@ async def test_emit_event_inserts_row_inside_transaction(
             )
             assert row is not None
             assert row["tenant_id"] == tenant_id
-            assert row["event_type"] == "crm.Customer.created"
-            assert row["entity_key"] == "crm.Customer"
+            assert row["event_type"] == "test.Widget.created"
+            assert row["entity_key"] == "test.Widget"
             assert row["document_id"] == document_id
             assert row["payload"] == '{"name": "C-1"}'
             assert row["dispatched_at"] is None
@@ -196,8 +196,8 @@ async def test_rollback_discards_emitted_event(
         with pytest.raises(RuntimeError, match="boom"):
             async with engine_transaction_for(user_id=str(user_id), tenant_id=str(tenant_id)) as tx:
                 await tx.emit(
-                    event_type("crm.Customer", "created"),
-                    entity_key="crm.Customer",
+                    event_type("test.Widget", "created"),
+                    entity_key="test.Widget",
                 )
                 raise RuntimeError("boom")
 
@@ -222,7 +222,7 @@ async def test_emit_reads_tenant_from_connection_context(
             await connection.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
             tx = EngineTransaction(connection)
-            event_id = await tx.emit(event_type("crm.Customer", "updated"))
+            event_id = await tx.emit(event_type("test.Widget", "updated"))
             assert isinstance(event_id, UUID)
         assert (
             await admin.fetchval(

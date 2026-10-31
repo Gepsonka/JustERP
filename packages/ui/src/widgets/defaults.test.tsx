@@ -38,14 +38,14 @@ describe("registerDefaultWidgets", () => {
     const registry = new FrontendRegistry();
     registerDefaultWidgets(registry);
     for (const type of TYPES) {
-      expect(registry.resolveWidget("crm.Customer", "field", type)).toBeDefined();
+      expect(registry.resolveWidget("test.Customer", "field", type)).toBeDefined();
     }
   });
 
   it("maps representative types to the right component", () => {
     const registry = new FrontendRegistry();
     registerDefaultWidgets(registry);
-    expect(registry.resolveWidget("crm.Customer", "name", "data")).toBe(DataWidget);
+    expect(registry.resolveWidget("test.Customer", "name", "data")).toBe(DataWidget);
   });
 });
 

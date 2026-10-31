@@ -9,7 +9,7 @@ import type {
 
 /**
  * Standard slot names every module may target (ARCHITECTURE.md §17.4).
- * `{entity}` is an entity key such as `crm.Customer`; `{tabId}` is the id of
+ * `{entity}` is an entity key such as `test.Customer`; `{tabId}` is the id of
  * a `tab` layout element.
  */
 export const STANDARD_SLOT_NAMES: readonly string[] = [
@@ -111,7 +111,7 @@ export class FrontendRegistry {
     for (const key of Object.keys(mod.widgets ?? {})) {
       if (key.length === 0) {
         throw new Error(
-          `Empty widget key in frontend module "${mod.name}". Widget keys are "entity.field", e.g. "crm.Customer.loyalty_tier".`,
+          `Empty widget key in frontend module "${mod.name}". Widget keys are "entity.field", e.g. "test.Customer.loyalty_tier".`,
         );
       }
       const owner = this.widgetOwners.get(key);

@@ -55,13 +55,13 @@ def test_checksum_error_names_module_file_and_both_hashes() -> None:
     current = "b" * 64
     with pytest.raises(MigrationChecksumError) as excinfo:
         raise MigrationChecksumError(
-            module="crm", filename="0002_add.sql", recorded=recorded, current=current
+            module="test", filename="0002_add.sql", recorded=recorded, current=current
         )
     message = str(excinfo.value)
-    assert "'crm'" in message
+    assert "'test'" in message
     assert "'0002_add.sql'" in message
     assert recorded in message and current in message
-    assert excinfo.value.module == "crm"
+    assert excinfo.value.module == "test"
     assert excinfo.value.filename == "0002_add.sql"
     assert excinfo.value.recorded_checksum == recorded
     assert excinfo.value.current_checksum == current
@@ -74,7 +74,7 @@ def test_lock_key_is_a_stable_bigint_distinct_from_scheduler() -> None:
 
 
 def test_result_is_immutable_value() -> None:
-    result = MigrationResult(module="crm", applied=("0001.sql",), warnings=(), total_files=1)
+    result = MigrationResult(module="test", applied=("0001.sql",), warnings=(), total_files=1)
     assert result.applied == ("0001.sql",)
     with pytest.raises(AttributeError):
         result.applied = ()  # type: ignore[misc]

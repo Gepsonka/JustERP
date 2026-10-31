@@ -4,7 +4,7 @@ import { getSupabase } from "./supabaseClient.js";
 let cached: ApiClient | null = null;
 
 /** Where `/login` returns after a successful sign-in (same-origin path). */
-export const DEFAULT_AFTER_LOGIN = "/app/crm.Customer";
+export const DEFAULT_AFTER_LOGIN = "/app/core.Company";
 
 /**
  * Accept only a same-origin absolute path (`/app/...`); anything else

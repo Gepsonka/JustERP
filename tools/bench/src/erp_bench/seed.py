@@ -22,6 +22,11 @@ from erp_bench.generate import COPY_COLUMNS, generate_rows, to_copy_records
 CUSTOMER_SERIES = "CUST-.#####"
 CUSTOMER_ENTITY = "crm.Customer"
 
+#: The benchmark suite measures the CRM sample entity, so it only runs
+#: where the ``crm`` module is installed (never in a core-only
+#: distribution). Every entry point calls :func:`require_crm_installed`
+#: first and fails with a how-to-fix message otherwise.
+
 
 async def ensure_tenants(config: BenchConfig) -> dict[str, uuid.UUID]:
     """Create bench tenants plus one API member on the biggest tenant."""
@@ -147,8 +152,29 @@ async def verify_counts(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -
         await admin.close()
 
 
+def crm_missing_message(admin_dsn: str) -> str:
+    """How-to-fix message when the ``crm`` module is not installed."""
+    return (
+        "erp-bench requires the crm module, but it is not installed in "
+        f"{admin_dsn}. Run `erp modules install crm` against a distribution "
+        "that lists crm (the default justerp.deploy.yaml does), then re-run."
+    )
+
+
+async def require_crm_installed(config: BenchConfig) -> None:
+    """Fail fast unless ``crm`` is installed in the bench database."""
+    admin = await asyncpg.connect(config.admin_dsn)
+    try:
+        state = await admin.fetchval("SELECT state FROM meta.installed_module WHERE name = 'crm'")
+    finally:
+        await admin.close()
+    if state != "installed":
+        raise RuntimeError(crm_missing_message(config.admin_dsn))
+
+
 async def cleanup(config: BenchConfig) -> None:
     """Delete everything ``ensure_tenants``/``load_rows`` created (idempotent)."""
+    await require_crm_installed(config)
     admin = await asyncpg.connect(config.admin_dsn)
     try:
         slugs = [f"{plan.slug}-{config.seed}" for plan in config.tenants]
@@ -177,6 +203,7 @@ async def cleanup(config: BenchConfig) -> None:
 
 async def seed_all(config: BenchConfig, *, cleanup_first: bool = False) -> dict[str, int]:
     """Ensure tenants, bulk-load rows, and return per-tenant counts."""
+    await require_crm_installed(config)
     if cleanup_first:
         await cleanup(config)
     tenant_ids = await ensure_tenants(config)

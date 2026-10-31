@@ -15,7 +15,7 @@ from pathlib import Path
 
 import typer
 
-from erp_cli.common import repo_root
+from erp_cli.common import manifests_or_error, ordered_for, repo_root
 
 
 async def _pump(stream: asyncio.StreamReader, prefix: str) -> None:
@@ -71,6 +71,45 @@ async def _run_services(services: list[tuple[str, list[str], Path]]) -> int:
 # http://127.0.0.1:5173 unreachable. Binding the loopback IPv4 address keeps
 # both working (browsers fall back from ::1 to 127.0.0.1 for `localhost`).
 # 0.0.0.0 stays off the table: dev must never listen on a LAN interface.
+def _resolve_dev_selection(root: Path, modules_opt: str, without_opt: str) -> list[str] | None:
+    """Validate ``--modules``/``--without`` against repo manifests (ARCH 9.11)."""
+    wanted = [item.strip() for item in modules_opt.split(",") if item.strip()]
+    excluded = [item.strip() for item in without_opt.split(",") if item.strip()]
+    if not wanted and not excluded:
+        return None
+    manifests = manifests_or_error(root)
+    known = sorted(manifests)
+    for name in (*wanted, *excluded):
+        if name not in manifests:
+            raise typer.BadParameter(
+                f"unknown module {name!r} (known modules: {', '.join(known) or '(none)'})"
+            )
+    if "core" in excluded:
+        raise typer.BadParameter("cannot exclude 'core': it is always included (ARCH 9.11)")
+    selected = set(wanted) | {"core"} if wanted else set(known)
+    selected -= set(excluded)
+    # Closure is validated here; missing/chain errors surface as BadParameter.
+    try:
+        ordered = ordered_for(sorted(selected), manifests)
+    except typer.BadParameter:
+        raise
+    except Exception as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    # ordered_for returns closure restricted to wanted+deps; verify exclusions.
+    pulled = [name for name in ordered if name in excluded]
+    if pulled:
+        raise typer.BadParameter(f"cannot exclude {pulled[0]!r}: another selected module needs it")
+    # ordered_for already includes auto deps; but when --modules is given it
+    # returns only closure of wanted — exactly what dev should run.
+    # When only --without is given, ordered is full set minus excluded + deps check above.
+    # Re-resolve to include auto deps of the final set for determinism.
+    try:
+        full = ordered_for(sorted(selected), manifests)
+    except Exception as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    return full
+
+
 WEB_HOST = "127.0.0.1"
 WEB_PORT = 5173
 
@@ -82,9 +121,29 @@ def dev(
     api_port: int = typer.Option(
         8000, "--api-port", envvar="API_PORT", help="API port (defaults to $API_PORT or 8000)"
     ),
+    modules_opt: str = typer.Option(
+        "",
+        "--modules",
+        help="Modules for this session (core always included; deps auto).",
+    ),
+    without_opt: str = typer.Option(
+        "",
+        "--without",
+        help="Comma-separated modules to exclude from this session.",
+    ),
 ) -> None:
-    """Start API (reload) + worker + web app with prefixed logs; Ctrl+C stops all."""
+    """Start API (reload) + worker + web app with prefixed logs; Ctrl+C stops all.
+
+    Selection precedence: ``--modules``/``--without`` flags, then every available
+    module. ``core`` is always included. The resolved set is exported as
+    ``JUSTERP_DEV_MODULES`` for the API/worker children (the backend only
+    collects those entry points; ARCH 9.11).
+    """
     root = repo_root()
+    dev_modules = _resolve_dev_selection(root, modules_opt, without_opt)
+    if dev_modules is not None:
+        os.environ["JUSTERP_DEV_MODULES"] = ",".join(dev_modules)
+        typer.echo(f"dev modules: {', '.join(dev_modules)}")
     services: list[tuple[str, list[str], Path]] = []
     if api:
         services.append(

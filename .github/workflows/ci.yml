@@ -32,6 +32,7 @@ jobs:
       e2e: ${{ steps.scopes.outputs.e2e }}
       licenses: ${{ steps.scopes.outputs.licenses }}
       docs: ${{ steps.scopes.outputs.docs }}
+      minimal: ${{ steps.scopes.outputs.minimal }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -63,6 +64,7 @@ jobs:
       e2e: ${{ needs.scope.outputs.e2e == 'true' }}
       licenses: ${{ needs.scope.outputs.licenses == 'true' }}
       docs: ${{ needs.scope.outputs.docs == 'true' }}
+      minimal: ${{ needs.scope.outputs.minimal == 'true' }}
 
   result:
     name: CI result

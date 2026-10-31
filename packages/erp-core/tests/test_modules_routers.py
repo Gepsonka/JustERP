@@ -99,37 +99,37 @@ async def test_router_registry_frozen_after_register() -> None:
 def test_duplicate_prefix_rejected() -> None:
     """One prefix per module: the second registration raises."""
     registry = RouterRegistry()
-    registry.register(APIRouter(), module="crm", prefix="/reports")
+    registry.register(APIRouter(), module="test", prefix="/reports")
 
     with pytest.raises(DuplicateRouterPrefixError):
-        registry.register(APIRouter(), module="crm", prefix="/reports")
+        registry.register(APIRouter(), module="test", prefix="/reports")
 
 
 def test_duplicate_default_prefix_rejected() -> None:
     """Two bare ``add(router)`` calls collide on the module root."""
     registry = RouterRegistry()
-    registry.register(APIRouter(), module="crm")
+    registry.register(APIRouter(), module="test")
 
     with pytest.raises(DuplicateRouterPrefixError):
-        registry.register(APIRouter(), module="crm")
+        registry.register(APIRouter(), module="test")
 
 
 def test_same_prefix_across_modules_allowed() -> None:
-    """Attribution is per module: ``core`` and ``crm`` may share a prefix."""
+    """Attribution is per module: ``core`` and ``test`` may share a prefix."""
     registry = RouterRegistry()
     registry.register(APIRouter(), module="core", prefix="/reports")
-    registry.register(APIRouter(), module="crm", prefix="/reports")
+    registry.register(APIRouter(), module="test", prefix="/reports")
 
-    registry.freeze(module_order=("core", "crm"), dependencies={})
+    registry.freeze(module_order=("core", "test"), dependencies={})
 
-    assert [reg.module for reg in registry.ordered()] == ["core", "crm"]
+    assert [reg.module for reg in registry.ordered()] == ["core", "test"]
 
 
 @pytest.mark.parametrize("prefix", ["reports", "/reports/", "reports/"])
 def test_bad_prefix_rejected(prefix: str) -> None:
     """Prefixes are ``""`` or ``/``-led with no trailing slash."""
     with pytest.raises(RouterRegistryError):
-        RouterRegistry().register(APIRouter(), module="crm", prefix=prefix)
+        RouterRegistry().register(APIRouter(), module="test", prefix=prefix)
 
 
 def test_freeze_rejects_unknown_module() -> None:
@@ -148,7 +148,7 @@ async def test_router_tags_kept_for_openapi() -> None:
     def _add(ctx: RegistrationContext) -> None:
         ctx.routers.add(router, tags=("reports",))
 
-    result = await register_modules({"crm": stub_entry("crm", register=_add)})
+    result = await register_modules({"test": stub_entry("test", register=_add)})
 
     assert result.routers[0].tags == ("reports",)
     assert result.routers[0].router is router
@@ -156,5 +156,5 @@ async def test_router_tags_kept_for_openapi() -> None:
 
 def test_manifest_without_routers_field_still_loads() -> None:
     """Older ``module.yaml`` files without ``routers:`` keep working."""
-    manifest = ModuleManifest(name="crm", version="0.1.0")
-    assert manifest.name == "crm"
+    manifest = ModuleManifest(name="test", version="0.1.0")
+    assert manifest.name == "test"

@@ -7,7 +7,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const SUPABASE_USER = {
   id: "user-1",
   email: "test@example.com",
@@ -83,7 +83,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   await page.route("**/api/v1/meta/navigation", async (route) =>
     json(route, 200, {
       navigation: [
-        { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+        { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
       ],
     }),
   );
@@ -226,7 +226,7 @@ function freshState(overrides?: Partial<FakeState>): FakeState {
 }
 
 async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  await page.goto("/login?next=%2Fapp%2Ftest.Customer");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -288,11 +288,11 @@ test.describe("custom fields end to end (#13)", () => {
     await page.getByRole("button", { name: "Save" }).click();
     // A successful create navigates to the new record (the toast text is
     // asserted in unit tests; here the URL plus the request body prove it).
-    await expect(page).toHaveURL(/\/app\/crm\.Customer\/rec-/, { timeout: 10_000 });
+    await expect(page).toHaveURL(/\/app\/test\.Customer\/rec-/, { timeout: 10_000 });
     expect(state.lastCreateBody).toMatchObject({ loyalty_tier: "Silver" });
 
     // …and the column and the filter bar carry the saved value.
-    await page.goto("/app/crm.Customer");
+    await page.goto("/app/test.Customer");
     await expect(page.getByRole("table")).toContainText("Silver");
     await page.getByRole("combobox", { name: "Loyalty tier" }).click();
     await page.getByRole("option", { name: "Silver" }).click();

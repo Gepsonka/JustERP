@@ -40,8 +40,8 @@ const SUPPLIERS: LinkOption[] = [
 ];
 
 const TARGETS = [
-  { key: "crm.Customer", label: "Customer" },
-  { key: "crm.Supplier", label: "Supplier" },
+  { key: "test.Customer", label: "Customer" },
+  { key: "test.Supplier", label: "Supplier" },
 ];
 
 function searchCustomers(query: string, _signal: AbortSignal): Promise<LinkOption[]> {
@@ -54,7 +54,7 @@ function searchCustomers(query: string, _signal: AbortSignal): Promise<LinkOptio
 }
 
 function searchTarget(target: string, query: string, _signal: AbortSignal): Promise<LinkOption[]> {
-  const pool = target === "crm.Customer" ? CUSTOMERS : SUPPLIERS;
+  const pool = target === "test.Customer" ? CUSTOMERS : SUPPLIERS;
   const needle = query.trim().toLowerCase();
   return Promise.resolve(
     needle.length === 0 ? pool : pool.filter((c) => c.label.toLowerCase().includes(needle)),
@@ -111,7 +111,7 @@ export function WidgetGallery(): JSX.Element {
     reason: "",
     tags: ["vip"],
     customer: "c1",
-    party: { target: "crm.Customer", id: "c1" } as DynamicLinkValue,
+    party: { target: "test.Customer", id: "c1" } as DynamicLinkValue,
     lines: [{ item: "Widget", qty: 2 }],
     files: [],
     photo: null,
@@ -219,7 +219,7 @@ export function WidgetGallery(): JSX.Element {
             name: "customer",
             type: "link",
             label: "Customer",
-            options: { target: "crm.Customer" },
+            options: { target: "test.Customer" },
           }}
           value={doc.customer}
           onChange={set("customer")}
@@ -234,7 +234,7 @@ export function WidgetGallery(): JSX.Element {
           targets={TARGETS}
           onSearchTarget={searchTarget}
           loadLabelTarget={async (target, id) =>
-            (target === "crm.Customer" ? CUSTOMERS : SUPPLIERS).find((c) => c.id === id)?.label ??
+            (target === "test.Customer" ? CUSTOMERS : SUPPLIERS).find((c) => c.id === id)?.label ??
             null
           }
           searchDelay={0}

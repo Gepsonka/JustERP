@@ -165,3 +165,28 @@ def test_outputs_are_matrices() -> None:
     assert json.loads(out["node"])[0]["package"] == "@justerp/ui"
     assert json.loads(out["modules"])[0]["path"] == "modules/core"
     assert (out["db"], out["e2e"], out["licenses"]) == ("true", "false", "false")
+
+
+def test_business_module_change_skips_platform_scopes() -> None:
+    # Issue #177: a business-module change runs only its own module scope
+    # (plus db for its migrations), never the platform test scopes.
+    selected = run("modules/crm/backend/src/erp_crm/service.py")
+    assert selected == {"module-crm", "db"}
+    for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "mcp"):
+        assert platform not in selected
+
+
+def test_minimal_scope_selection() -> None:
+    assert run("examples/core-only/justerp.deploy.yaml") == {"minimal"}
+    selected = run("tools/erp-cli/src/erp_cli/build.py")
+    assert {"erp-cli", "minimal"} <= selected
+    # A pure business-module change never triggers the core-only gate.
+    assert "minimal" not in run("modules/crm/backend/src/erp_crm/service.py")
+    assert "minimal" not in run("modules/crm/metadata/entities/customer.yaml")
+
+
+def test_outputs_include_minimal_flag() -> None:
+    out = ci.outputs({"minimal", "api"}, SCOPES)
+    assert out["minimal"] == "true"
+    out = ci.outputs({"api"}, SCOPES)
+    assert out["minimal"] == "false"

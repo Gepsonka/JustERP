@@ -6,7 +6,7 @@ import { frontendRegistry } from "./registry.js";
 
 /** Props of the `<Slot>` outlet: the slot name plus props forwarded to each contribution. */
 export interface SlotOutletProps extends SlotProps {
-  /** Standard slot name, e.g. `crm.Customer.form.sidebar`. */
+  /** Standard slot name, e.g. `test.Customer.form.sidebar`. */
   name: string;
   /** Registry to read from. Defaults to the process-wide {@link frontendRegistry}. */
   registry?: FrontendRegistry;
