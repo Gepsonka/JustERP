@@ -10,7 +10,7 @@ enable/disable. Implementation lives in `apps/api/src/erp_api/platform.py`;
 the shared engine (dependency closure, migration + metadata-sync runner,
 tenant enable plans) lives in `packages/erp-core/src/erp_core/platform/`
 so the `erp` CLI and the API cannot diverge. The operator guide is
-[Operating through the platform API](../../public/deployment/platform-api.md).
+_Operating through the platform API_ (`deployment/platform-api` in the public docs).
 
 ## Auth
 
