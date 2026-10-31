@@ -19,7 +19,6 @@ from erp_core.modules.features import (
     DegradationEntry,
     FeatureRegistry,
     FeatureSkipped,
-    FeaturesView,
     build_degradation,
     features_for,
     format_degradation,
@@ -107,7 +106,7 @@ def test_resolve_feature_providers_maps_owner() -> None:
 def test_duplicate_providers_fail_with_both_names() -> None:
     other = ModuleManifest(name="pigeon", version="1.0.0", provides_features=("post.send",))
 
-    with pytest.raises(DuplicateFeatureError, match="courier.*pigeon|pigeon.*courier"):
+    with pytest.raises(DuplicateFeatureError, match=r"courier.*pigeon|pigeon.*courier"):
         resolve_feature_providers({"courier": provider_manifest(), "pigeon": other})
 
 
@@ -122,7 +121,7 @@ def test_registry_rejects_second_provider() -> None:
     registry = FeatureRegistry()
     registry.provide("post.send", module="courier")
 
-    with pytest.raises(DuplicateFeatureError, match="courier.*pigeon|pigeon.*courier"):
+    with pytest.raises(DuplicateFeatureError, match=r"courier.*pigeon|pigeon.*courier"):
         registry.provide("post.send", module="pigeon")
 
 
@@ -289,6 +288,7 @@ async def test_status_cached_per_tenant_until_invalidated() -> None:
     probes: list[str] = []
     loads: list[str] = []
     registry = FeatureRegistry()
+
     def _probe(tenant: str) -> bool:
         probes.append(tenant)
         return True

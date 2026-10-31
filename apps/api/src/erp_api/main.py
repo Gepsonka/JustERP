@@ -209,9 +209,7 @@ def create_app(
     async def feature_unavailable_handler(
         _req: Request, exc: errors.FeatureUnavailable
     ) -> JSONResponse:
-        return problem_response(
-            503, "feature_unavailable", str(exc), details=exc.details or None
-        )
+        return problem_response(503, "feature_unavailable", str(exc), details=exc.details or None)
 
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:

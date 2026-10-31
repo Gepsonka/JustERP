@@ -246,17 +246,15 @@ export function AppDetailPage(): JSX.Element {
           ) : (
             <div className="space-y-2">
               <p className="text-sm text-muted-foreground">
-                This app keeps working without these features; only the affected
-                functionality is off.
+                This app keeps working without these features; only the affected functionality is
+                off.
               </p>
               <ul className="list-disc space-y-1 pl-5 text-sm">
                 {module.unmet_uses.map((use) => (
                   <li key={use.feature}>
                     <code>{use.feature}</code> is off
                     {use.providers.length > 0 ? (
-                      <span>
-                        {" "}— add {use.providers.join(", ")} for full functionality
-                      </span>
+                      <span> — add {use.providers.join(", ")} for full functionality</span>
                     ) : (
                       <span> — no app in this installation provides it</span>
                     )}

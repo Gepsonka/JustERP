@@ -70,7 +70,7 @@ uses:
 plus a once-per-process warning), or `error` (raise `FeatureUnavailable`,
 because that code path cannot work without the feature). A `uses` entry
 for a feature nobody in the build provides is allowed — that is the
-point — so `erp modules check` and `erp build` only *report* it
+point — so `erp modules check` and `erp build` only _report_ it
 (`--strict-features` turns any unmet `uses` into an error).
 
 Call it from hooks, routers, jobs and workers through the context

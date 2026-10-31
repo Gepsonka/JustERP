@@ -98,10 +98,14 @@ async def read_features(
 ) -> JSONResponse:
     """Return this tenant's feature verdicts for shell gating (§9.12)."""
     response = await build_features(tx, registries, tenant_id=UUID(ctx.tenant_id))
+    # Tenant-scoped without leaking the tenant id into the header: the id
+    # salts the hash, so two tenants never share a validator even when
+    # their verdicts match.
     fingerprint = hashlib.sha256(
-        json.dumps(response.model_dump(mode="json", exclude_none=True), sort_keys=True).encode()
+        f"{ctx.tenant_id}:".encode()
+        + json.dumps(response.model_dump(mode="json", exclude_none=True), sort_keys=True).encode()
     ).hexdigest()[:16]
-    etag = f'"{ctx.tenant_id}:{fingerprint}"'
+    etag = f'"{fingerprint}"'
     if request.headers.get("if-none-match") == etag:
         return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
     return JSONResponse(

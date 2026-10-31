@@ -133,10 +133,7 @@ describe("AppDetailPage", () => {
   });
 
   it("shows an empty state when the module provides nothing", async () => {
-    stubBackend(
-      detail({ provides_entities: [], provides_roles: [], provides_features: [] }),
-      [],
-    );
+    stubBackend(detail({ provides_entities: [], provides_roles: [], provides_features: [] }), []);
     renderDetail();
 
     expect(await screen.findByText("Provides")).toBeVisible();
@@ -164,9 +161,7 @@ describe("AppDetailPage", () => {
     renderDetail();
 
     expect(await screen.findByText("Works without")).toBeVisible();
-    expect(
-      screen.getByText("Every optional feature this app uses is available."),
-    ).toBeVisible();
+    expect(screen.getByText("Every optional feature this app uses is available.")).toBeVisible();
   });
 
   it("shows the operator note instead of Enable for not-installed modules", async () => {

@@ -46,7 +46,7 @@ async def test_handler_features_degrade_without_provider() -> None:
     ctx = HandlerContext(
         tenant_id=uuid4(),
         event_id=None,
-        connection=_StubConnection(set()),  # type: ignore[arg-type]
+        connection=_StubConnection(set()),
     )
 
     assert await ctx.features.available("post.send") is False
@@ -59,7 +59,7 @@ async def test_handler_features_available_when_enabled() -> None:
     ctx = HandlerContext(
         tenant_id=uuid4(),
         event_id=None,
-        connection=_StubConnection({"courier"}),  # type: ignore[arg-type]
+        connection=_StubConnection({"courier"}),
     )
 
     assert await ctx.features.available("post.send") is True

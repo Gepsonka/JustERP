@@ -6,7 +6,7 @@ title: "Feature dependencies"
 
 How modules depend on each other without hard coupling
 (`ARCHITECTURE.md` §9.12, issue #217). The [authoring
-  guide](/authoring/features) is the module-author view; this
+guide](/authoring/features) is the module-author view; this
 page is the platform view: where each piece lives and why it behaves the
 way it does.
 

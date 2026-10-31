@@ -263,7 +263,7 @@ def test_bad_uses_fallback_fails(tmp_path: Path) -> None:
         "version: 1.0.0\nuses:\n  - feature: notifications.send\n    fallback: retry\n",
     )
 
-    with pytest.raises(ManifestError, match="fallback.*skip.*log.*error"):
+    with pytest.raises(ManifestError, match=r"fallback.*skip.*log.*error"):
         load_manifest(path)
 
 
@@ -279,14 +279,17 @@ def test_uses_missing_fallback_fails_schema(tmp_path: Path) -> None:
 
 
 def test_uses_unknown_key_fails(tmp_path: Path) -> None:
+
     path = write_manifest(
         tmp_path,
         "user",
-        "version: 1.0.0\nuses:\n  - feature: notifications.send\n    fallback: skip\n    retries: 3\n",
+        "version: 1.0.0\nuses:\n  - feature: notifications.send\n"
+        "    fallback: skip\n    retries: 3\n",
     )
 
+    schema = repo_root() / "schemas" / "module.schema.json"
     with pytest.raises(ManifestError, match="schema validation"):
-        load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+        load_manifest(path, schema_path=schema)
 
 
 def test_duplicate_provided_feature_fails(tmp_path: Path) -> None:
@@ -296,7 +299,7 @@ def test_duplicate_provided_feature_fails(tmp_path: Path) -> None:
         "version: 1.0.0\nprovides:\n  features: [notifications.send, notifications.send]\n",
     )
 
-    with pytest.raises(ManifestError, match="lists .* twice"):
+    with pytest.raises(ManifestError, match=r"lists .* twice"):
         load_manifest(path)
 
 

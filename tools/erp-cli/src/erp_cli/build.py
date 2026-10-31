@@ -581,9 +581,7 @@ def check_feature_degradation(
     entries = build_degradation(selected_manifests, catalog=catalog_manifests)
     typer.echo(format_degradation(entries))
     if strict and entries:
-        missing = ", ".join(
-            sorted({f"{entry.module} needs {entry.feature}" for entry in entries})
-        )
+        missing = ", ".join(sorted({f"{entry.module} needs {entry.feature}" for entry in entries}))
         raise BuildError(
             f"--strict-features: unmet feature dependencies: {missing}. "
             "Add the providing modules or relax the check."
