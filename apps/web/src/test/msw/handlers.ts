@@ -5,6 +5,8 @@ export interface FakeBackendOptions {
   meta: EntityMeta;
   formView?: CompiledView;
   listView?: CompiledView;
+  kanbanView?: CompiledView;
+  calendarView?: CompiledView;
   records?: Record<string, unknown>[];
   etag?: string;
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
@@ -42,6 +44,8 @@ function matchesCondition(record: Record<string, unknown>, condition: Condition)
   switch (condition.op) {
     case "=":
       return actual === condition.value;
+    case "is_null":
+      return actual === null || actual === undefined || actual === "";
     case "like": {
       if (typeof actual !== "string" || typeof condition.value !== "string") return false;
       const pattern = `^${condition.value.replace(/%/g, ".*")}$`;
@@ -82,7 +86,14 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
     }),
     http.get(`/api/v1/meta/${entity}/views/:viewType`, ({ params, request }) => {
       const viewType = params["viewType"];
-      const view = viewType === "form" ? options.formView : options.listView;
+      const view =
+        viewType === "form"
+          ? options.formView
+          : viewType === "kanban"
+            ? options.kanbanView
+            : viewType === "calendar"
+              ? options.calendarView
+              : options.listView;
       if (view === undefined) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
       }

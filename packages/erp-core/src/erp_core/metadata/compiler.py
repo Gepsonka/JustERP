@@ -230,10 +230,12 @@ def check_patch_sequence(
         previous = module
 
 
-#: Views every compiled document carries. Stored layouts win when present;
-#: missing ones are synthesized from the field list so the frontend can
-#: always render from this response alone.
-_COMPILED_VIEW_TYPES: Final = ("form", "list")
+#: Views with a synthesized fallback. Stored layouts win when present;
+#: missing form/list layouts are synthesized from the field list so the
+#: frontend can always render from this response alone. Kanban and
+#: calendar views never synthesize: without a stored layout (and, for the
+#: calendar, a date field on the entity) the frontend offers no such view.
+_COMPILED_VIEW_TYPES: Final = ("form", "list", "kanban", "calendar")
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 

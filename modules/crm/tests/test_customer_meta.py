@@ -56,7 +56,11 @@ def test_crm_customer_entity_shape() -> None:
 
 def test_crm_customer_view_stable_ids() -> None:
     metadata = load_module_metadata("crm", REPO_ROOT)
-    assert {view.key for view in metadata.views} == {"crm.Customer.form", "crm.Customer.list"}
+    assert {view.key for view in metadata.views} == {
+        "crm.Customer.form",
+        "crm.Customer.list",
+        "crm.Customer.kanban",
+    }
 
     form = next(view for view in metadata.views if view.key == "crm.Customer.form")
     assert form.entity_key == "crm.Customer"
