@@ -49,6 +49,7 @@ __all__ = [
     "controller",
     "extends",
     "freeze_controllers",
+    "global_controller_registrations",
 ]
 
 
@@ -231,6 +232,14 @@ class ControllerRegistry:
         """Return the controller composed by the last :meth:`freeze`, if any."""
         return self._built.get(entity)
 
+    def owner_entries(self) -> list[tuple[str, type[Any]]]:
+        """Every registered ``(entity, owner class)`` pair (orphan check)."""
+        return [(entity, item.cls) for entity, items in self._owners.items() for item in items]
+
+    def mixin_entries(self) -> list[tuple[str, type[Any]]]:
+        """Every registered ``(entity, mixin class)`` pair (orphan check)."""
+        return [(entity, item.cls) for entity, items in self._mixins.items() for item in items]
+
     def _ensure_mutable(self) -> None:
         if self._frozen:
             raise ControllerRegistryError(
@@ -387,6 +396,31 @@ def freeze_controllers(
 ) -> dict[str, type[Any]]:
     """Compose all globally registered controllers and lock the default registry."""
     return _default_registry.freeze(module_order=module_order, dependencies=dependencies)
+
+
+def global_controller_registrations() -> tuple[
+    list[tuple[str, type[Any], str]], list[tuple[str, type[Any], str | None]]
+]:
+    """Snapshot the global ``@controller`` / ``@extends`` registries.
+
+    Returns ``(owners, mixins)`` where owners are ``(entity, cls, module)``
+    and mixins are ``(entity, cls, module | None)``. Production modules
+    reach the engine through ``ctx.controllers`` inside
+    ``Module.register``; anything here that never reached the frozen engine
+    registries is reported by the startup orphan check (warning, or an
+    error under the strict switch).
+    """
+    owners = [
+        (entity, item.cls, item.module)
+        for entity, items in _default_registry._owners.items()
+        for item in items
+    ]
+    mixins = [
+        (entity, item.cls, item.module)
+        for entity, items in _default_registry._mixins.items()
+        for item in items
+    ]
+    return owners, mixins
 
 
 def computed(field: str, **kwargs: Any) -> Callable[[F], F]:

@@ -68,6 +68,8 @@ from dataclasses import dataclass
 from typing import Any, Final, Literal, Protocol, TypeVar, runtime_checkable
 from uuid import UUID
 
+from erp_core.errors import ValidationError
+
 __all__ = [
     "HOOK_EVENTS",
     "SLOW_HOOK_MS",
@@ -80,6 +82,7 @@ __all__ = [
     "dispatch_hooks",
     "freeze_hooks",
     "get_hooks",
+    "global_hook_registrations",
     "hook",
     "run_hooks",
 ]
@@ -240,6 +243,18 @@ def _hook_name(fn: Callable[..., Any]) -> str:
     return getattr(fn, "__qualname__", repr(fn))
 
 
+def _validation_from_value_error(exc: ValueError) -> ValidationError:
+    """Treat a bare ``ValueError`` from a hook as a validation failure (#192).
+
+    Hooks should raise :class:`DomainError` (usually ``ValidationError``),
+    but a bare ``ValueError`` (a bad literal, a missed conversion) maps to
+    the same 400 ``validation_error`` shape instead of escaping as a 500.
+    Only ``ValueError`` is mapped: ``TypeError`` / ``KeyError`` and anything
+    else still propagate unchanged.
+    """
+    return ValidationError(str(exc))
+
+
 class HookRegistry:
     """Explicit registry of lifecycle hooks for one process.
 
@@ -303,6 +318,10 @@ class HookRegistry:
             )
         return [item.fn for item in registrations]
 
+    def all_functions(self) -> list[Callable[..., Awaitable[None]]]:
+        """Every registered hook function (for orphan comparison at startup)."""
+        return [item.fn for registrations in self._hooks.values() for item in registrations]
+
     def freeze(
         self,
         *,
@@ -349,7 +368,9 @@ class HookRegistry:
         when the controller defines one for ``event``) runs first so owner
         invariants hold before extensions react; hooks then run in
         priority / module-dependency order. Each hook is timed and a
-        warning is logged above ``slow_threshold_ms``. Exceptions propagate
+        warning is logged above ``slow_threshold_ms``. A bare
+        ``ValueError`` from the controller method or a hook maps to
+        ``ValidationError`` (400); every other exception propagates
         unchanged so the engine rolls the document transaction back.
         """
         self._require_known_event(event)
@@ -357,9 +378,12 @@ class HookRegistry:
         if controller is not None:
             method = getattr(controller, event, None)
             if callable(method):
-                outcome = method()
-                if inspect.isawaitable(outcome):
-                    await outcome
+                try:
+                    outcome = method()
+                    if inspect.isawaitable(outcome):
+                        await outcome
+                except ValueError as exc:
+                    raise _validation_from_value_error(exc) from exc
         for fn in self.hooks_for(entity, event):
             await self._call_hook(entity, event, fn, doc, ctx, threshold)
 
@@ -381,7 +405,10 @@ class HookRegistry:
         for fn in self.hooks_for(entity, event):
             start = time.perf_counter()
             try:
-                await fn(*args, **kwargs)
+                try:
+                    await fn(*args, **kwargs)
+                except ValueError as exc:
+                    raise _validation_from_value_error(exc) from exc
             finally:
                 self._warn_if_slow(entity, event, fn, threshold, start)
 
@@ -430,9 +457,12 @@ class HookRegistry:
     ) -> None:
         start = time.perf_counter()
         try:
-            outcome = fn(doc, ctx)
-            if inspect.isawaitable(outcome):
-                await outcome
+            try:
+                outcome = fn(doc, ctx)
+                if inspect.isawaitable(outcome):
+                    await outcome
+            except ValueError as exc:
+                raise _validation_from_value_error(exc) from exc
         finally:
             HookRegistry._warn_if_slow(entity, event, fn, threshold_ms, start)
 
@@ -504,6 +534,24 @@ async def dispatch_hooks(
         controller=controller,
         slow_threshold_ms=slow_threshold_ms,
     )
+
+
+def global_hook_registrations() -> list[
+    tuple[str, HookEvent, Callable[..., Awaitable[None]], str | None]
+]:
+    """Snapshot the global ``@hook`` decorator registry (orphan check at startup).
+
+    Each entry is ``(entity, event, fn, module)``. Production modules reach
+    the engine through ``ctx.hooks.register`` inside ``Module.register``;
+    anything here that never reached the frozen engine registries is
+    reported by the startup orphan check (warning, or an error under the
+    strict switch).
+    """
+    return [
+        (item.entity, item.event, item.fn, item.module)
+        for registrations in _default_registry._hooks.values()
+        for item in registrations
+    ]
 
 
 async def run_hooks(entity: str, event: HookEvent, *args: Any, **kwargs: Any) -> None:

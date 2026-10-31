@@ -569,3 +569,62 @@ async def test_fake_settings_rejects_unknown_entity() -> None:
     ctx = FakeHookContext()
     with pytest.raises(ValidationError, match="not a singleton settings entity"):
         await ctx.settings("t37.Missing")
+
+
+async def test_value_error_from_hook_maps_to_validation_error() -> None:
+    """A bare ``ValueError`` from a hook is a 400, not a 500 (issue #192)."""
+    registry = HookRegistry()
+
+    async def bad_hook(doc: SaleDoc, ctx: HookContext) -> None:
+        raise ValueError("bad quantity")
+
+    registry.register("sales.SalesOrder", "validate", bad_hook, module="sales")
+    with pytest.raises(ValidationError, match="bad quantity"):
+        await registry.dispatch("sales.SalesOrder", "validate", SaleDoc(), FakeHookContext())
+
+
+async def test_value_error_from_controller_method_maps_to_validation_error() -> None:
+    """The controller method runs inside ``dispatch``: same mapping."""
+    registry = HookRegistry()
+
+    class BadController:
+        async def validate(self) -> None:
+            raise ValueError("bad total")
+
+    with pytest.raises(ValidationError, match="bad total"):
+        await registry.dispatch(
+            "sales.SalesOrder",
+            "validate",
+            SaleDoc(),
+            FakeHookContext(),
+            controller=BadController(),
+        )
+
+
+async def test_value_error_from_run_maps_to_validation_error() -> None:
+    """The pass-through ``run`` path maps ``ValueError`` the same way."""
+    registry = HookRegistry()
+
+    async def bad_hook(doc: SaleDoc, ctx: HookContext) -> None:
+        raise ValueError("bad via run")
+
+    registry.register("sales.SalesOrder", "validate", bad_hook, module="sales")
+    with pytest.raises(ValidationError, match="bad via run"):
+        await registry.run("sales.SalesOrder", "validate", SaleDoc(), FakeHookContext())
+
+
+async def test_type_error_key_error_and_runtime_error_propagate_unchanged() -> None:
+    """Only ``ValueError`` maps: anything else escapes untouched (still a 500)."""
+    failures = [TypeError("nope"), KeyError("missing"), RuntimeError("boom")]
+    for failure in failures:
+        registry = HookRegistry()
+
+        async def failing_hook(
+            doc: SaleDoc, ctx: HookContext, _failure: Exception = failure
+        ) -> None:
+            raise _failure
+
+        registry.register("sales.SalesOrder", "validate", failing_hook, module="sales")
+        with pytest.raises(type(failure)) as exc_info:
+            await registry.dispatch("sales.SalesOrder", "validate", SaleDoc(), FakeHookContext())
+        assert exc_info.value is failure

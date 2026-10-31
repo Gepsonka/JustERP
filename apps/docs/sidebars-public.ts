@@ -32,7 +32,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Extensions",
       link: { type: "doc", id: "extensions/index" },
-      items: ["extensions/index"],
+      items: ["extensions/index", "extensions/lifecycle-hooks", "extensions/controllers"],
     },
     {
       type: "category",

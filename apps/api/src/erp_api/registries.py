@@ -40,6 +40,8 @@ _DEFAULT_LOCK = asyncio.Lock()
 
 async def build_engine_registries(
     entries: dict[str, ModuleEntry] | None = None,
+    *,
+    strict_global_decorators: bool = False,
 ) -> EngineRegistries:
     """Build and freeze registries from installed modules (or ``entries``).
 
@@ -47,7 +49,9 @@ async def build_engine_registries(
     discovery — the same set ``erp modules install`` works with — each
     paired with a dependency-free manifest when the repo manifest is not
     available to the running app. Returns frozen registries ready for
-    request-time ``get`` / ``dispatch``.
+    request-time ``get`` / ``dispatch``. ``strict_global_decorators``
+    turns the global-decorator orphan warning into a startup error
+    (``STRICT_GLOBAL_DECORATORS``, off by default).
     """
     if entries is None:
         discovered = discover_modules()
@@ -58,7 +62,9 @@ async def build_engine_registries(
             )
             for name, module in discovered.items()
         }
-    result: RegistrationResult = await register_modules(entries)
+    result: RegistrationResult = await register_modules(
+        entries, strict_global_decorators=strict_global_decorators
+    )
     return EngineRegistries(
         controllers=result.controllers,
         hooks=result.hooks,
@@ -72,9 +78,10 @@ async def get_engine_registries(request: Request) -> EngineRegistries:
     override = getattr(request.app.state, "engine_registries", None)
     if isinstance(override, EngineRegistries):
         return override
+    strict = bool(getattr(request.app.state, "strict_global_decorators", False))
     global _DEFAULT
     if _DEFAULT is None:
         async with _DEFAULT_LOCK:
             if _DEFAULT is None:
-                _DEFAULT = await build_engine_registries()
+                _DEFAULT = await build_engine_registries(strict_global_decorators=strict)
     return _DEFAULT

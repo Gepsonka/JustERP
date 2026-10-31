@@ -54,6 +54,12 @@ Use `validate` for cross-field checks, `before_insert` /
 Keep hooks fast and side-effect free: they run inside the request
 transaction. Queue background work with a job instead.
 
+The decorator alone does not reach a running engine: register the
+function from `Module.register` with `ctx.hooks.register`, and raise
+`DomainError` (or `ValueError`, which becomes a 400) to block a
+transition. See [Lifecycle hooks](lifecycle-hooks.md) for the
+registration, the events and the rules.
+
 ## Controllers and mixins
 
 One entity has one owner controller and any number of mixins. The owner
@@ -75,6 +81,10 @@ class QualityCheckController:
         if self.doc.get("result") == "fail" and not self.doc.get("notes"):
             raise ValidationError("failed checks need notes")
 ```
+
+As with hooks, register controllers and mixins from `Module.register`
+with `ctx.controllers.register`; the decorators alone are not enough
+(see [Controllers and mixins](controllers.md)).
 
 `@computed(field)` on a method only marks it — nothing reads the marker
 yet, so compute derived values in `before_validate` hooks or routers
