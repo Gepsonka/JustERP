@@ -23,6 +23,12 @@ export const metaKeys = {
     [...metaKeys.entity(entity), "view", viewType] as const,
 };
 
+/** Singleton settings document cache keys (`GET /api/v1/settings/{entity}`, #180). */
+export const settingsKeys = {
+  all: ["settings"] as const,
+  document: (entity: string) => [...settingsKeys.all, entity] as const,
+};
+
 /** Link autocomplete cache keys (`GET /api/v1/resource/{entity}/search`). */
 export const linkKeys = {
   all: ["link"] as const,

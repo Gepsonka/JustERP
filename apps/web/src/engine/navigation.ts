@@ -3,6 +3,7 @@ import {
   ApiError,
   frontendRegistry,
   groupNavigation,
+  isSettingsEntry,
   navigationKeys,
   useSessionStore,
   type FrontendNavigationEntry,
@@ -17,6 +18,8 @@ export type NavigationSource = "api" | "registry";
 /** Sidebar navigation: grouped sections plus the source behind them. */
 export interface Navigation {
   sections: NavigationSection[];
+  /** Singleton settings entries grouped by app (issue #180). */
+  settingsSections: NavigationSection[];
   entries: FrontendNavigationEntry[];
   source: NavigationSource;
 }
@@ -33,6 +36,15 @@ export function legacyEntityEntries(): FrontendNavigationEntry[] {
   });
 }
 
+/** Split raw entries into app sections vs the Settings area (#180). Exported for tests. */
+export function splitNavigation(
+  entries: FrontendNavigationEntry[],
+): Pick<Navigation, "sections" | "settingsSections"> {
+  return {
+    sections: groupNavigation(entries.filter((entry) => !isSettingsEntry(entry))),
+    settingsSections: groupNavigation(entries.filter((entry) => isSettingsEntry(entry))),
+  };
+}
 /**
  * Shell navigation from `GET /api/v1/meta/navigation`, already filtered to
  * the tenant's enabled modules (`ARCHITECTURE.md` §12, §17.5). Gated on
@@ -57,7 +69,7 @@ export function useNavigation() {
           frontendRegistry.setEnabledModules(response.enabled_modules);
         }
         return {
-          sections: groupNavigation(response.navigation),
+          ...splitNavigation(response.navigation),
           entries: response.navigation,
           source: "api",
         };
@@ -68,7 +80,7 @@ export function useNavigation() {
           const fromRegistry = frontendRegistry.getNavigation();
           const entries: FrontendNavigationEntry[] =
             fromRegistry.length > 0 ? fromRegistry : legacyEntityEntries();
-          return { sections: groupNavigation(entries), entries, source: "registry" };
+          return { ...splitNavigation(entries), entries, source: "registry" };
         }
         throw caught;
       }

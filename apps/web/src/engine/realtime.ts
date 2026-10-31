@@ -4,6 +4,7 @@ import {
   parseRealtimeHint,
   realtimeChannelName,
   resourceKeys,
+  settingsKeys,
   useSessionStore,
   type RealtimeHint,
 } from "@justerp/engine";
@@ -48,7 +49,9 @@ export function supabaseChannelFactory(name: string): RealtimeChannel {
 /**
  * Apply one validated hint to the query cache: every hint invalidates the
  * entity's list queries (a new/changed row may reorder any page), and a
- * hint for the open document invalidates its detail query too. The
+ * hint for the open document invalidates its detail query too. Singleton
+ * settings documents live under their own key (issue #180) so they are
+ * invalidated alongside the resource keys. The
  * invalidation refetches through the API, so permission-filtered fields
  * stay hidden — the hint itself carries no field values.
  */
@@ -58,6 +61,7 @@ export function applyRealtimeHint(
   openDocumentId: string | null,
 ): void {
   invalidate(resourceKeys.lists(hint.entity));
+  invalidate(settingsKeys.document(hint.entity));
   if (openDocumentId !== null && hint.id === openDocumentId) {
     invalidate(resourceKeys.detail(hint.entity, hint.id));
   }

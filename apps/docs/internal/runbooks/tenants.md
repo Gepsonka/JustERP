@@ -50,3 +50,61 @@ tenant-admin-initiated removal exports the tenant's data first and is subject
 to a retention window before anything is destroyed. Until the command exists,
 tenant removal is a manual, platform-owner-only operation: export, verify the
 export, then delete — in that order.
+
+## Database indexes
+
+Every entity table carries the engine's default access-path indexes
+(`(tenant_id, id)` for keyset paging, `(tenant_id, modified_at)` for the
+default sort, one `(tenant_id, column, id)` per sortable `in_list_view` /
+search column; [ADR 0006](../adr/0006-index-management.md)). New tables get
+them from `core.create_entity_table`; module upgrades re-ensure them in the
+metadata sync.
+
+### Adding an index online on a big tenant
+
+Migration 0024 backfills with plain `CREATE INDEX` inside its transaction
+(`CONCURRENTLY` cannot run in a transaction block), which takes a `SHARE`
+lock that blocks writes for the duration of the build. Fine for small
+tables; for a large tenant table build it by hand in `psql` first so the
+migration finds it already there (`IF NOT EXISTS` skips the build):
+
+```sql
+CREATE INDEX CONCURRENTLY ix_sales_order_item_tenant_id_posting_date
+  ON sales_order_item (tenant_id, posting_date ASC NULLS LAST, id ASC);
+```
+
+Use the exact `ix_<table>_tenant_id_<column>` name so the engine registers
+it as managed instead of refusing it as unmanaged.
+
+### Custom-field indexes
+
+Filters on tenant custom fields use per-tenant partial expression indexes
+(`<table>_cf_<field>_<tenant8>`), created explicitly by a platform owner —
+never on the request path. The worker's daily maintenance job proposes
+candidates and drops orphans; it never creates.
+
+```sql
+-- What the worker proposes (pending = waiting for an admin decision).
+SELECT tenant_id, schema_name, table_name, field_name, est_rows, reason
+  FROM core.custom_field_index_proposal WHERE status = 'pending';
+
+-- Create (fails when the field is not flagged in_filter, the tenant is
+-- unknown, the quota is hit, or the name would exceed 63 bytes).
+SELECT core.ensure_custom_field_index('crm', 'customer', 'tier', 'data',
+  'a1b2c3d4-e5f6-7890-abcd-ef1234567890');
+
+-- Inspect one tenant's indexes and drop one explicitly.
+SELECT short_name, field_name, fieldtype, created_at FROM core.managed_index
+  WHERE kind = 'custom' AND tenant_id = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
+SELECT core.drop_custom_field_index('crm', 'customer', 'tier',
+  'a1b2c3d4-e5f6-7890-abcd-ef1234567890');
+
+-- Raise one tenant's cap (default 20).
+INSERT INTO core.custom_field_index_quota (tenant_id, max_indexes)
+  VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 40)
+  ON CONFLICT (tenant_id) DO UPDATE SET max_indexes = 40, updated_at = now();
+```
+
+Dropping is safe by construction: the helpers refuse unmanaged names, and
+removing a field's `in_filter` flag (or the customization) makes the
+worker's next sweep drop the orphan.

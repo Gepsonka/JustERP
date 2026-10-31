@@ -12,7 +12,6 @@ import {
   Moon,
   Plus,
   Search,
-  Settings,
   Sun,
 } from "lucide-react";
 import { recordTitle, useUiStore, type NavigationSection } from "@justerp/engine";
@@ -176,14 +175,20 @@ export function AppShell(): JSX.Element {
   }
 
   const crumbs = useCrumbs();
-  // Entity list pages offer a New shortcut in the mobile bar.
-  const listEntity = /^\/app\/([^/]+)$/.exec(location.pathname)?.[1] ?? null;
+  // Entity list pages offer a New shortcut in the mobile bar. Settings
+  // pages (`/app/settings/...`) have no list route, so they never
+  // count as one — without this the bar would link `/app/settings/new`.
+  const listEntity =
+    location.pathname === "/app/settings" || location.pathname.startsWith("/app/settings/")
+      ? null
+      : (/^\/app\/([^/]+)$/.exec(location.pathname)?.[1] ?? null);
 
   const rail = (
     <RailBody
       status={navigation.isPending ? "loading" : navigation.isError ? "error" : "ready"}
       error={navigation.error instanceof Error ? navigation.error.message : null}
       sections={navigation.data?.sections ?? []}
+      settingsSections={navigation.data?.settingsSections ?? []}
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
@@ -459,6 +464,8 @@ interface RailBodyProps {
   status: "loading" | "error" | "ready";
   error: string | null;
   sections: NavigationSection[];
+  /** Singleton settings entries grouped by app (issue 180). */
+  settingsSections: NavigationSection[];
   currentPath: string;
   onNavigate: () => void;
   onRetry: () => void;
@@ -466,11 +473,74 @@ interface RailBodyProps {
   footer: JSX.Element;
 }
 
+/**
+ * One collapsible sidebar group (an app under Apps, or an app under
+ * Settings): the group link expands on active, the entries indent with
+ * the rail's border-l treatment. Shared by both areas so the Settings
+ * area speaks the same visual language as Apps.
+ */
+function RailSectionGroup({
+  section,
+  expanded,
+  onNavigate,
+}: {
+  section: NavigationSection;
+  expanded: boolean;
+  onNavigate: () => void;
+}): JSX.Element {
+  return (
+    <li key={section.name}>
+      <NavLink
+        to={section.items[0]?.path ?? "/"}
+        aria-expanded={expanded}
+        onClick={onNavigate}
+        className={({ isActive }) =>
+          `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
+            isActive || expanded
+              ? "bg-sidebar-accent text-sidebar-accent-foreground"
+              : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+          }`
+        }
+      >
+        <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
+        <span className="flex-1 truncate">{section.name}</span>
+        <ChevronRight
+          className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
+          aria-hidden="true"
+        />
+      </NavLink>
+      {expanded && (
+        <ul className="mb-1 ml-5 mt-1 flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
+          {section.items.map((item) => (
+            <li key={item.path}>
+              <NavLink
+                to={item.path}
+                onClick={onNavigate}
+                className={({ isActive }) =>
+                  `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
+                    isActive
+                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  }`
+                }
+              >
+                {item.icon ? <Icon name={item.icon} className="size-4 shrink-0" /> : null}
+                <span className="flex-1 truncate">{item.label}</span>
+              </NavLink>
+            </li>
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
 /** Rail content shared by the desktop rail and the mobile sheet. */
 function RailBody({
   status,
   error,
   sections,
+  settingsSections,
   currentPath,
   onNavigate,
   onRetry,
@@ -512,7 +582,7 @@ function RailBody({
       </div>
     );
   }
-  if (sections.length === 0) {
+  if (sections.length === 0 && settingsSections.length === 0) {
     return (
       <div className="flex flex-1 flex-col p-3">
         {header}
@@ -524,6 +594,11 @@ function RailBody({
     );
   }
   const activeSection = sections.find((section) =>
+    section.items.some(
+      (item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`),
+    ),
+  )?.name;
+  const activeSettingsSection = settingsSections.find((section) =>
     section.items.some(
       (item) => currentPath === item.path || currentPath.startsWith(`${item.path}/`),
     ),
@@ -553,55 +628,32 @@ function RailBody({
         Apps
       </p>
       <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
-        {sections.map((section) => {
-          const expanded = section.name === (activeSection ?? sections[0]?.name);
-          return (
-            <li key={section.name}>
-              <NavLink
-                to={section.items[0]?.path ?? "/"}
-                aria-expanded={expanded}
-                onClick={onNavigate}
-                className={({ isActive }) =>
-                  `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-2 ${
-                    isActive || expanded
-                      ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                      : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                  }`
-                }
-              >
-                <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
-                <span className="flex-1 truncate">{section.name}</span>
-                <ChevronRight
-                  className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
-                  aria-hidden="true"
-                />
-              </NavLink>
-              {expanded && (
-                <ul className="mb-1 ml-5 mt-1 flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
-                  {section.items.map((item) => (
-                    <li key={item.path}>
-                      <NavLink
-                        to={item.path}
-                        onClick={onNavigate}
-                        className={({ isActive }) =>
-                          `flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm md:min-h-0 md:py-1.5 ${
-                            isActive
-                              ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                              : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
-                          }`
-                        }
-                      >
-                        {item.icon ? <Icon name={item.icon} className="size-4 shrink-0" /> : null}
-                        <span className="flex-1 truncate">{item.label}</span>
-                      </NavLink>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          );
-        })}
+        {sections.map((section) => (
+          <RailSectionGroup
+            key={section.name}
+            section={section}
+            expanded={section.name === (activeSection ?? sections[0]?.name)}
+            onNavigate={onNavigate}
+          />
+        ))}
       </ul>
+      {settingsSections.length > 0 && (
+        <>
+          <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground opacity-70">
+            Settings
+          </p>
+          <ul className="flex flex-col gap-1">
+            {settingsSections.map((section) => (
+              <RailSectionGroup
+                key={section.name}
+                section={section}
+                expanded={section.name === (activeSettingsSection ?? settingsSections[0]?.name)}
+                onNavigate={onNavigate}
+              />
+            ))}
+          </ul>
+        </>
+      )}
       <div className="mt-auto flex flex-col gap-1 pt-2">{footer}</div>
     </div>
   );
@@ -613,7 +665,7 @@ interface RailFooterProps {
   onSwitchTenant: () => void;
 }
 
-/** Rail bottom: Apps, Settings, divider, user row. */
+/** Rail bottom: Apps, divider, user row. */
 function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.Element {
   void onSwitchTenant;
   return (
@@ -625,15 +677,6 @@ function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.
         <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
         Apps
       </NavLink>
-      <button
-        type="button"
-        disabled
-        title="Settings are not available in this build"
-        className="flex min-h-[44px] cursor-not-allowed items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground opacity-50 md:min-h-0 md:py-2"
-      >
-        <Settings className="size-4 shrink-0" aria-hidden="true" />
-        Settings
-      </button>
       <div aria-hidden="true" className="my-1 border-t border-sidebar-border" />
       <div className="flex items-center gap-2 px-1 py-1">
         <span
