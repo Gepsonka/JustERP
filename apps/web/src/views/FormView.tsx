@@ -45,7 +45,12 @@ import {
 } from "@justerp/ui";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "../app/api.js";
-import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
+import {
+  useDocument,
+  useEntityMeta,
+  useEntityView,
+  useSettingsDocument,
+} from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
@@ -73,8 +78,15 @@ function toneForStatus(value: string): StatusTone {
 
 export interface FormViewProps {
   entity: string;
-  /** Document id, or `null` for a new document. */
+  /** Document id, or `null` for a new document. Ignored in settings mode. */
   documentId: string | null;
+  /**
+   * Settings mode (issue 180): the singleton form loads through
+   * `GET /api/v1/settings/{entity}` and saves through `PATCH` with the
+   * version. No list to go back to, no New, no delete — the heading is
+   * the entity label.
+   */
+  settings?: boolean;
 }
 
 /** Fallback layout: every editable field in one section when no form view exists. */
@@ -136,15 +148,25 @@ function submitPayload(meta: EntityMeta, values: Record<string, unknown>): Recor
  * one-section layout) renders through the widget registry, validated by a
  * Zod schema built from the same metadata. No per-entity code.
  */
-export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
+export function FormView({ entity, documentId, settings = false }: FormViewProps): JSX.Element {
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "form");
-  const docQuery = useDocument(entity, documentId);
+  const docQuery = useDocument(entity, settings ? null : documentId);
+  // Unconditional so the hook order stays stable: disabled unless the
+  // form renders in settings mode.
+  const settingsQuery = useSettingsDocument(settings ? entity : "");
   // Live updates arrive as invalidation hints and refetch through the API.
-  useRealtimeInvalidation({ entities: [entity], documentId });
+  const settingsDocId =
+    settings && typeof settingsQuery.data?.["id"] === "string"
+      ? (settingsQuery.data["id"] as string)
+      : null;
+  useRealtimeInvalidation({
+    entities: [entity],
+    documentId: settings ? settingsDocId : documentId,
+  });
 
   const meta = metaQuery.data?.data;
-  const doc = documentId === null ? undefined : docQuery.data;
+  const doc = settings ? settingsQuery.data : documentId === null ? undefined : docQuery.data;
 
   // NB: on query error `data` stays `undefined`, so the error branches must
   // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
@@ -159,7 +181,18 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       </div>
     );
   }
-  if (documentId !== null && docQuery.isError) {
+  if (settings && settingsQuery.isError) {
+    return (
+      <div role="alert">
+        <p>Could not load {entity} settings.</p>
+        <p className="text-sm text-muted-foreground">{queryErrorMessage(settingsQuery.error)}</p>
+        <Button type="button" variant="outline" onClick={() => void settingsQuery.refetch()}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
+  if (!settings && documentId !== null && docQuery.isError) {
     return (
       <div role="alert">
         <p>Could not load this record.</p>
@@ -174,7 +207,9 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     metaQuery.isPending ||
     meta === undefined ||
     viewQuery.isPending ||
-    (documentId !== null && doc === undefined)
+    (settings
+      ? settingsQuery.isPending || doc === undefined
+      : documentId !== null && doc === undefined)
   ) {
     return (
       <Card>
@@ -188,19 +223,32 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
     );
   }
 
+  // A settings route for a non-singleton entity is a wrong address, not
+  // an empty form: the settings endpoint would 400, but the explicit
+  // message names the actual problem. `undefined` (older backends) is
+  // allowed through — the endpoint is the source of truth then.
+  if (settings && meta.singleton === false) {
+    return (
+      <div role="alert">
+        <p>{meta.label} is not a settings entity.</p>
+      </div>
+    );
+  }
+
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);
   const initial =
-    documentId === null || doc === undefined ? blankValues(meta) : documentValues(meta, doc);
+    doc === undefined || (!settings && documentId === null)
+      ? blankValues(meta)
+      : documentValues(meta, doc);
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
-  const title = documentId === null || doc === undefined ? null : recordTitle(meta, doc);
+  const title = settings || doc === undefined ? null : recordTitle(meta, doc);
   const rawName = doc?.["name"];
-  const docName =
-    documentId === null || typeof rawName !== "string" || rawName === "" ? null : rawName;
+  const docName = settings || typeof rawName !== "string" || rawName === "" ? null : rawName;
   const statusValue = doc !== undefined && typeof doc["status"] === "string" ? doc["status"] : null;
 
   return (
     <FormBody
-      key={`${entity}:${documentId ?? "new"}:${version ?? 0}`}
+      key={`${entity}:${settings ? "settings" : (documentId ?? "new")}:${version ?? 0}`}
       entity={entity}
       meta={meta}
       layout={layout}
@@ -208,9 +256,14 @@ export function FormView({ entity, documentId }: FormViewProps): JSX.Element {
       title={title}
       docName={docName}
       version={version}
-      documentId={documentId}
+      documentId={settings ? settingsDocId : documentId}
+      settingsMode={settings}
       statusValue={statusValue}
-      reloadDocument={() => docQuery.refetch()}
+      reloadDocument={
+        settings
+          ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
+          : () => docQuery.refetch()
+      }
     />
   );
 }
@@ -229,6 +282,13 @@ interface FormBodyProps {
   docName: string | null;
   version: number | null;
   documentId: string | null;
+  /**
+   * Settings mode (issue 180): save through `PATCH settings` instead of
+   * the resource endpoint, and render the settings chrome (entity label
+   * heading, no back-to-list link). The activity rail keeps working: the
+   * timeline routes serve the singleton's document id.
+   */
+  settingsMode?: boolean;
   /** Raw `status` value for the header badge, null when absent. */
   statusValue: string | null;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
@@ -263,6 +323,7 @@ function FormBody({
   docName,
   version,
   documentId,
+  settingsMode = false,
   statusValue,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
@@ -301,30 +362,32 @@ function FormBody({
     setConflict(false);
     const payload = submitPayload(meta, values);
     try {
-      if (documentId === null) {
+      if (!settingsMode && documentId === null) {
         const created = await getApi().createDocument(entity, payload);
         pushToast({ title: "Saved", variant: "success" });
         const id: unknown = created["id"];
         if (typeof id === "string" && id !== "") {
           navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
         }
-      } else {
-        if (currentVersion === null) {
-          setServerError("This record has no version — reload and try again.");
-          return;
-        }
-        const saved = await getApi().updateDocument(entity, documentId, {
-          ...payload,
-          version: currentVersion,
-        });
-        const nextVersion: unknown = saved["version"];
-        setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
-        reset(values);
-        // This record's title may have changed: drop cached link labels so
-        // triggers pointing at it refetch instead of showing the old name.
-        clearLinkLabelCache();
-        pushToast({ title: "Saved", variant: "success" });
+        return;
       }
+      if (currentVersion === null) {
+        setServerError("This record has no version — reload and try again.");
+        return;
+      }
+      const saved = settingsMode
+        ? await getApi().patchSettings(entity, { ...payload, version: currentVersion })
+        : await getApi().updateDocument(entity, documentId as string, {
+            ...payload,
+            version: currentVersion,
+          });
+      const nextVersion: unknown = saved["version"];
+      setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
+      reset(values);
+      // This record's title may have changed: drop cached link labels so
+      // triggers pointing at it refetch instead of showing the old name.
+      clearLinkLabelCache();
+      pushToast({ title: "Saved", variant: "success" });
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
@@ -370,15 +433,21 @@ function FormBody({
           so a long title can never overlap the first card (320–1920px). */}
       <div className="mb-1 flex flex-col gap-2">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <Link
-            to={`/app/${entity}`}
-            aria-label={`Back to ${meta.label}`}
-            className={buttonVariants({ variant: "ghost", size: "icon" })}
-          >
-            <ArrowLeft className="size-4" aria-hidden="true" />
-          </Link>
+          {settingsMode ? null : (
+            <Link
+              to={`/app/${entity}`}
+              aria-label={`Back to ${meta.label}`}
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
+            >
+              <ArrowLeft className="size-4" aria-hidden="true" />
+            </Link>
+          )}
           <h1 className="min-w-0 flex-1 basis-48 break-words text-2xl font-semibold tracking-tight">
-            {documentId === null ? `New ${meta.label}` : (title ?? meta.label)}
+            {settingsMode
+              ? meta.label
+              : documentId === null
+                ? `New ${meta.label}`
+                : (title ?? meta.label)}
           </h1>
           {documentId !== null && (
             <code className="shrink-0 rounded-sm border border-border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground">

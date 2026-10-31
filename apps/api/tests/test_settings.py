@@ -355,3 +355,26 @@ async def test_tenant_openapi_lists_settings_paths(seed: dict[str, Any]) -> None
     visitor = _app_for(seed["visitor"], ("Visitor",))
     hidden = (await _request(visitor, "GET", "/api/v1/openapi.json")).json()
     assert f"/api/v1/settings/{SETTINGS}" not in hidden["paths"]
+
+
+async def test_navigation_links_singleton_to_settings_form(seed: dict[str, Any]) -> None:
+    """Singleton entities open their settings form, not a list (#180)."""
+    admin = _app_for(seed["tenant_a"], ("Tenant Admin",))
+    response = await _request(admin, "GET", "/api/v1/meta/navigation")
+    assert response.status_code == 200, response.text
+    by_path = {entry["path"]: entry for entry in response.json()["navigation"]}
+
+    settings_path = f"/app/settings/{SETTINGS}"
+    assert settings_path in by_path
+    settings_entry = by_path[settings_path]
+    assert settings_entry["singleton"] is True
+    assert settings_entry["section"]
+    # The singleton never also appears as a regular list entry.
+    assert f"/app/{SETTINGS}" not in by_path
+
+    ticket_entry = by_path[f"/app/{TICKET}"]
+    assert "singleton" not in ticket_entry
+
+    visitor = _app_for(seed["visitor"], ("Visitor",))
+    hidden = (await _request(visitor, "GET", "/api/v1/meta/navigation")).json()
+    assert all(SETTINGS not in entry["path"] for entry in hidden["navigation"])

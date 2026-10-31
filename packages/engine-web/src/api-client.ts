@@ -512,6 +512,29 @@ export function createApiClient(opts: ApiClientOptions) {
     getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
 
+    /**
+     * Read the tenant's singleton settings document, creating it from
+     * field defaults on first read (`ARCHITECTURE.md` §20, issue #180).
+     * `read` grant required; the document carries `id` and `version` like
+     * any resource row, so the form's conflict flow is unchanged.
+     */
+    getSettings: (entity: string, options?: RequestOptions): Promise<Document> =>
+      request<Document>(`/api/v1/settings/${entity}`, { signal: options?.signal }),
+
+    /**
+     * Patch the tenant's singleton settings document; the body carries the
+     * current `version`. Stale versions 409 exactly like the resource
+     * endpoint, so the form's conflict banner is unchanged.
+     */
+    patchSettings: (
+      entity: string,
+      values: Record<string, unknown> & { version: number },
+    ): Promise<Document> =>
+      request<Document>(`/api/v1/settings/${entity}`, {
+        method: "PATCH",
+        body: JSON.stringify(values),
+      }),
+
     createDocument: <T = Document>(entity: string, values: Record<string, unknown>): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}`, {
         method: "POST",
