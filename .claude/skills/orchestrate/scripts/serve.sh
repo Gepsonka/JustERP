@@ -8,8 +8,16 @@ require_issue "${1:-}"
 [[ -d "$WT" ]] || { echo "no worktree at $WT" >&2; exit 1; }
 read -r SERVE_WEB_PORT SERVE_API_PORT <<<"$(ports "$ISSUE")"
 
-# Worktrees have no .env (it is gitignored); use the main checkout's local settings.
-if [[ -f "$ROOT/.env" ]]; then set -a; source "$ROOT/.env"; set +a; fi
+# The ticket's own Supabase stack (database, Auth, realtime on private ports; see branch-stack.sh), with a demo
+# tenant and login. Started on first use. Falls back to the main checkout's shared stack if that fails.
+if "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE" --demo > "$STATE/serve-stack.log" 2>&1; then
+  set -a; source "$STATE/stack.env"; set +a
+  echo "issue #$ISSUE: private stack $BRANCH_STACK (demo login in $STATE/stack-demo.env)"
+else
+  echo "private stack failed (see $STATE/serve-stack.log); using the shared dev stack" >&2
+  # Worktrees have no .env (it is gitignored); use the main checkout's local settings.
+  if [[ -f "$ROOT/.env" ]]; then set -a; source "$ROOT/.env"; set +a; fi
+fi
 
 cd "$WT"
 uv run --project apps/api uvicorn erp_api.main:app --host 127.0.0.1 --port "$SERVE_API_PORT" &

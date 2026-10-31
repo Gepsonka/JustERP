@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the review checks in a ticket's worktree and print a compact report.
 # Usage: review.sh <issue-number> [--db] [--e2e] [--docs]
-#   --db    also apply the branch's migrations to the shared database and run pgTAP there
+#   --db    also start the branch's own Supabase stack (migrations, modules) and run pgTAP against it
 #   --e2e   also run every Playwright spec (needs port 5173 free: stop the dev web server first)
 #   --docs  also build the Docusaurus site
 # The Python tests always run in a private database built from the branch's migrations (see below).
@@ -95,11 +95,11 @@ if [[ -n "$E2E" ]]; then
   check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 pnpm exec playwright test"
 fi
 if [[ "$DB" == "--db" ]]; then
-  # Never reset the shared local database: other agents work in it. CI's database job applies every
-  # migration to a fresh database on each PR, so a from-scratch run is covered there.
-  check "this branch's migrations are applied" bash -c "cd '$WT' && '$SKILL_DIR/scripts/check-migrations.sh'"
-  check "core module install (shared database)" env DATABASE_URL="$DB_BASE/postgres" ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$REVIEW_HOST/postgres" WORKER_DATABASE_URL="postgresql://erp_worker:postgres@$REVIEW_HOST/postgres" uv run --all-packages --all-groups erp modules install core
-  check "pgTAP" supabase test db
+  # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
+  # start and incrementally afterwards, the modules are installed, and pgTAP runs against a real auth schema.
+  # The shared dev stack is never touched.
+  check "branch stack up (migrations applied, modules installed)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
+  check "pgTAP (branch stack)" "$SKILL_DIR/scripts/branch-stack.sh" test "$ISSUE"
 fi
 
 echo
