@@ -31,6 +31,12 @@ as 404, never 403 — responses omit fields above the caller's permlevel,
 and writes to such fields are 400.
 """
 
+from erp_api.resource.comments import (
+    create_comment,
+    delete_comment,
+    list_comments,
+    patch_comment,
+)
 from erp_api.resource.common import CHILD_LINK_COLUMNS
 from erp_api.resource.compiled import CompiledRequest, EngineHandle
 from erp_api.resource.errors import (
@@ -58,10 +64,14 @@ __all__ = [
     "_parse_order_by",
     "amend_document",
     "cancel_document",
+    "create_comment",
     "create_document",
     "data_violation_error",
+    "delete_comment",
     "delete_document",
+    "list_comments",
     "list_documents",
+    "patch_comment",
     "patch_document",
     "read_document",
     "reraise_db_error",
