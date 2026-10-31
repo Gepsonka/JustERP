@@ -33,7 +33,11 @@ from erp_api.resource.lifecycle import (
 )
 from erp_api.resource.read import list_documents, read_document, search_documents
 from erp_api.resource.timeline import read_timeline
-from erp_api.resource.write import create_document, patch_document
+from erp_api.resource.write import (
+    create_document,
+    patch_document,
+    reject_singleton_resource,
+)
 
 router = APIRouter(
     prefix="/api/v1/resource", tags=["resource"], dependencies=[Depends(require_rate_limit)]
@@ -77,8 +81,10 @@ async def list_resources(
     cursor: str | None = None,
 ) -> JSONResponse:
     """List documents with filter DSL and keyset pagination (§12)."""
+    engine = _engine(ctx, tx, registries)
+    await reject_singleton_resource(engine, entity)
     result = await list_documents(
-        _engine(ctx, tx, registries),
+        engine,
         entity,
         filters=filters,
         fields=fields,
@@ -106,7 +112,9 @@ async def create_resource(
 ) -> JSONResponse:
     """Create a document through the §11 lifecycle (201 with the document)."""
     body = await _json_body(request)
-    document = await create_document(_engine(ctx, tx, registries), entity, body)
+    engine = _engine(ctx, tx, registries)
+    await reject_singleton_resource(engine, entity)
+    document = await create_document(engine, entity, body)
     return JSONResponse(status_code=201, content=document)
 
 
@@ -144,9 +152,9 @@ async def bulk_resources(
                 {"field": "items", "message": f"expected a list of at most {BULK_MAX_ITEMS} items"},
             ],
         )
-    status, result = await bulk_write(
-        _engine(ctx, tx, registries), entity, mode, items, atomic=atomic
-    )
+    engine = _engine(ctx, tx, registries)
+    await reject_singleton_resource(engine, entity)
+    status, result = await bulk_write(engine, entity, mode, items, atomic=atomic)
     return JSONResponse(status_code=status, content=result)
 
 
@@ -166,7 +174,9 @@ async def search_resources(
     limit: int = _SEARCH_LIMIT_DEFAULT,
 ) -> JSONResponse:
     """Autocomplete search over an entity's search_fields (§12)."""
-    result = await search_documents(_engine(ctx, tx, registries), entity, q=q, limit=limit)
+    engine = _engine(ctx, tx, registries)
+    await reject_singleton_resource(engine, entity)
+    result = await search_documents(engine, entity, q=q, limit=limit)
     return JSONResponse(content=result)
 
 
@@ -446,7 +456,9 @@ async def delete_resource(
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     body = await _json_body(request)
-    result = await delete_document(_engine(ctx, tx, registries), entity, wanted, body)
+    engine = _engine(ctx, tx, registries)
+    await reject_singleton_resource(engine, entity)
+    result = await delete_document(engine, entity, wanted, body)
     if result is None:
         return Response(status_code=204)
     return JSONResponse(content=result)

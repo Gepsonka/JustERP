@@ -232,6 +232,38 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
     return paths
 
 
+def _settings_paths(entity_key: str, *, rights: frozenset[str]) -> dict[str, Any]:
+    """OpenAPI paths for one singleton entity's settings endpoints (issue #37)."""
+    safe = _safe_name(entity_key)
+    path = f"/api/v1/settings/{entity_key}"
+    operations: dict[str, Any] = {}
+    if "read" in rights:
+        operations["get"] = {
+            "summary": f"Read the {entity_key} settings document",
+            "responses": {
+                "200": {
+                    "description": "The tenant's settings document",
+                    "content": {"application/json": {"schema": _schema_ref(safe)}},
+                }
+            },
+        }
+    if "write" in rights:
+        operations["patch"] = {
+            "summary": f"Update the {entity_key} settings document",
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": _schema_ref(f"{safe}Update")}},
+            },
+            "responses": {
+                "200": {
+                    "description": "The updated settings document",
+                    "content": {"application/json": {"schema": _schema_ref(safe)}},
+                }
+            },
+        }
+    return {path: operations} if operations else {}
+
+
 async def build_tenant_openapi(
     tx: TransactionContext,
     *,
@@ -278,6 +310,8 @@ async def build_tenant_openapi(
             schemas.setdefault(def_name, definition)
         schemas[_safe_name(key)] = read_rendered
         paths.update(_entity_paths(key, rights=rights, submittable=compiled.is_submittable))
+        if compiled.singleton:
+            paths.update(_settings_paths(key, rights=rights))
     paths["/api/v1/meta/navigation"] = {
         "get": {
             "summary": "Menu for the tenant's enabled modules",

@@ -147,6 +147,18 @@ class HookContext(Protocol):
         """Load one document the user is allowed to see."""
         ...
 
+    async def settings(self, entity: str) -> Any:
+        """Load the tenant's frozen settings snapshot for ``entity``.
+
+        ``entity`` must be a singleton entity key. The snapshot is a
+        frozen Pydantic model derived from the compiled fields (issue #37),
+        with compiled defaults filled in. Reading settings never creates
+        the row and never bypasses field or record permissions.
+        Implementations raise a clear error for unknown or
+        non-singleton entity keys.
+        """
+        ...
+
     async def insert(self, entity: str, values: Mapping[str, Any]) -> Any:
         """Insert a document through the engine (hooks and audit run)."""
         ...

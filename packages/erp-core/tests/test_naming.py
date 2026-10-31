@@ -6,6 +6,7 @@ import pytest
 from erp_core import errors
 from erp_core.naming import (
     counter_key,
+    is_fixed_series,
     parse_series,
     render_series,
     validate_naming_rule,
@@ -215,3 +216,13 @@ def test_validate_rule_rejects_bad_shapes() -> None:
         )
     with pytest.raises(errors.ValidationError, match="test"):
         validate_naming_rule({"series": "NO-COUNTER"}, source="test")
+
+
+def test_is_fixed_series_accepts_literals_only() -> None:
+    assert is_fixed_series("T37-SETTINGS") is True
+    assert is_fixed_series("Company HQ") is True
+    assert is_fixed_series("SO-.YYYY.-.#####") is False  # date part
+    assert is_fixed_series("COMP-.#####") is False  # counter
+    assert is_fixed_series("CUST-{territory}") is False  # field reference
+    assert is_fixed_series("") is False
+    assert is_fixed_series(42) is False  # type: ignore[arg-type]
