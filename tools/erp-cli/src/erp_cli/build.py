@@ -750,11 +750,27 @@ def _copy_lines(
 def render_backend_requirements(
     order: list[str], fetched: dict[str, FetchedModule], staging_prefix: str
 ) -> str | None:
-    """Pip requirements for module backends outside the uv workspace."""
+    """Pip requirements for module backends the image sync does not install.
+
+    ``uv sync --package erp-api ...`` installs only the platform packages
+    and their dependencies, so a listed module that ships its own Python
+    package is installed here from the module path (a wheel is built from
+    that path during the image build, exactly like ``path`` sources).
+    Builtins without a ``pyproject.toml`` need nothing: their code is the
+    platform itself (``core`` lives in ``erp-core``).
+    """
     lines: list[str] = []
     for name in order:
         fetched_module = fetched[name]
-        if fetched_module.kind == "builtin" or not fetched_module.has_backend:
+        if not fetched_module.has_backend:
+            continue
+        if fetched_module.kind == "builtin":
+            source_dir = fetched_module.source_dir
+            if (source_dir / "backend" / "pyproject.toml").is_file():
+                lines.append(f"./modules/{name}/backend")
+            elif (source_dir / "pyproject.toml").is_file():
+                lines.append(f"./modules/{name}")
+            # else: platform-provided backend (e.g. core's erp_core).
             continue
         if fetched_module.kind == "package":
             artifact = fetched_module.pin.get("artifact", "")
