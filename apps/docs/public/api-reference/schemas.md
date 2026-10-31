@@ -204,6 +204,39 @@ Required: `requested`
 | `requested` | `string` |
 | `to_enable` | `array[string]` |
 
+## `FeatureStateOut`
+
+Type: `object`
+
+Required: `id`
+
+| Property | Type |
+| --- | --- |
+| `available` | `boolean` |
+| `id` | `string` |
+| `provider` | `string \| null` |
+| `reason` | `string \| null` |
+
+## `FeatureUseOut`
+
+Type: `object`
+
+Required: `feature`, `fallback`
+
+| Property | Type |
+| --- | --- |
+| `fallback` | `string` |
+| `feature` | `string` |
+| `reason` | `string \| null` |
+
+## `FeaturesResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `features` | `array[FeatureStateOut]` |
+
 ## `HTTPValidationError`
 
 Type: `object`
@@ -295,9 +328,12 @@ Required: `name`, `title`, `version`
 | `installed` | `boolean` |
 | `name` | `string` |
 | `provides_entities` | `array[ProvidedEntityOut]` |
+| `provides_features` | `array[string]` |
 | `provides_roles` | `array[string]` |
 | `summary` | `string \| null` |
 | `title` | `string` |
+| `unmet_uses` | `array[UnmetUseOut]` |
+| `uses` | `array[FeatureUseOut]` |
 | `version` | `string` |
 | `website` | `string \| null` |
 
@@ -332,6 +368,7 @@ Required: `name`, `title`
 | `name` | `string` |
 | `summary` | `string \| null` |
 | `title` | `string` |
+| `unmet_uses` | `array[UnmetUseOut]` |
 
 ## `NavigationEntryOut`
 
@@ -685,6 +722,18 @@ Type: `object`
 | --- | --- |
 | `confirm` | `string \| null` |
 | `purge` | `boolean` |
+
+## `UnmetUseOut`
+
+Type: `object`
+
+Required: `feature`, `fallback`
+
+| Property | Type |
+| --- | --- |
+| `fallback` | `string` |
+| `feature` | `string` |
+| `providers` | `array[string]` |
 
 ## `ValidationError`
 
