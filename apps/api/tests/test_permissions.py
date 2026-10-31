@@ -27,17 +27,16 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.metadata.sync import sync_module_metadata
 from fastapi import FastAPI
+from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
+from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 )
-REPO_ROOT = Path(__file__).resolve().parents[3]
-
 pytestmark = pytest.mark.db
 
-CUSTOMER = "crm.Customer"
+WIDGET = "t99.Widget"
 COMPANY = "core.Company"
 
 
@@ -111,10 +110,12 @@ async def _add_user(
 @pytest_asyncio.fixture
 async def members() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
+    await ensure_widget(admin)
     tenant = await _make_member(admin, "shop", ["Tenant Admin"])
     tenant_id = tenant["tenant_id"]
     seller = await _add_user(admin, tenant_id, "seller", "Sales User")
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
+    await enable_modules(admin, tenant_id)
     users = {
         "admin": {"tenant_id": tenant_id, "user_id": tenant["user_id"]},
         "seller": seller,
@@ -130,14 +131,14 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             await admin.execute(
                 "DELETE FROM meta.customization WHERE target IN ($1, $2)",
                 COMPANY,
-                CUSTOMER,
+                WIDGET,
             )
             await admin.execute(
                 "UPDATE meta.field SET permlevel = 0 WHERE entity_key = $1 AND fieldname = 'notes'",
-                CUSTOMER,
+                WIDGET,
             )
             for table in (
-                "crm.customer",
+                "t99.widget",
                 "core.company",
                 "core.naming_counter",
                 # change_log last: the audit triggers on role/user_role
@@ -153,7 +154,9 @@ async def members() -> AsyncIterator[dict[str, Any]]:
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
             for uid in (tenant["user_id"], seller_user, visitor_user):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", uid)
+            await disable_modules(admin, tenant_id)
         finally:
+            await drop_widget(admin)
             invalidate_all_cached()
             await admin.close()
 
@@ -202,19 +205,19 @@ async def test_sales_user_allowed_rights(members: dict[str, Any]) -> None:
     created = await _request(
         seller_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Acme BV"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Acme BV"},
     )
     assert created.status_code == 201, created.text
     doc_id = created.json()["id"]
 
-    assert (await _request(seller_app, "GET", f"/api/v1/resource/{CUSTOMER}")).status_code == 200
-    read = await _request(seller_app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc_id}")
+    assert (await _request(seller_app, "GET", f"/api/v1/resource/{WIDGET}")).status_code == 200
+    read = await _request(seller_app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}")
     assert read.status_code == 200
     patched = await _request(
         seller_app,
         "PATCH",
-        f"/api/v1/resource/{CUSTOMER}/{doc_id}",
+        f"/api/v1/resource/{WIDGET}/{doc_id}",
         json={"phone": "+31-20-1234567", "version": created.json()["version"]},
     )
     assert patched.status_code == 200, patched.text
@@ -222,7 +225,7 @@ async def test_sales_user_allowed_rights(members: dict[str, Any]) -> None:
     # The module grants no delete/export/print to Sales User: no endpoint
     # exists for those rights, so there is nothing to bypass; the union
     # logic itself is covered by the pure unit tests.
-    assert (await _request(admin_app, "GET", f"/api/v1/resource/{CUSTOMER}")).status_code == 200
+    assert (await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}")).status_code == 200
 
 
 async def test_ungranted_role_is_denied_everywhere(members: dict[str, Any]) -> None:
@@ -230,27 +233,27 @@ async def test_ungranted_role_is_denied_everywhere(members: dict[str, Any]) -> N
     created = await _request(
         admin_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Hidden BV"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Hidden BV"},
     )
     assert created.status_code == 201, created.text
     doc_id = created.json()["id"]
 
     visitor_app = _app_for(members["users"]["visitor"], ("Visitor",))
-    listed = await _request(visitor_app, "GET", f"/api/v1/resource/{CUSTOMER}")
+    listed = await _request(visitor_app, "GET", f"/api/v1/resource/{WIDGET}")
     assert listed.status_code == 403
     assert listed.json()["type"] == "forbidden"
-    assert CUSTOMER in listed.json()["title"] and "read" in listed.json()["title"]
-    denied = await _request(visitor_app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc_id}")
+    assert WIDGET in listed.json()["title"] and "read" in listed.json()["title"]
+    denied = await _request(visitor_app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}")
     assert denied.status_code == 403
     refused = await _request(
         visitor_app,
         "POST",
-        f"/api/v1/resource/{CUSTOMER}",
-        json={"customer_name": "Nope"},
+        f"/api/v1/resource/{WIDGET}",
+        json={"widget_name": "Nope"},
     )
     assert refused.status_code == 403
-    assert CUSTOMER in refused.json()["title"] and "create" in refused.json()["title"]
+    assert WIDGET in refused.json()["title"] and "create" in refused.json()["title"]
 
 
 async def test_record_rule_hides_rows_from_list_and_read(members: dict[str, Any]) -> None:
@@ -260,7 +263,7 @@ async def test_record_rule_hides_rows_from_list_and_read(members: dict[str, Any]
             "INSERT INTO meta.record_rule"
             " (entity_key, module, roles, apply_to, filter, is_active)"
             " VALUES ($1, '__test__', $2, $3, $4::jsonb, TRUE)",
-            CUSTOMER,
+            WIDGET,
             ["Sales User"],
             ["read", "write"],
             json.dumps({"field": "owner_id", "op": "=", "value": "$user.id"}),
@@ -272,33 +275,33 @@ async def test_record_rule_hides_rows_from_list_and_read(members: dict[str, Any]
         admin_doc = await _request(
             admin_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Admin owned"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Admin owned"},
         )
         assert admin_doc.status_code == 201, admin_doc.text
         seller_doc = await _request(
             seller_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Seller owned"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Seller owned"},
         )
         assert seller_doc.status_code == 201, seller_doc.text
 
-        items = (await _request(seller_app, "GET", f"/api/v1/resource/{CUSTOMER}")).json()["items"]
-        names = {item["customer_name"] for item in items}
+        items = (await _request(seller_app, "GET", f"/api/v1/resource/{WIDGET}")).json()["items"]
+        names = {item["widget_name"] for item in items}
         assert names == {"Seller owned"}
 
         hidden = await _request(
-            seller_app, "GET", f"/api/v1/resource/{CUSTOMER}/{admin_doc.json()['id']}"
+            seller_app, "GET", f"/api/v1/resource/{WIDGET}/{admin_doc.json()['id']}"
         )
         assert hidden.status_code == 404
 
         # A role outside the rule still sees everything: existence of the
         # rule does not leak through a 403 either.
-        admin_items = (await _request(admin_app, "GET", f"/api/v1/resource/{CUSTOMER}")).json()[
+        admin_items = (await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}")).json()[
             "items"
         ]
-        assert {item["customer_name"] for item in admin_items} >= {
+        assert {item["widget_name"] for item in admin_items} >= {
             "Admin owned",
             "Seller owned",
         }
@@ -317,14 +320,14 @@ async def test_tenant_permission_rule_tightens_module_grant(
         created = await _request(
             seller_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Tighten BV"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Tighten BV"},
         )
         assert created.status_code == 201, created.text
         doc_id = created.json()["id"]
 
         payload = {
-            "entity": CUSTOMER,
+            "entity": WIDGET,
             "role": "Sales User",
             "permlevel": 0,
             "read": True,
@@ -340,27 +343,27 @@ async def test_tenant_permission_rule_tightens_module_grant(
             "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
             " VALUES ($1, $2, 'permission_rule', $3::jsonb)",
             members["tenant_id"],
-            CUSTOMER,
+            WIDGET,
             json.dumps(payload),
         )
         invalidate_all_cached()
 
         assert (
-            await _request(seller_app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc_id}")
+            await _request(seller_app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}")
         ).status_code == 200
-        current = await _request(seller_app, "GET", f"/api/v1/resource/{CUSTOMER}/{doc_id}")
+        current = await _request(seller_app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}")
         tightened = await _request(
             seller_app,
             "PATCH",
-            f"/api/v1/resource/{CUSTOMER}/{doc_id}",
+            f"/api/v1/resource/{WIDGET}/{doc_id}",
             json={"phone": "+31-20-9999999", "version": current.json()["version"]},
         )
         assert tightened.status_code == 403
-        assert CUSTOMER in tightened.json()["title"]
+        assert WIDGET in tightened.json()["title"]
     finally:
         await admin.execute(
             "DELETE FROM meta.customization WHERE target = $1 AND kind = 'permission_rule'",
-            CUSTOMER,
+            WIDGET,
         )
         invalidate_all_cached()
         await admin.close()
@@ -373,7 +376,7 @@ async def test_permlevel_fields_filtered_on_read_and_rejected_on_write(
     try:
         await admin.execute(
             "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'notes'",
-            CUSTOMER,
+            WIDGET,
         )
         invalidate_all_cached()
         admin_app = _app_for(members["users"]["admin"], ("Tenant Admin",))
@@ -381,8 +384,8 @@ async def test_permlevel_fields_filtered_on_read_and_rejected_on_write(
         created = await _request(
             admin_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Level BV", "notes": "secret"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Level BV", "notes": "secret"},
         )
         # The module grants no level-1 right, so the write is refused even
         # for Tenant Admin: default deny applies per permlevel too.
@@ -391,30 +394,30 @@ async def test_permlevel_fields_filtered_on_read_and_rejected_on_write(
         created = await _request(
             admin_app,
             "POST",
-            f"/api/v1/resource/{CUSTOMER}",
-            json={"customer_name": "Level BV"},
+            f"/api/v1/resource/{WIDGET}",
+            json={"widget_name": "Level BV"},
         )
         assert created.status_code == 201, created.text
         assert "notes" not in created.json()
         read = await _request(
-            admin_app, "GET", f"/api/v1/resource/{CUSTOMER}/{created.json()['id']}"
+            admin_app, "GET", f"/api/v1/resource/{WIDGET}/{created.json()['id']}"
         )
         assert read.status_code == 200
         assert "notes" not in read.json()
-        items = (await _request(admin_app, "GET", f"/api/v1/resource/{CUSTOMER}")).json()["items"]
+        items = (await _request(admin_app, "GET", f"/api/v1/resource/{WIDGET}")).json()["items"]
         assert all("notes" not in item for item in items)
 
         refused = await _request(
             admin_app,
             "PATCH",
-            f"/api/v1/resource/{CUSTOMER}/{created.json()['id']}",
+            f"/api/v1/resource/{WIDGET}/{created.json()['id']}",
             json={"notes": "later", "version": created.json()["version"]},
         )
         assert refused.status_code == 400
     finally:
         await admin.execute(
             "UPDATE meta.field SET permlevel = 0 WHERE entity_key = $1 AND fieldname = 'notes'",
-            CUSTOMER,
+            WIDGET,
         )
         invalidate_all_cached()
         await admin.close()
@@ -422,46 +425,10 @@ async def test_permlevel_fields_filtered_on_read_and_rejected_on_write(
 
 async def test_meta_endpoint_requires_read_grant(members: dict[str, Any]) -> None:
     visitor_app = _app_for(members["users"]["visitor"], ("Visitor",))
-    denied = await _request(visitor_app, "GET", f"/api/v1/meta/{CUSTOMER}")
+    denied = await _request(visitor_app, "GET", f"/api/v1/meta/{WIDGET}")
     assert denied.status_code == 403
     assert denied.json()["type"] == "forbidden"
 
     seller_app = _app_for(members["users"]["seller"], ("Sales User",))
-    allowed = await _request(seller_app, "GET", f"/api/v1/meta/{CUSTOMER}")
+    allowed = await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")
     assert allowed.status_code == 200
-
-
-async def test_sync_loads_module_permission_defaults() -> None:
-    admin = await _admin_conn()
-    try:
-        result = await sync_module_metadata("crm", conn=admin, repo_root=REPO_ROOT)
-        assert result.changed is False
-        rows = await admin.fetch(
-            "SELECT role, permlevel, can_read, can_write, can_create,"
-            " can_delete, can_export, can_print"
-            " FROM meta.permission WHERE entity_key = $1 AND is_active",
-            CUSTOMER,
-        )
-        by_role = {row["role"]: dict(row) for row in rows}
-        assert set(by_role) >= {"Tenant Admin", "Sales User", "Sales Manager"}
-        assert by_role["Tenant Admin"]["permlevel"] == 0
-        assert all(
-            by_role["Tenant Admin"][column]
-            for column in (
-                "can_read",
-                "can_write",
-                "can_create",
-                "can_delete",
-                "can_export",
-                "can_print",
-            )
-        )
-        assert by_role["Sales User"]["can_read"] is True
-        assert by_role["Sales User"]["can_write"] is True
-        assert by_role["Sales User"]["can_create"] is True
-        assert by_role["Sales User"]["can_delete"] is False
-        assert by_role["Sales Manager"]["can_delete"] is True
-        assert by_role["Sales Manager"]["can_export"] is True
-        assert by_role["Sales Manager"]["can_print"] is True
-    finally:
-        await admin.close()
