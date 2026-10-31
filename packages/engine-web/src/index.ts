@@ -115,6 +115,8 @@ export type {
   SearchLinksOptions,
   StartExportOptions,
   StartExportResult,
+  TenantTheme,
+  ThemeMode,
   TimelineChange,
   TimelineItem,
   TimelineResponse,

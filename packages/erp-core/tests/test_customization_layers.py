@@ -76,8 +76,14 @@ def _valid_payload(kind: str) -> Any:
             "delete": False,
             "submit": False,
             "cancel": False,
+            "amend": False,
+            "email": False,
+            "report": False,
+            "import": False,
             "export": False,
             "print": False,
+            "share": False,
+            "set_user_permissions": False,
         }
     if kind == "record_rule":
         return {
@@ -85,6 +91,14 @@ def _valid_payload(kind: str) -> Any:
             "roles": ["Sales User"],
             "apply_to": ["read"],
             "filter": {"field": "owner_id", "op": "=", "value": "$user.id"},
+        }
+    if kind == "theme":
+        return {
+            "id": "test",
+            "name": "Test",
+            "extends": "justerp",
+            "colors": {"primary": {"light": "#1d4f91", "dark": "#7fb0f0"}},
+            "radius": {"radius-md": "8px"},
         }
     return {"anything": "accepted"}
 
@@ -469,8 +483,14 @@ def _permission_payload(entity_key: str, *, write: bool) -> dict[str, Any]:
         "delete": False,
         "submit": False,
         "cancel": False,
+        "amend": False,
+        "email": False,
+        "report": False,
+        "import": False,
         "export": False,
         "print": False,
+        "share": False,
+        "set_user_permissions": False,
     }
 
 

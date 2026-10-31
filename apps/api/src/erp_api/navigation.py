@@ -133,7 +133,11 @@ async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[s
 
 
 async def build_navigation(
-    tx: TransactionContext, *, tenant_id: UUID, roles: tuple[str, ...]
+    tx: TransactionContext,
+    *,
+    tenant_id: UUID,
+    roles: tuple[str, ...],
+    user_id: UUID,
 ) -> NavigationResponse:
     """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
     enabled = await enabled_modules_for(tx, tenant_id)
@@ -143,12 +147,16 @@ async def build_navigation(
     by_key = {str(row["key"]): row for row in entity_rows}
 
     store = PermissionStore()
+    blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     bundles: dict[str, PermissionBundle] = {}
     for key in by_key:
         bundles[key] = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
     role_set = set(roles)
 
     def readable(entity_key: str) -> bool:
+        # A module profile blocks its modules whatever the roles allow (#92).
+        if by_key[entity_key]["module"] in blocked:
+            return False
         return any(
             row.role in role_set and "read" in row.rights for row in bundles[entity_key].permissions
         )
@@ -257,7 +265,9 @@ async def read_navigation(
     request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> JSONResponse:
     """Return the caller's menu: visible entities grouped by module section (§12)."""
-    response = await build_navigation(tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles))
+    response = await build_navigation(
+        tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles), user_id=UUID(ctx.user_id)
+    )
     version = await _metadata_version(tx)
     fingerprint = hashlib.sha256(
         json.dumps(response.model_dump(mode="json", exclude_none=True), sort_keys=True).encode()

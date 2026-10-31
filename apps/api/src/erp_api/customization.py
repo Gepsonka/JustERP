@@ -30,7 +30,7 @@ from erp_core.metadata.compiler import (
     get_compiled_entity,
     invalidate_cached_entity,
 )
-from erp_core.permissions import PermissionStore, can, forbidden
+from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -234,9 +234,17 @@ def _response_to_payload(
     return payload
 
 
-def _require_admin(entity: str, ctx: CurrentContext) -> None:
+async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
     if _ADMIN_ROLE not in ctx.roles:
         raise forbidden(entity, "write")
+    # Admin rights stop at blocked modules too (issue #92).
+    await require_module_allowed(
+        tx,
+        PermissionStore(),
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=entity,
+    )
 
 
 async def _compiled_for_customization(
@@ -255,9 +263,15 @@ async def _compiled_for_customization(
 
 
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
-    bundle = await PermissionStore().for_entity(
-        tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity
+    store = PermissionStore()
+    await require_module_allowed(
+        tx,
+        store,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=entity,
     )
+    bundle = await store.for_entity(tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
     if not can(
         bundle,
         roles=ctx.roles,
@@ -320,7 +334,7 @@ async def create_custom_field(
     entity: str, body: CustomFieldCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> CustomFieldResponse:
     """Create one tenant custom field; it merges into metadata on next read."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx)
     existing = {field.name for field in document.fields}
     name = _check_name(body.name, existing=existing)
@@ -378,7 +392,7 @@ async def update_custom_field(
     tx: TransactionContext,
 ) -> CustomFieldResponse:
     """Update label, options, required, list visibility, or help text."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
@@ -443,7 +457,7 @@ async def delete_custom_field(
     entity: str, field_name: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Remove the customization row; ``custom`` values stay in the JSONB."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
         "delete from meta.customization where target = $1 and kind = $2 and payload->>'name' = $3",
@@ -829,7 +843,7 @@ async def create_view_patch(
     entity: str, body: ViewPatchCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> ViewPatchResponse:
     """Validate ops against the compiled layout, then store them as one row."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, body.view)
     document = await _compiled_view(entity, view_key, ctx, tx)
     existing = await tx.connection.fetch(
@@ -876,7 +890,7 @@ async def update_view_patch(
     entity: str, view: str, body: ViewPatchUpdate, ctx: CurrentContext, tx: TransactionContext
 ) -> ViewPatchResponse:
     """Dry-run the new ops against the layout without the old patch, then replace it."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, view)
     rows = await tx.connection.fetch(
         "select id, payload, is_orphaned from meta.customization"
@@ -923,7 +937,7 @@ async def delete_view_patch(
     entity: str, view: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Remove every patch row for the view; the compiled layout falls back to default."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     view_key = _view_key(entity, view)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
@@ -950,7 +964,7 @@ async def create_property_override(
     entity: str, body: PropertyOverrideCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> PropertyOverrideResponse:
     """Tighten-only: validated against the registry and the module's base value."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx)
     field = _compiled_field(document, body.field, source=f"override on {entity!r}")
     prop = _check_overridable(body.property)
@@ -1010,7 +1024,7 @@ async def update_property_override(
     tx: TransactionContext,
 ) -> PropertyOverrideResponse:
     """Re-check the new value against the module base (without the old row)."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     prop = _check_overridable(prop)
     row = await tx.connection.fetchrow(
         "select id, payload, is_orphaned from meta.customization where target = $1 and kind = $2"
@@ -1056,7 +1070,7 @@ async def delete_property_override(
     entity: str, field: str, prop: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Delete the override row; the compiled field falls back to the module value."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
         "delete from meta.customization where target = $1 and kind = $2"
@@ -1085,7 +1099,7 @@ async def preview_customization(
     entity: str, body: CustomizationPreviewRequest, ctx: CurrentContext, tx: TransactionContext
 ) -> dict[str, Any]:
     """Dry-run the change against the compiled metadata; nothing is persisted."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     if body.kind == _VIEW_PATCH_KIND:
         if body.view is None or body.operations is None:
             raise _field_error("kind", "view_patch preview needs 'view' and 'operations'")
@@ -1192,7 +1206,7 @@ async def discard_customization(
     entity: str, customization_id: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Delete the row by id after checking it sits in this entity's scope."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     try:
         row_id = UUID(customization_id)
@@ -1231,7 +1245,7 @@ async def repoint_customization(
     The new target is validated with the same dry run as a fresh write;
     the orphan flag clears only because the target is live again.
     """
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     try:
         row_id = UUID(customization_id)

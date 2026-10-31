@@ -39,8 +39,10 @@ run_pi() {
   pi_args() {
     args=(-p --approve --model "$PI_MODEL" --session-dir "$STATE/session" --session-id "$SESSION_ID"
       --name "$SESSION_ID" --append-system-prompt "$SKILL_DIR/agent-brief.md"
-      --no-autoformat=true  # pi-lens would otherwise reformat files after the agent's last commit.
-      --no-skills)  # the skills catalogue is ~40 KB of the system prompt; the repo's own skills/ files are read on demand.
+      --no-skills       # the skills catalogue is ~40 KB of the system prompt; the repo's own skills/ files are read on demand.
+      --no-extensions)  # pi extensions (pi-lens, subagents, ...) add ~110 KB of tool definitions to EVERY request, which
+                        # made agents hit the provider's request limit within a minute (HTTP 400); built-in tools suffice.
+                        # (This also removes pi-lens' autoformat, so its --no-autoformat flag must not be passed.)
     # Extension flags take a value; the space form would swallow the prompt, hence `=true` and `--`.
     if [[ -n "${ORCH_THINKING:-}" ]]; then args+=(--thinking "$ORCH_THINKING"); fi
   }

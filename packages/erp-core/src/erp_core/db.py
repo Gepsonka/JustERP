@@ -248,6 +248,33 @@ async def _enforce_membership(
         raise MembershipRevokedError("user is no longer a member of the tenant")
 
 
+async def current_roles_for(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID | str,
+    user_id: UUID | str,
+) -> tuple[str, ...]:
+    """Current role names for ``(tenant_id, user_id)`` from ``core.user_role``.
+
+    The JWT ``roles`` claim is only a hint (§15.4, issue #92): the engine
+    resolves roles from the database on every request, so role and Role
+    Profile changes apply to the next request without waiting for a token
+    refresh. Profile-derived grants live in ``core.user_role`` too (marked
+    by ``granted_via_profile_id``), so they are included automatically.
+    The caller must scope the connection first (``app.tenant_id``),
+    because forced RLS hides every row otherwise.
+    """
+    rows = await connection.fetch(
+        "SELECT r.name FROM core.role r"
+        " JOIN core.user_role m ON m.role_id = r.id"
+        " WHERE m.tenant_id = $1 AND m.user_id = $2"
+        " ORDER BY r.name",
+        UUID(str(tenant_id)),
+        UUID(str(user_id)),
+    )
+    return tuple(str(row["name"]) for row in rows)
+
+
 @asynccontextmanager
 async def engine_transaction_for(
     *,

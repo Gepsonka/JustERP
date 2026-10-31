@@ -23,8 +23,14 @@
           "delete": { "type": "boolean" },
           "submit": { "type": "boolean" },
           "cancel": { "type": "boolean" },
+          "amend": { "type": "boolean" },
+          "email": { "type": "boolean" },
+          "report": { "type": "boolean" },
+          "import": { "type": "boolean" },
           "export": { "type": "boolean" },
           "print": { "type": "boolean" },
+          "share": { "type": "boolean" },
+          "set_user_permissions": { "type": "boolean" },
           "if_owner": { "type": "boolean" }
         },
         "additionalProperties": false

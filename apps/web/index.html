@@ -7,6 +7,32 @@
   </head>
   <body>
     <div id="root"></div>
+    <script>
+      // Tenant theme pre-paint (issue #109): repaint the cached tenant
+      // CSS before React boots so reloads never flash the built-in
+      // theme. Reads only this app's own cache keys; anything missing
+      // or malformed falls through to the built-in theme.
+      try {
+        var tenant = window.localStorage.getItem("justerp-last-tenant");
+        if (tenant) {
+          var raw = window.localStorage.getItem("justerp-tenant-theme:" + tenant);
+          if (raw) {
+            var cached = JSON.parse(raw);
+            if (cached && typeof cached.css === "string") {
+              var style = document.createElement("style");
+              style.id = "justerp-tenant-theme";
+              style.textContent = cached.css;
+              document.head.appendChild(style);
+              if (typeof cached.brand === "string" && cached.brand) {
+                document.documentElement.dataset.brand = cached.brand;
+              }
+            }
+          }
+        }
+      } catch (e) {
+        // Private browsing or corrupt cache: use the built-in theme.
+      }
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

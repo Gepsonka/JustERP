@@ -30,6 +30,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
 from erp_core.metadata.patches import FIELD_TYPES
+from erp_core.metadata.theme import validate_theme_override
 
 if TYPE_CHECKING:
     import asyncpg
@@ -91,6 +92,7 @@ OVERRIDABLE_FIELD_PROPERTIES: Final = frozenset(
         "max_length",
         "in_list_view",
         "in_filter",
+        "ignore_user_permissions",
         "type",
         "target",
         "storage",
@@ -134,8 +136,30 @@ def validate_customization_payload(
         return _validate_permission_rule(payload, source=source)
     if kind == "record_rule":
         return _validate_record_rule(payload, source=source)
+    if kind == "theme":
+        return _validate_theme(payload, source=source)
     if not isinstance(payload, Mapping) or not payload:
         raise _fail(source, f"{kind} payload must be a non-empty mapping")
+    return dict(payload)
+
+
+def _validate_theme(payload: Any, *, source: str) -> dict[str, Any]:
+    """Validate a tenant theme override (issue #109).
+
+    Runs the shared token grammar + contrast rules (the same vectors as
+    the TypeScript editor), so the API rejects what the editor rejects
+    and reports every problem at once.
+    """
+    try:
+        validate_theme_override(payload)
+    except errors.ValidationError as exc:
+        raise errors.ValidationError(
+            f"{source}: {exc}",
+            path=exc.path,
+            field_errors=exc.field_errors,
+        ) from exc
+    if not isinstance(payload, Mapping):
+        raise _fail(source, "theme payload must be a mapping")
     return dict(payload)
 
 
@@ -158,7 +182,7 @@ def _validate_custom_field(payload: Any, *, source: str) -> dict[str, Any]:
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise _fail(source, f"custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter"):
+    for flag in ("required", "read_only", "in_list_view", "in_filter", "ignore_user_permissions"):
         if flag in payload and type(payload[flag]) is not bool:
             raise _fail(source, f"custom_field {name!r} {flag!r} must be true or false")
     return dict(payload)
@@ -197,7 +221,14 @@ def _validate_property_override(payload: Any, *, source: str) -> dict[str, Any]:
 
 def validate_property_override_value(prop: str, value: Any, *, source: str) -> None:
     """Check one override value's shape (tightening needs the base row too)."""
-    if prop in ("required", "read_only", "in_list_view", "in_filter", "unique"):
+    if prop in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "unique",
+        "ignore_user_permissions",
+    ):
         if type(value) is not bool:
             raise _fail(source, f"property_override {prop!r} must be true or false")
     elif prop == "permlevel":
@@ -311,6 +342,9 @@ TIGHTENING_RULES: Final[dict[str, TighteningRule]] = {
     "options": TighteningRule("free", "option details other than choices/max_length are free"),
     "in_list_view": TighteningRule("free", "list visibility never constrains writes"),
     "in_filter": TighteningRule("free", "filter visibility never constrains writes"),
+    "ignore_user_permissions": TighteningRule(
+        "free", "tenant admins scope their own user-permission enforcement"
+    ),
 }
 
 
@@ -389,6 +423,8 @@ def find_orphan_reason(
     customization whose entity itself is gone is always orphaned;
     otherwise the field or view it targets must still exist.
     """
+    if kind == "theme":
+        return None  # tenant-scoped, served by the theme API; never entity-bound
     if not entity_active:
         return f"entity {target!r} no longer exists"
     if kind == "custom_field":

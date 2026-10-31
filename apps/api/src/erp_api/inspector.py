@@ -1,0 +1,339 @@
+"""Permission inspector API (issue #92, slice 1).
+
+``GET /api/v1/permissions/inspect`` answers "can user X do action Y on
+document Z, and why": it returns the verdict plus one entry per
+enforcement layer (module profile, role rights, if-owner, permlevel,
+record rules, user permissions, shares) naming which layer allowed or
+denied the action. Tenant admins only; a tenant can never inspect
+another tenant's users.
+"""
+
+from __future__ import annotations
+
+from typing import Annotated, Any
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.db import current_roles_for
+from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.permissions import RIGHTS, granted_permlevels
+from fastapi import Depends, Query
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRouter
+from pydantic import BaseModel
+
+from erp_api.ratelimit import require_rate_limit
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.common import _check_entity_key
+from erp_api.resource.compiled import (
+    EngineHandle,
+    _bundle_for,
+    _read_spec,
+    _record_clause,
+    level0_field_names,
+)
+
+router = APIRouter(
+    prefix="/api/v1/permissions",
+    tags=["permissions"],
+    dependencies=[Depends(require_rate_limit)],
+)
+
+RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
+
+# Roles allowed to inspect other users. "Tenant Admin" is the legacy seed
+# name still created by ``erp modules install``; "Administrator" and
+# "System Manager" are the #92 standard roles.
+_INSPECTOR_ROLES = frozenset({"Tenant Admin", "Administrator", "System Manager"})
+
+
+class InspectorLayer(BaseModel):
+    """One enforcement layer's contribution to the verdict."""
+
+    layer: str
+    effect: str  # "allow" | "deny" | "neutral"
+    detail: dict[str, Any]
+
+
+class InspectorResult(BaseModel):
+    """Verdict plus the per-layer reasoning behind it."""
+
+    user_id: str
+    entity_key: str
+    right: str
+    document_id: str | None
+    allowed: bool
+    layers: list[InspectorLayer]
+
+
+def _link_targets(compiled: CompiledEntity) -> list[dict[str, Any]]:
+    return [
+        {
+            "field": item.name,
+            "target": item.target,
+            "ignore_user_permissions": item.ignore_user_permissions,
+        }
+        for item in compiled.fields
+        if item.type == "link" and item.target
+    ]
+
+
+async def _inspect(
+    engine: EngineHandle,
+    *,
+    target_user_id: UUID,
+    target_roles: tuple[str, ...],
+    entity_key: str,
+    compiled: CompiledEntity,
+    right: str,
+    document_id: UUID | None,
+) -> InspectorResult:
+    store = engine.permissions
+    layers: list[InspectorLayer] = []
+
+    blocked = await store.for_blocked_modules(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=target_user_id
+    )
+    module_denied = compiled.module in blocked
+    layers.append(
+        InspectorLayer(
+            layer="module_profile",
+            effect="deny" if module_denied else "neutral",
+            detail={
+                "blocked_modules": sorted(blocked),
+                "entity_module": compiled.module,
+            },
+        )
+    )
+
+    bundle = await _bundle_for(engine, entity_key)
+    granting = sorted(
+        {row.role for row in bundle.permissions if right in row.rights} & set(target_roles)
+    )
+    owner_only = sorted(
+        {
+            row.role
+            for row in bundle.permissions
+            if right in row.rights and row.if_owner and row.role in target_roles
+        }
+    )
+    layers.append(
+        InspectorLayer(
+            layer="role_rights",
+            effect="allow" if granting else "deny",
+            detail={"granting_roles": granting, "caller_roles": sorted(target_roles)},
+        )
+    )
+    is_owner: bool | None = None
+    if document_id is not None and owner_only:
+        owner_row = await engine.tx.connection.fetchval(
+            'SELECT owner_id FROM "{}"."{}" WHERE id = $1 AND tenant_id = $2'.format(
+                compiled.table.split(".", 1)[0], compiled.table.split(".", 1)[1]
+            ),
+            document_id,
+            engine.tenant_id,
+        )
+        is_owner = owner_row is not None and str(owner_row) == str(target_user_id)
+    layers.append(
+        InspectorLayer(
+            layer="if_owner",
+            effect=("allow" if is_owner else "neutral" if is_owner is None else "deny"),
+            detail={"owner_only_roles": owner_only, "is_owner": is_owner},
+        )
+    )
+    levels = granted_permlevels(bundle, roles=target_roles, entity_key=entity_key, right=right)
+    layers.append(
+        InspectorLayer(
+            layer="permlevel",
+            effect="allow" if levels else "deny",
+            detail={
+                "granted_permlevels": sorted(levels),
+                "base_fields": sorted(level0_field_names(compiled)),
+            },
+        )
+    )
+    applicable_rules = [
+        {"roles": sorted(rule.roles), "filter": dict(rule.filter)}
+        for rule in bundle.record_rules
+        if right in rule.apply_to and set(rule.roles) & set(target_roles)
+    ]
+    layers.append(
+        InspectorLayer(
+            layer="record_rules",
+            effect="neutral",
+            detail={"applicable_rules": applicable_rules},
+        )
+    )
+
+    user_rows = await store.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=target_user_id
+    )
+    link_fields = _link_targets(compiled)
+    applicable_rows = [row for row in user_rows if row.apply_to_all or entity_key in row.entities]
+    matched = [
+        {
+            "entity_key": row.entity_key,
+            "value": row.value,
+            "apply_to_all": row.apply_to_all,
+            "entities": sorted(row.entities),
+        }
+        for row in applicable_rows
+    ]
+    restricted_targets = {row.entity_key for row in applicable_rows}
+    affected = sorted(
+        {field["field"] for field in link_fields if field["target"] in restricted_targets}
+    )
+    layers.append(
+        InspectorLayer(
+            layer="user_permissions",
+            effect="deny" if affected else "neutral",
+            detail={"restrictions": matched, "affected_link_fields": affected},
+        )
+    )
+
+    share_rows = await store.for_document_shares(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=target_user_id,
+        entity_key=entity_key,
+    )
+    flag = {"write": "can_write", "submit": "can_submit", "share": "can_share"}.get(right)
+    share_grant = False
+    for row in share_rows:
+        if document_id is not None and row.document_id != str(document_id):
+            continue
+        if right == "read" or (flag is not None and getattr(row, flag)):
+            share_grant = True
+            break
+    layers.append(
+        InspectorLayer(
+            layer="shares",
+            effect="allow" if share_grant else "neutral",
+            detail={
+                "shares": [
+                    {
+                        "document_id": row.document_id,
+                        "can_write": row.can_write,
+                        "can_submit": row.can_submit,
+                        "can_share": row.can_share,
+                    }
+                    for row in share_rows
+                ],
+                "applies_to_document": share_grant,
+            },
+        )
+    )
+
+    allowed = (
+        not module_denied
+        and (bool(granting) or share_grant)
+        and (not owner_only or granting != owner_only or is_owner is True or document_id is None)
+    )
+    if allowed and document_id is not None:
+        probe = EngineHandle(
+            tx=engine.tx,
+            registries=engine.registries,
+            tenant_id=engine.tenant_id,
+            user_id=target_user_id,
+            roles=target_roles,
+        )
+        read_bundle, _ = await _read_spec(probe.tx, probe.tenant_id, entity_key)
+        clause, extra = await _record_clause(
+            probe,
+            bundle,
+            read_bundle.spec,
+            entity_key,
+            right,
+            offset=2,
+        )
+        row = await engine.tx.connection.fetchrow(
+            f"SELECT id FROM {_qualified_for(compiled)}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+            + (f" AND {clause}" if clause is not None else ""),
+            document_id,
+            engine.tenant_id,
+            *extra,
+        )
+        visible = row is not None
+        layers.append(
+            InspectorLayer(
+                layer="document_visibility",
+                effect="allow" if visible else "deny",
+                detail={"visible": visible},
+            )
+        )
+        allowed = visible
+    return InspectorResult(
+        user_id=str(target_user_id),
+        entity_key=entity_key,
+        right=right,
+        document_id=str(document_id) if document_id is not None else None,
+        allowed=allowed,
+        layers=layers,
+    )
+
+
+def _qualified_for(compiled: CompiledEntity) -> str:
+    schema, table = compiled.table.split(".", 1)
+    return f'"{schema}"."{table}"'
+
+
+@router.get(
+    "/inspect",
+    response_model=InspectorResult,
+    responses={
+        400: {"description": "Bad entity key or right."},
+        403: {"description": "Caller is not a tenant admin."},
+        404: {"description": "Unknown entity or foreign user."},
+    },
+)
+async def inspect_permission(
+    user_id: Annotated[UUID, Query()],
+    entity_key: Annotated[str, Query()],
+    right: Annotated[str, Query()],
+    document_id: Annotated[UUID | None, Query()] = None,
+    *,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Explain whether a tenant member may perform an action, and why."""
+    if not set(ctx.roles) & _INSPECTOR_ROLES:
+        raise errors.PermissionDenied(entity_key, right)
+    _check_entity_key(entity_key)
+    if right not in RIGHTS:
+        raise errors.ValidationError(
+            f"Unknown right {right!r}",
+            field_errors=[{"field": "right", "message": "not a permission right"}],
+        )
+    tenant_id = UUID(ctx.tenant_id)
+    engine = EngineHandle(
+        tx=tx,
+        registries=registries,
+        tenant_id=tenant_id,
+        user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
+    )
+    member = await tx.connection.fetchval(
+        'SELECT id FROM core."user" WHERE id = $1 AND active_tenant_id = $2',
+        user_id,
+        tenant_id,
+    )
+    if member is None:
+        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+    try:
+        compiled, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity_key)
+    except errors.NotFound as exc:
+        raise errors.NotFound(f"Unknown entity {entity_key!r}") from exc
+    target_roles = await current_roles_for(tx.connection, tenant_id=tenant_id, user_id=user_id)
+    result = await _inspect(
+        engine,
+        target_user_id=user_id,
+        target_roles=tuple(target_roles),
+        entity_key=entity_key,
+        compiled=compiled,
+        right=right,
+        document_id=document_id,
+    )
+    return JSONResponse(content=result.model_dump())

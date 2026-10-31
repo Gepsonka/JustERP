@@ -43,6 +43,8 @@ from erp_api.resource.compiled import (
     _flush_hook_side_effects,
     _qualified,
     _reject_unwritable_fields,
+    share_field_union,
+    user_permission_link_defaults,
 )
 from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
 from erp_api.resource.links import _child_link_existing, _validate_link_values
@@ -177,7 +179,7 @@ async def ensure_settings_document(
     """
     compiled, etag = await _require_singleton(engine, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
@@ -325,6 +327,12 @@ async def create_document(
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
     )
+    user_rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    )
+    if user_rows:
+        # Empty link fields take the caller's default permitted value (#92).
+        user_permission_link_defaults(compiled, validated, rows=user_rows)
     await _validate_link_values(
         engine,
         entity_key=entity_key,
@@ -447,7 +455,9 @@ async def patch_document(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="write")
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="write", document_id=document_id
+    )
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
@@ -495,12 +505,21 @@ async def patch_document(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=True
     )
     levels = _field_levels(compiled)
+    writable = set(
+        writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
+    )
+    # A write share on this document opens its level-0 fields (slice 1).
+    writable |= await share_field_union(
+        engine,
+        entity_key=entity_key,
+        compiled=compiled,
+        right="write",
+        document_id=document_id,
+    )
     _reject_unwritable_fields(
         entity_key,
         {key: value for key, value in body.items() if key != "version"},
-        writable=set(
-            writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
-        ),
+        writable=writable,
         known={name for name, _ in levels},
     )
     if not validated and not prepared_children:
