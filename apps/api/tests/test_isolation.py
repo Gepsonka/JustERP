@@ -142,24 +142,16 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/meta/{entity}/customizations": ("test_layout_routes_are_tenant_scoped",),
     "POST /api/v1/meta/{entity}/view-patches": ("test_layout_routes_are_tenant_scoped",),
-    "PATCH /api/v1/meta/{entity}/view-patches/{view}": (
-        "test_layout_routes_are_tenant_scoped",
-    ),
-    "DELETE /api/v1/meta/{entity}/view-patches/{view}": (
-        "test_layout_routes_are_tenant_scoped",
-    ),
-    "POST /api/v1/meta/{entity}/property-overrides": (
-        "test_layout_routes_are_tenant_scoped",
-    ),
+    "PATCH /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/property-overrides": ("test_layout_routes_are_tenant_scoped",),
     "PATCH /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
         "test_layout_routes_are_tenant_scoped",
     ),
     "DELETE /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
         "test_layout_routes_are_tenant_scoped",
     ),
-    "POST /api/v1/meta/{entity}/customizations/preview": (
-        "test_layout_routes_are_tenant_scoped",
-    ),
+    "POST /api/v1/meta/{entity}/customizations/preview": ("test_layout_routes_are_tenant_scoped",),
     "GET /api/v1/meta/{entity}/orphans": ("test_layout_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/{entity}/customizations/{customization_id}": (
         "test_layout_routes_are_tenant_scoped",
@@ -839,9 +831,7 @@ async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
             )
         ).status_code == 404
         assert (
-            await _request(
-                app_b, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{patch_id}"
-            )
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{patch_id}")
         ).status_code == 404
         assert (
             await _request(
@@ -884,13 +874,9 @@ async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
             )
         ).status_code == 200
         # The update replaces the row, so the patch has a new id: refetch it.
-        refreshed_a = await _request(
-            app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations"
-        )
+        refreshed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations")
         assert refreshed_a.status_code == 200, refreshed_a.text
-        patch_id = next(
-            item["id"] for item in refreshed_a.json() if item["kind"] == "view_patch"
-        )
+        patch_id = next(item["id"] for item in refreshed_a.json() if item["kind"] == "view_patch")
         assert (
             await _request(
                 app_a,
@@ -903,9 +889,7 @@ async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
             item["id"] for item in listed_a.json() if item["kind"] == "property_override"
         )
         assert (
-            await _request(
-                app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}"
-            )
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}")
         ).status_code == 204
     finally:
         for tenant in (seed["tenant_a"], seed["tenant_b"]):
