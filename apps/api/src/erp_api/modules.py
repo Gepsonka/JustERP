@@ -34,7 +34,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
-from erp_core.permissions import forbidden
+from erp_core.permissions import PermissionStore, forbidden
 from fastapi import Depends
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
@@ -62,6 +62,13 @@ class ModuleSummaryOut(BaseModel):
     dependents: list[str] = Field(default_factory=list)
 
 
+class ProvidedEntityOut(BaseModel):
+    """One entity a module provides: its key plus the display label."""
+
+    key: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+
+
 class ModuleDetailOut(ModuleSummaryOut):
     """Catalog row plus the full manifest for the detail drawer."""
 
@@ -72,6 +79,8 @@ class ModuleDetailOut(ModuleSummaryOut):
     depends: list[str] = Field(default_factory=list)
     auto_install: bool | list[str] = False
     demo: list[str] = Field(default_factory=list)
+    provides_entities: list[ProvidedEntityOut] = Field(default_factory=list)
+    provides_roles: list[str] = Field(default_factory=list)
 
 
 class EnableRequest(BaseModel):
@@ -182,6 +191,42 @@ def _require_admin(ctx: CurrentContext, name: str, right: str) -> None:
         raise forbidden(f"module:{name}", right)
 
 
+async def _provides(
+    name: str,
+    manifest: ModuleManifest,
+    *,
+    tx: TransactionContext,
+    tenant_id: UUID,
+    roles: tuple[str, ...],
+) -> tuple[list[ProvidedEntityOut], list[str]]:
+    """Entities and roles a module provides, scoped to what the caller may see.
+
+    Entities union the manifest's ``provides.entities`` (the only source
+    for modules that are not installed) with the module's rows in
+    ``meta.entity`` (the installed truth, carrying display labels), then
+    keep only what the caller could already see through navigation: the
+    same ``read``-grant check ``build_navigation`` applies, so a plain
+    member never learns entity labels they may not read. Roles have no
+    per-module installed state (``core.role`` is per tenant), so they
+    come from the manifest alone; they are assignment labels, not data.
+    """
+    rows = await tx.connection.fetch(
+        "SELECT key, label FROM meta.entity WHERE module = $1 AND is_active AND NOT is_child",
+        name,
+    )
+    labels = {str(row["key"]): str(row["label"]) for row in rows}
+    candidates = list(dict.fromkeys([*manifest.provides_entities, *labels]))
+    store = PermissionStore()
+    role_set = set(roles)
+    entities: list[ProvidedEntityOut] = []
+    for key in candidates:
+        bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
+        if not any(row.role in role_set and "read" in row.rights for row in bundle.permissions):
+            continue
+        entities.append(ProvidedEntityOut(key=key, label=labels.get(key, key)))
+    return entities, list(manifest.provides_roles)
+
+
 @router.get("", response_model=list[ModuleSummaryOut])
 async def list_modules(ctx: CurrentContext, tx: TransactionContext) -> list[ModuleSummaryOut]:
     """Catalog every module in the distribution with both states (§9.2)."""
@@ -206,6 +251,9 @@ async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) 
     installed = await _installed(tx)
     enabled = await _tenant_enabled(tx, tenant_id)
     summary = _summarize(name, manifest, installed=installed, enabled=enabled, manifests=manifests)
+    entities, roles = await _provides(
+        name, manifest, tx=tx, tenant_id=tenant_id, roles=tuple(ctx.roles)
+    )
     return ModuleDetailOut(
         **summary.model_dump(),
         description=manifest.description,
@@ -217,6 +265,8 @@ async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) 
         if isinstance(manifest.auto_install, tuple)
         else manifest.auto_install,
         demo=list(manifest.demo),
+        provides_entities=entities,
+        provides_roles=roles,
     )
 
 

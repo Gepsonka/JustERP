@@ -17,9 +17,10 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 - **Roles UI** — granting roles is not self-service yet (see
   [Permissions](administration/permissions.md)); a roles UI is ticket #92.
-- **Apps catalog UI** — enabling modules is a CLI operation (see
-  [Managing modules](administration/modules.md)); the in-app catalog is
-  ticket #84 (module packaging itself is #83).
+- **Apps catalog UI** — tenant admins browse, enable, and disable apps
+  from the in-app catalog (see [Managing modules](administration/modules.md),
+  ticket #84). Installing, upgrading, and uninstalling module code has
+  no UI and stays with the platform operator.
 - **Form-layout editor** — the Customize dialog adds data fields only;
   visually rearranging forms is ticket #41.
 - **Settings in the bundled apps** — the sidebar can show a Settings
