@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -16,9 +16,12 @@ from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import (
     PermissionBundle,
     PermissionStore,
+    UserPermissionRow,
     forbidden,
     readable_fields,
     record_filter,
+    user_permission_defaults,
+    user_permission_filter,
 )
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
@@ -108,7 +111,7 @@ def _ensure_any_grant(
         raise forbidden(entity_key, right)
 
 
-def _record_clause(
+async def _record_clause(
     engine: EngineHandle,
     bundle: PermissionBundle,
     spec: WriteSpec,
@@ -117,21 +120,30 @@ def _record_clause(
     *,
     offset: int,
     table_alias: str | None = None,
+    roles: Sequence[str] | None = None,
+    user_id: UUID | str | None = None,
 ) -> tuple[str | None, list[Any]]:
     """Compile the record filter to SQL (``(clause, params)`` or ``None``).
 
     ``offset`` is added to the filter's 1-based ``$n`` placeholders, matching
     the ``_offset_placeholders`` convention used for user filters.
     ``table_alias`` renders the clause against a joined table (issue #25).
+    User Permission restrictions (issue #92) are ANDed in; compiled metadata
+    is process-cached so the extra lookup costs no query.
     """
     node = record_filter(
         bundle,
-        roles=engine.roles,
-        user_id=str(engine.user_id),
+        roles=engine.roles if roles is None else roles,
+        user_id=str(engine.user_id) if user_id is None else str(user_id),
         tenant_id=str(engine.tenant_id),
         entity_key=entity_key,
         right=right,
     )
+    user_node = await _user_permission_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    if user_node is not None:
+        node = {"and": [node, user_node]} if node is not None else user_node
     if node is None:
         return None, []
     predicate = compile_filter(node, fields=_filter_fields(spec, table_alias=table_alias))
@@ -139,6 +151,90 @@ def _record_clause(
         return None, []
     sql, bound = compile_to_sql(predicate)
     return f"({_offset_placeholders(sql, offset)})", list(bound.values())
+
+
+async def _user_permission_clause(
+    engine: EngineHandle, *, entity_key: str, right: str, user_id: UUID | str | None = None
+) -> dict[str, Any] | None:
+    """Compile the caller's User Permission restrictions (or None).
+
+    Loads ``core.user_permission`` through the per-request store and
+    restricts every static ``link`` field of ``entity_key`` to the allowed
+    values, unless the field opts out (``ignore_user_permissions``).
+    """
+    resolved_user = engine.user_id if user_id is None else UUID(str(user_id))
+    rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=resolved_user,
+    )
+    if not rows:
+        return None
+    compiled, _ = await get_compiled_entity(
+        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+    link_fields = [
+        (item.name, item.target, item.ignore_user_permissions)
+        for item in compiled.fields
+        if item.type == "link" and item.target
+    ]
+    return user_permission_filter(
+        rows, entity_key=entity_key, link_fields=link_fields, right=right
+    )
+
+
+def user_permission_link_defaults(
+    compiled: CompiledEntity,
+    values: dict[str, Any],
+    *,
+    rows: tuple[UserPermissionRow, ...],
+) -> dict[str, Any]:
+    """Prefill empty static link fields from the caller's defaults (#92).
+
+    Create path only: a link field left empty takes the ``is_default`` value
+    (or the single value when only one applies). Opted-out fields keep
+    their value. Returns ``values`` for chaining.
+    """
+    defaults = user_permission_defaults(rows)
+    if not defaults:
+        return values
+    for item in compiled.fields:
+        if item.type != "link" or not item.target or item.ignore_user_permissions:
+            continue
+        if values.get(item.name) is None and item.target in defaults:
+            values[item.name] = defaults[item.target]
+    return values
+
+
+def check_user_permission_links(
+    entity_key: str,
+    compiled: CompiledEntity,
+    values: Mapping[str, Any],
+    *,
+    rows: tuple[UserPermissionRow, ...],
+) -> None:
+    """Reject link values outside the caller's User Permissions (403).
+
+    Write path (creates and updates, parent and child rows): a value naming
+    a document the caller is restricted away from is a 403 naming the field,
+    never the allowed values. Opted-out fields are skipped.
+    """
+    for item in compiled.fields:
+        if item.type != "link" or not item.target or item.ignore_user_permissions:
+            continue
+        if item.name not in values or values[item.name] is None:
+            continue
+        allowed = {
+            row.value
+            for row in rows
+            if row.entity_key == item.target
+            and (row.apply_to_all or entity_key in row.entities)
+        }
+        if allowed and str(values[item.name]) not in allowed:
+            raise errors.PermissionDenied(
+                f"link {item.name!r} on {entity_key} is outside your"
+                f" permitted {item.target} records"
+            )
 
 
 def _field_levels(compiled: CompiledEntity) -> list[tuple[str, int]]:

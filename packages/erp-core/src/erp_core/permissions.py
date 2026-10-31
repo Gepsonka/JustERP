@@ -44,6 +44,7 @@ __all__ = [
     "RecordRule",
     "TenantPermissionRule",
     "TenantRecordRule",
+    "UserPermissionRow",
     "apply_tenant_permission_rules",
     "can",
     "forbidden",
@@ -52,6 +53,8 @@ __all__ = [
     "record_filter",
     "require_permission",
     "resolve_user_variables",
+    "user_permission_defaults",
+    "user_permission_filter",
     "writable_fields",
 ]
 
@@ -121,6 +124,22 @@ class TenantRecordRule:
     roles: tuple[str, ...]
     apply_to: frozenset[str]
     filter: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class UserPermissionRow:
+    """One link-value restriction for one user (``core.user_permission``).
+
+    ``entity_key`` is the restricted linked entity, ``value`` one allowed
+    document id of it. ``entities`` names the queried entities the
+    restriction applies to and is empty exactly when ``apply_to_all``.
+    """
+
+    entity_key: str
+    value: str
+    apply_to_all: bool = True
+    entities: tuple[str, ...] = ()
+    is_default: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -314,6 +333,66 @@ def record_filter(
     return {"and": list(clauses)}
 
 
+def user_permission_filter(
+    rows: Sequence[UserPermissionRow],
+    *,
+    entity_key: str,
+    link_fields: Sequence[tuple[str, str, bool]],
+    right: str,
+) -> dict[str, Any] | None:
+    """Build the User Permission clause for one queried entity (or None).
+
+    ``link_fields`` is ``(fieldname, target entity key, ignore flag)`` for
+    the queried entity's static ``link`` fields. A restriction on entity
+    ``T`` compiles to ``field IN (allowed values)`` on every non-ignored
+    link field targeting ``T``, so restricted rows disappear from lists,
+    reads, link search, aggregates and exports alike. ``apply_to_all``
+    rows apply to every entity linking to ``T``; scoped rows only when
+    ``entity_key`` is one of their ``entities``. With no applicable rows
+    the user is unrestricted and the result is None. Only ``read`` and
+    ``write`` compile to row filters; creates validate link values
+    directly at the write path.
+    """
+    if right not in _ROW_RIGHTS:
+        return None
+    clauses: list[Any] = []
+    for fieldname, target, ignore in link_fields:
+        if ignore:
+            continue
+        values = [
+            row.value
+            for row in rows
+            if row.entity_key == target
+            and (row.apply_to_all or entity_key in row.entities)
+        ]
+        if not values:
+            continue
+        clauses.append({"field": fieldname, "op": "in", "value": sorted(set(values))})
+    if not clauses:
+        return None
+    if len(clauses) == 1:
+        return dict(clauses[0])
+    return {"and": list(clauses)}
+
+
+def user_permission_defaults(
+    rows: Sequence[UserPermissionRow],
+) -> dict[str, str]:
+    """Default link values for new documents, keyed by restricted entity.
+
+    The ``is_default`` value wins per entity; without one the first listed
+    value applies, so a restricted create form never opens blank."""
+    defaults: dict[str, str] = {}
+    fallback: dict[str, str] = {}
+    for row in rows:
+        fallback.setdefault(row.entity_key, row.value)
+        if row.is_default:
+            defaults[row.entity_key] = row.value
+    for entity_key, value in fallback.items():
+        defaults.setdefault(entity_key, value)
+    return defaults
+
+
 def apply_tenant_permission_rules(
     module_rows: Sequence[PermissionRow],
     tenant_rules: Sequence[TenantPermissionRule],
@@ -458,6 +537,9 @@ class PermissionStore:
     """
 
     _cache: dict[tuple[str, str], PermissionBundle] = field(default_factory=dict)
+    _user_permissions: dict[tuple[str, str], tuple[UserPermissionRow, ...]] = field(
+        default_factory=dict
+    )
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -534,6 +616,32 @@ class PermissionStore:
         )
         self._cache[cache_key] = bundle
         return bundle
+
+    async def for_user_permissions(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
+    ) -> tuple[UserPermissionRow, ...]:
+        """Load (and cache) one user's link-value restrictions (issue #92)."""
+        cache_key = (f"user-permissions:{tenant_id}", str(user_id))
+        cached = self._user_permissions.get(cache_key)
+        if cached is not None:
+            return cached
+        rows = tuple(
+            UserPermissionRow(
+                entity_key=str(record["entity_key"]),
+                value=str(record["value"]),
+                apply_to_all=bool(record["apply_to_all"]),
+                entities=tuple(str(item) for item in (record["entities"] or [])),
+                is_default=bool(record["is_default"]),
+            )
+            for record in await connection.fetch(
+                "SELECT entity_key, value, apply_to_all, entities, is_default"
+                " FROM core.user_permission WHERE tenant_id = $1 AND user_id = $2",
+                tenant_id,
+                user_id,
+            )
+        )
+        self._user_permissions[cache_key] = rows
+        return rows
 
 
 _RIGHT_COLUMNS: Final = (

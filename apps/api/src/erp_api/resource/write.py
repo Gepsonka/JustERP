@@ -43,6 +43,7 @@ from erp_api.resource.compiled import (
     _flush_hook_side_effects,
     _qualified,
     _reject_unwritable_fields,
+    user_permission_link_defaults,
 )
 from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
 from erp_api.resource.links import _child_link_existing, _validate_link_values
@@ -325,6 +326,12 @@ async def create_document(
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
     )
+    user_rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    )
+    if user_rows:
+        # Empty link fields take the caller's default permitted value (#92).
+        user_permission_link_defaults(compiled, validated, rows=user_rows)
     await _validate_link_values(
         engine,
         entity_key=entity_key,

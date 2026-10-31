@@ -106,7 +106,7 @@ async def _load_for_action(
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
     _require_parent_entity(bundle, entity_key, action)
-    clause, extra = _record_clause(engine, grants, spec, entity_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, spec, entity_key, "read", offset=2)
     columns = [
         "custom",
         *(name for name in READABLE_STANDARD_FIELDS if name != "deleted_at"),

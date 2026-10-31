@@ -91,6 +91,7 @@ OVERRIDABLE_FIELD_PROPERTIES: Final = frozenset(
         "max_length",
         "in_list_view",
         "in_filter",
+        "ignore_user_permissions",
         "type",
         "target",
         "storage",
@@ -158,7 +159,8 @@ def _validate_custom_field(payload: Any, *, source: str) -> dict[str, Any]:
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise _fail(source, f"custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter"):
+    for flag in ("required", "read_only", "in_list_view", "in_filter",
+                 "ignore_user_permissions"):
         if flag in payload and type(payload[flag]) is not bool:
             raise _fail(source, f"custom_field {name!r} {flag!r} must be true or false")
     return dict(payload)
@@ -197,7 +199,8 @@ def _validate_property_override(payload: Any, *, source: str) -> dict[str, Any]:
 
 def validate_property_override_value(prop: str, value: Any, *, source: str) -> None:
     """Check one override value's shape (tightening needs the base row too)."""
-    if prop in ("required", "read_only", "in_list_view", "in_filter", "unique"):
+    if prop in ("required", "read_only", "in_list_view", "in_filter", "unique",
+                "ignore_user_permissions"):
         if type(value) is not bool:
             raise _fail(source, f"property_override {prop!r} must be true or false")
     elif prop == "permlevel":
@@ -311,6 +314,9 @@ TIGHTENING_RULES: Final[dict[str, TighteningRule]] = {
     "options": TighteningRule("free", "option details other than choices/max_length are free"),
     "in_list_view": TighteningRule("free", "list visibility never constrains writes"),
     "in_filter": TighteningRule("free", "filter visibility never constrains writes"),
+    "ignore_user_permissions": TighteningRule(
+        "free", "tenant admins scope their own user-permission enforcement"
+    ),
 }
 
 

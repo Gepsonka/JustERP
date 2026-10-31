@@ -19,6 +19,7 @@ from erp_api.resource.compiled import (
     _ensure_any_grant,
     _qualified,
     _record_clause,
+    check_user_permission_links,
 )
 
 
@@ -113,7 +114,7 @@ async def _assert_link_visible(
     target = CompiledRequest(
         entity=target_compiled, etag=etag, spec=spec, schema=schema, table=table
     )
-    clause, extra = _record_clause(engine, grants, spec, target_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, spec, target_key, "read", offset=2)
     query = (
         f"SELECT 1 FROM {_qualified(target)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -181,6 +182,13 @@ async def _validate_link_values(
     link_fields = _link_field_map(compiled)
     if not link_fields:
         return
+    user_rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    )
+    if user_rows:
+        # User Permissions first: a restricted value is a 403 naming the
+        # field, before target-visibility checks (§11 step 9, issue #92).
+        check_user_permission_links(entity_key, compiled, values, rows=user_rows)
     stored = existing or {}
     for name, link_field in link_fields.items():
         if link_field.type == "dynamic_link":

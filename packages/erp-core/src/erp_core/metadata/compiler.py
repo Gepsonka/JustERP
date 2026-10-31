@@ -261,6 +261,7 @@ class CompiledField(BaseModel):
     default: JsonValue = None
     options: dict[str, JsonValue] | None = None
     target: str | None = None
+    ignore_user_permissions: bool = False
     depends_on: str | None = None
     permlevel: int = 0
     allow_on_submit: bool = False
@@ -846,6 +847,7 @@ def compile_entity_document(
             ),
             options=_coerce_json(item.get("options")) or None,
             target=item.get("target") if isinstance(item.get("target"), str) else None,
+            ignore_user_permissions=bool(item.get("ignore_user_permissions", False)),
             depends_on=row_by_name.get(str(item["name"]), {}).get("depends_on"),
             permlevel=int(
                 item.get(

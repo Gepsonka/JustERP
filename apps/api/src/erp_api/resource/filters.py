@@ -343,7 +343,7 @@ async def _dot_exists_sql(
         op=op,
         value=value,
     )
-    final_rec_sql, final_rec_params = _record_clause(
+    final_rec_sql, final_rec_params = await _record_clause(
         engine,
         dot.grants,
         final_bundle.spec,
@@ -377,7 +377,7 @@ async def _dot_exists_sql(
     outer_bundle = outer.target
     outer_qualified = _qualified(outer_bundle)
     outer_alias_quoted = f'"{outer_alias}".'
-    outer_rec_sql, outer_rec_params = _record_clause(
+    outer_rec_sql, outer_rec_params = await _record_clause(
         engine,
         outer.grants,
         outer_bundle.spec,
@@ -690,7 +690,7 @@ async def _dot_sort_expr(
             f' AND {alias_quoted}"deleted_at" IS NULL'
         )
         params.append(engine.tenant_id)
-        record_sql, record_params = _record_clause(
+        record_sql, record_params = await _record_clause(
             engine,
             hop.grants,
             hop.target.spec,

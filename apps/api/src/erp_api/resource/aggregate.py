@@ -331,7 +331,7 @@ async def _link_labels(
     else:
         column = _check_identifier("column", label_field)
         label_expr = f'"{column}"'
-    clause, extra = _record_clause(engine, grants, spec, target_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, spec, target_key, "read", offset=2)
     query = (
         f"SELECT id::text AS id, {label_expr} AS label FROM {_qualified(target_bundle)}"
         " WHERE tenant_id = $1 AND deleted_at IS NULL AND id = ANY($2)"
@@ -394,7 +394,7 @@ async def aggregate_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:

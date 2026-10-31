@@ -46,7 +46,7 @@ async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
     _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     query = (
         f"SELECT {select_list} FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -145,7 +145,7 @@ async def search_documents(
     ]
     select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
     clauses = ["tenant_id = $1", "deleted_at IS NULL", f"({' OR '.join(matchers)}) "]
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:
@@ -305,7 +305,7 @@ async def list_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:
