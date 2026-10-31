@@ -889,14 +889,10 @@ async def update_view_patch(
     stored = _view_patch_payload(
         body.operations, source=f"view patch for {view_key!r} on {entity!r}"
     )
-    base = await _document_without(
-        entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows]
-    )
+    base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows])
     if all(item.key != view_key for item in base.views.values()):
         raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
-    _dry_run_view_patch(
-        base, view_key, stored["operations"], source=f"view patch for {view_key!r}"
-    )
+    _dry_run_view_patch(base, view_key, stored["operations"], source=f"view patch for {view_key!r}")
     await tx.connection.execute(
         "delete from meta.customization where target = $1 and kind = $2", view_key, _VIEW_PATCH_KIND
     )
@@ -911,9 +907,7 @@ async def update_view_patch(
     )
     assert created is not None
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return _view_patch_to_response(
-        created["id"], view_key, stored, entity=entity, orphaned=False
-    )
+    return _view_patch_to_response(created["id"], view_key, stored, entity=entity, orphaned=False)
 
 
 @router.delete(
@@ -1032,7 +1026,8 @@ async def update_property_override(
     from erp_core.metadata.customizations import validate_customization_payload
 
     stored = validate_customization_payload(
-        _PROPERTY_OVERRIDE_KIND, {"field": field, "property": prop, "value": body.value},
+        _PROPERTY_OVERRIDE_KIND,
+        {"field": field, "property": prop, "value": body.value},
         source=source,
     )
     assert isinstance(stored, dict)
@@ -1100,21 +1095,22 @@ async def preview_customization(
             view_key,
             _VIEW_PATCH_KIND,
         )
-        base = await _document_without(
-            entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows]
-        )
+        base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows])
         if all(item.key != view_key for item in base.views.values()):
             raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
-        stored = _view_patch_payload(
-            body.operations, source=f"view patch preview for {view_key!r}"
-        )
+        stored = _view_patch_payload(body.operations, source=f"view patch preview for {view_key!r}")
         layout = _dry_run_view_patch(
-            base, view_key, stored["operations"], source=f"view patch preview"
+            base, view_key, stored["operations"], source="view patch preview"
         )
         short = _short_view(entity, view_key)
         view = next(item for item in base.views.values() if item.key == view_key)
-        return {"kind": _VIEW_PATCH_KIND, "view": short, "target": view_key,
-                "view_type": view.view_type, "layout": layout}
+        return {
+            "kind": _VIEW_PATCH_KIND,
+            "view": short,
+            "target": view_key,
+            "view_type": view.view_type,
+            "layout": layout,
+        }
     if body.kind == _PROPERTY_OVERRIDE_KIND:
         if body.field is None or body.property is None:
             raise _field_error(
@@ -1133,13 +1129,14 @@ async def preview_customization(
         field = _compiled_field(document, body.field, source=source)
         _check_override(prop, _override_base_value(prop, field), body.value, source=source)
         previewed = field.model_dump()
-        previewed[prop if prop != "max_length" else "options"] = (
-            {**(field.options or {}), "max_length": body.value}
-            if prop == "max_length"
-            else body.value
-        )
-        return {"kind": _PROPERTY_OVERRIDE_KIND, "field": body.field,
-                "property": prop, "value": body.value, "compiled_field": previewed}
+        previewed[prop] = body.value
+        return {
+            "kind": _PROPERTY_OVERRIDE_KIND,
+            "field": body.field,
+            "property": prop,
+            "value": body.value,
+            "compiled_field": previewed,
+        }
     raise _field_error(
         "kind", f"unknown preview kind {body.kind!r} (view_patch, property_override)"
     )
@@ -1202,8 +1199,7 @@ async def discard_customization(
     except ValueError:
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
     deleted = await tx.connection.execute(
-        "delete from meta.customization where id = $1"
-        " and (target = $2 or target like $2 || '.%')",
+        "delete from meta.customization where id = $1 and (target = $2 or target like $2 || '.%')",
         row_id,
         entity,
     )
@@ -1262,7 +1258,9 @@ async def repoint_customization(
         if all(item.key != new_key for item in document.views.values()):
             raise _field_error("target", f"unknown view {new_key!r} for {entity!r}")
         _dry_run_view_patch(
-            document, new_key, [dict(op) for op in operations if isinstance(op, dict)],
+            document,
+            new_key,
+            [dict(op) for op in operations if isinstance(op, dict)],
             source=f"re-pointed view patch to {new_key!r}",
         )
         stored = dict(payload)
@@ -1286,7 +1284,9 @@ async def repoint_customization(
             document, body.field, source=f"re-pointed override on {entity!r}"
         )
         _check_override(
-            prop, _override_base_value(prop, base_field), payload.get("value"),
+            prop,
+            _override_base_value(prop, base_field),
+            payload.get("value"),
             source=f"re-pointed override {body.field!r}.{prop} on {entity!r}",
         )
         stored = {**payload, "field": body.field}
@@ -1298,9 +1298,7 @@ async def repoint_customization(
             row["id"],
         )
     else:
-        raise _field_error(
-            "kind", f"customizations of kind {kind!r} cannot be re-pointed here"
-        )
+        raise _field_error("kind", f"customizations of kind {kind!r} cannot be re-pointed here")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     refreshed = await tx.connection.fetchrow(
         "select kind, target, payload from meta.customization where id = $1", row["id"]

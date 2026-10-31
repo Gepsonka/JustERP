@@ -81,9 +81,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
-                await admin.execute(
-                    "DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"]
-                )
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -136,7 +134,8 @@ def _hide_phone_ops() -> list[dict[str, Any]]:
 async def _view_layout(app: FastAPI, view: str = "form") -> dict[str, Any]:
     response = await _request(app, "GET", f"/api/v1/meta/{ENTITY}/views/{view}")
     assert response.status_code == 200, response.text
-    return response.json()
+    payload: dict[str, Any] = response.json()
+    return payload
 
 
 def _layout_ids(layout: list[Any]) -> list[str]:
@@ -147,15 +146,15 @@ def _layout_ids(layout: list[Any]) -> list[str]:
             if not isinstance(node, dict):
                 continue
             for key, value in node.items():
-                if key in ("id", "children"):
-                    continue
-                if isinstance(value, dict) and isinstance(value.get("id"), str):
-                    found.append(str(value["id"]))
-            for slot in node.get("children", []) if isinstance(node.get("children"), list) else []:
-                _walk([slot])
-            for key, value in node.items():
-                if isinstance(value, dict) and isinstance(value.get("children"), list):
-                    _walk(value["children"])
+                if key not in ("id", "children") and isinstance(value, dict):
+                    child_id = value.get("id")
+                    if isinstance(child_id, str):
+                        found.append(child_id)
+                    if isinstance(value.get("children"), list):
+                        _walk(value["children"])
+            children = node.get("children")
+            if isinstance(children, list):
+                _walk(children)
 
     _walk(layout)
     return found
@@ -169,17 +168,15 @@ def _hidden_ids(layout: list[Any]) -> list[str]:
             if not isinstance(node, dict):
                 continue
             for key, value in node.items():
-                if key in ("id", "children"):
-                    continue
-                if isinstance(value, dict):
-                    if value.get("hidden") is True and isinstance(value.get("id"), str):
-                        hidden.append(str(value["id"]))
+                if key not in ("id", "children") and isinstance(value, dict):
+                    child_id = value.get("id")
+                    if value.get("hidden") is True and isinstance(child_id, str):
+                        hidden.append(child_id)
+                    if isinstance(value.get("children"), list):
+                        _walk(value["children"])
             children = node.get("children")
             if isinstance(children, list):
                 _walk(children)
-            for key, value in node.items():
-                if isinstance(value, dict) and isinstance(value.get("children"), list):
-                    _walk(value["children"])
 
     _walk(layout)
     return hidden
@@ -192,7 +189,9 @@ async def test_view_patch_round_trip_moves_etag(seed: dict[str, Any]) -> None:
     etag_before = before.headers.get("etag")
 
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert created.status_code == 201, created.text
@@ -215,17 +214,28 @@ async def test_view_patch_round_trip_moves_etag(seed: dict[str, Any]) -> None:
 async def test_view_patch_writes_need_tenant_admin(seed: dict[str, Any]) -> None:
     member = _app_for(seed["tenant_a"], roles=("Sales User",))
     for method, path, payload in [
-        ("POST", f"/api/v1/meta/{ENTITY}/view-patches",
-         {"view": "form", "operations": _hide_phone_ops()}),
+        (
+            "POST",
+            f"/api/v1/meta/{ENTITY}/view-patches",
+            {"view": "form", "operations": _hide_phone_ops()},
+        ),
         ("PATCH", f"/api/v1/meta/{ENTITY}/view-patches/form", {"operations": _hide_phone_ops()}),
         ("DELETE", f"/api/v1/meta/{ENTITY}/view-patches/form", None),
-        ("POST", f"/api/v1/meta/{ENTITY}/property-overrides",
-         {"field": "phone", "property": "label", "value": "Phone x"}),
-        ("POST", f"/api/v1/meta/{ENTITY}/customizations/preview",
-         {"kind": "view_patch", "view": "form", "operations": _hide_phone_ops()}),
+        (
+            "POST",
+            f"/api/v1/meta/{ENTITY}/property-overrides",
+            {"field": "phone", "property": "label", "value": "Phone x"},
+        ),
+        (
+            "POST",
+            f"/api/v1/meta/{ENTITY}/customizations/preview",
+            {"kind": "view_patch", "view": "form", "operations": _hide_phone_ops()},
+        ),
     ]:
-        response = await _request(member, method, path, json=payload) if payload else await _request(
-            member, method, path
+        response = (
+            await _request(member, method, path, json=payload)
+            if payload
+            else await _request(member, method, path)
         )
         assert response.status_code == 403, (method, path, response.text)
 
@@ -233,31 +243,41 @@ async def test_view_patch_writes_need_tenant_admin(seed: dict[str, Any]) -> None
 async def test_view_patch_rejects_bad_view_and_ops(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     unknown_view = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "kanban", "operations": _hide_phone_ops()},
     )
     assert unknown_view.status_code == 400, unknown_view.text
 
     foreign_view = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "other.Thing.form", "operations": _hide_phone_ops()},
     )
     assert foreign_view.status_code == 400, foreign_view.text
 
     unknown_ref = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": [{"op": "hide", "ref": "f_nope"}]},
     )
     assert unknown_ref.status_code == 400, unknown_ref.text
 
     unknown_op = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": [{"op": "explode", "ref": "f_phone"}]},
     )
     assert unknown_op.status_code == 400, unknown_op.text
 
     empty_ops = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": []},
     )
     assert empty_ops.status_code == 400, empty_ops.text
@@ -266,13 +286,17 @@ async def test_view_patch_rejects_bad_view_and_ops(seed: dict[str, Any]) -> None
 async def test_view_patch_duplicate_update_reset(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     first = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert first.status_code == 201, first.text
 
     duplicate = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert duplicate.status_code == 400, duplicate.text
@@ -280,15 +304,22 @@ async def test_view_patch_duplicate_update_reset(seed: dict[str, Any]) -> None:
     rename_ops = [
         {"op": "hide", "ref": "f_phone"},
         {"op": "set_props", "ref": "f_email", "props": {"label": "Work email"}},
+        {"op": "move", "ref": "f_email", "target": "f_widget_name", "position": "before"},
     ]
     updated = await _request(
         app, "PATCH", f"/api/v1/meta/{ENTITY}/view-patches/form", json={"operations": rename_ops}
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["operations"] == rename_ops
+    # The move compiles through the real patch engine: f_email now leads.
+    moved_layout = (await _view_layout(app))["layout"]
+    moved_ids = _layout_ids(moved_layout)
+    assert moved_ids.index("f_email") < moved_ids.index("f_widget_name")
 
     missing_update = await _request(
-        app, "PATCH", f"/api/v1/meta/{ENTITY}/view-patches/list",
+        app,
+        "PATCH",
+        f"/api/v1/meta/{ENTITY}/view-patches/list",
         json={"operations": _hide_phone_ops()},
     )
     assert missing_update.status_code == 404, missing_update.text
@@ -306,7 +337,9 @@ async def test_view_patch_tenant_isolation(seed: dict[str, Any]) -> None:
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
     created = await _request(
-        app_a, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app_a,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert created.status_code == 201, created.text
@@ -325,7 +358,9 @@ async def test_view_patch_tenant_isolation(seed: dict[str, Any]) -> None:
 async def test_property_override_round_trip_and_tightening(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "label", "value": "Contact phone"},
     )
     assert created.status_code == 201, created.text
@@ -336,25 +371,33 @@ async def test_property_override_round_trip_and_tightening(seed: dict[str, Any])
     assert phone["label"] == "Contact phone"
 
     tighten = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "email", "property": "required", "value": True},
     )
     assert tighten.status_code == 201, tighten.text
 
     loosen = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "widget_name", "property": "required", "value": False},
     )
     assert loosen.status_code == 400, loosen.text
 
     unlock = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "read_only", "value": True},
     )
     assert unlock.status_code == 201, unlock.text
 
     relock = await _request(
-        app, "PATCH", f"/api/v1/meta/{ENTITY}/property-overrides/phone/read_only",
+        app,
+        "PATCH",
+        f"/api/v1/meta/{ENTITY}/property-overrides/phone/read_only",
         json={"value": False},
     )
     # False equals the module base, so the update is a no-op, not a loosening (§8
@@ -367,25 +410,33 @@ async def test_property_override_round_trip_and_tightening(seed: dict[str, Any])
     assert unlock_row.status_code == 204, unlock_row.text
 
     structural = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "type", "value": "text"},
     )
     assert structural.status_code == 400, structural.text
 
     unknown_prop = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "help_text", "value": "Hi"},
     )
     assert unknown_prop.status_code == 400, unknown_prop.text
 
     unknown_field = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "nope", "property": "label", "value": "Nope"},
     )
     assert unknown_field.status_code == 400, unknown_field.text
 
     duplicate = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "label", "value": "Other"},
     )
     assert duplicate.status_code == 400, duplicate.text
@@ -394,13 +445,17 @@ async def test_property_override_round_trip_and_tightening(seed: dict[str, Any])
 async def test_property_override_rejects_custom_fields(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/custom-fields",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/custom-fields",
         json={"name": "vip", "type": "check", "label": "VIP"},
     )
     assert created.status_code == 201, created.text
 
     override = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "vip", "property": "label", "value": "Very VIP"},
     )
     assert override.status_code == 400, override.text
@@ -409,20 +464,26 @@ async def test_property_override_rejects_custom_fields(seed: dict[str, Any]) -> 
 async def test_property_override_update_delete(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "in_list_view", "value": True},
     )
     assert created.status_code == 201, created.text
 
     updated = await _request(
-        app, "PATCH", f"/api/v1/meta/{ENTITY}/property-overrides/phone/in_list_view",
+        app,
+        "PATCH",
+        f"/api/v1/meta/{ENTITY}/property-overrides/phone/in_list_view",
         json={"value": False},
     )
     assert updated.status_code == 200, updated.text
     assert updated.json()["value"] is False
 
     missing = await _request(
-        app, "PATCH", f"/api/v1/meta/{ENTITY}/property-overrides/phone/required",
+        app,
+        "PATCH",
+        f"/api/v1/meta/{ENTITY}/property-overrides/phone/required",
         json={"value": True},
     )
     assert missing.status_code == 404, missing.text
@@ -441,7 +502,9 @@ async def test_property_override_update_delete(seed: dict[str, Any]) -> None:
 async def test_preview_does_not_persist(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     preview = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/preview",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/preview",
         json={"kind": "view_patch", "view": "form", "operations": _hide_phone_ops()},
     )
     assert preview.status_code == 200, preview.text
@@ -450,17 +513,28 @@ async def test_preview_does_not_persist(seed: dict[str, Any]) -> None:
     assert "f_phone" in _hidden_ids(body["layout"])
 
     field_preview = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/preview",
-        json={"kind": "property_override", "field": "phone", "property": "label",
-              "value": "Preview label"},
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/preview",
+        json={
+            "kind": "property_override",
+            "field": "phone",
+            "property": "label",
+            "value": "Preview label",
+        },
     )
     assert field_preview.status_code == 200, field_preview.text
     assert field_preview.json()["compiled_field"]["label"] == "Preview label"
 
     bad_preview = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/preview",
-        json={"kind": "view_patch", "view": "form",
-              "operations": [{"op": "hide", "ref": "f_nope"}]},
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/preview",
+        json={
+            "kind": "view_patch",
+            "view": "form",
+            "operations": [{"op": "hide", "ref": "f_nope"}],
+        },
     )
     assert bad_preview.status_code == 400, bad_preview.text
 
@@ -474,7 +548,9 @@ async def test_preview_does_not_persist(seed: dict[str, Any]) -> None:
 async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "phone", "property": "label", "value": "Orphan me"},
     )
     assert created.status_code == 201, created.text
@@ -484,15 +560,14 @@ async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     try:
         await admin.execute(
             "UPDATE meta.field SET is_active = false WHERE entity_key = $1 AND fieldname = $2",
-            ENTITY, "phone",
+            ENTITY,
+            "phone",
         )
         invalidate_all_cached()
         report = await refresh_orphan_flags(admin)
     finally:
         await admin.close()
-    assert any(
-        entry["kind"] == "property_override" for entry in report["orphaned"]
-    ), report
+    assert any(entry["kind"] == "property_override" for entry in report["orphaned"]), report
 
     orphans = await _request(app, "GET", f"/api/v1/meta/{ENTITY}/orphans")
     assert orphans.status_code == 200, orphans.text
@@ -501,13 +576,17 @@ async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     assert items[0]["orphaned"] is True and items[0]["orphan_reason"]
 
     bad_repoint = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
         json={"field": "nope"},
     )
     assert bad_repoint.status_code == 400, bad_repoint.text
 
     repointed = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
         json={"field": "email"},
     )
     assert repointed.status_code == 200, repointed.text
@@ -518,7 +597,9 @@ async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     assert email["label"] == "Orphan me"
 
     second = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/property-overrides",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/property-overrides",
         json={"field": "notes", "property": "label", "value": "Drop me"},
     )
     assert second.status_code == 201, second.text
@@ -526,16 +607,15 @@ async def test_orphan_report_discard_and_repoint(seed: dict[str, Any]) -> None:
     try:
         await admin.execute(
             "UPDATE meta.field SET is_active = false WHERE entity_key = $1 AND fieldname = $2",
-            ENTITY, "notes",
+            ENTITY,
+            "notes",
         )
         invalidate_all_cached()
         await refresh_orphan_flags(admin)
     finally:
         await admin.close()
     second_id = second.json()["id"]
-    discarded = await _request(
-        app, "DELETE", f"/api/v1/meta/{ENTITY}/customizations/{second_id}"
-    )
+    discarded = await _request(app, "DELETE", f"/api/v1/meta/{ENTITY}/customizations/{second_id}")
     assert discarded.status_code == 204, discarded.text
 
     orphans_after = await _request(app, "GET", f"/api/v1/meta/{ENTITY}/orphans")
@@ -550,7 +630,8 @@ async def test_view_patch_repoint_to_live_view(seed: dict[str, Any]) -> None:
         await admin.execute(
             "INSERT INTO meta.view (key, entity_key, view_type, module, layout)"
             " VALUES ($1, $2, 'form', 't99', $3::jsonb)",
-            FORM_VIEW, ENTITY,
+            FORM_VIEW,
+            ENTITY,
             '[{"section": {"id": "sec_main", "columns": 2}, "children": ['
             '{"field": {"id": "f_widget_name", "field": "widget_name"}}, '
             '{"field": {"id": "f_phone", "field": "phone"}}]}]',
@@ -558,7 +639,8 @@ async def test_view_patch_repoint_to_live_view(seed: dict[str, Any]) -> None:
         await admin.execute(
             "INSERT INTO meta.view (key, entity_key, view_type, module, layout)"
             " VALUES ($1, $2, 'list', 't99', $3::jsonb)",
-            LIST_VIEW, ENTITY,
+            LIST_VIEW,
+            ENTITY,
             '[{"table": {"id": "tbl_main"}, "children": ['
             '{"column": {"id": "f_phone", "field": "phone"}}]}]',
         )
@@ -567,7 +649,9 @@ async def test_view_patch_repoint_to_live_view(seed: dict[str, Any]) -> None:
     invalidate_all_cached()
 
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert created.status_code == 201, created.text
@@ -586,22 +670,24 @@ async def test_view_patch_repoint_to_live_view(seed: dict[str, Any]) -> None:
     assert [item["id"] for item in orphans.json()] == [row_id]
 
     repointed = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/customizations/{row_id}/repoint",
         json={"target": "list"},
     )
     assert repointed.status_code == 200, repointed.text
     assert repointed.json()["target"] == LIST_VIEW
 
-    discarded = await _request(
-        app, "DELETE", f"/api/v1/meta/{ENTITY}/customizations/{row_id}"
-    )
+    discarded = await _request(app, "DELETE", f"/api/v1/meta/{ENTITY}/customizations/{row_id}")
     assert discarded.status_code == 204, discarded.text
 
 
 async def test_view_patch_write_is_audited(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
-        app, "POST", f"/api/v1/meta/{ENTITY}/view-patches",
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/view-patches",
         json={"view": "form", "operations": _hide_phone_ops()},
     )
     assert created.status_code == 201, created.text
