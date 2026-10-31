@@ -15,6 +15,7 @@ members = [
   "apps/worker",
   "packages/erp-core",
   "packages/erp-remote-sdk",
+  "tools/bench",
   "tools/erp-cli",
 ]
 
@@ -51,7 +52,7 @@ ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema vali
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
-testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests", "tools/erp-cli/tests"]
+testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests", "tools/erp-cli/tests", "tools/bench/tests"]
 markers = [
     "db: needs the local Supabase database (deselected in CI python jobs, run in the db job)",
 ]

@@ -1,0 +1,199 @@
+"""Scratch-database seeding: tenants, bulk COPY load, cleanup (issue #14).
+
+Bulk rows go straight to ``crm.customer`` with ``COPY`` (the API write
+path would take hours for 1M rows). The audit trigger is disabled during
+the load and the outbox is untouched — both are per-request side effects
+of the write path, which the save benchmark measures separately. After
+the load, the naming counters are advanced past the seeded names so API
+creates never collide with them, and the table is analyzed.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+
+import asyncpg
+
+from erp_bench.config import BenchConfig
+from erp_bench.generate import COPY_COLUMNS, generate_rows, to_copy_records
+
+CUSTOMER_SERIES = "CUST-.#####"
+CUSTOMER_ENTITY = "crm.Customer"
+
+
+async def ensure_tenants(config: BenchConfig) -> dict[str, uuid.UUID]:
+    """Create bench tenants plus one API member on the biggest tenant."""
+    admin = await asyncpg.connect(config.admin_dsn)
+    ids: dict[str, uuid.UUID] = {}
+    try:
+        for plan in config.tenants:
+            tenant_id = uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:{config.seed}:{plan.slug}")
+            await admin.execute(
+                "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)"
+                " ON CONFLICT (id) DO UPDATE SET name = $2, slug = $3",
+                tenant_id,
+                plan.name,
+                f"{plan.slug}-{config.seed}",
+            )
+            ids[plan.slug] = tenant_id
+        biggest = config.tenants[0].slug
+        tenant_id = ids[biggest]
+        user_id = uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:{config.seed}:user")
+        role_id = uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:{config.seed}:role")
+        await admin.execute(
+            "INSERT INTO auth.users (id, email, encrypted_password)"
+            " VALUES ($1, $2, 'x') ON CONFLICT (id) DO NOTHING",
+            user_id,
+            f"bench-{config.seed}@example.com",
+        )
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)'
+            " ON CONFLICT (id) DO UPDATE SET active_tenant_id = $2",
+            user_id,
+            tenant_id,
+        )
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')"
+            " ON CONFLICT (id) DO NOTHING",
+            role_id,
+            tenant_id,
+        )
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id)"
+            " VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            tenant_id,
+            user_id,
+            role_id,
+        )
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb) ON CONFLICT DO NOTHING",
+            tenant_id,
+            CUSTOMER_ENTITY,
+            json.dumps({"name": "tier", "type": "data", "label": "Tier"}),
+        )
+    finally:
+        await admin.close()
+    return ids
+
+
+async def load_rows(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -> int:
+    """COPY all planned rows; returns the row count written."""
+    from erp_core.naming import counter_key
+
+    series_key = counter_key(CUSTOMER_SERIES)
+    admin = await asyncpg.connect(config.admin_dsn)
+    total = 0
+    try:
+        await admin.execute("ALTER TABLE crm.customer DISABLE TRIGGER audit_change")
+        try:
+            for plan in config.tenants:
+                tenant_id = tenant_ids[plan.slug]
+                await admin.execute("SELECT set_config('app.tenant_id', $1, false)", str(tenant_id))
+                remaining = plan.rows
+                start = 0
+                while remaining > 0:
+                    batch = min(remaining, config.copy_batch_rows)
+                    rows = list(
+                        generate_rows(
+                            tenant_id=str(tenant_id),
+                            start=start,
+                            count=batch,
+                            seed=config.seed,
+                        )
+                    )
+                    records = [(tenant_id, *r[1:]) for r in to_copy_records(rows)]
+                    await admin.copy_records_to_table(
+                        "customer",
+                        records=records,
+                        columns=list(COPY_COLUMNS),
+                        schema_name="crm",
+                    )
+                    total += batch
+                    start += batch
+                    remaining -= batch
+                await admin.execute(
+                    "INSERT INTO core.naming_counter (tenant_id, series_key, last_value)"
+                    " VALUES ($1, $2, $3)"
+                    " ON CONFLICT (tenant_id, series_key)"
+                    " DO UPDATE SET last_value = GREATEST(core.naming_counter.last_value, $3)",
+                    tenant_id,
+                    series_key,
+                    plan.rows,
+                )
+        finally:
+            await admin.execute("ALTER TABLE crm.customer ENABLE TRIGGER audit_change")
+            await admin.execute("SELECT set_config('app.tenant_id', '', false)")
+        await admin.execute("VACUUM (ANALYZE) crm.customer")
+    finally:
+        await admin.close()
+    return total
+
+
+async def verify_counts(config: BenchConfig, tenant_ids: dict[str, uuid.UUID]) -> dict[str, int]:
+    """Row counts per tenant (and total) for the report."""
+    admin = await asyncpg.connect(config.admin_dsn)
+    try:
+        counts: dict[str, int] = {}
+        for plan in config.tenants:
+            counts[plan.slug] = await admin.fetchval(
+                "SELECT count(*) FROM crm.customer WHERE tenant_id = $1",
+                tenant_ids[plan.slug],
+            )
+        return counts
+    finally:
+        await admin.close()
+
+
+async def cleanup(config: BenchConfig) -> None:
+    """Delete everything ``ensure_tenants``/``load_rows`` created (idempotent)."""
+    admin = await asyncpg.connect(config.admin_dsn)
+    try:
+        slugs = [f"{plan.slug}-{config.seed}" for plan in config.tenants]
+        rows = await admin.fetch("SELECT id FROM core.tenant WHERE slug = ANY($1)", slugs)
+        tenant_ids = [r["id"] for r in rows]
+        if not tenant_ids:
+            return
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM crm.customer WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM events.outbox WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM core.user_role WHERE tenant_id = ANY($1)", tenant_ids)
+        await admin.execute("DELETE FROM core.role WHERE tenant_id = ANY($1)", tenant_ids)
+        user_rows = await admin.fetch(
+            'SELECT id FROM core."user" WHERE active_tenant_id = ANY($1)', tenant_ids
+        )
+        user_ids = [r["id"] for r in user_rows]
+        await admin.execute('DELETE FROM core."user" WHERE id = ANY($1)', user_ids)
+        await admin.execute("DELETE FROM core.tenant WHERE id = ANY($1)", tenant_ids)
+        if user_ids:
+            await admin.execute("DELETE FROM auth.users WHERE id = ANY($1)", user_ids)
+    finally:
+        await admin.close()
+
+
+async def seed_all(config: BenchConfig, *, cleanup_first: bool = False) -> dict[str, int]:
+    """Ensure tenants, bulk-load rows, and return per-tenant counts."""
+    if cleanup_first:
+        await cleanup(config)
+    tenant_ids = await ensure_tenants(config)
+    await load_rows(config, tenant_ids)
+    return await verify_counts(config, tenant_ids)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``erp-bench seed`` entry point (also used by :mod:`erp_bench.cli`)."""
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Seed the scratch database")
+    parser.add_argument("--total", type=int, default=1_000_000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--cleanup-first", action="store_true")
+    args = parser.parse_args(argv)
+    config = BenchConfig(seed=args.seed).with_total(args.total)
+    counts = asyncio.run(seed_all(config, cleanup_first=args.cleanup_first))
+    print(f"seeded total={sum(counts.values())} counts={counts}")
+    return 0
