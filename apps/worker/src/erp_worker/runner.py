@@ -36,8 +36,12 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Any, Final, Literal
+from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from erp_core.modules.features import FeaturesView
+    from erp_core.services import ServiceRegistry
 
 import asyncpg
 from erp_core.db import engine_transaction_for_job
@@ -104,6 +108,36 @@ class HandlerContext:
     tenant_id: UUID
     event_id: UUID | None
     connection: asyncpg.Connection
+
+    @property
+    def features(self) -> FeaturesView:
+        """Tenant-scoped feature facade for this handler (``ARCHITECTURE.md`` §9.12).
+
+        ``await ctx.features.available("id")`` gates optional behavior;
+        ``await ctx.features.call(...)`` degrades (typed skip) instead of
+        raising when the provider is absent. Enablement loads on the
+        handler's connection and is cached per process and tenant.
+        """
+        from erp_core.modules.features import features_for
+
+        connection = self.connection
+        tenant_id = self.tenant_id
+
+        async def _load_enabled() -> set[str]:
+            rows = await connection.fetch(
+                "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+                tenant_id,
+            )
+            return {str(row["module"]) for row in rows}
+
+        return features_for(str(tenant_id), enabled_loader=_load_enabled)
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """Process-wide services; ``services.optional(name)`` never raises."""
+        from erp_core.services import get_service_registry
+
+        return get_service_registry()
 
 
 @dataclass(frozen=True, slots=True)

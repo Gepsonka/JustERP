@@ -38,7 +38,7 @@ from erp_core.services import ServiceRegistry
 
 
 @pytest.fixture(autouse=True)
-def _fresh_process_state():
+def _fresh_process_state() -> Any:
     set_feature_registry(FeatureRegistry())
     set_feature_manifests({})
     invalidate_feature_cache()
@@ -99,9 +99,7 @@ class ShopModule(Module):
 
 
 def test_resolve_feature_providers_maps_owner() -> None:
-    providers = resolve_feature_providers(
-        {"courier": provider_manifest(), "shop": shop_manifest()}
-    )
+    providers = resolve_feature_providers({"courier": provider_manifest(), "shop": shop_manifest()})
 
     assert providers == {"post.send": "courier", "post.tracking": "courier"}
 
@@ -291,9 +289,11 @@ async def test_status_cached_per_tenant_until_invalidated() -> None:
     probes: list[str] = []
     loads: list[str] = []
     registry = FeatureRegistry()
-    registry.provide(
-        "post.send", module="courier", probe=lambda tenant: probes.append(tenant) or True
-    )
+    def _probe(tenant: str) -> bool:
+        probes.append(tenant)
+        return True
+
+    registry.provide("post.send", module="courier", probe=_probe)
 
     async def loader() -> set[str]:
         loads.append("t1")
@@ -385,8 +385,9 @@ async def test_view_call_honors_uses_fallback() -> None:
     shop_view = features_for(
         "t1", registry=registry, manifests=manifests, enabled=set()
     ).for_module("shop")
-    assert isinstance(await shop_view.call("post.send"), FeatureSkipped)
-    assert (await shop_view.call("post.send")).fallback == "skip"  # type: ignore[union-attr]
+    skipped = await shop_view.call("post.send")
+    assert isinstance(skipped, FeatureSkipped)
+    assert skipped.fallback == "skip"
     tracking = await shop_view.call("post.tracking")
     assert isinstance(tracking, FeatureSkipped) and tracking.fallback == "log"
 

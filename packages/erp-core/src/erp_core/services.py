@@ -38,6 +38,8 @@ __all__ = [
     "ServiceRecord",
     "ServiceRegistry",
     "UnknownServiceError",
+    "get_service_registry",
+    "set_service_registry",
 ]
 
 _T = TypeVar("_T")
@@ -302,6 +304,28 @@ class ServiceRegistry:
             raise IncompatibleServiceError(
                 f"Service '{name}' implementation {type(impl).__name__} does not satisfy {label}."
             )
+
+
+_process_services: ServiceRegistry | None = None
+
+
+def get_service_registry() -> ServiceRegistry:
+    """The process-wide service registry (empty until startup sets it).
+
+    Reads through :meth:`ServiceRegistry.optional` never raise, so worker
+    and request code can use this before the engine finished booting and
+    simply see every service as absent.
+    """
+    global _process_services
+    if _process_services is None:
+        _process_services = ServiceRegistry()
+    return _process_services
+
+
+def set_service_registry(registry: ServiceRegistry | None) -> None:
+    """Override the process-wide service registry (startup, tests)."""
+    global _process_services
+    _process_services = registry
 
 
 def _contract_members(contract: object) -> dict[str, Any]:

@@ -239,9 +239,7 @@ def test_feature_defaults_empty(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("bad", ["Send", "NOTIFY.send", "notify.send!", ".send", "a..b", "9lives"])
 def test_bad_feature_id_fails(tmp_path: Path, bad: str) -> None:
-    path = write_manifest(
-        tmp_path, "sender", f"version: 1.0.0\nprovides:\n  features: [{bad}]\n"
-    )
+    path = write_manifest(tmp_path, "sender", f"version: 1.0.0\nprovides:\n  features: [{bad}]\n")
 
     with pytest.raises(ManifestError, match="not a valid feature id"):
         load_manifest(path)
