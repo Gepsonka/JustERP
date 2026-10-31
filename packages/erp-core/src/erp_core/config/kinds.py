@@ -10,7 +10,7 @@ Kinds that exist today (issue #106, dispatch scope):
 | ``module_profiles``| ``core.module_profile``                 | profile name                   |
 | ``customizations``| ``meta.customization`` (every kind)      | target + kind + natural key    |
 | ``settings``      | singleton entity documents               | entity key                     |
-| ``webhooks``      | ``webhooks.webhook_subscription`` (no secret)| subscription name              |
+| ``webhooks``      | ``webhooks.webhook_subscription`` (no secret) | subscription name |
 
 Deliberately **excluded** (data, not configuration): user assignments —
 ``core.user_role``, ``core.user_role_profile``,
@@ -1316,9 +1316,7 @@ _WEBHOOKS_NOT_INSTALLED = (
 
 
 async def _export_webhooks(connection: EngineConnection, tenant_id: UUID) -> list[dict[str, Any]]:
-    installed = await connection.fetchval(
-        "select to_regclass('webhooks.webhook_subscription')"
-    )
+    installed = await connection.fetchval("select to_regclass('webhooks.webhook_subscription')")
     if installed is None:
         return []
     rows = await connection.fetch(
@@ -1505,9 +1503,7 @@ def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
 async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
     validated = _validate_webhook_data(data)
     name = validated["name"]
-    installed = await ctx.connection.fetchval(
-        "select to_regclass('webhooks.webhook_subscription')"
-    )
+    installed = await ctx.connection.fetchval("select to_regclass('webhooks.webhook_subscription')")
     if installed is None:
         raise errors.ValidationError(
             f"webhook {name!r} cannot be applied: {_WEBHOOKS_NOT_INSTALLED}",

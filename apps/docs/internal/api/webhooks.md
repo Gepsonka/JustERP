@@ -10,14 +10,14 @@ before any of the below exists. Tenant-facing behaviour lives in the
 
 ## Pieces
 
-| Piece                                                                   | Location                                                                                           |
-| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| Signing, SSRF guard, settings, secrets, catalog, service, delivery jobs | `modules/webhooks/src/erp_webhooks/`                                                               |
-| Hook validation + array binding                                         | same package, `hooks.py`, registered by `WebhooksModule`                                           |
-| Metadata entity + permissions + navigation                              | `modules/webhooks/metadata/`, `modules/webhooks/module.yaml`                                       |
-| Tables                                                                  | `modules/webhooks/migrations/0001_init.sql` (schema `webhooks`)                                    |
-| Tenant Admin REST endpoints                                             | same package, `api.py` (relative paths; mounted at the stable `api_prefix` `/api/v1/webhooks`)    |
-| Admin UI (widget + log panel)                                           | `modules/webhooks/frontend/src/`, slot outlet in `apps/web/src/views/FormView.tsx`                 |
+| Piece                                                                   | Location                                                                                       |
+| ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Signing, SSRF guard, settings, secrets, catalog, service, delivery jobs | `modules/webhooks/src/erp_webhooks/`                                                           |
+| Hook validation + array binding                                         | same package, `hooks.py`, registered by `WebhooksModule`                                       |
+| Metadata entity + permissions + navigation                              | `modules/webhooks/metadata/`, `modules/webhooks/module.yaml`                                   |
+| Tables                                                                  | `modules/webhooks/migrations/0001_init.sql` (schema `webhooks`)                                |
+| Tenant Admin REST endpoints                                             | same package, `api.py` (relative paths; mounted at the stable `api_prefix` `/api/v1/webhooks`) |
+| Admin UI (widget + log panel)                                           | `modules/webhooks/frontend/src/`, slot outlet in `apps/web/src/views/FormView.tsx`             |
 
 ## Secrets and settings
 
@@ -31,13 +31,13 @@ secrets — rotate each subscription afterwards.
 
 Delivery-time behaviour is tuned with:
 
-| Variable                          | Default  | Meaning                                                            |
-| --------------------------------- | -------- | ------------------------------------------------------------------ |
-| `JUSTERP_WEBHOOK_ALLOW_HTTP`      | `false`  | allow plain HTTP targets (development only)                        |
-| `JUSTERP_WEBHOOK_ALLOW_HOSTS`     | —        | comma list of hosts/CIDRs exempt from SSRF blocks (development)    |
-| `JUSTERP_WEBHOOK_TIMEOUT_SECONDS` | `10`     | per-attempt request timeout                                        |
-| `JUSTERP_WEBHOOK_MAX_BODY_BYTES`  | `262144` | signed body cap before the truncation stub                         |
-| `JUSTERP_WEBHOOK_RETENTION_DAYS`  | `90`     | prune terminal rows older than this (`webhooks.prune`, daily) |
+| Variable                          | Default  | Meaning                                                         |
+| --------------------------------- | -------- | --------------------------------------------------------------- |
+| `JUSTERP_WEBHOOK_ALLOW_HTTP`      | `false`  | allow plain HTTP targets (development only)                     |
+| `JUSTERP_WEBHOOK_ALLOW_HOSTS`     | —        | comma list of hosts/CIDRs exempt from SSRF blocks (development) |
+| `JUSTERP_WEBHOOK_TIMEOUT_SECONDS` | `10`     | per-attempt request timeout                                     |
+| `JUSTERP_WEBHOOK_MAX_BODY_BYTES`  | `262144` | signed body cap before the truncation stub                      |
+| `JUSTERP_WEBHOOK_RETENTION_DAYS`  | `90`     | prune terminal rows older than this (`webhooks.prune`, daily)   |
 
 ## SSRF posture
 

@@ -286,7 +286,6 @@ def _openapi_routes() -> set[str]:
     """Every kernel "METHOD path" the app serves (see :func:`_served_routes`)."""
     kernel_routes, _module_routes = _served_routes()
     return kernel_routes
-    return routes
 
 
 def test_every_route_has_isolation_coverage() -> None:

@@ -102,9 +102,7 @@ def check_build(build_dir: Path) -> list[str]:
             failures.append(f"backend requirements mention {match.group(0)!r}")
         webhook = WEBHOOK_RE.search(req_text)
         if webhook:
-            failures.append(
-                f"backend requirements mention webhooks ({webhook.group(0)!r})"
-            )
+            failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
     helm_text = _read(helm)
     if FORBIDDEN_RE.search(helm_text):
         failures.append("helm values mention a non-core module")

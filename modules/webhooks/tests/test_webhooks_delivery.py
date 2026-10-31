@@ -151,7 +151,9 @@ async def seed(
                 "DELETE FROM events.handler_deliveries WHERE tenant_id = $1", tenant_id
             )
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
-            await admin.execute("DELETE FROM webhooks.webhook_secret WHERE tenant_id = $1", tenant_id)
+            await admin.execute(
+                "DELETE FROM webhooks.webhook_secret WHERE tenant_id = $1", tenant_id
+            )
             await admin.execute(
                 "DELETE FROM webhooks.webhook_subscription WHERE tenant_id = $1", tenant_id
             )

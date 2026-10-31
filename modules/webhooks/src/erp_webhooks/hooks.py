@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 from erp_core import errors
+
 from erp_webhooks.catalog import validate_event_types
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.service import SUBSCRIPTION_ENTITY

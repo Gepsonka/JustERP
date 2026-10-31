@@ -178,8 +178,8 @@ def mount_module_routers(
                 ):
                     raise ValueError(
                         f"api_prefix {api_prefix!r} of module {registration.module!r}"
-                        f" collides with the kernel route {sorted(route.methods or ())} {route.path}"
-                        " (ticket #221 formalizes this check at build time)."
+                        f" collides with the kernel route {sorted(route.methods or ())}"
+                        f" {route.path} (ticket #221 formalizes this check at build time)."
                     )
             seen_prefixes[api_prefix] = registration.module
             app.include_router(

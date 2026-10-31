@@ -14,6 +14,7 @@ from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from erp_core.db import EngineConnection
+
 from erp_webhooks.config import WebhookSettings
 from erp_webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
 

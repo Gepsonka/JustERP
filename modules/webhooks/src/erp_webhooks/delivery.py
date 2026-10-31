@@ -39,6 +39,7 @@ from uuid import UUID
 
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
+
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.service import (
     STATUS_DEAD,

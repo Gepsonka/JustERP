@@ -34,7 +34,7 @@ async def test_minimal_boot_registers_no_webhook_trace() -> None:
     assert result.jobs == ()
     assert result.scheduled == ()
     assert result.handlers == ()
-    assert [fn for fn in result.hooks.all_functions()] == []
+    assert list(result.hooks.all_functions()) == []
 
 
 async def test_webhooks_module_registers_its_surface() -> None:
