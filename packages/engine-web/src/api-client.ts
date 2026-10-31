@@ -99,6 +99,21 @@ export interface AggregateParams {
   signal?: AbortSignal;
 }
 
+/**
+ * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override plus
+ * the compiled CSS the app injects into one `<style>`.
+ */
+export interface TenantTheme {
+  id: string;
+  name: string;
+  override: Record<string, unknown> | null;
+  css: string;
+  etag: string;
+}
+
+/** Light / dark / system theme mode preference (issue #109). */
+export type ThemeMode = "light" | "dark" | "system";
+
 /** One aggregate group: raw key, display label and reduced value. */
 export interface AggregateGroup {
   key: string | null;
@@ -394,6 +409,73 @@ export function createApiClient(opts: ApiClientOptions) {
     deleteCustomField: (entity: string, name: string): Promise<void> =>
       request<void>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
         method: "DELETE",
+      }),
+
+    /**
+     * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override
+     * plus the compiled CSS the app injects into one `<style>`. A 304
+     * reuses the cached copy; the ETag travels in the header and the
+     * body so the loader can key its `localStorage` cache on it.
+     */
+    getTheme: async (options?: {
+      etag?: string | null;
+      signal?: AbortSignal;
+    }): Promise<EtagResult<TenantTheme>> => {
+      const token = opts.getToken();
+      const res = await fetch(`${opts.baseUrl}/api/v1/meta/theme`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+          ...(options?.etag !== undefined && options?.etag !== null
+            ? { "if-none-match": options.etag }
+            : {}),
+        },
+      });
+      if (res.status === 304) {
+        return { data: null as never, etag: options?.etag ?? null, notModified: true };
+      }
+      if (res.status === 401) {
+        opts.onUnauthorized?.();
+        throw new ApiError(401, "Session expired — please sign in again");
+      }
+      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
+      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      const data = (await parseBody(res)) as TenantTheme;
+      return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
+    },
+
+    /**
+     * Save the tenant theme override (issue #109, Tenant Admin only).
+     * A 400 carries every grammar and contrast issue at once in
+     * `fieldErrors`, so the editor can list them all.
+     */
+    putTheme: (override: Record<string, unknown>): Promise<TenantTheme> =>
+      request<TenantTheme>("/api/v1/meta/theme", {
+        method: "PUT",
+        body: JSON.stringify(override),
+      }),
+
+    /** Reset the tenant theme to the built-in default (Tenant Admin only). */
+    deleteTheme: (): Promise<void> =>
+      request<void>("/api/v1/meta/theme", {
+        method: "DELETE",
+      }),
+
+    /** The caller's light / dark / system preference (issue #109). */
+    getThemeMode: (): Promise<{ mode: ThemeMode }> =>
+      request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode"),
+
+    /** Persist the caller's light / dark / system preference (issue #109). */
+    putThemeMode: (mode: ThemeMode): Promise<{ mode: ThemeMode }> =>
+      request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode", {
+        method: "PUT",
+        body: JSON.stringify({ mode }),
       }),
 
     /**

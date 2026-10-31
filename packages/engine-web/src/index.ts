@@ -107,6 +107,8 @@ export type {
   MentionableItem,
   RequestOptions,
   SearchLinksOptions,
+  TenantTheme,
+  ThemeMode,
   TimelineChange,
   TimelineItem,
   TimelineResponse,

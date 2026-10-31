@@ -106,8 +106,10 @@ def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title"
     if kind == "automation":
         return {"trigger": "on_submit", "action": "notify"}
     if kind == "theme":
-        # User preference: stored, entity-scoped, never applied.
-        return {"preference": "compact-rows", "density": "compact"}
+        # Tenant theme override: stored under target "theme", validated by
+        # the theme engine (issue 109) — a radius-only change passes every
+        # grammar and contrast rule.
+        return {"extends": "justerp", "radius": {"radius-md": "12px"}}
     raise AssertionError(f"unknown customization kind {kind!r}")
 
 

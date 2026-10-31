@@ -8,6 +8,7 @@ import { LoginPage } from "./app/LoginPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
+import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { WidgetGallery } from "./gallery.js";
@@ -60,6 +61,14 @@ export function AppRoutes(): JSX.Element {
           element={
             <RouteBoundary name="route:settings">
               <SettingsPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/theme"
+          element={
+            <RouteBoundary name="route:theme">
+              <ThemeEditorPage />
             </RouteBoundary>
           }
         />
