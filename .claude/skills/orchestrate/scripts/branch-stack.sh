@@ -104,7 +104,7 @@ write_env() {
   if [[ -d "$WT" ]]; then
     cp "$ENV_FILE" "$WT/.stack.env"
     # Worktrees share the main repository's exclude file.
-    local exclude; exclude="$(git -C "$ROOT" rev-parse --git-path info/exclude)"
+    local exclude; exclude="$(git -C "$ROOT" rev-parse --path-format=absolute --git-path info/exclude)"
     grep -qx '/.stack.env' "$exclude" 2>/dev/null || echo '/.stack.env' >> "$exclude"
   fi
 }
