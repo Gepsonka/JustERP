@@ -185,6 +185,26 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
                 "responses": {"200": {"description": "Versions and transitions"}},
             }
         }
+        paths[f"/api/v1/resource/{entity_key}/{{document_id}}/comments"] = {
+            "get": {
+                "summary": f"Comments on one {entity_key} document",
+                "responses": {"200": {"description": "Keyset page of comments, newest first"}},
+            },
+            "post": {
+                "summary": f"Comment on one {entity_key} document",
+                "responses": {"201": {"description": "The stored comment"}},
+            },
+        }
+        paths[f"/api/v1/resource/{entity_key}/{{document_id}}/comments/{{comment_id}}"] = {
+            "patch": {
+                "summary": f"Edit a comment on one {entity_key} document",
+                "responses": {"200": {"description": "The edited comment"}},
+            },
+            "delete": {
+                "summary": f"Delete a comment on one {entity_key} document",
+                "responses": {"204": {"description": "Soft-deleted comment"}},
+            },
+        }
     for action, right in (("submit", "submit"), ("cancel", "cancel"), ("amend", "create")):
         if submittable and right in rights and "read" in rights:
             paths[f"/api/v1/resource/{entity_key}/{{document_id}}/actions/{action}"] = {

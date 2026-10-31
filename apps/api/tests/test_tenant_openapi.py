@@ -242,6 +242,11 @@ async def test_document_honours_grants(tenants: dict[str, Any]) -> None:
     assert f"/api/v1/resource/{COMPANY}" not in seller_paths
     assert f"/api/v1/resource/{COMPANY}/bulk" not in seller_paths
     assert f"/api/v1/resource/{CUSTOMER}/bulk" in seller_paths
+    # Comments ride on the read grant: visible wherever the document is.
+    assert f"/api/v1/resource/{COMPANY}/{{document_id}}/comments" in admin_paths
+    assert f"/api/v1/resource/{CUSTOMER}/{{document_id}}/comments" in seller_paths
+    assert "/api/v1/resource/{document_id}/comments" not in visitor_paths
+    assert f"/api/v1/resource/{CUSTOMER}/{{document_id}}/comments/{{comment_id}}" in seller_paths
     # Visitor holds nothing: no resource or meta entity paths leak.
     assert not any(path.startswith("/api/v1/resource/") for path in visitor_paths)
     assert not any(path.startswith("/api/v1/meta/core.") for path in visitor_paths)
