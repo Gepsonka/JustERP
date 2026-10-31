@@ -1,0 +1,148 @@
+# ADR 0006: Index management for sorts, keyset paging and custom-field filters
+
+Date: 2026-10-31 · Status: accepted · Issue: #173
+
+## Context
+
+The 1M-row benchmark (#14, `performance/benchmarks.md`) found the list
+endpoint meets the §24 target (p95 under 200 ms) on typical runs, but the
+one structural cost is sorting and keyset paging by a column without a
+matching per-tenant index (the name-sort scenario runs a parallel
+sequential scan), and filters on custom fields (JSONB expressions) get
+poor row estimates. `ARCHITECTURE.md` §6.5 requires indexes for the
+engine's default access paths; §24 sets the latency target.
+
+## Decision
+
+### 1. Default access-path indexes
+
+Every entity table gets, in addition to the existing
+`ix_<table>_tenant_id` index:
+
+- `(tenant_id, id)` for keyset paging (`ix_<table>_tenant_id_id`);
+- `(tenant_id, modified_at DESC, id)` for the default sort
+  (`ix_<table>_tenant_id_modified`; `modified_at` is never null so no
+  explicit null ordering is needed);
+- for each `in_list_view` or `search_field` column field whose type is
+  sortable, `(tenant_id, <column> NULLS LAST, id)`
+  (`ix_<table>_tenant_id_<column>`; explicit `NULLS LAST` matches the
+  engine's `ORDER BY ... ASC NULLS LAST` exactly).
+
+`core.create_entity_table`/`core.apply_entity_standards` create them for
+new tables; migration 0024 backfills existing tables by re-running
+`apply_entity_standards` over `meta.entity`. Module fields declared later
+are indexed by a `core.ensure_field_index(schema, table, column)` function
+called from the metadata sync path (columns are guaranteed to exist:
+module migrations run before the sync). The function validates every
+identifier against a checked whitelist (`^[a-z_][a-z0-9_]*$`), verifies the
+column exists and has an indexable type, and uses dynamic SQL only through
+`format()` `%I` placeholders — no unchecked input reaches DDL.
+
+`CREATE INDEX` (not `CONCURRENTLY`) is used inside the migration
+transaction: `CONCURRENTLY` cannot run in a transaction block. The
+transactional build takes a `SHARE` lock that blocks writes for the
+duration of the build, which is fine for small tables; the tenants runbook
+covers adding indexes online (`CREATE INDEX CONCURRENTLY` by hand in
+`psql`) for large tenants.
+
+### 2. Sorting by a column without a matching index: allowed
+
+Alternatives considered: (a) a 400 that lists the indexed sort fields, (b)
+a bounded offset fallback. Both were rejected for v0:
+
+- The benchmark shows unindexed sorts still meet §24 at 1M rows on the
+  benchmark setup (name sort p95 112–128 ms typical, 265 ms worst under an
+  I/O storm); the failure mode is variance, not a missed target.
+- A 400 would break linking sorts (`order_by=a.b`, issue #25, exercised by
+  `test_links.py`) and standard sorts (`-created_at`, exercised by
+  `test_isolation.py`) that have no dedicated index and need none at this
+  scale.
+- A bounded offset fallback does not fix the underlying sort cost and adds
+  a second paging semantic to the contract.
+
+So the list endpoint keeps accepting every sortable column. Sorting by a
+custom field without an index stays a 400 (`custom fields cannot sort in
+v0`): custom-field expressions are never indexed by default, and their
+sort cost is unbounded. The 400 messages now list the indexed sort fields
+so callers know what to use. Revisit trigger: if an unindexed-column sort
+exceeds the §24 target at a tenant's row volume, prefer adding the
+per-field index (decision 1 covers `in_list_view` columns) over
+restricting the endpoint.
+
+### 3. Per-tenant partial expression indexes for custom-field filters
+
+Who creates them: an explicit admin-only service function,
+`core.ensure_custom_field_index(schema, table, field, fieldtype, tenant)`,
+plus the worker's daily maintenance job, which only *proposes* candidates
+(rows in `core.custom_field_index_proposal`) and drops orphans. Nothing is
+created on the request path: index builds take locks and blow up tail
+latency if done inline.
+
+- Naming: `<table>_cf_<field>_<tenant8>` where `<tenant8>` is the first 8
+  hex digits of the tenant id (e.g. `customer_cf_tier_a1b2c3d4`). Names over
+  the 63-byte identifier limit are rejected with a clear error so the name
+  stays human-attributable; per-field column indexes (engine-internal) use
+  deterministic hash truncation instead.
+- Definition: partial btree on the exact filter expression
+  (`(custom ->> 'field')` for text-family types, `CAST(... AS ...)` for
+  the rest, mirroring the filter compiler) with predicate
+  `tenant_id = $tenant AND (custom ->> 'field') IS NOT NULL`.
+- Cap: at most 20 per tenant by default, overridable per tenant via
+  `core.custom_field_index_quota`. Each index covers one tenant's rows, so
+  the write-amplification cost stays bounded.
+- Lifecycle: `ensure` registers the index in `core.managed_index` (every
+  engine-managed index is attributable; drop functions refuse unmanaged
+  names). Column-field indexes are dropped by the metadata sync when the
+  field is deactivated; custom-field orphans (customization removed,
+  tenant gone) are dropped by the worker job. `ANALYZE` runs after every
+  creation.
+- Roles: `ensure_*` is executable by the admin path only (revoked from
+  `erp_engine`, `erp_worker`, `anon`, `authenticated`); the worker gets
+  `EXECUTE` on the `drop_*` functions only, for orphan cleanup.
+
+### 4. Extended statistics for the JSONB estimate miss, no query rewrite
+
+`ensure_custom_field_index` also creates (once per table/field, shared by
+all tenants) an extended-statistics object on the filter expression and
+analyzes the table, so the planner learns the expression's value
+distribution (the benchmark showed a 16x underestimate: 2,008 rows
+estimated vs 32,073 actual even after `ANALYZE`). A query rewrite was
+rejected: the filter compiler already emits the simplest sargable form
+(`(custom ->> 'tier') = 'gold'`); there is nothing to rewrite it into
+short of a generated column, which would be a bigger schema change for no
+measured gain. The benchmark experiment measures statistics-only vs
+index-only vs both.
+
+### 5. Benchmark and docs
+
+`tools/bench` gains per-field sort scenarios (email, status) and the index
+experiment gains statistics arms; the benchmarks page records before/after
+numbers with the hardware/Docker caveat. Acceptance: a list sorted by any
+`in_list_view` column at 1M rows in one tenant stays under 200 ms p95 on
+the benchmark setup, reported honestly even if one case misses.
+
+## Alternatives
+
+- `CONCURRENTLY` in migrations: impossible inside a transaction block;
+  kept out, documented in the runbook instead.
+- Automatic creation on the request path after N slow queries: rejected —
+  lock risk on the hot path and unbounded index growth.
+- Generated columns for custom fields: bigger schema/contract change,
+  no measured need; partial expression indexes cover the filter case.
+- 400 for unindexed sorts: rejected (see decision 2).
+
+## Consequences
+
+- New tables automatically carry the three index families; existing tables
+  are backfilled once by migration 0024.
+- Metadata sync performs idempotent `CREATE INDEX` per flagged field
+  (fast on empty/small tables; large-module upgrades follow the runbook).
+- The worker proposes, the admin disposes: custom-field index coverage
+  grows through an auditable proposal table, never implicitly.
+- pgTAP asserts index presence per flagged field, role grants, and the
+  naming scheme.
+
+## Open questions
+
+- None for v0. If a tenant's volume makes an unindexed sort miss §24, the
+  revisit trigger in decision 2 applies.
