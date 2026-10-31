@@ -7,8 +7,8 @@ for targets an upgrade removed.
 
 Kinds (``meta.customization.kind`` check constraint): ``custom_field``,
 ``property_override``, ``view_patch``, ``naming_override``,
-``permission_rule`` and ``record_rule`` have a consumer and a schema
-below; ``workflow``, ``print_format``, ``report``, ``automation`` and
+``permission_rule``, ``record_rule`` and ``workflow`` have a consumer and
+a schema below; ``print_format``, ``report`` and ``automation`` and
 ``theme`` are accepted as mappings but have no compiler consumer yet —
 they are stored, never silently applied to something else, and reported
 by ``erp metadata orphans`` like any other row.
@@ -72,6 +72,7 @@ CONSUMED_KINDS: Final = frozenset(
         "naming_override",
         "permission_rule",
         "record_rule",
+        "workflow",
     }
 )
 
@@ -136,11 +137,33 @@ def validate_customization_payload(
         return _validate_permission_rule(payload, source=source)
     if kind == "record_rule":
         return _validate_record_rule(payload, source=source)
+    if kind == "workflow":
+        return _validate_workflow(payload, source=source)
     if kind == "theme":
         return _validate_theme(payload, source=source)
     if not isinstance(payload, Mapping) or not payload:
         raise _fail(source, f"{kind} payload must be a non-empty mapping")
     return dict(payload)
+
+
+def _validate_workflow(payload: Any, *, source: str) -> dict[str, Any]:
+    """Validate a tenant workflow replacement (issue #44, §16).
+
+    Structural validation only (the same schema and semantic rules as
+    module YAML); the ceiling against the module's workflow needs the
+    base row and runs at compile time (:func:`check_workflow_ceiling`).
+    """
+    from erp_core.metadata.workflows import normalize_workflow
+
+    if not isinstance(payload, Mapping) or not payload:
+        raise _fail(source, "workflow payload must be a non-empty mapping")
+    try:
+        normalized = normalize_workflow(payload, source=source)
+    except errors.ValidationError as exc:
+        raise errors.ValidationError(
+            f"{source}: {exc}", field_errors=exc.field_errors or None
+        ) from exc
+    return dict(normalized)
 
 
 def _validate_theme(payload: Any, *, source: str) -> dict[str, Any]:
@@ -451,7 +474,43 @@ def find_orphan_reason(
         return None  # the permission engine ANDs rules; a gone entity dies above
     if kind == "naming_override":
         return None  # replaces the entity rule; dies with the entity only
-    return None  # workflow/print_format/report/automation/theme: entity-scoped only
+    if kind == "workflow":
+        # A workflow names its own states (validated at write time), so a
+        # module upgrade cannot strand a transition endpoint — but it can
+        # drop a field a state locks read-only. That surfaces here as an
+        # orphan with the field name, like a property override does.
+        if not isinstance(payload, Mapping):
+            return None
+        states = payload.get("states")
+        state_names = (
+            {str(item.get("name")) for item in states if isinstance(item, Mapping)}
+            if isinstance(states, list)
+            else set()
+        )
+        for item in payload.get("transitions", []) or []:
+            if not isinstance(item, Mapping):
+                continue
+            for endpoint in (item.get("from"), item.get("to")):
+                if (
+                    isinstance(endpoint, str)
+                    and state_names
+                    and endpoint not in state_names
+                ):
+                    return (
+                        f"workflow transition {item.get('name', '?')!r} uses state"
+                        f" {endpoint!r} which {target!r} no longer has"
+                    )
+        for item in states or []:
+            if not isinstance(item, Mapping):
+                continue
+            for field_name in item.get("read_only", []) or []:
+                if str(field_name) not in active_fields:
+                    return (
+                        f"workflow state {item.get('name', '?')!r} locks field"
+                        f" {str(field_name)!r} which no longer exists on {target!r}"
+                    )
+        return None
+    return None  # print_format/report/automation/theme: entity-scoped only
 
 
 def check_permission_ceiling(
