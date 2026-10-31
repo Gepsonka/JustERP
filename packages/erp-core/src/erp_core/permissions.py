@@ -550,6 +550,7 @@ class PermissionStore:
     _user_permissions: dict[tuple[str, str], tuple[UserPermissionRow, ...]] = field(
         default_factory=dict
     )
+    _blocked_modules: dict[tuple[str, str], frozenset[str]] = field(default_factory=dict)
 
     async def for_entity(
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
@@ -653,6 +654,28 @@ class PermissionStore:
         self._user_permissions[cache_key] = rows
         return rows
 
+    async def for_blocked_modules(
+        self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
+    ) -> frozenset[str]:
+        """Load (and cache) the module names blocked for one user (issue #92)."""
+        cache_key = (f"blocked-modules:{tenant_id}", str(user_id))
+        cached = self._blocked_modules.get(cache_key)
+        if cached is not None:
+            return cached
+        blocked = frozenset(
+            str(item)
+            for record in await connection.fetch(
+                "SELECT mp.blocked_modules FROM core.module_profile mp"
+                " JOIN core.user_module_profile ump ON ump.profile_id = mp.id"
+                " WHERE ump.tenant_id = $1 AND ump.user_id = $2",
+                tenant_id,
+                user_id,
+            )
+            for item in (record["blocked_modules"] or [])
+        )
+        self._blocked_modules[cache_key] = blocked
+        return blocked
+
 
 _RIGHT_COLUMNS: Final = (
     ("read", "can_read"),
@@ -686,6 +709,31 @@ def _coerce_json(value: Any) -> Any:
     return value if value is not None else {}
 
 
+async def require_module_allowed(
+    tx: TransactionContext,
+    store: PermissionStore,
+    *,
+    tenant_id: UUID,
+    user_id: UUID,
+    entity_key: str,
+) -> None:
+    """Raise 403 when the caller's module profile blocks the entity's module.
+
+    The blocked set loads once per request; compiled metadata loads only
+    when the set is non-empty, so unrestricted tenants pay nothing.
+    """
+    blocked = await store.for_blocked_modules(
+        tx.connection, tenant_id=tenant_id, user_id=user_id
+    )
+    if not blocked:
+        return
+    from erp_core.metadata.compiler import get_compiled_entity
+
+    compiled, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity_key)
+    if compiled.module in blocked:
+        raise forbidden(entity_key, "access")
+
+
 def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[CurrentContext]]:
     """Build a FastAPI dependency enforcing ``right`` on ``entity_key``.
 
@@ -701,7 +749,15 @@ def require_permission(entity_key: str, right: str) -> Callable[..., Awaitable[C
     async def _dependency(ctx: CurrentContext, tx: TransactionContext) -> CurrentContext:
         from uuid import UUID as _UUID
 
-        bundle = await PermissionStore().for_entity(
+        store = PermissionStore()
+        await require_module_allowed(
+            tx,
+            store,
+            tenant_id=_UUID(ctx.tenant_id),
+            user_id=_UUID(ctx.user_id),
+            entity_key=entity_key,
+        )
+        bundle = await store.for_entity(
             tx.connection, tenant_id=_UUID(ctx.tenant_id), entity_key=entity_key
         )
         if not can(

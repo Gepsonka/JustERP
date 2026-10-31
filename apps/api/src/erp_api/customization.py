@@ -29,7 +29,7 @@ from erp_core.metadata.compiler import (
     get_compiled_entity,
     invalidate_cached_entity,
 )
-from erp_core.permissions import PermissionStore, can, forbidden
+from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -233,9 +233,19 @@ def _response_to_payload(
     return payload
 
 
-def _require_admin(entity: str, ctx: CurrentContext) -> None:
+async def _require_admin(
+    entity: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
     if _ADMIN_ROLE not in ctx.roles:
         raise forbidden(entity, "write")
+    # Admin rights stop at blocked modules too (issue #92).
+    await require_module_allowed(
+        tx,
+        PermissionStore(),
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=entity,
+    )
 
 
 async def _compiled_for_customization(
@@ -254,7 +264,15 @@ async def _compiled_for_customization(
 
 
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
-    bundle = await PermissionStore().for_entity(
+    store = PermissionStore()
+    await require_module_allowed(
+        tx,
+        store,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=entity,
+    )
+    bundle = await store.for_entity(
         tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity
     )
     if not can(
@@ -319,7 +337,7 @@ async def create_custom_field(
     entity: str, body: CustomFieldCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> CustomFieldResponse:
     """Create one tenant custom field; it merges into metadata on next read."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx)
     existing = {field.name for field in document.fields}
     name = _check_name(body.name, existing=existing)
@@ -377,7 +395,7 @@ async def update_custom_field(
     tx: TransactionContext,
 ) -> CustomFieldResponse:
     """Update label, options, required, list visibility, or help text."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
@@ -442,7 +460,7 @@ async def delete_custom_field(
     entity: str, field_name: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     """Remove the customization row; ``custom`` values stay in the JSONB."""
-    _require_admin(entity, ctx)
+    await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     deleted = await tx.connection.execute(
         "delete from meta.customization where target = $1 and kind = $2 and payload->>'name' = $3",

@@ -170,7 +170,9 @@ async def _resolve_dot_target(
                 path=path,
             )
         target_grants = await _bundle_for(engine, declared.target)
-        _ensure_any_grant(target_grants, engine=engine, entity_key=declared.target, right="read")
+        await _ensure_any_grant(
+            target_grants, engine=engine, entity_key=declared.target, right="read"
+        )
         target_spec = get_write_spec(str(engine.tenant_id), declared.target, target_compiled, etag)
         schema, table = _split_table(target_compiled.table)
         hops.append(

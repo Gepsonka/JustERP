@@ -20,6 +20,7 @@ from erp_core.permissions import (
     forbidden,
     readable_fields,
     record_filter,
+    require_module_allowed,
     user_permission_defaults,
     user_permission_filter,
 )
@@ -97,15 +98,23 @@ async def _bundle_for(engine: EngineHandle, entity_key: str) -> PermissionBundle
     )
 
 
-def _ensure_any_grant(
+async def _ensure_any_grant(
     bundle: PermissionBundle, *, engine: EngineHandle, entity_key: str, right: str
 ) -> None:
     """Raise 403 unless some caller role grants ``right`` (owner-blind).
 
-    Row visibility (record rules, ``if_owner``) is enforced by the query
-    layer, which reads hidden rows as 404: this gate only checks that the
-    caller holds the right at all.
+    A module profile blocking the entity's module denies first (issue #92),
+    whatever the roles allow. Row visibility (record rules, ``if_owner``)
+    is enforced by the query layer, which reads hidden rows as 404: this
+    gate only checks that the caller holds the right at all.
     """
+    await require_module_allowed(
+        engine.tx,
+        engine.permissions,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+    )
     wanted = set(engine.roles)
     if not any(row.role in wanted and right in row.rights for row in bundle.permissions):
         raise forbidden(entity_key, right)

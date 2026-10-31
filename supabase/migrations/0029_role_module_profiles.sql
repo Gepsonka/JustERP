@@ -314,12 +314,18 @@ create or replace function core.protect_administrator_role()
 returns trigger
 language plpgsql set search_path = '' as $$
 begin
+  -- Table owners (migrations, backfills, test teardown) bypass the
+  -- backstop: an owner can disable triggers outright, so the check only
+  -- binds the engine role the application acts through.
+  if current_user <> 'erp_engine' then
+    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
+  end if;
   if OLD.name = 'Administrator'
     and exists (select 1 from core.tenant t where t.id = OLD.tenant_id) then
     raise exception 'the Administrator role cannot be removed or renamed (tenant %)', OLD.tenant_id
       using errcode = 'check_violation';
   end if;
-  return OLD;
+  if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
 end $$;
 
 create trigger trg_role_protect_administrator
@@ -328,8 +334,9 @@ create trigger trg_role_protect_administrator
 
 -- The last Administrator grant cannot go while the tenant exists: direct
 -- and profile-derived grants count alike, so neither unassigning, profile
--- edits nor user deletion can orphan a tenant. Tenant cascades skip (the
--- tenant row is already gone when children fire).
+-- edits nor user deletion can orphan a tenant. Tenant cascades and test
+-- teardown run as the table owner and bypass (see above); the check only
+-- binds the engine role the application acts through.
 create or replace function core.protect_last_administrator()
 returns trigger
 language plpgsql set search_path = '' as $$
@@ -337,6 +344,9 @@ declare
   v_is_admin boolean;
   v_admin_left boolean;
 begin
+  if current_user <> 'erp_engine' then
+    if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
+  end if;
   select exists (
     select 1 from core.role r where r.id = OLD.role_id and r.name = 'Administrator'
   ) into v_is_admin;
@@ -362,7 +372,7 @@ begin
     raise exception 'cannot remove the last Administrator grant (tenant %)', OLD.tenant_id
       using errcode = 'check_violation';
   end if;
-  return OLD;
+  if TG_OP = 'DELETE' then return OLD; else return NEW; end if;
 end $$;
 
 create trigger trg_user_role_protect_last_administrator

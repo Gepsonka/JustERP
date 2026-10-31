@@ -819,7 +819,8 @@ async def test_revoked_membership_is_401_immediately(seed: dict[str, Any]) -> No
         # Tenant A additionally trusts user A in tenant B, so the switch
         # below proves the 401s are membership-precise, not a blanket lockout.
         role_b = await admin.fetchval(
-            "SELECT id FROM core.role WHERE tenant_id = $1", seed["tenant_b"]["tenant_id"]
+            "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'",
+            seed["tenant_b"]["tenant_id"],
         )
         await admin.execute(
             "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",

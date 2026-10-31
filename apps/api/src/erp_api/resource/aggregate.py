@@ -295,7 +295,7 @@ async def _link_labels(
         return {}
     grants = await _bundle_for(engine, target_key)
     try:
-        _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
+        await _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
     except errors.PermissionDenied:
         return {}
     try:
@@ -372,7 +372,7 @@ async def aggregate_documents(
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
 
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity

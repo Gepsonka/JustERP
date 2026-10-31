@@ -139,6 +139,12 @@ select throws_ok(
      'bbbbbbbb-0000-0000-0001-000000000001')$$,
   '23514'::char(5), null::text, 'an assignment cannot use another tenant''s profile');
 
+-- Guardrails bind the engine role only (owners bypass, like every other
+-- backstop trigger): act as erp_engine from here on, scoped to tenant A.
+grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
+set local role erp_engine;
+select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
+
 -- Administrator guardrails: grant it to u1 alone, then try to take it away.
 insert into core.user_role (tenant_id, user_id, role_id)
   select '11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001', id
@@ -163,10 +169,7 @@ select throws_ok(
     where tenant_id = '11111111-1111-1111-1111-111111111111' and name = 'Administrator'$$,
   '23514'::char(5), null::text, 'the Administrator role itself cannot be removed');
 
--- Isolation as the engine, scoped to tenant A.
-grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
-set local role erp_engine;
-select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
+-- Isolation: still the engine, still scoped to tenant A.
 
 select is((select count(*)::int from core.role_profile), 1,
   'tenant A sees only its own role profiles');

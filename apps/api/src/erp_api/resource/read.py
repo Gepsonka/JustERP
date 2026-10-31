@@ -45,7 +45,7 @@ async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID
     """Load one document; 403 without any read grant, 404 when hidden."""
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     query = (
         f"SELECT {select_list} FROM {_qualified(bundle)}"
@@ -89,7 +89,7 @@ async def search_documents(
     spec = bundle.spec
     compiled = bundle.entity
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     query = (q or "").strip()
     if not query:
         return {"items": []}
@@ -258,7 +258,7 @@ async def list_documents(
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
 
     readable = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}

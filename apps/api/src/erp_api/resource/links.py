@@ -102,7 +102,7 @@ async def _assert_link_visible(
         )
     grants = await _bundle_for(engine, target_key)
     try:
-        _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
+        await _ensure_any_grant(grants, engine=engine, entity_key=target_key, right="read")
     except errors.PermissionDenied as exc:
         raise _invalid_link(
             entity_key,

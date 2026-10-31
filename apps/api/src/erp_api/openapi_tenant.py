@@ -269,6 +269,7 @@ async def build_tenant_openapi(
     *,
     tenant_id: UUID,
     roles: tuple[str, ...],
+    user_id: UUID,
     module_routers: Collection[RouterRegistration] | None = None,
 ) -> dict[str, Any]:
     """Assemble the tenant-scoped OpenAPI document (no HTTP concerns)."""
@@ -281,6 +282,9 @@ async def build_tenant_openapi(
         "SELECT key FROM meta.entity WHERE is_active AND NOT is_child"
     )
     store = PermissionStore()
+    blocked = await store.for_blocked_modules(
+        tx.connection, tenant_id=tenant_id, user_id=user_id
+    )
     role_set = set(roles)
     paths: dict[str, Any] = {}
     schemas: dict[str, Any] = {}
@@ -294,6 +298,8 @@ async def build_tenant_openapi(
             continue
         compiled, etag = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
         if compiled.module not in enabled:
+            continue
+        if compiled.module in blocked:
             continue
         spec = get_write_spec(str(tenant_id), key, compiled, etag)
         safe = _safe_name(key)
@@ -349,6 +355,7 @@ async def read_tenant_openapi(
         tx,
         tenant_id=UUID(ctx.tenant_id),
         roles=tuple(ctx.roles),
+        user_id=UUID(ctx.user_id),
         module_routers=getattr(request.app.state, "module_routers", None),
     )
     version = await tx.connection.fetchval("SELECT version FROM meta.metadata_version WHERE id = 1")

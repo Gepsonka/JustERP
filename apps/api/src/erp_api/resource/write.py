@@ -178,7 +178,7 @@ async def ensure_settings_document(
     """
     compiled, etag = await _require_singleton(engine, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right=right)
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
@@ -454,7 +454,7 @@ async def patch_document(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="write")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="write")
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)

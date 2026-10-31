@@ -103,7 +103,7 @@ async def _assert_comment_target(
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     visibility = (
         f"SELECT 1 FROM {_qualified(bundle)}"
