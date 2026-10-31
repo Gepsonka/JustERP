@@ -18,13 +18,26 @@ import { FieldShell, errorClass, isLocked } from "./field.js";
 /** One searchable target of a `link` field. */
 export interface LinkOption {
   id: string;
+  /** Display title (the target's title field, else `name`, else the id). */
   label: string;
+  /** Naming-series `name` shown next to the title when it differs. */
+  name?: string | null;
 }
 
 /** Extra props the renderer may pass; all optional so registry use still works. */
 export interface LinkWidgetExtra {
-  /** Search the target entity. Defaults to filtering `initialOptions`. */
+  /**
+   * Search the target entity through `GET /api/v1/resource/{entity}/search`.
+   * Without it the Command input filters `initialOptions` locally, so the
+   * widget works before the API callback is wired.
+   */
   onSearch?: (query: string, signal: AbortSignal) => Promise<LinkOption[]>;
+  /**
+   * Resolve the display title of a stored id (a get/search by id). The
+   * widget caches answers across instances, so a list of rows holding the
+   * same link fires one request per id, not one per row.
+   */
+  loadLabel?: (id: string, signal: AbortSignal) => Promise<string | null>;
   /** Options shown before the user types. */
   initialOptions?: LinkOption[];
   /** Debounce for search requests (ms). Defaults to 250. */
@@ -51,53 +64,115 @@ export interface LinkComboboxProps {
 }
 
 /**
+ * How long a resolved link title stays valid. Renames (here, in another
+ * tab, or by someone else) must show up without a reload, and a short TTL
+ * bounds any cross-user or cross-tenant leakage even if a clear is missed.
+ * `null` (an unreadable record) gets the same TTL so a granted record
+ * becomes visible promptly.
+ */
+export const LINK_LABEL_TTL_MS = 60_000;
+
+/**
+ * Display titles resolved through `loadLabel`, shared by every combobox on
+ * the page: opening ten rows linked to the same document resolves its title
+ * once. Test-only reset lives next to the cache so suites stay isolated.
+ */
+const linkLabelCache = new Map<string, { label: string | null; at: number }>();
+
+export function clearLinkLabelCache(): void {
+  linkLabelCache.clear();
+}
+
+function readLinkLabelCache(id: string, now: number = Date.now()): string | null | undefined {
+  const entry = linkLabelCache.get(id);
+  if (entry === undefined) return undefined;
+  if (now - entry.at >= LINK_LABEL_TTL_MS) {
+    linkLabelCache.delete(id);
+    return undefined;
+  }
+  return entry.label;
+}
+
+function writeLinkLabelCache(id: string, label: string | null, now: number = Date.now()): void {
+  linkLabelCache.set(id, { label, at: now });
+}
+
+function optionText(option: LinkOption): string {
+  return `${option.label} ${option.name ?? ""} ${option.id}`;
+}
+
+/**
  * Shell-free async combobox: a button trigger shows the selection and a
  * popover holds a Command list that searches the target entity through
- * `onSearch` (debounced). Arrow keys move, Enter picks, Escape closes.
- * Without `onSearch` the Command input filters `initialOptions` locally, so
- * the widget works before the API callback is wired.
+ * `onSearch` (debounced, stale requests aborted). Arrow keys move, Enter
+ * picks, Escape closes, Home/End jump to the first/last match. Loading,
+ * empty and failed searches each render their own status line; results show
+ * the title plus the naming-series `name`, and a stored UUID resolves its
+ * title through `loadLabel` on mount.
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra } = props;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<LinkOption[]>(extra.initialOptions ?? []);
+  const [activeValue, setActiveValue] = useState<string | undefined>(undefined);
   const [pending, setPending] = useState(false);
+  const [searchFailed, setSearchFailed] = useState(false);
+  const [resolvedLabels, setResolvedLabels] = useState<Record<string, string>>({});
+  // The renderer builds a fresh `extra` object every render: mirror it into
+  // a ref so typing (which rerenders the form) cannot starve the debounce.
+  const extraRef = useRef(extra);
+  extraRef.current = extra;
   const abortRef = useRef<AbortController | null>(null);
+  const labelLoadRef = useRef<{ id: string; controller: AbortController } | null>(null);
   const selectedId = typeof value === "string" ? value : null;
   const selectedLabel =
     selectedId === null
       ? null
-      : (options.find((option) => option.id === selectedId)?.label ?? selectedId);
+      : (options.find((option) => option.id === selectedId)?.label ??
+        resolvedLabels[selectedId] ??
+        readLinkLabelCache(selectedId) ??
+        selectedId);
 
   useEffect(() => {
-    setOptions(extra.initialOptions ?? []);
+    setOptions(extraRef.current.initialOptions ?? []);
   }, [extra.initialOptions]);
 
   useEffect(() => {
-    const onSearch = extra.onSearch;
-    if (onSearch === undefined) return;
-    const delay = extra.searchDelay ?? 250;
+    const { onSearch, searchDelay = 250, initialOptions = [] } = extraRef.current;
+    if (onSearch === undefined || query.trim() === "") {
+      abortRef.current?.abort();
+      setPending(false);
+      setSearchFailed(false);
+      setOptions(initialOptions);
+      return;
+    }
     const timer = setTimeout(() => {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
       setPending(true);
+      setSearchFailed(false);
       onSearch(query, controller.signal)
         .then((found) => {
-          if (!controller.signal.aborted) setOptions(found);
+          if (!controller.signal.aborted) {
+            setOptions(found);
+            setActiveValue(undefined);
+          }
         })
         .catch(() => {
-          // Aborted or failed searches keep the previous options.
+          // Aborted keystrokes stay silent; a failed search keeps the
+          // previous options behind an error status line.
+          if (!controller.signal.aborted) setSearchFailed(true);
         })
         .finally(() => {
           if (!controller.signal.aborted) setPending(false);
         });
-    }, delay);
+    }, searchDelay);
     return () => {
       clearTimeout(timer);
     };
-  }, [query, extra]);
+  }, [query, extra.searchDelay, extra.initialOptions, extra.onSearch]);
 
   useEffect(() => {
     return () => {
@@ -105,10 +180,63 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     };
   }, []);
 
+  useEffect(() => {
+    if (selectedId === null) return;
+    if (
+      options.some((option) => option.id === selectedId) ||
+      resolvedLabels[selectedId] !== undefined ||
+      readLinkLabelCache(selectedId) !== undefined
+    ) {
+      return;
+    }
+    const loadLabel = extraRef.current.loadLabel;
+    if (loadLabel === undefined) return;
+    // A rerender (fresh `extra` identity, fresh `options` array) must not
+    // restart the in-flight lookup — but a StrictMode remount aborts it via
+    // the unmount cleanup below, so an aborted load must be retried.
+    // Only a different id supersedes a live lookup.
+    const live = labelLoadRef.current;
+    if (live?.id === selectedId && !live.controller.signal.aborted) return;
+    live?.controller.abort();
+    const controller = new AbortController();
+    labelLoadRef.current = { id: selectedId, controller };
+    loadLabel(selectedId, controller.signal)
+      .then((label) => {
+        if (controller.signal.aborted || labelLoadRef.current?.controller !== controller) return;
+        labelLoadRef.current = null;
+        writeLinkLabelCache(selectedId, label);
+        if (label !== null) {
+          setResolvedLabels((prev) => ({ ...prev, [selectedId]: label }));
+        }
+      })
+      .catch(() => {
+        // A record the caller cannot read (or a failed lookup) keeps its
+        // raw id as the label — the server still validates on save.
+        if (labelLoadRef.current?.controller === controller) labelLoadRef.current = null;
+      });
+    // No per-run cleanup abort: rerenders must not cancel the lookup, only
+    // a new id (above) or unmount (below) does.
+    // Intentionally not depending on `extra.loadLabel`: the loader identity
+    // changes every render (fresh `extra` object) while resolution is keyed
+    // by id through the shared cache, so a new identity must not refetch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId, options, resolvedLabels]);
+
+  useEffect(() => {
+    return () => {
+      labelLoadRef.current?.controller.abort();
+    };
+  }, []);
+
   const pick = (option: LinkOption): void => {
     onChange(option.id);
     setOpen(false);
     setQuery("");
+  };
+
+  const jumpToEdge = (direction: "first" | "last"): void => {
+    const edge = direction === "first" ? options[0] : options[options.length - 1];
+    if (edge !== undefined) setActiveValue(optionText(edge));
   };
 
   return (
@@ -136,19 +264,33 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-[var(--radix-popover-trigger-width)] p-0" align="start">
-          <Command shouldFilter={extra.onSearch === undefined} label={`Search ${props.fieldLabel}`}>
+          <Command
+            value={activeValue}
+            onValueChange={setActiveValue}
+            shouldFilter={extraRef.current.onSearch === undefined}
+            label={`Search ${props.fieldLabel}`}
+          >
             <CommandInput
               value={query}
               placeholder={extra.searchPlaceholder ?? props.placeholder}
               onValueChange={setQuery}
+              onKeyDown={(event) => {
+                if (event.key === "Home") {
+                  event.preventDefault();
+                  jumpToEdge("first");
+                } else if (event.key === "End") {
+                  event.preventDefault();
+                  jumpToEdge("last");
+                }
+              }}
             />
             <CommandList aria-label={props.fieldLabel}>
-              <CommandEmpty>No matches</CommandEmpty>
+              <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
               {options.map((option) => (
                 <CommandItem
                   key={option.id}
-                  value={`${option.label} ${option.id}`}
-                  keywords={[option.label, option.id]}
+                  value={optionText(option)}
+                  keywords={[option.label, option.name ?? "", option.id]}
                   onSelect={() => pick(option)}
                 >
                   <Check
@@ -158,7 +300,12 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
                     )}
                     aria-hidden="true"
                   />
-                  {option.label}
+                  <span className="truncate">{option.label}</span>
+                  {option.name !== undefined && option.name !== null && option.name !== "" && (
+                    <span className="ml-auto shrink-0 text-xs text-muted-foreground">
+                      {option.name}
+                    </span>
+                  )}
                 </CommandItem>
               ))}
             </CommandList>
@@ -169,6 +316,14 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
               role="status"
             >
               Searching…
+            </p>
+          ) : null}
+          {searchFailed && !pending ? (
+            <p
+              className="border-t border-border px-3 py-1 text-sm text-muted-foreground"
+              role="status"
+            >
+              Search failed — try again.
             </p>
           ) : null}
         </PopoverContent>
@@ -193,7 +348,8 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
 
 /**
  * Async combobox for `link` fields. The target entity comes from
- * `options.target`; searching is injected through `onSearch`.
+ * `options.target`; searching and stored-value titles are injected through
+ * `onSearch` / `loadLabel`, and the value sent to the API is the plain UUID.
  */
 export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;

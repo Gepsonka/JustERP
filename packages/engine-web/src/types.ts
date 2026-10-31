@@ -118,6 +118,40 @@ export interface ConflictDetails {
   [key: string]: unknown;
 }
 
+/** One tenant custom field from `GET /api/v1/meta/{entity}/custom-fields` (#13). */
+export interface CustomField {
+  name: string;
+  type: string;
+  label: string;
+  options: string[] | null;
+  required: boolean;
+  in_list_view: boolean;
+  in_filter: boolean;
+  help_text: string | null;
+}
+
+/** Payload for `POST /api/v1/meta/{entity}/custom-fields` (#13). */
+export interface CustomFieldCreate {
+  name: string;
+  type: string;
+  label: string;
+  options?: string[] | null;
+  required?: boolean;
+  in_list_view?: boolean;
+  in_filter?: boolean | null;
+  help_text?: string | null;
+}
+
+/** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). */
+export interface CustomFieldPatch {
+  label?: string;
+  options?: string[] | null;
+  required?: boolean;
+  in_list_view?: boolean;
+  in_filter?: boolean | null;
+  help_text?: string | null;
+}
+
 /** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */
 export interface TenantMembership {
   id: string;

@@ -3,6 +3,9 @@ import type { NavigationResponse } from "./navigation.js";
 import type {
   CompiledView,
   ConflictDetails,
+  CustomField,
+  CustomFieldCreate,
+  CustomFieldPatch,
   Document,
   EntityMeta,
   FieldValidationError,
@@ -74,6 +77,26 @@ export interface ListParams {
 }
 
 export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+/** One row of the link autocomplete (`GET /api/v1/resource/{entity}/search`). */
+export interface LinkSearchItem {
+  id: string;
+  name?: string | null;
+  [field: string]: unknown;
+}
+
+/** Autocomplete payload: only `id`, `name` and readable title/search fields. */
+export interface LinkSearchResult {
+  items: LinkSearchItem[];
+}
+
+export interface SearchLinksOptions {
+  /** Search text (`q`). Empty or blank returns no rows. */
+  query?: string;
+  /** Page size (server clamps to 1–50). */
+  limit?: number;
   signal?: AbortSignal;
 }
 
@@ -208,8 +231,8 @@ export function createApiClient(opts: ApiClientOptions) {
   }
 
   return {
-    getMe: (): Promise<{ user_id: string; tenant_id: string }> =>
-      request<{ user_id: string; tenant_id: string }>("/api/v1/me"),
+    getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
+      request<{ user_id: string; tenant_id: string; roles: string[] }>("/api/v1/me"),
 
     /**
      * Shell navigation for the tenant's enabled modules
@@ -247,6 +270,37 @@ export function createApiClient(opts: ApiClientOptions) {
      */
     listTenants: (): Promise<TenantMembership[]> =>
       request<TenantMembership[]>("/api/v1/session/tenants"),
+
+    /**
+     * The tenant's custom fields for one entity (#13): the admin dialog
+     * lists them, and the compiled metadata merges them into the entity.
+     */
+    listCustomFields: (entity: string): Promise<CustomField[]> =>
+      request<CustomField[]>(`/api/v1/meta/${entity}/custom-fields`),
+
+    /** Add one tenant custom field (#13); 400 carries `fieldErrors`. */
+    createCustomField: (entity: string, payload: CustomFieldCreate): Promise<CustomField> =>
+      request<CustomField>(`/api/v1/meta/${entity}/custom-fields`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Update a custom field; type and name are immutable (#13). */
+    updateCustomField: (
+      entity: string,
+      name: string,
+      patch: CustomFieldPatch,
+    ): Promise<CustomField> =>
+      request<CustomField>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /** Deactivate a custom field; stored values stay in the JSONB (#13). */
+    deleteCustomField: (entity: string, name: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
+        method: "DELETE",
+      }),
 
     getMeta: async (
       entity: string,
@@ -319,6 +373,27 @@ export function createApiClient(opts: ApiClientOptions) {
       request<ListResponse>(`/api/v1/resource/${entity}${searchParams(params ?? {})}`, {
         signal: params?.signal,
       }),
+
+    /**
+     * Link autocomplete (`ARCHITECTURE.md` §12): returns only `id`, `name`
+     * and the entity's readable title/search fields within the caller's
+     * tenant, record rules and field permissions. Blank queries return no
+     * rows; stale requests should pass an `AbortSignal` (the link widgets
+     * abort the previous keystroke's request). Unknown entities 404, which
+     * surfaces as `ApiError` like any other missing document.
+     */
+    searchLinks: (
+      entity: string,
+      query: string,
+      options?: { limit?: number; signal?: AbortSignal },
+    ): Promise<LinkSearchResult> => {
+      const params = new URLSearchParams();
+      params.set("q", query);
+      if (options?.limit !== undefined) params.set("limit", String(options.limit));
+      return request<LinkSearchResult>(`/api/v1/resource/${entity}/search?${params.toString()}`, {
+        signal: options?.signal,
+      });
+    },
 
     getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),

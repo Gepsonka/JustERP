@@ -7,6 +7,8 @@ export interface Session {
   email?: string;
   /** Supabase access token, mirrored for the API client. Never logged. */
   accessToken?: string;
+  /** Role names from `GET /api/v1/me` (e.g. `"Tenant Admin"`). Never logged. */
+  roles?: string[];
 }
 
 interface SessionState {
@@ -14,6 +16,7 @@ interface SessionState {
   userId: string | null;
   email: string | null;
   accessToken: string | null;
+  roles: string[];
   setSession: (session: Session) => void;
   clearSession: () => void;
 }
@@ -24,12 +27,20 @@ export const useSessionStore = create<SessionState>()((set) => ({
   userId: null,
   email: null,
   accessToken: null,
+  roles: [],
   setSession: (session) =>
     set({
       tenantId: session.tenantId,
       userId: session.userId,
       email: session.email ?? null,
       accessToken: session.accessToken ?? null,
+      roles: session.roles ?? [],
     }),
-  clearSession: () => set({ tenantId: null, userId: null, email: null, accessToken: null }),
+  clearSession: () =>
+    set({ tenantId: null, userId: null, email: null, accessToken: null, roles: [] }),
 }));
+
+/** Whether the signed-in user may manage tenant custom fields (#13). */
+export function useIsTenantAdmin(): boolean {
+  return useSessionStore((state) => state.roles.includes("Tenant Admin"));
+}

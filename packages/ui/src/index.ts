@@ -138,7 +138,7 @@ export { DynamicLinkWidget } from "./widgets/DynamicLinkWidget.js";
 export type { DynamicLinkValue, DynamicLinkWidgetExtra } from "./widgets/DynamicLinkWidget.js";
 export { IntWidget } from "./widgets/IntWidget.js";
 export { JsonWidget } from "./widgets/JsonWidget.js";
-export { LinkWidget } from "./widgets/LinkWidget.js";
+export { LINK_LABEL_TTL_MS, LinkWidget, clearLinkLabelCache } from "./widgets/LinkWidget.js";
 export type { LinkOption, LinkWidgetExtra } from "./widgets/LinkWidget.js";
 export { MultiSelectWidget } from "./widgets/MultiSelectWidget.js";
 export {

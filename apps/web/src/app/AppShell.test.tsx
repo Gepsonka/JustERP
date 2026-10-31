@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App.js";
+import { clearLinkLabelCache } from "@justerp/ui";
 import { AuthProvider } from "./auth.js";
 import { renderWithProviders } from "../test/render.js";
 import { server } from "../test/msw/server.js";
@@ -27,6 +28,11 @@ const fakeAuth = {
   signInWithPassword: vi.fn(),
   signOut: vi.fn(async () => ({ error: null })),
 };
+
+vi.mock("@justerp/ui", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("@justerp/ui")>();
+  return { ...mod, clearLinkLabelCache: vi.fn() };
+});
 
 vi.mock("./supabaseClient.js", () => {
   function stubChannel() {
@@ -61,6 +67,7 @@ beforeEach(() => {
   fakeAuth.getSession.mockReset();
   fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
   fakeAuth.signOut.mockClear();
+  vi.mocked(clearLinkLabelCache).mockClear();
 });
 
 function renderShell(route: string): void {
@@ -138,6 +145,8 @@ describe("AppShell", () => {
     if (menuSignOut === undefined) throw new Error("header menu has no Sign out button");
     await user.click(menuSignOut);
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    // Session-scoped link labels must not survive sign-out.
+    expect(clearLinkLabelCache).toHaveBeenCalled();
   });
 
   it("falls back to the entity list while navigation 404s", async () => {

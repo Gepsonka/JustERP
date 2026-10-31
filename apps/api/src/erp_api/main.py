@@ -13,6 +13,7 @@ from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from erp_api.customization import router as customization_router
 from erp_api.meta import router as meta_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
@@ -92,7 +93,10 @@ def create_app(settings: ApiSettings | None = None) -> FastAPI:
         )
 
     # Navigation first: ``/meta/{entity}`` below would otherwise swallow ``/meta/navigation``.
+    # Custom fields next: ``/{entity}/custom-fields`` sits under the generic
+    # ``/meta/{entity}`` route, so it registers before ``meta_router``.
     app.include_router(navigation_router)
+    app.include_router(customization_router)
     app.include_router(meta_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)

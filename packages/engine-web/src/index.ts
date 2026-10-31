@@ -1,6 +1,9 @@
 export type {
   CompiledView,
   ConflictDetails,
+  CustomField,
+  CustomFieldCreate,
+  CustomFieldPatch,
   Document,
   EntityMeta,
   FieldChoice,
@@ -73,5 +76,5 @@ export type {
   ListParams,
   RequestOptions,
 } from "./api-client.js";
-export { useSessionStore } from "./store/session.js";
+export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

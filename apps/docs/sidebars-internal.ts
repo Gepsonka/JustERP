@@ -12,6 +12,7 @@ const sidebars: SidebarsConfig = {
         "contributing/testing",
         "contributing/ci-scopes",
         "contributing/conventions",
+        "contributing/frontend-links",
       ],
     },
     {
@@ -31,7 +32,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "API",
       link: { type: "doc", id: "api/generic-api" },
-      items: ["api/generic-api", "api/comments"],
+      items: ["api/generic-api", "api/comments", "custom-fields"],
     },
     {
       type: "category",

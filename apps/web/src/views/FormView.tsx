@@ -32,6 +32,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
   HideFieldLabels,
+  LINK_LABEL_TTL_MS,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -40,9 +41,11 @@ import {
   TabsTrigger,
   type StatusTone,
 } from "@justerp/ui";
+import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
+import { CustomizeButton } from "../customization/CustomizeDialog.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
@@ -304,6 +307,9 @@ function FormBody({
         const nextVersion: unknown = saved["version"];
         setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
         reset(values);
+        // This record's title may have changed: drop cached link labels so
+        // triggers pointing at it refetch instead of showing the old name.
+        clearLinkLabelCache();
         pushToast({ title: "Saved", variant: "success" });
       }
     } catch (caught) {
@@ -398,6 +404,7 @@ function FormBody({
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
+            <CustomizeButton entity={entity} entityLabel={meta.label} />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" aria-label="More actions">
@@ -656,9 +663,10 @@ interface FieldControlProps {
 }
 
 function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element | null {
-  const { control, watch } = useFormContext<Record<string, unknown>>();
+  const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
+  const linkLabelCache = useRef(new Map<string, { label: string | null; at: number }>());
   const values = watch();
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   if (!shouldShowField(def.depends_on ?? null, values, { user: null, today })) return null;
@@ -670,21 +678,37 @@ function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element |
     );
   }
   const Resolved: ComponentType<ExtraWidgetProps> = Widget;
+  const siblingField = def.type === "dynamic_link" ? dynamicSiblingField(def) : null;
   return (
     <Controller
       name={def.name}
       control={control}
-      render={({ field, fieldState }) => (
-        <Resolved
-          def={def}
-          value={field.value ?? null}
-          onChange={field.onChange}
-          readOnly={def.read_only}
-          disabled={saving}
-          error={fieldState.error?.message}
-          {...linkExtras(entity, def, targetMetaCache.current)}
-        />
-      )}
+      render={({ field, fieldState }) => {
+        if (siblingField !== null) {
+          return (
+            <Resolved
+              def={def}
+              value={dynamicValue(field.value, values[siblingField])}
+              onChange={(next) => writeDynamicValue(next, field.onChange, siblingField, setValue)}
+              readOnly={def.read_only}
+              disabled={saving}
+              error={fieldState.error?.message}
+              {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+            />
+          );
+        }
+        return (
+          <Resolved
+            def={def}
+            value={field.value ?? null}
+            onChange={field.onChange}
+            readOnly={def.read_only}
+            disabled={saving}
+            error={fieldState.error?.message}
+            {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+          />
+        );
+      }}
     />
   );
 }
@@ -701,49 +725,133 @@ function targetList(def: FieldDef): string[] {
   return raw.filter((item): item is string => typeof item === "string");
 }
 
+async function cachedTargetMeta(
+  cache: Map<string, EntityMeta>,
+  target: string,
+  signal: AbortSignal,
+): Promise<EntityMeta> {
+  const hit = cache.get(target);
+  if (hit !== undefined) return hit;
+  const result = await getApi().getMeta(target, { signal });
+  cache.set(target, result.data);
+  return result.data;
+}
+
+/** Display title for one search hit: the target title field, else `name`, else the id. */
+function toLinkOption(
+  item: Record<string, unknown>,
+  titleField: string | null | undefined,
+): LinkOption {
+  const id = String(item["id"] ?? "");
+  const name = typeof item["name"] === "string" ? item["name"] : null;
+  const title = titleField !== undefined && titleField !== null ? item[titleField] : undefined;
+  return {
+    id,
+    label: typeof title === "string" && title !== "" ? title : (name ?? id),
+    ...(name !== null ? { name } : {}),
+  };
+}
+
 async function searchTarget(
   target: string,
-  cache: Map<string, EntityMeta>,
+  metaCache: Map<string, EntityMeta>,
   query: string,
   signal: AbortSignal,
 ): Promise<LinkOption[]> {
-  let targetMeta = cache.get(target);
-  if (targetMeta === undefined) {
-    const result = await getApi().getMeta(target, { signal });
-    targetMeta = result.data;
-    cache.set(target, targetMeta);
-  }
+  const targetMeta = await cachedTargetMeta(metaCache, target, signal);
   const titleField = targetMeta.title_field ?? targetMeta.search_fields?.[0];
-  const needle = query.trim();
-  const page = await getApi().listDocuments(target, {
-    ...(needle === "" || titleField === undefined
-      ? {}
-      : { filters: { field: titleField, op: "like", value: `%${needle}%` } }),
-    fields: titleField === undefined ? "id" : `id,${titleField}`,
-    limit: 10,
-    signal,
-  });
-  return page.items.map((item) => {
-    const id: unknown = item["id"];
-    const label: unknown = titleField === undefined ? undefined : item[titleField];
-    return {
-      id: typeof id === "string" ? id : String(id ?? ""),
-      label: typeof label === "string" ? label : String(id ?? ""),
-    };
-  });
+  const result = await getApi().searchLinks(target, query, { signal });
+  return result.items.map((item) => toLinkOption(item, titleField));
+}
+
+/**
+ * Title of a stored link id for the combobox trigger, resolved with a plain
+ * get and shared across fields so one form fires one request per id.
+ * Records the caller cannot read resolve to `null` (raw id stays visible)
+ * instead of failing the form. Entries carry the same 60-second TTL as the
+ * widget cache so a mounted form picks up renames and tenant switches.
+ */
+async function loadLinkLabel(
+  target: string,
+  metaCache: Map<string, EntityMeta>,
+  labelCache: Map<string, { label: string | null; at: number }>,
+  id: string,
+  signal: AbortSignal,
+): Promise<string | null> {
+  const hit = labelCache.get(id);
+  if (hit !== undefined) {
+    if (Date.now() - hit.at < LINK_LABEL_TTL_MS) return hit.label;
+    labelCache.delete(id);
+  }
+  const now = Date.now();
+  try {
+    const targetMeta = await cachedTargetMeta(metaCache, target, signal);
+    const doc = await getApi().getDocument(target, id, { signal });
+    const title = recordTitle(targetMeta, doc) ?? id;
+    labelCache.set(id, { label: title, at: now });
+    return title;
+  } catch {
+    labelCache.set(id, { label: null, at: now });
+    return null;
+  }
+}
+
+/**
+ * Sibling column holding a `dynamic_link` field's entity key (§7.2).
+ * Mirrors the backend's `entity_field` / `doctype_field` option lookup.
+ */
+function dynamicSiblingField(def: FieldDef): string | null {
+  for (const key of ["entity_field", "doctype_field"]) {
+    const raw: unknown = def.options?.[key];
+    if (typeof raw === "string" && raw !== "") return raw;
+  }
+  return null;
+}
+
+/** Compose the widget value from the UUID column plus the sibling entity key. */
+function dynamicValue(uuid: unknown, entityKey: unknown): { target: string; id: string } {
+  return {
+    target: typeof entityKey === "string" ? entityKey : "",
+    id: typeof uuid === "string" ? uuid : "",
+  };
+}
+
+/**
+ * Split the widget value back into the UUID column and the sibling
+ * entity-key column. Clearing the document keeps the entity switcher where
+ * it is; picking an entity clears the document (ids are per-entity).
+ */
+function writeDynamicValue(
+  next: unknown,
+  writeUuid: (value: string | null) => void,
+  siblingField: string,
+  setSibling: (field: string, value: unknown, options?: { shouldDirty: boolean }) => void,
+): void {
+  if (typeof next !== "object" || next === null) {
+    writeUuid(null);
+    return;
+  }
+  const record = next as Record<string, unknown>;
+  const target = typeof record["target"] === "string" ? record["target"] : "";
+  const id = typeof record["id"] === "string" ? record["id"] : "";
+  writeUuid(id === "" ? null : id);
+  setSibling(siblingField, target, { shouldDirty: true });
 }
 
 /** Search callbacks for link fields; other types get no extras. */
 function linkExtras(
-  _entity: string,
   def: FieldDef,
-  cache: Map<string, EntityMeta>,
+  metaCache: Map<string, EntityMeta>,
+  labelCache: Map<string, { label: string | null; at: number }>,
 ): Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra> {
   if (def.type === "link") {
     const target = linkTarget(def);
     if (target === null) return {};
     return {
-      onSearch: (query: string, signal: AbortSignal) => searchTarget(target, cache, query, signal),
+      onSearch: (query: string, signal: AbortSignal) =>
+        searchTarget(target, metaCache, query, signal),
+      loadLabel: (id: string, signal: AbortSignal) =>
+        loadLinkLabel(target, metaCache, labelCache, id, signal),
     };
   }
   if (def.type === "dynamic_link") {
@@ -752,7 +860,9 @@ function linkExtras(
     return {
       targets: targets.map((key) => ({ key, label: key })),
       onSearchTarget: (target: string, query: string, signal: AbortSignal) =>
-        searchTarget(target, cache, query, signal),
+        searchTarget(target, metaCache, query, signal),
+      loadLabelTarget: (target: string, id: string, signal: AbortSignal) =>
+        loadLinkLabel(target, metaCache, labelCache, id, signal),
     };
   }
   return {};
