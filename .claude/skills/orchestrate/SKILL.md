@@ -73,6 +73,16 @@ Every ticket gets its own local Supabase stack (database with the real auth sche
 - Ports: ten per issue from 56000 (`56000 + (issue % 300) * 10`: API first, database second). Tokens from one stack are rejected by every other one (different issuer), which is how isolation shows.
 - The shared dev stack (`supabase start` in the main checkout, ports 54321/54322) is for the orchestrator's own `erp dev` only.
 
+## The 40-minute check timer (always armed)
+
+The main agent must never lose track of the pi agents. **Whenever you dispatch an agent (`dispatch.sh`) or send feedback (`feedback.sh`), make sure a check timer is armed**, and re-arm it at the end of every check:
+
+1. Call `CronList`. If a one-shot check job is already pending, you are done.
+2. Otherwise run `.claude/skills/orchestrate/scripts/next-check.sh` (prints the cron expression 40 minutes from now) and call `CronCreate` with `recurring: false`, that expression, and as the prompt the whole text of `.claude/skills/orchestrate/check-prompt.md`.
+3. When the timer fires, the prompt tells you to inspect every ticket (status, commits, idle time, final report, API errors, load, stacks), unstick or restart agents, review finished ones, dispatch the next ticket if there is room, log the result in `.orchestrator/progress.md`, and arm the next timer (its last step).
+
+Why a chain of one-shots and not one recurring job: cron fires at fixed minutes, so `*/40` gives uneven gaps and the scheduler adds a per-job delay; each one-shot is placed exactly 40 minutes after the previous check. The timers live in the session (`CronCreate` is session-only): after a restart, or whenever `CronList` is empty and agents exist, arm one first thing. `dispatch.sh` prints a reminder as a safety net. Change the interval only with the user's say-so (`ORCH_CHECK_MINUTES`).
+
 ## 3. Review
 
 When an agent finishes, read its final report at the end of `.orchestrator/issue-<n>/round-<k>.log`, then run the checks:
