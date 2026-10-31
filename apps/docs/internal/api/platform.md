@@ -78,9 +78,10 @@ and the audit trail (`requested_by`, timestamps, operation, result):
   stepwise so polling sees the run move.
 - `log` (text): safe one-line entries, never secrets. `error`: the failure
   reason (truncated), also safe.
-- RLS is forced with **no** engine policy: tenant-scoped engine sessions
-  see no rows, so tenant admins cannot read platform jobs. Only
-  owner-level platform paths touch the table.
+- RLS is forced with an explicit fail-closed engine policy (`USING
+  (false)`, migration `0039`): tenant-scoped engine sessions see no
+  rows — engine reads fail denied — so tenant admins cannot read
+  platform jobs. Only owner-level platform paths touch the table.
 
 ## Safety rules
 
