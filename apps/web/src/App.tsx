@@ -1,9 +1,12 @@
 import type { JSX } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { ErrorBoundary } from "@justerp/ui";
 import { AuthProvider, RequireAuth } from "./app/auth.js";
 import { AppShell } from "./app/AppShell.js";
 import { HomePage } from "./app/HomePage.js";
 import { LoginPage } from "./app/LoginPage.js";
+import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
+import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage } from "./views/pages.js";
 import { WidgetGallery } from "./gallery.js";
 
@@ -11,7 +14,14 @@ import { WidgetGallery } from "./gallery.js";
 export function AppRoutes(): JSX.Element {
   return (
     <Routes>
-      <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/login"
+        element={
+          <RouteBoundary name="route:login">
+            <LoginPage />
+          </RouteBoundary>
+        }
+      />
       <Route
         element={
           <RequireAuth>
@@ -19,10 +29,38 @@ export function AppRoutes(): JSX.Element {
           </RequireAuth>
         }
       >
-        <Route path="/" element={<HomePage />} />
-        <Route path="/app/:entity" element={<ListPage />} />
-        <Route path="/app/:entity/new" element={<FormPage />} />
-        <Route path="/app/:entity/:id" element={<FormPage />} />
+        <Route
+          path="/"
+          element={
+            <RouteBoundary name="route:home">
+              <HomePage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/:entity"
+          element={
+            <RouteBoundary name="route:list">
+              <ListPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/:entity/new"
+          element={
+            <RouteBoundary name="route:form-new">
+              <FormPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/:entity/:id"
+          element={
+            <RouteBoundary name="route:form-detail">
+              <FormPage />
+            </RouteBoundary>
+          }
+        />
       </Route>
       <Route path="*" element={<p role="alert">Page not found.</p>} />
     </Routes>
@@ -37,11 +75,19 @@ export function App(): JSX.Element {
   if (import.meta.env.DEV && window.location.search.includes("gallery")) {
     return <WidgetGallery />;
   }
+  // Last resort: the whole app crashed. The fallback offers a Reload —
+  // per-route boundaries above handle everything below this line.
   return (
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
+    <ErrorBoundary
+      name="app"
+      fallback={(props) => <AppErrorFallback {...props} />}
+      onError={(error) => reportError(error, { boundary: "app" })}
+    >
+      <AuthProvider>
+        <BrowserRouter>
+          <AppRoutes />
+        </BrowserRouter>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 }

@@ -291,6 +291,38 @@ function useRealtimeInvalidation(entity: string, documentId: DocumentId | undefi
 
 ---
 
+# Error boundaries (required, not optional)
+
+One failing panel must never unmount the page. `packages/ui` owns the
+`ErrorBoundary` class component (`getDerivedStateFromError`, a `reset`
+key via `resetKeys`, a `fallback` render prop, an optional `onError`
+hook) and the themed default fallback (`role="alert"`, "Something went
+wrong in this section", Retry, technical details in development only —
+never a raw stack trace in production).
+
+- **Panels that load data get a boundary; widgets render inside one.**
+  The app, every route element (reset on pathname change), the Activity
+  panel, each Home chart card, each link-widget popover, the Customize
+  dialog, and every form field widget each render inside their own
+  `ErrorBoundary`, so one crash degrades to a fallback with Retry while
+  siblings keep working and the form stays saveable.
+- **Failed lazy chunks and failed queries get their own retry.**
+  Dynamic imports go through `lazyWithRetry` (a fresh `React.lazy` per
+  attempt, so Retry re-imports instead of replaying a cached rejection)
+  with chunk-aware copy ("Could not load this part of the app.");
+  query errors keep their existing inline error states with refetch.
+- **Errors log through one function** (`reportError(error, context)` in
+  `apps/web/src/app/`): `console.error` in development, a hook point for
+  the future reporting service in production. Context is route, entity
+  and boundary name only — never request bodies, tokens or user data.
+- Tests: a throwing child leaves siblings working, Retry re-renders,
+  reset on key change, `role="alert"`, no stack in production mode,
+  plus a Playwright spec that breaks one panel/widget/chunk at a time
+  (dev-only `?throwWidget=<field>` and `?throwChunk` flags) and asserts
+  the rest of the page keeps working at 1280px and 375px.
+
+---
+
 # Performance
 
 - Code-split module pages (route-level lazy loading).

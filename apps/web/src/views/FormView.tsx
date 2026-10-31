@@ -32,6 +32,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  ErrorBoundary,
   HideFieldLabels,
   LINK_LABEL_TTL_MS,
   Skeleton,
@@ -48,6 +49,7 @@ import { useDocument, useEntityMeta, useEntityView } from "../engine/metadata.js
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
+import { reportError } from "../app/reportError.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps & Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
@@ -415,7 +417,18 @@ function FormBody({
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
-            <CustomizeButton entity={entity} entityLabel={meta.label} />
+            <ErrorBoundary
+              name="customize-dialog"
+              onError={(error) =>
+                reportError(error, {
+                  route: window.location.pathname,
+                  entity,
+                  boundary: "customize-dialog",
+                })
+              }
+            >
+              <CustomizeButton entity={entity} entityLabel={meta.label} />
+            </ErrorBoundary>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="ghost" size="icon" aria-label="More actions">
@@ -498,7 +511,21 @@ function FormBody({
                 <CardTitle className="text-[15px]">Activity</CardTitle>
               </CardHeader>
               <CardContent>
-                <ActivityPanel entity={entity} documentId={documentId} />
+                {/* A malformed timeline response must blank the panel,
+                    never the form (issue 183): the boundary keeps every
+                    field editable and the form saveable. */}
+                <ErrorBoundary
+                  name="activity-panel"
+                  onError={(error) =>
+                    reportError(error, {
+                      route: window.location.pathname,
+                      entity,
+                      boundary: "activity-panel",
+                    })
+                  }
+                >
+                  <ActivityPanel entity={entity} documentId={documentId} />
+                </ErrorBoundary>
               </CardContent>
             </Card>
           </aside>
@@ -680,6 +707,31 @@ interface FieldControlProps {
 }
 
 function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element | null {
+  const boundary = `field:${def.name}`;
+  return (
+    // One failing field widget degrades to an inline alert — the other
+    // fields stay editable and the form stays saveable. The inner
+    // component owns the throw (including the dev-only `?throwWidget`
+    // injection), so the boundary above is always mounted to catch it.
+    <ErrorBoundary
+      name={boundary}
+      resetKeys={[entity, def.name]}
+      onError={(error) => reportError(error, { route: window.location.pathname, entity, boundary })}
+      fallback={({ reset }) => (
+        <div role="alert" className="flex flex-col items-start gap-1 text-sm">
+          <p className="text-muted-foreground">Could not show this field.</p>
+          <Button type="button" variant="outline" size="sm" onClick={reset}>
+            Retry
+          </Button>
+        </div>
+      )}
+    >
+      <FieldControlInner entity={entity} def={def} saving={saving} />
+    </ErrorBoundary>
+  );
+}
+
+function FieldControlInner({ entity, def, saving }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
@@ -696,6 +748,16 @@ function FieldControl({ entity, def, saving }: FieldControlProps): JSX.Element |
   }
   const Resolved: ComponentType<ExtraWidgetProps> = Widget;
   const siblingField = def.type === "dynamic_link" ? dynamicSiblingField(def) : null;
+  // Test-only failure injection (issue 183): honoured in dev builds only,
+  // so Playwright can prove one broken widget leaves the form usable.
+  // Production builds ignore the parameter (`import.meta.env.DEV` gates it).
+  if (
+    import.meta.env.DEV &&
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("throwWidget") === def.name
+  ) {
+    throw new Error(`Forced widget failure for field "${def.name}" (?throwWidget, dev only).`);
+  }
   return (
     <Controller
       name={def.name}

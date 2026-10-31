@@ -137,6 +137,17 @@ export type {
   ChartTheme,
   ChartToken,
 } from "./components/chart.js";
+export {
+  DefaultErrorFallback,
+  ErrorBoundary,
+  isChunkLoadError,
+} from "./components/error-boundary.js";
+export type {
+  ErrorBoundaryFallbackProps,
+  ErrorBoundaryProps,
+} from "./components/error-boundary.js";
+export { lazyWithRetry } from "./components/lazy-with-retry.js";
+export type { LazyWithRetryOptions } from "./components/lazy-with-retry.js";
 export { StatusBadge } from "./components/status-badge.js";
 export type { StatusBadgeProps, StatusTone } from "./components/status-badge.js";
 export { ConfirmDialog } from "./components/confirm-dialog.js";
