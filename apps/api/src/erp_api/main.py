@@ -32,6 +32,7 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
+from erp_api.transfer import router as transfer_router
 
 
 @asynccontextmanager
@@ -113,6 +114,7 @@ def create_app(
     app.include_router(modules_router)
     app.include_router(openapi_router)
     app.include_router(resource_router)
+    app.include_router(transfer_router)
     app.include_router(session_router)
     app.include_router(settings_router)
     if module_routers is None:
