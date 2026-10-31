@@ -7,6 +7,13 @@ require_issue "${1:-}"
 
 [[ "$(cat "$STATE/status" 2>/dev/null)" != "running" ]] || { echo "issue #$ISSUE is still running" >&2; exit 1; }
 
+# Stop the ticket's manual-test servers (serve.sh): a running Vite keeps writing into the worktree and makes
+# `git worktree remove` fail with "Directory not empty".
+read -r serve_web serve_api <<<"$(ports "$ISSUE")"
+pkill -f -- "--port $serve_web --strictPort" 2>/dev/null || true
+pkill -f -- "uvicorn erp_api.main:app --host 127.0.0.1 --port $serve_api" 2>/dev/null || true
+sleep 1
+
 # Free the ticket's private Supabase stack (containers and data); best effort.
 "$SKILL_DIR/scripts/branch-stack.sh" down "$ISSUE" > /dev/null 2>&1 || true
 

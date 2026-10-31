@@ -78,6 +78,8 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
       const specs: ColumnSpec[] = [];
       for (const child of tableChildren) {
         if ("column" in child) {
+          // A tenant `view_patch` may hide list columns, like form fields (#41).
+          if (child.column.hidden === true) continue;
           const def = fieldByName(meta, child.column.field);
           if (def === undefined) continue;
           specs.push({

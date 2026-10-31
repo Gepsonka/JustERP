@@ -11,9 +11,13 @@ tightening shapes so the two fixtures never drift apart.
 Kind coverage (11 kinds):
 
 - ``custom_field``: select with a default (exercises options + default).
-- ``property_override``: tighten ``title.required`` to True.
-- ``view_patch`` (form): hide a form element (form layout).
-- ``view_patch`` (list): hide a list column (list view columns).
+- ``property_override``: tighten ``title.required`` to True, plus a
+  free ``title.label`` rename (issue #41: the field manager writes
+  renames as label overrides).
+- ``view_patch`` (form): rename + reorder + hide form elements — the
+  op shapes the #41 layout editor emits (``set_props``, ``move``,
+  ``hide``).
+- ``view_patch`` (list): rename + reorder + hide list columns.
 - ``naming_override``: replace the series.
 - ``permission_rule``: read-only grant (permission change, tightened).
 - ``record_rule``: filter to one value (validation rule shape).
@@ -118,15 +122,22 @@ def upgrade_customizations_for(
     list_element: str = "c_code",
     kanban_element: str = "k_title",
     custom_field_name: str = "x_topic",
+    form_move_target: str | None = None,
+    list_move_target: str | None = None,
 ) -> list[tuple[str, str, dict[str, Any]]]:
     """Return ``(kind, target, payload)`` rows covering every registry kind.
 
     ``view_patch`` appears once per given layout (form, list, and kanban
     when ``kanban_key`` is set) so every layout shape is exercised; every
-    other kind appears once. Targets follow the longest-prefix rule (§8):
-    entity key for entity-scoped rows, view key for view patches. The
-    ``field``/element names bind the fixture to a real entity for the
-    previous-release flow (defaults target the scratch Widget).
+    other kind appears once, except ``property_override`` which appears
+    twice (a tighten plus a free rename). Targets follow the
+    longest-prefix rule (§8): entity key for entity-scoped rows, view key
+    for view patches. The ``field``/element names bind the fixture to a
+    real entity for the previous-release flow (defaults target the scratch
+    Widget). ``form_move_target``/``list_move_target`` add a ``move`` op
+    against a second element the caller knows survives the upgrade; when
+    omitted (the previous-release flow, which only discovers one element
+    per layout) the rows stay hide + rename.
     """
     rows: list[tuple[str, str, dict[str, Any]]] = []
     for kind in CUSTOMIZATION_KINDS:
@@ -140,17 +151,53 @@ def upgrade_customizations_for(
             validated["name"] = custom_field_name
             rows.append((kind, entity_key, validated))
             continue
+        if kind == "property_override":
+            rows.append((kind, entity_key, dict(validated)))
+            # A free rename on the same field: proves rename overrides
+            # survive upgrades and orphan together with the tighten when
+            # the field is dropped (issue #41).
+            rename = validate_customization_payload(
+                kind,
+                {"field": field, "property": "label", "value": "Tenant label"},
+                source=f"upgrade-fixture ({kind})",
+            )
+            assert isinstance(rename, dict)
+            rows.append((kind, entity_key, dict(rename)))
+            continue
         if kind == "view_patch":
             # One row per layout shape. The kanban row is the orphan
             # scenario's target: v2 drops kanban, so exactly this row
             # orphans (a patch whose view lives but whose element is
             # gone is a compile error, not an orphan — §8 — so the
-            # form/list rows hide elements that survive the upgrade).
-            layouts = [(form_key, form_element), (list_key, list_element)]
+            # form/list rows only touch elements that survive the
+            # upgrade). The form/list rows carry the op shapes the #41
+            # layout editor emits: rename (set_props), reorder (move),
+            # hide — in that order, since hiding retires the element.
+            layouts = [
+                (form_key, form_element, form_move_target),
+                (list_key, list_element, list_move_target),
+            ]
             if kanban_key is not None:
-                layouts.append((kanban_key, kanban_element))
-            for target, ref in layouts:
-                payload = {"operations": [{"op": "hide", "ref": ref}]}
+                layouts.append((kanban_key, kanban_element, None))
+            for target, ref, move_target in layouts:
+                operations: list[dict[str, Any]] = [
+                    {
+                        "op": "set_props",
+                        "ref": ref,
+                        "props": {"label": "Tenant label"},
+                    },
+                ]
+                if move_target is not None and move_target != ref:
+                    operations.append(
+                        {
+                            "op": "move",
+                            "ref": ref,
+                            "target": move_target,
+                            "position": "before",
+                        }
+                    )
+                operations.append({"op": "hide", "ref": ref})
+                payload = {"operations": operations}
                 validated = validate_customization_payload(
                     kind, payload, source=f"upgrade-fixture ({kind})"
                 )

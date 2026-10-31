@@ -11,12 +11,16 @@ once, for your tenant only. Other tenants never see it.
 ## Opening Customize
 
 On any list, choose the **Customize** button (visible to Tenant Admins
-only). The dialog has two tabs:
+only). The dialog has four tabs:
 
 - **Add field** — the create form (or the edit form when you are editing
   an existing field).
 - **Fields (N)** — your tenant's custom fields for this record type, with
   edit and deactivate actions.
+- **Layout** — rearrange the current form (see
+  [Customizing forms](customizing-forms.md)).
+- **Overrides** — property overrides on standard fields and orphaned
+  customizations (see [Customizing forms](customizing-forms.md)).
 
 ## Adding a field
 

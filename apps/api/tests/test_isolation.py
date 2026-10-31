@@ -30,10 +30,12 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -140,6 +142,25 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/meta/{entity}/custom-fields/{field_name}": (
         "test_custom_field_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/meta/{entity}/customizations": ("test_layout_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/view-patches": ("test_layout_routes_are_tenant_scoped",),
+    "PATCH /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/{entity}/property-overrides": ("test_layout_routes_are_tenant_scoped",),
+    "PATCH /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/meta/{entity}/property-overrides/{field}/{prop}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/meta/{entity}/customizations/preview": ("test_layout_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/{entity}/orphans": ("test_layout_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/customizations/{customization_id}": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
+    "POST /api/v1/meta/{entity}/customizations/{customization_id}/repoint": (
+        "test_layout_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
     "GET /api/v1/openapi.json": (
         "test_tenant_openapi_never_leaks_custom_fields",
@@ -151,6 +172,21 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
     "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
+    "POST /api/v1/webhooks/subscriptions": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "GET /api/v1/webhooks/subscriptions/{subscription_id}/deliveries": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/subscriptions/{subscription_id}/test": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/subscriptions/{subscription_id}/secret/rotate": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/deliveries/{delivery_id}/redeliver": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
     "GET /api/v1/modules": (
         "test_module_catalog_is_tenant_scoped",
         "test_module_enable_disable_are_tenant_scoped",
@@ -172,6 +208,10 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /api/v1/me": "returns only the caller's own identity (see test below)",
     "GET /api/v1/session/tenants": (
         "returns only the caller's own memberships (id/name/slug), like /me"
+    ),
+    "GET /api/v1/webhooks/event-types": (
+        "tenant-independent event-type catalog (standard kinds over the "
+        "caller's own installed entities); no stored tenant rows"
     ),
 }
 
@@ -290,6 +330,16 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await delete_widget_rows(admin, tenant["tenant_id"])
+                await admin.execute(
+                    "DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.webhook_subscription WHERE tenant_id = $1",
+                    tenant["tenant_id"],
+                )
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -760,6 +810,133 @@ async def test_custom_field_routes_are_tenant_scoped(seed: dict[str, Any]) -> No
     assert listed_a.status_code == 200, listed_a.text
     assert [item["name"] for item in listed_a.json()] == ["vip_code"]
     assert listed_a.json()[0]["label"] == "VIP"
+
+
+async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B can neither see nor touch tenant A's layout rows (issue #41)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    try:
+        created_patch = await _request(
+            app_a,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/view-patches",
+            json={"view": "form", "operations": [{"op": "hide", "ref": "f_phone"}]},
+        )
+        assert created_patch.status_code == 201, created_patch.text
+        patch_id = created_patch.json()["id"]
+        created_override = await _request(
+            app_a,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/property-overrides",
+            json={"field": "email", "property": "required", "value": True},
+        )
+        assert created_override.status_code == 201, created_override.text
+
+        # B's lists are empty: A's rows never leak.
+        for path in (
+            f"/api/v1/meta/{WIDGET}/customizations",
+            f"/api/v1/meta/{WIDGET}/orphans",
+        ):
+            listed_b = await _request(app_b, "GET", path)
+            assert listed_b.status_code == 200, listed_b.text
+            assert listed_b.json() == []
+
+        # B's writes against A's rows miss: A's rows stay untouched.
+        assert (
+            await _request(
+                app_b,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/view-patches/form",
+                json={"operations": [{"op": "hide", "ref": "f_email"}]},
+            )
+        ).status_code == 404
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/view-patches/form")
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/property-overrides/email/required",
+                json={"value": False},
+            )
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b, "DELETE", f"/api/v1/meta/{WIDGET}/property-overrides/email/required"
+            )
+        ).status_code == 404
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{patch_id}")
+        ).status_code == 404
+        assert (
+            await _request(
+                app_b,
+                "POST",
+                f"/api/v1/meta/{WIDGET}/customizations/{patch_id}/repoint",
+                json={"target": "form"},
+            )
+        ).status_code == 404
+
+        # B's preview is a dry run against B's own metadata: 200, nothing persists.
+        preview = await _request(
+            app_b,
+            "POST",
+            f"/api/v1/meta/{WIDGET}/customizations/preview",
+            json={
+                "kind": "view_patch",
+                "view": "form",
+                "operations": [{"op": "hide", "ref": "f_email"}],
+            },
+        )
+        assert preview.status_code == 200, preview.text
+        listed_b = await _request(app_b, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert listed_b.status_code == 200, listed_b.text
+        assert listed_b.json() == []
+
+        # A's rows are untouched, and A can update, re-point and discard its own.
+        listed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert listed_a.status_code == 200, listed_a.text
+        assert sorted(item["kind"] for item in listed_a.json()) == [
+            "property_override",
+            "view_patch",
+        ]
+        assert (
+            await _request(
+                app_a,
+                "PATCH",
+                f"/api/v1/meta/{WIDGET}/view-patches/form",
+                json={"operations": [{"op": "hide", "ref": "f_phone"}]},
+            )
+        ).status_code == 200
+        # The update replaces the row, so the patch has a new id: refetch it.
+        refreshed_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/customizations")
+        assert refreshed_a.status_code == 200, refreshed_a.text
+        patch_id = next(item["id"] for item in refreshed_a.json() if item["kind"] == "view_patch")
+        assert (
+            await _request(
+                app_a,
+                "POST",
+                f"/api/v1/meta/{WIDGET}/customizations/{patch_id}/repoint",
+                json={"target": "form"},
+            )
+        ).status_code == 200
+        override_id = next(
+            item["id"] for item in listed_a.json() if item["kind"] == "property_override"
+        )
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}")
+        ).status_code == 204
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
 
 
 async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) -> None:
@@ -1518,3 +1695,66 @@ async def test_settings_patch_never_leaks_across_tenants(
         assert (mode_a, mode_b) == ("auto", "manual")
     finally:
         await _drop_settings_scratch(admin, seed)
+
+
+async def test_webhook_subscription_cross_tenant_is_404_and_unchanged(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tenant B can neither see nor touch tenant A's subscriptions or deliveries."""
+    monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HTTP", "true")
+    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HOSTS", "127.0.0.1, localhost")
+    get_webhook_settings.cache_clear()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(
+        app_a,
+        "POST",
+        "/api/v1/webhooks/subscriptions",
+        json={
+            "title": "Iso hook",
+            "target_url": "http://127.0.0.1:9/hook",
+            "event_types": ["*"],
+            "active": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    sub_id = created.json()["id"]
+    assert created.json()["secret"]
+
+    foreign = [
+        ("GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries"),
+        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/test"),
+        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/secret/rotate"),
+        ("POST", f"/api/v1/webhooks/deliveries/{uuid.uuid4()}/redeliver"),
+    ]
+    for method, path in foreign:
+        response = await _request(app_b, method, path)
+        assert response.status_code == 404, (method, path, response.text)
+
+    # Tenant B's own subscription works and starts with an empty log.
+    mine = await _request(
+        app_b,
+        "POST",
+        "/api/v1/webhooks/subscriptions",
+        json={
+            "title": "B hook",
+            "target_url": "http://127.0.0.1:9/hook",
+            "event_types": ["*"],
+            "active": True,
+        },
+    )
+    assert mine.status_code == 201, mine.text
+    log_b = await _request(
+        app_b, "GET", f"/api/v1/webhooks/subscriptions/{mine.json()['id']}/deliveries"
+    )
+    assert log_b.status_code == 200, log_b.text
+    assert log_b.json()["deliveries"] == []
+    assert log_b.json()["secret_configured"] is True
+
+    # Tenant A's subscription and secret are unchanged.
+    log_a = await _request(app_a, "GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries")
+    assert log_a.status_code == 200, log_a.text
+    assert log_a.json()["deliveries"] == []
+    assert log_a.json()["secret_configured"] is True

@@ -34,6 +34,7 @@ from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
+from erp_api.webhooks import router as webhooks_router
 
 
 @asynccontextmanager
@@ -119,6 +120,9 @@ def create_app(
     app.include_router(session_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
+    # Outbound webhooks (issue #55): Tenant Admin endpoints for the
+    # subscription admin UI (event types, secret, test, deliveries).
+    app.include_router(webhooks_router)
     if module_routers is None:
         module_routers = get_module_router_registrations()
     mount_module_routers(app, module_routers)

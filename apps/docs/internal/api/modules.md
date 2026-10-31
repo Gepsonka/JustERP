@@ -32,7 +32,17 @@ A catalog row carries the manifest display fields (`application`,
 `meta.tenant_module`), and `dependents` — the enabled modules that would
 also be disabled if this one were disabled. The detail response adds
 `description`, `author`, `website`, `version`, `depends`, `auto_install`,
-and `demo`.
+`demo`, plus what the module provides:
+
+- `provides_entities`: `[{key, label}]` — the union of the manifest's
+  `provides.entities` (the only source for modules that are not
+  installed) and the module's rows in `meta.entity` (the installed
+  truth, carrying labels). Only entities the caller may read are
+  returned, using the same `read`-grant check as navigation, so a
+  plain member never learns entity labels they may not read.
+- `provides_roles`: the manifest's `provides.roles` as-is. Roles have
+  no per-module installed state (`core.role` is per tenant) and are
+  assignment labels, not data.
 
 ## Enable
 

@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
@@ -10,6 +10,7 @@ import {
   fieldLabel,
   recordTitle,
   shouldShowField,
+  Slot,
   useSessionStore,
   useUiStore,
   useWidget,
@@ -105,6 +106,26 @@ function isEditable(field: FieldDef): boolean {
   return field.read_only !== true && field.type !== "computed";
 }
 
+/**
+ * Query-param prefill for new documents (issue #56): the calendar's
+ * empty-day click links to `/new?{date_field}=YYYY-MM-DD`. Only editable
+ * top-level fields apply, and explicit values win over defaults — never
+ * over a saved document.
+ */
+function applyPrefill(
+  meta: EntityMeta,
+  initial: Record<string, unknown>,
+  params: URLSearchParams,
+): Record<string, unknown> {
+  const next = { ...initial };
+  for (const field of meta.fields) {
+    if (!isEditable(field)) continue;
+    const raw = params.get(field.name);
+    if (raw !== null && raw !== "") next[field.name] = raw;
+  }
+  return next;
+}
+
 /** Blank values for a new document, honoring field defaults. */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
   const values: Record<string, unknown> = {};
@@ -164,6 +185,9 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
     entities: [entity],
     documentId: settings ? settingsDocId : documentId,
   });
+  // Unconditional (hook order): the calendar's empty-day link carries the
+  // date as a query param (`/new?{date_field}=YYYY-MM-DD`).
+  const [searchParams] = useSearchParams();
 
   const meta = metaQuery.data?.data;
   const doc = settings ? settingsQuery.data : documentId === null ? undefined : docQuery.data;
@@ -236,10 +260,11 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   }
 
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);
-  const initial =
+  const blank =
     doc === undefined || (!settings && documentId === null)
-      ? blankValues(meta)
+      ? applyPrefill(meta, blankValues(meta), searchParams)
       : documentValues(meta, doc);
+  const initial = blank;
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
   const title = settings || doc === undefined ? null : recordTitle(meta, doc);
   const rawName = doc?.["name"];
@@ -600,6 +625,23 @@ function FormBody({
           </aside>
         )}
       </div>
+      {/* Module panels (e.g. the webhook delivery log on
+          core.WebhookSubscription, issue #55): nothing renders unless an
+          enabled module contributes to `{entity}.form.footer`. */}
+      {documentId !== null && (
+        <ErrorBoundary
+          name="form-footer"
+          onError={(error) =>
+            reportError(error, {
+              route: window.location.pathname,
+              entity,
+              boundary: "form-footer",
+            })
+          }
+        >
+          <Slot name={`${entity}.form.footer`} entity={entity} documentId={documentId} />
+        </ErrorBoundary>
+      )}
     </section>
   );
 }
@@ -614,20 +656,32 @@ interface FormNodesProps {
   form: FormHandle;
 }
 
+/** A tenant `view_patch` hid this element (`hidden: true` is reversible, #41). */
+function isHiddenNode(node: LayoutNode): boolean {
+  if ("tab" in node) return node.tab.hidden === true;
+  if ("section" in node) return node.section.hidden === true;
+  if ("field" in node) return node.field.hidden === true;
+  if ("table" in node) return node.table.hidden === true;
+  if ("column" in node) return node.column.hidden === true;
+  return false;
+}
+
 function FormNodes({ entity, meta, nodes, saving, form }: FormNodesProps): JSX.Element {
   return (
     <>
-      {nodes.map((node, index) => (
-        // eslint-disable-next-line react/no-array-index-key
-        <LayoutNodeView
-          key={nodeKey(node, index)}
-          entity={entity}
-          meta={meta}
-          node={node}
-          saving={saving}
-          form={form}
-        />
-      ))}
+      {nodes
+        .filter((node) => !isHiddenNode(node))
+        .map((node, index) => (
+          // eslint-disable-next-line react/no-array-index-key
+          <LayoutNodeView
+            key={nodeKey(node, index)}
+            entity={entity}
+            meta={meta}
+            node={node}
+            saving={saving}
+            form={form}
+          />
+        ))}
     </>
   );
 }
@@ -637,7 +691,9 @@ function nodeKey(node: LayoutNode, index: number): string {
   if ("section" in node) return `section:${node.section.id}`;
   if ("field" in node) return `field:${node.field.id}`;
   if ("table" in node) return `table:${node.table.id}`;
-  return `column:${node.column.id}:${index}`;
+  if ("column" in node) return `column:${node.column.id}:${index}`;
+  if ("kanban" in node) return `kanban:${node.kanban.id}`;
+  return `calendar:${node.calendar.id}`;
 }
 
 interface LayoutNodeViewProps {
@@ -664,7 +720,10 @@ function LayoutNodeView({
   if ("field" in node) {
     const def = meta.fields.find((field) => field.name === node.field.field);
     if (def === undefined) return null;
-    return <FieldControl entity={entity} def={def} saving={saving} />;
+    // A tenant layout rename (`set_props { label }`, #41) wins over the
+    // field definition, like the list renderer already does for columns.
+    const labelled = node.field.label !== undefined ? { ...def, label: node.field.label } : def;
+    return <FieldControl entity={entity} def={labelled} saving={saving} />;
   }
   return null;
 }

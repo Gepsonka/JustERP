@@ -26,6 +26,7 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import (
     CompiledEntity,
+    CompiledField,
     get_compiled_entity,
     invalidate_cached_entity,
 )
@@ -469,3 +470,860 @@ async def delete_custom_field(
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return None
+
+
+# ---------------------------------------------------------------------------
+# Form layout (view_patch) and field property overrides (issue #41).
+#
+# The Customize dialog's "Form layout" and field-manager tabs build on
+# these endpoints. They follow the custom-field style above: tenant-scoped
+# through RLS on ``meta.customization``, ``Tenant Admin`` for writes, the
+# shared kind registry plus the patch engine for validation (reusing the
+# same functions the compiler calls, never a parallel mechanism), and
+# cache invalidation on every write (the audit trail comes from the
+# ``audit_change`` trigger on the table, like custom fields).
+#
+# A tenant holds at most one ``view_patch`` row per view (Save upserts it;
+# Reset deletes it) and at most one ``property_override`` row per
+# (field, property) pair. Renaming a label in the layout editor is a
+# ``set_props`` view op on the element (the form renderer prefers the
+# element label, like the list does) — not a property override — so one
+# saved patch carries the whole layout change.
+# ---------------------------------------------------------------------------
+
+_VIEW_PATCH_KIND: Final = "view_patch"
+_PROPERTY_OVERRIDE_KIND: Final = "property_override"
+
+#: Properties the field manager lets a tenant override on a module-defined
+#: field. The engine accepts a wider set (``unique``, ``permlevel``,
+#: ``max_length``, ``options``); those stay API-locked and are shown as
+#: locked in the UI with the reason, so the surface here stays to what a
+#: no-code admin can safely change. ``type``/``target``/``storage`` are
+#: structural and always rejected (immutability errors, not silent skips).
+_OVERRIDABLE_PROPERTIES: Final = frozenset(
+    {"label", "required", "read_only", "in_list_view", "in_filter", "default"}
+)
+
+
+class ViewPatchCreate(BaseModel):
+    """Body for creating the tenant's patch for one view. Unknown fields rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    view: str
+    operations: list[dict[str, Any]]
+
+
+class ViewPatchUpdate(BaseModel):
+    """Body for replacing the tenant's patch for one view. Unknown fields rejected."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    operations: list[dict[str, Any]]
+
+
+class ViewPatchResponse(BaseModel):
+    """The tenant's patch for one view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    view: str
+    target: str
+    operations: list[dict[str, Any]]
+    orphaned: bool = False
+
+
+class PropertyOverrideCreate(BaseModel):
+    """Body for overriding one property of a module-defined field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field: str
+    property: str
+    value: Any
+
+
+class PropertyOverrideUpdate(BaseModel):
+    """Body for changing an existing property override."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    value: Any
+
+
+class PropertyOverrideResponse(BaseModel):
+    """One property override on a module-defined field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    field: str
+    property: str
+    value: Any
+    orphaned: bool = False
+
+
+class CustomizationItem(BaseModel):
+    """One tenant customization row in entity scope (any kind)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: str
+    target: str
+    payload: dict[str, Any]
+    orphaned: bool = False
+    orphan_reason: str | None = None
+
+
+class CustomizationPreviewRequest(BaseModel):
+    """Preview a patch or override without persisting it.
+
+    ``kind`` is ``view_patch`` (needs ``view`` + ``operations``) or
+    ``property_override`` (needs ``field`` + ``property`` + ``value``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str
+    view: str | None = None
+    operations: list[dict[str, Any]] | None = None
+    field: str | None = None
+    property: str | None = None
+    value: Any = None
+
+
+class RepointRequest(BaseModel):
+    """Re-point an orphaned customization at a live target.
+
+    ``view_patch`` rows take ``target`` (a view short name or full key);
+    ``property_override`` rows take ``field`` (a live module-defined field).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    target: str | None = None
+    field: str | None = None
+
+
+def _view_key(entity: str, view: Any) -> str:
+    """Normalize a view reference to its full key (``"{entity}.form"``).
+
+    Accepts the short name (``"form"``) or the full key; anything outside
+    the entity's namespace is rejected so one entity can never patch
+    another entity's view.
+    """
+    if not isinstance(view, str) or not view.strip():
+        raise _field_error("view", "view must be a non-empty string")
+    short = view.strip()
+    if "." in short:
+        if short != entity and not short.startswith(entity + "."):
+            raise _field_error("view", f"view {short!r} does not belong to {entity!r}")
+        return short
+    return f"{entity}.{short}"
+
+
+def _short_view(entity: str, target: str) -> str:
+    """The UI-facing view name (``"form"`` for ``"{entity}.form"``)."""
+    if target.startswith(entity + "."):
+        return target[len(entity) + 1 :]
+    return target
+
+
+def _as_validation_error(exc: Exception, *, field: str) -> errors.ValidationError:
+    """Convert a patch-engine failure into the 400 envelope the UI renders."""
+    ref = getattr(exc, "ref", None)
+    return errors.ValidationError(
+        str(exc),
+        field_errors=[{"field": str(ref) if ref else field, "message": str(exc)}],
+    )
+
+
+def _view_patch_payload(operations: Any, *, source: str) -> dict[str, Any]:
+    """Registry-validate an operations list; returns the stored payload shape."""
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    validated = validate_customization_payload(
+        _VIEW_PATCH_KIND, {"operations": operations}, source=source
+    )
+    assert isinstance(validated, dict)
+    return {"operations": validated["operations"]}
+
+
+async def _compiled_view(
+    entity: str, view_key: str, ctx: CurrentContext, tx: TransactionContext
+) -> CompiledEntity:
+    """Load the compiled entity, raising a 400 when the view is unknown."""
+    document = await _compiled_for_customization(entity, ctx, tx)
+    if all(view.key != view_key for view in document.views.values()):
+        raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
+    return document
+
+
+def _dry_run_view_patch(
+    document: CompiledEntity, view_key: str, operations: list[dict[str, Any]], *, source: str
+) -> list[dict[str, Any]]:
+    """Apply ops to the compiled layout; rejects anything that would break it."""
+    from erp_core.metadata.patches import apply_view_patch
+
+    view = next(view for view in document.views.values() if view.key == view_key)
+    try:
+        patched = apply_view_patch(
+            {"key": view.key, "view_type": view.view_type, "layout": view.layout},
+            operations,
+            source=source,
+        )
+    except Exception as exc:
+        raise _as_validation_error(exc, field="operations") from exc
+    layout = patched.get("layout")
+    if not isinstance(layout, list):
+        raise _field_error("operations", "patched view has no layout list")
+    return [dict(item) for item in layout if isinstance(item, dict)]
+
+
+async def _document_without(
+    entity: str, ctx: CurrentContext, tx: TransactionContext, *, skip_ids: list[str]
+) -> CompiledEntity:
+    """Compile the entity ignoring the given customization rows (base for edits)."""
+    document, _etag = await get_compiled_entity(
+        tx,
+        tenant_id=UUID(ctx.tenant_id),
+        entity_key=entity,
+        skip_customization_ids=skip_ids,
+    )
+    return document
+
+
+def _override_base_value(prop: str, field: CompiledField) -> Any:
+    """The module-level value an override tightens from (``max_length`` lives in options)."""
+    if prop == "max_length":
+        options = field.options or {}
+        return options.get("max_length")
+    return {
+        "label": field.label,
+        "required": field.required,
+        "read_only": field.read_only,
+        "unique": field.unique,
+        "permlevel": field.permlevel,
+        "default": field.default,
+        "options": field.options,
+        "in_list_view": field.in_list_view,
+        "in_filter": field.in_filter,
+        "type": field.type,
+        "target": field.target,
+        "storage": field.storage,
+    }[prop]
+
+
+def _check_override(prop: str, base: Any, value: Any, *, source: str) -> None:
+    """Shape-check then tighten-only-check one override value (both 400 on failure)."""
+    from erp_core.metadata.customizations import (
+        check_tightening,
+        validate_property_override_value,
+    )
+
+    try:
+        validate_property_override_value(prop, value, source=source)
+    except errors.ValidationError as exc:
+        raise errors.ValidationError(
+            str(exc), field_errors=[{"field": "value", "message": str(exc)}]
+        ) from exc
+    try:
+        check_tightening(prop, base, value, source=source)
+    except Exception as exc:
+        raise _as_validation_error(exc, field="value") from exc
+
+
+def _compiled_field(document: CompiledEntity, field_name: Any, *, source: str) -> CompiledField:
+    """Find a module-defined field; custom fields and unknown names are 400."""
+    if not isinstance(field_name, str) or not field_name:
+        raise _field_error("field", "field must be a non-empty string")
+    field = next((item for item in document.fields if item.name == field_name), None)
+    if field is None:
+        raise _field_error("field", f"unknown field {field_name!r}")
+    if field.storage == "custom" or field.module == "tenant":
+        raise _field_error(
+            "field", f"field {field_name!r} is a custom field: edit it on the Fields tab"
+        )
+    return field
+
+
+def _check_overridable(prop: Any) -> str:
+    """Restrict overrides to the field-manager surface (structural props stay locked)."""
+    if not isinstance(prop, str) or prop not in _OVERRIDABLE_PROPERTIES:
+        raise _field_error(
+            "property",
+            f"property {prop!r} cannot be overridden here"
+            f" (overridable: {sorted(_OVERRIDABLE_PROPERTIES)})",
+        )
+    return prop
+
+
+def _view_patch_to_response(
+    row_id: Any, target: str, payload: dict[str, Any], *, entity: str, orphaned: bool
+) -> ViewPatchResponse:
+    operations = payload.get("operations")
+    return ViewPatchResponse(
+        id=str(row_id),
+        view=_short_view(entity, target),
+        target=target,
+        operations=[dict(op) for op in operations] if isinstance(operations, list) else [],
+        orphaned=orphaned,
+    )
+
+
+def _override_to_response(
+    row_id: Any, payload: dict[str, Any], *, orphaned: bool
+) -> PropertyOverrideResponse:
+    return PropertyOverrideResponse(
+        id=str(row_id),
+        field=str(payload.get("field")),
+        property=str(payload.get("property")),
+        value=payload.get("value"),
+        orphaned=orphaned,
+    )
+
+
+@router.get(
+    "/{entity}/customizations",
+    response_model=list[CustomizationItem],
+    summary="List the tenant's customizations for one entity",
+    responses={
+        403: {"description": "Missing the entity read grant."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def list_customizations(
+    entity: str, ctx: CurrentContext, tx: TransactionContext, kind: str | None = None
+) -> list[CustomizationItem]:
+    """Return this tenant's customization rows in entity scope (any kind)."""
+    await _compiled_for_customization(entity, ctx, tx)
+    await _require_read(entity, ctx, tx)
+    if kind is not None and kind not in ("view_patch", "property_override", "custom_field"):
+        raise _field_error("kind", f"unknown customization kind {kind!r}")
+    query = (
+        "select id, kind, target, payload, is_orphaned, orphan_reason"
+        " from meta.customization where (target = $1 or target like $1 || '.%')"
+    )
+    args: list[Any] = [entity]
+    if kind is not None:
+        query += " and kind = $2"
+        args.append(kind)
+    query += " order by created_at"
+    rows = await tx.connection.fetch(query, *args)
+    items: list[CustomizationItem] = []
+    for row in rows:
+        payload = _coerce_payload(row["payload"])
+        items.append(
+            CustomizationItem(
+                id=str(row["id"]),
+                kind=str(row["kind"]),
+                target=str(row["target"]),
+                payload=payload if payload is not None else {},
+                orphaned=bool(row["is_orphaned"]),
+                orphan_reason=row["orphan_reason"],
+            )
+        )
+    return items
+
+
+@router.post(
+    "/{entity}/view-patches",
+    response_model=ViewPatchResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Save the tenant's patch for one view (one row per view)",
+    responses={
+        400: {"description": "Invalid view, operations, or a patch already exists."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def create_view_patch(
+    entity: str, body: ViewPatchCreate, ctx: CurrentContext, tx: TransactionContext
+) -> ViewPatchResponse:
+    """Validate ops against the compiled layout, then store them as one row."""
+    _require_admin(entity, ctx)
+    view_key = _view_key(entity, body.view)
+    document = await _compiled_view(entity, view_key, ctx, tx)
+    existing = await tx.connection.fetch(
+        "select id from meta.customization where target = $1 and kind = $2",
+        view_key,
+        _VIEW_PATCH_KIND,
+    )
+    if existing:
+        raise errors.ValidationError(
+            f"View {view_key!r} already has a patch: update it instead",
+            field_errors=[{"field": "view", "message": "a patch already exists"}],
+        )
+    stored = _view_patch_payload(
+        body.operations, source=f"view patch for {view_key!r} on {entity!r}"
+    )
+    _dry_run_view_patch(
+        document, view_key, stored["operations"], source=f"view patch for {view_key!r}"
+    )
+    row = await tx.connection.fetchrow(
+        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+        " values ($1::uuid, $2, $3, $4::jsonb, $5) returning id",
+        ctx.tenant_id,
+        view_key,
+        _VIEW_PATCH_KIND,
+        json.dumps(stored),
+        _created_by(ctx),
+    )
+    assert row is not None
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return _view_patch_to_response(row["id"], view_key, stored, entity=entity, orphaned=False)
+
+
+@router.patch(
+    "/{entity}/view-patches/{view}",
+    response_model=ViewPatchResponse,
+    summary="Replace the tenant's patch for one view",
+    responses={
+        400: {"description": "Invalid operations."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity, view, or patch."},
+    },
+)
+async def update_view_patch(
+    entity: str, view: str, body: ViewPatchUpdate, ctx: CurrentContext, tx: TransactionContext
+) -> ViewPatchResponse:
+    """Dry-run the new ops against the layout without the old patch, then replace it."""
+    _require_admin(entity, ctx)
+    view_key = _view_key(entity, view)
+    rows = await tx.connection.fetch(
+        "select id, payload, is_orphaned from meta.customization"
+        " where target = $1 and kind = $2 order by created_at",
+        view_key,
+        _VIEW_PATCH_KIND,
+    )
+    if not rows:
+        raise errors.NotFound(f"No patch for view {view_key!r} on {entity!r}")
+    stored = _view_patch_payload(
+        body.operations, source=f"view patch for {view_key!r} on {entity!r}"
+    )
+    base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows])
+    if all(item.key != view_key for item in base.views.values()):
+        raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
+    _dry_run_view_patch(base, view_key, stored["operations"], source=f"view patch for {view_key!r}")
+    await tx.connection.execute(
+        "delete from meta.customization where target = $1 and kind = $2", view_key, _VIEW_PATCH_KIND
+    )
+    created = await tx.connection.fetchrow(
+        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+        " values ($1::uuid, $2, $3, $4::jsonb, $5) returning id",
+        ctx.tenant_id,
+        view_key,
+        _VIEW_PATCH_KIND,
+        json.dumps(stored),
+        _created_by(ctx),
+    )
+    assert created is not None
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return _view_patch_to_response(created["id"], view_key, stored, entity=entity, orphaned=False)
+
+
+@router.delete(
+    "/{entity}/view-patches/{view}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Reset a view to default (delete the tenant's patches for it)",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity, view, or patch."},
+    },
+)
+async def delete_view_patch(
+    entity: str, view: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Remove every patch row for the view; the compiled layout falls back to default."""
+    _require_admin(entity, ctx)
+    view_key = _view_key(entity, view)
+    await _compiled_for_customization(entity, ctx, tx)
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where target = $1 and kind = $2", view_key, _VIEW_PATCH_KIND
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"No patch for view {view_key!r} on {entity!r}")
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return None
+
+
+@router.post(
+    "/{entity}/property-overrides",
+    response_model=PropertyOverrideResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Override one property of a module-defined field",
+    responses={
+        400: {"description": "Invalid field, property, value, or a loosening change."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity or field."},
+    },
+)
+async def create_property_override(
+    entity: str, body: PropertyOverrideCreate, ctx: CurrentContext, tx: TransactionContext
+) -> PropertyOverrideResponse:
+    """Tighten-only: validated against the registry and the module's base value."""
+    _require_admin(entity, ctx)
+    document = await _compiled_for_customization(entity, ctx, tx)
+    field = _compiled_field(document, body.field, source=f"override on {entity!r}")
+    prop = _check_overridable(body.property)
+    source = f"property override {body.field!r}.{prop} on {entity!r}"
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    stored = validate_customization_payload(
+        _PROPERTY_OVERRIDE_KIND,
+        {"field": body.field, "property": prop, "value": body.value},
+        source=source,
+    )
+    assert isinstance(stored, dict)
+    _check_override(prop, _override_base_value(prop, field), body.value, source=source)
+    existing = await tx.connection.fetchval(
+        "select id from meta.customization where target = $1 and kind = $2"
+        " and payload->>'field' = $3 and payload->>'property' = $4",
+        entity,
+        _PROPERTY_OVERRIDE_KIND,
+        body.field,
+        prop,
+    )
+    if existing is not None:
+        raise errors.ValidationError(
+            f"Field {body.field!r} already overrides {prop!r}: update it instead",
+            field_errors=[{"field": "property", "message": "an override already exists"}],
+        )
+    row = await tx.connection.fetchrow(
+        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+        " values ($1::uuid, $2, $3, $4::jsonb, $5) returning id",
+        ctx.tenant_id,
+        entity,
+        _PROPERTY_OVERRIDE_KIND,
+        json.dumps(stored),
+        _created_by(ctx),
+    )
+    assert row is not None
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return _override_to_response(row["id"], stored, orphaned=False)
+
+
+@router.patch(
+    "/{entity}/property-overrides/{field}/{prop}",
+    response_model=PropertyOverrideResponse,
+    summary="Change an existing property override",
+    responses={
+        400: {"description": "Invalid value or a loosening change."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity, field, or override."},
+    },
+)
+async def update_property_override(
+    entity: str,
+    field: str,
+    prop: str,
+    body: PropertyOverrideUpdate,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+) -> PropertyOverrideResponse:
+    """Re-check the new value against the module base (without the old row)."""
+    _require_admin(entity, ctx)
+    prop = _check_overridable(prop)
+    row = await tx.connection.fetchrow(
+        "select id, payload, is_orphaned from meta.customization where target = $1 and kind = $2"
+        " and payload->>'field' = $3 and payload->>'property' = $4",
+        entity,
+        _PROPERTY_OVERRIDE_KIND,
+        field,
+        prop,
+    )
+    if row is None:
+        raise errors.NotFound(f"No override for {field!r}.{prop} on {entity!r}")
+    source = f"property override {field!r}.{prop} on {entity!r}"
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    stored = validate_customization_payload(
+        _PROPERTY_OVERRIDE_KIND,
+        {"field": field, "property": prop, "value": body.value},
+        source=source,
+    )
+    assert isinstance(stored, dict)
+    base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"])])
+    base_field = _compiled_field(base, field, source=source)
+    _check_override(prop, _override_base_value(prop, base_field), body.value, source=source)
+    await tx.connection.execute(
+        "update meta.customization set payload = $1::jsonb, updated_at = now() where id = $2",
+        json.dumps(stored),
+        row["id"],
+    )
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return _override_to_response(row["id"], stored, orphaned=bool(row["is_orphaned"]))
+
+
+@router.delete(
+    "/{entity}/property-overrides/{field}/{prop}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove a property override (the module default applies again)",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity, field, or override."},
+    },
+)
+async def delete_property_override(
+    entity: str, field: str, prop: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Delete the override row; the compiled field falls back to the module value."""
+    _require_admin(entity, ctx)
+    await _compiled_for_customization(entity, ctx, tx)
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where target = $1 and kind = $2"
+        " and payload->>'field' = $3 and payload->>'property' = $4",
+        entity,
+        _PROPERTY_OVERRIDE_KIND,
+        field,
+        prop,
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"No override for {field!r}.{prop} on {entity!r}")
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return None
+
+
+@router.post(
+    "/{entity}/customizations/preview",
+    summary="Preview a view patch or property override without saving it",
+    responses={
+        400: {"description": "Invalid patch or override."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity, view, or field."},
+    },
+)
+async def preview_customization(
+    entity: str, body: CustomizationPreviewRequest, ctx: CurrentContext, tx: TransactionContext
+) -> dict[str, Any]:
+    """Dry-run the change against the compiled metadata; nothing is persisted."""
+    _require_admin(entity, ctx)
+    if body.kind == _VIEW_PATCH_KIND:
+        if body.view is None or body.operations is None:
+            raise _field_error("kind", "view_patch preview needs 'view' and 'operations'")
+        view_key = _view_key(entity, body.view)
+        rows = await tx.connection.fetch(
+            "select id from meta.customization where target = $1 and kind = $2",
+            view_key,
+            _VIEW_PATCH_KIND,
+        )
+        base = await _document_without(entity, ctx, tx, skip_ids=[str(row["id"]) for row in rows])
+        if all(item.key != view_key for item in base.views.values()):
+            raise _field_error("view", f"unknown view {view_key!r} for {entity!r}")
+        stored = _view_patch_payload(body.operations, source=f"view patch preview for {view_key!r}")
+        layout = _dry_run_view_patch(
+            base, view_key, stored["operations"], source="view patch preview"
+        )
+        short = _short_view(entity, view_key)
+        view = next(item for item in base.views.values() if item.key == view_key)
+        return {
+            "kind": _VIEW_PATCH_KIND,
+            "view": short,
+            "target": view_key,
+            "view_type": view.view_type,
+            "layout": layout,
+        }
+    if body.kind == _PROPERTY_OVERRIDE_KIND:
+        if body.field is None or body.property is None:
+            raise _field_error(
+                "kind", "property_override preview needs 'field', 'property' and 'value'"
+            )
+        prop = _check_overridable(body.property)
+        source = f"property override preview {body.field!r}.{prop} on {entity!r}"
+        from erp_core.metadata.customizations import validate_customization_payload
+
+        validate_customization_payload(
+            _PROPERTY_OVERRIDE_KIND,
+            {"field": body.field, "property": prop, "value": body.value},
+            source=source,
+        )
+        document = await _compiled_for_customization(entity, ctx, tx)
+        field = _compiled_field(document, body.field, source=source)
+        _check_override(prop, _override_base_value(prop, field), body.value, source=source)
+        previewed = field.model_dump()
+        previewed[prop] = body.value
+        return {
+            "kind": _PROPERTY_OVERRIDE_KIND,
+            "field": body.field,
+            "property": prop,
+            "value": body.value,
+            "compiled_field": previewed,
+        }
+    raise _field_error(
+        "kind", f"unknown preview kind {body.kind!r} (view_patch, property_override)"
+    )
+
+
+@router.get(
+    "/{entity}/orphans",
+    response_model=list[CustomizationItem],
+    summary="Report orphaned customizations (targets a module upgrade removed)",
+    responses={
+        403: {"description": "Missing the entity read grant."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def list_orphans(
+    entity: str, ctx: CurrentContext, tx: TransactionContext
+) -> list[CustomizationItem]:
+    """Return rows flagged by the upgrade hook so an admin can discard or re-point them."""
+    await _compiled_for_customization(entity, ctx, tx)
+    await _require_read(entity, ctx, tx)
+    rows = await tx.connection.fetch(
+        "select id, kind, target, payload, is_orphaned, orphan_reason"
+        " from meta.customization where (target = $1 or target like $1 || '.%')"
+        " and is_orphaned order by created_at",
+        entity,
+    )
+    items: list[CustomizationItem] = []
+    for row in rows:
+        payload = _coerce_payload(row["payload"])
+        items.append(
+            CustomizationItem(
+                id=str(row["id"]),
+                kind=str(row["kind"]),
+                target=str(row["target"]),
+                payload=payload if payload is not None else {},
+                orphaned=True,
+                orphan_reason=row["orphan_reason"],
+            )
+        )
+    return items
+
+
+@router.delete(
+    "/{entity}/customizations/{customization_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Discard one customization (orphaned or live)",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity or customization."},
+    },
+)
+async def discard_customization(
+    entity: str, customization_id: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Delete the row by id after checking it sits in this entity's scope."""
+    _require_admin(entity, ctx)
+    await _compiled_for_customization(entity, ctx, tx)
+    try:
+        row_id = UUID(customization_id)
+    except ValueError:
+        raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where id = $1 and (target = $2 or target like $2 || '.%')",
+        row_id,
+        entity,
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    return None
+
+
+@router.post(
+    "/{entity}/customizations/{customization_id}/repoint",
+    response_model=CustomizationItem,
+    summary="Re-point an orphaned customization at a live target",
+    responses={
+        400: {"description": "Invalid target, or the change would not apply."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity or customization."},
+    },
+)
+async def repoint_customization(
+    entity: str,
+    customization_id: str,
+    body: RepointRequest,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+) -> CustomizationItem:
+    """Move a view patch to a live view (or an override to a live field).
+
+    The new target is validated with the same dry run as a fresh write;
+    the orphan flag clears only because the target is live again.
+    """
+    _require_admin(entity, ctx)
+    await _compiled_for_customization(entity, ctx, tx)
+    try:
+        row_id = UUID(customization_id)
+    except ValueError:
+        raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
+    row = await tx.connection.fetchrow(
+        "select id, kind, target, payload, is_orphaned, orphan_reason from meta.customization"
+        " where id = $1 and (target = $2 or target like $2 || '.%')",
+        row_id,
+        entity,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
+    kind = str(row["kind"])
+    payload = _coerce_payload(row["payload"]) or {}
+    if kind == _VIEW_PATCH_KIND:
+        if body.target is None:
+            raise _field_error("target", "re-pointing a view patch needs 'target'")
+        new_key = _view_key(entity, body.target)
+        operations = payload.get("operations")
+        if not isinstance(operations, list) or not operations:
+            raise _field_error("target", "stored patch has no operations to re-point")
+        document = await _compiled_for_customization(entity, ctx, tx)
+        if all(item.key != new_key for item in document.views.values()):
+            raise _field_error("target", f"unknown view {new_key!r} for {entity!r}")
+        _dry_run_view_patch(
+            document,
+            new_key,
+            [dict(op) for op in operations if isinstance(op, dict)],
+            source=f"re-pointed view patch to {new_key!r}",
+        )
+        stored = dict(payload)
+        if isinstance(stored.get("target"), str):
+            stored["target"] = new_key
+        await tx.connection.execute(
+            "update meta.customization set target = $1, payload = $2::jsonb,"
+            " is_orphaned = false, orphan_reason = null, orphaned_at = null,"
+            " updated_at = now() where id = $3",
+            new_key,
+            json.dumps(stored),
+            row["id"],
+        )
+    elif kind == _PROPERTY_OVERRIDE_KIND:
+        if body.field is None:
+            raise _field_error("field", "re-pointing an override needs 'field'")
+        prop = str(payload.get("property"))
+        _check_overridable(prop)
+        document = await _compiled_for_customization(entity, ctx, tx)
+        base_field = _compiled_field(
+            document, body.field, source=f"re-pointed override on {entity!r}"
+        )
+        _check_override(
+            prop,
+            _override_base_value(prop, base_field),
+            payload.get("value"),
+            source=f"re-pointed override {body.field!r}.{prop} on {entity!r}",
+        )
+        stored = {**payload, "field": body.field}
+        await tx.connection.execute(
+            "update meta.customization set payload = $1::jsonb,"
+            " is_orphaned = false, orphan_reason = null, orphaned_at = null,"
+            " updated_at = now() where id = $2",
+            json.dumps(stored),
+            row["id"],
+        )
+    else:
+        raise _field_error("kind", f"customizations of kind {kind!r} cannot be re-pointed here")
+    invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    refreshed = await tx.connection.fetchrow(
+        "select kind, target, payload from meta.customization where id = $1", row["id"]
+    )
+    assert refreshed is not None
+    live_payload = _coerce_payload(refreshed["payload"]) or {}
+    return CustomizationItem(
+        id=str(row["id"]),
+        kind=str(refreshed["kind"]),
+        target=str(refreshed["target"]),
+        payload=live_payload,
+        orphaned=False,
+        orphan_reason=None,
+    )

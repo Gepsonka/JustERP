@@ -3,7 +3,7 @@ title: CRM
 sidebar_position: 1
 ---
 
-The CRM module (`crm`, version 0.1.0) keeps your customer master data. It
+The CRM module (`crm`, version 0.2.0) keeps your customer master data. It
 depends on `core` and is enabled per tenant (see
 [Managing modules](../administration/modules.md)). When enabled, a
 **Customers** entry appears in the sidebar under Sales, and a Customers
@@ -27,6 +27,8 @@ so on.
 - **List** customers: search by name, filter by status, sort any standard
   column, page through 20 at a time. The default sort is most recently
   modified.
+- **Board** customers by status on the Kanban view: drag cards between
+  columns, or use each card's **Move to** menu with the keyboard.
 - **Create** a customer with the list's **New** button (or **Sales / New
   Customer** in the command palette) — name is the
   only required field.

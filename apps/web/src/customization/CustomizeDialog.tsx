@@ -29,6 +29,9 @@ import {
   useUpdateCustomField,
 } from "../engine/customFields.js";
 import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
+import { FieldManager } from "./FieldManager.js";
+import { FormLayoutEditor } from "./FormLayoutEditor.js";
+import { OrphanPanel } from "./OrphanPanel.js";
 
 export interface CustomizeDialogProps {
   entity: string;
@@ -101,7 +104,13 @@ export function CustomizeDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent aria-label={`Customize ${entityLabel}`}>
+        {/* Layout editor + preview need width and internal scroll: Radix
+            locks body scroll, so without this the Save/Reset actions in a
+            long field list would be unreachable (#41). */}
+        <DialogContent
+          aria-label={`Customize ${entityLabel}`}
+          className="max-h-[90vh] overflow-y-auto sm:max-w-3xl"
+        >
           <DialogHeader>
             <DialogTitle>Customize {entityLabel}</DialogTitle>
             <DialogDescription>
@@ -112,6 +121,8 @@ export function CustomizeDialog({
             <TabsList>
               <TabsTrigger value="add">{editing === null ? "Add field" : "Edit field"}</TabsTrigger>
               <TabsTrigger value="fields">Fields ({fields.length})</TabsTrigger>
+              <TabsTrigger value="layout">Layout</TabsTrigger>
+              <TabsTrigger value="overrides">Overrides</TabsTrigger>
             </TabsList>
             <TabsContent value="add">
               <CustomFieldForm
@@ -182,6 +193,21 @@ export function CustomizeDialog({
                   ))}
                 </ul>
               )}
+            </TabsContent>
+            <TabsContent value="layout">
+              <FormLayoutEditor entity={entity} />
+            </TabsContent>
+            <TabsContent value="overrides">
+              <div className="flex flex-col gap-6">
+                <section aria-label="Field overrides">
+                  <h3 className="mb-2 text-sm font-semibold">Field overrides</h3>
+                  <FieldManager entity={entity} />
+                </section>
+                <section aria-label="Orphaned customizations">
+                  <h3 className="mb-2 text-sm font-semibold">Orphaned customizations</h3>
+                  <OrphanPanel entity={entity} />
+                </section>
+              </div>
             </TabsContent>
           </Tabs>
         </DialogContent>

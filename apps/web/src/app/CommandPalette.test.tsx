@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JSX, ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
-import { CommandPalette, paletteItems } from "./CommandPalette.js";
+import { CommandPalette, catalogPaletteItems, paletteItems } from "./CommandPalette.js";
 
 const ENTRIES = [
   { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
@@ -119,6 +119,20 @@ describe("paletteItems", () => {
       "/app/test.Legacy",
     ]);
     expect(items.some((item) => item.label.includes("New"))).toBe(false);
+  });
+});
+
+describe("catalogPaletteItems", () => {
+  it("offers the Apps catalog to tenant admins and nobody else", () => {
+    expect(catalogPaletteItems(true)).toEqual([
+      {
+        key: "/apps",
+        label: "Administration / Apps catalog",
+        hint: "/apps",
+        path: "/apps",
+      },
+    ]);
+    expect(catalogPaletteItems(false)).toEqual([]);
   });
 });
 

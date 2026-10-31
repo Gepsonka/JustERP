@@ -11,9 +11,11 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "administration/custom-fields" },
       items: [
         "administration/custom-fields",
+        "administration/customizing-forms",
         "administration/permissions",
         "administration/modules",
         "administration/naming-and-audit",
+        "administration/webhooks",
       ],
     },
     {
