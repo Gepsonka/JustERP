@@ -1,0 +1,330 @@
+"""SSRF protection for outbound webhooks (issue #55, ``ARCHITECTURE.md`` §23).
+
+A subscription URL is validated twice: syntactically at creation (and on
+every update), and again at delivery time against the *resolved* IPs
+(DNS rebinding). Only ``http``/``https`` URLs without credentials pass,
+and loopback, link-local (including the cloud metadata addresses),
+private, reserved and multicast ranges are refused. Delivery connects to
+the validated IP while keeping the original ``Host`` header and TLS SNI,
+never follows redirects, and applies a per-attempt timeout.
+
+A setting lists private targets allowed for development
+(``JUSTERP_WEBHOOK_ALLOW_HOSTS``): entries are exact hostnames or
+IP/CIDR strings; anything matching bypasses the range block but still
+needs ``http(s)`` with no credentials.
+"""
+
+from __future__ import annotations
+
+import http.client
+import ipaddress
+import socket
+import ssl
+from dataclasses import dataclass
+from typing import Final
+from urllib.parse import urlsplit
+
+__all__ = [
+    "DEFAULT_TIMEOUT_SECONDS",
+    "MAX_EVENT_TYPES",
+    "MAX_RESPONSE_LOG_BYTES",
+    "MAX_URL_LENGTH",
+    "RESPONSE_READ_LIMIT",
+    "CheckedTarget",
+    "SSRFError",
+    "check_ip_allowed",
+    "deliver_checked",
+    "normalize_allowed_hosts",
+    "resolve_and_check",
+    "validate_target_url",
+]
+
+#: Refuse syntactically absurd URLs before anything else.
+MAX_URL_LENGTH: Final[int] = 2048
+#: Upper bound on subscribed event types per subscription.
+MAX_EVENT_TYPES: Final[int] = 50
+#: Per-attempt connect+read timeout for one delivery POST.
+DEFAULT_TIMEOUT_SECONDS: Final[float] = 10.0
+#: Upper bound on response bytes read off the wire (memory guard).
+RESPONSE_READ_LIMIT: Final[int] = 1024 * 1024
+#: Bytes of response body kept in the delivery log (``service`` truncates).
+MAX_RESPONSE_LOG_BYTES: Final[int] = 4000
+
+
+class SSRFError(ValueError):
+    """A target URL or resolved address is not safe to call."""
+
+
+@dataclass(frozen=True, slots=True)
+class CheckedTarget:
+    """A syntactically valid subscription URL."""
+
+    scheme: str
+    host: str
+    port: int
+    path: str
+
+    @property
+    def base_url(self) -> str:
+        """``scheme://host[:port]`` for logging (never includes secrets)."""
+        default = 443 if self.scheme == "https" else 80
+        authority = self.host if self.port == default else f"{self.host}:{self.port}"
+        return f"{self.scheme}://{authority}"
+
+    @property
+    def host_header(self) -> str:
+        """Value for the ``Host`` header (original host, not the pinned IP)."""
+        default = 443 if self.scheme == "https" else 80
+        return self.host if self.port == default else f"{self.host}:{self.port}"
+
+
+def normalize_allowed_hosts(raw: str | None) -> frozenset[str]:
+    """Parse the dev-allowance setting into matchable entries."""
+    if not raw:
+        return frozenset()
+    return frozenset(entry.strip().lower() for entry in raw.split(",") if entry.strip())
+
+
+def validate_target_url(
+    url: str,
+    *,
+    allow_http: bool = False,
+    allowed_hosts: frozenset[str] | None = None,
+) -> CheckedTarget:
+    """Validate a subscription URL without touching the network.
+
+    Raises :exc:`SSRFError` for anything that must never be stored:
+    non-``http(s)`` schemes (plain ``http`` only when ``allow_http``),
+    credentials in the URL, unparsable hosts, blocked literal IPs, and
+    local/dev names unless explicitly allowed. Plain hostnames pass here;
+    :func:`resolve_and_check` re-validates the resolved IPs at delivery.
+    """
+    allowed = allowed_hosts if allowed_hosts is not None else frozenset()
+    if not url or not url.strip():
+        raise SSRFError("target_url must not be blank")
+    if len(url) > MAX_URL_LENGTH:
+        raise SSRFError(f"target_url exceeds {MAX_URL_LENGTH} characters")
+    try:
+        parts = urlsplit(url.strip())
+    except ValueError as exc:
+        raise SSRFError(f"target_url is not a valid URL: {exc}") from exc
+    if parts.scheme not in ("http", "https"):
+        raise SSRFError("target_url scheme must be http or https")
+    if parts.scheme == "http" and not allow_http:
+        raise SSRFError("plain http targets require the development allowance")
+    if parts.username or parts.password:
+        raise SSRFError("target_url must not contain credentials")
+    host = (parts.hostname or "").lower().rstrip(".")
+    if not host:
+        raise SSRFError("target_url must have a host")
+    if len(host) > 253:
+        raise SSRFError("target_url host is too long")
+    port = parts.port  # raises ValueError on out-of-range ports
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
+    if _host_allowed(host, allowed):
+        pass
+    elif _is_ip_literal(host):
+        reason = check_ip_allowed(host, allowed)
+        if reason is not None:
+            raise SSRFError(f"target_url resolves to a blocked address ({reason})")
+    elif host == "localhost" or host.endswith(".localhost"):
+        raise SSRFError("localhost targets require the development allowance")
+    path = parts.path or "/"
+    if parts.query:
+        path += f"?{parts.query}"
+    return CheckedTarget(scheme=parts.scheme, host=host, port=port, path=path)
+
+
+def check_ip_allowed(ip_text: str, allowed: frozenset[str]) -> str | None:
+    """Classify one IP; ``None`` means the address may be called.
+
+    ``allowed`` entries bypass the block as exact IPs or CIDRs. Every
+    other non-globally-routable address is refused with a short reason.
+    IPv4-mapped IPv6 addresses unwrap to their inner IPv4 first.
+    """
+    try:
+        address: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(ip_text)
+    except ValueError:
+        return "unparsable"
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if _matches_allowed_ip(address, allowed):
+        return None
+    if address.is_unspecified:
+        return "unspecified"
+    if address.is_loopback:
+        return "loopback"
+    if address.is_link_local:
+        return "link-local"
+    if address.is_multicast:
+        return "multicast"
+    if address.is_reserved or _is_documentation_or_special(address):
+        return "reserved"
+    if address.is_private:
+        return "private"
+    if address.is_global:
+        return None
+    return "reserved"
+
+
+def _sockaddr_host(raw: object) -> str:
+    """Normalize a ``getaddrinfo`` sockaddr host to text."""
+    if isinstance(raw, bytes):
+        return raw.decode("ascii", errors="strict")
+    return str(raw)
+
+
+def resolve_and_check(
+    host: str,
+    port: int,
+    allowed: frozenset[str],
+) -> list[str]:
+    """Resolve ``host`` and validate every returned IP (DNS rebinding).
+
+    Fail-closed: resolution failure, an empty answer, or *any* blocked
+    address refuses the delivery, even when sibling answers look safe.
+    Returns the validated IP strings in resolver order.
+    """
+    if _is_ip_literal(host):
+        reason = check_ip_allowed(host, allowed)
+        if reason is not None:
+            raise SSRFError(f"target resolves to a blocked address ({reason})")
+        return [host]
+    try:
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise SSRFError(f"target host does not resolve: {exc}") from exc
+    ips = sorted({_sockaddr_host(info[4][0]) for info in infos})
+    if not ips:
+        raise SSRFError("target host does not resolve")
+    for ip in ips:
+        reason = check_ip_allowed(ip, allowed)
+        if reason is not None:
+            raise SSRFError(f"target resolves to a blocked address ({reason})")
+    return ips
+
+
+def deliver_checked(
+    target: CheckedTarget,
+    body: bytes,
+    headers: dict[str, str],
+    *,
+    allowed_hosts: frozenset[str] | None = None,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+) -> tuple[int, bytes]:
+    """POST ``body`` to ``target``, connecting to the validated IP.
+
+    Resolves the host, validates every answer, then opens the socket to
+    the first validated IP while sending the original ``Host`` header
+    (and TLS SNI for ``https``). Never follows redirects; returns the
+    ``(status, up-to-RESPONSE_READ_LIMIT-bytes)`` pair for the log.
+    """
+    allowed = allowed_hosts if allowed_hosts is not None else frozenset()
+    ips = resolve_and_check(target.host, target.port, allowed)
+    request_headers = dict(headers)
+    request_headers.setdefault("Host", target.host_header)
+    request_headers.setdefault("Content-Type", "application/json")
+    request_headers.setdefault("Content-Length", str(len(body)))
+    request_headers.setdefault("Connection", "close")
+    connection: http.client.HTTPConnection = _PinnedHTTPSConnection(
+        target, ips[0], timeout=timeout_seconds
+    )
+    try:
+        connection.request("POST", target.path, body=body, headers=request_headers)
+        response = connection.getresponse()
+        status = response.status
+        payload = response.read(RESPONSE_READ_LIMIT + 1)
+    finally:
+        connection.close()
+    return status, payload
+
+
+def _host_allowed(host: str, allowed: frozenset[str]) -> bool:
+    """Whether ``host`` is explicitly allowed (name or literal IP)."""
+    if host in allowed:
+        return True
+    if _is_ip_literal(host):
+        try:
+            address = ipaddress.ip_address(host)
+        except ValueError:
+            return False
+        return _matches_allowed_ip(address, allowed)
+    return False
+
+
+def _matches_allowed_ip(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+    allowed: frozenset[str],
+) -> bool:
+    for entry in allowed:
+        if "/" in entry:
+            try:
+                if address in ipaddress.ip_network(entry, strict=False):
+                    return True
+            except ValueError:
+                continue
+        elif entry == str(address).lower():
+            return True
+    return False
+
+
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_documentation_or_special(
+    address: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> bool:
+    """Ranges ``ipaddress`` flags miss on some versions (CGNAT, TEST-NET…)."""
+    try:
+        blocked = (
+            ipaddress.ip_network("100.64.0.0/10"),
+            ipaddress.ip_network("192.0.0.0/24"),
+            ipaddress.ip_network("192.0.2.0/24"),
+            ipaddress.ip_network("198.51.100.0/24"),
+            ipaddress.ip_network("203.0.113.0/24"),
+            ipaddress.ip_network("192.88.99.0/24"),
+            ipaddress.ip_network("192.18.0.0/15"),
+            ipaddress.ip_network("198.18.0.0/15"),
+        )
+    except ValueError:  # pragma: no cover - constants are valid
+        return False
+    if isinstance(address, ipaddress.IPv4Address):
+        return any(address in net for net in blocked)
+    return address in ipaddress.ip_network("2001:db8::/32")
+
+
+class _PinnedHTTPSConnection(http.client.HTTPConnection):
+    """An ``HTTP(S)`` connection pinned to a validated IP.
+
+    Behaves like :class:`http.client.HTTPSConnection` for ``https``
+    targets (default TLS context, SNI + certificate verification against
+    the original host) and like plain ``HTTPConnection`` for ``http``
+    (development only). The socket always goes to the IP address
+    :func:`resolve_and_check` validated, never to a fresh DNS lookup.
+    """
+
+    def __init__(
+        self,
+        target: CheckedTarget,
+        pinned_ip: str,
+        *,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ) -> None:
+        super().__init__(pinned_ip, target.port, timeout=timeout)
+        self._target = target
+        if target.scheme == "https":
+            self._tls_context: ssl.SSLContext | None = ssl.create_default_context()
+        else:
+            self._tls_context = None
+
+    def connect(self) -> None:
+        sock = socket.create_connection((self.host, self.port), self.timeout)
+        if self._tls_context is not None:
+            sock = self._tls_context.wrap_socket(sock, server_hostname=self._target.host)
+        self.sock = sock
