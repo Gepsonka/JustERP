@@ -261,6 +261,7 @@ function useRealtimeInvalidation(entity: string, documentId: DocumentId | undefi
 - **Design tokens only:** use theme CSS variables and Tailwind token classes (`bg-background`, `text-muted-foreground`, `border-border`). No hard-coded hex colors, so light and dark mode both work.
 - **Tailwind:** follow the installed major version's conventions (v4 CSS-first config if present). Keep class lists readable; extract a component when a class list is reused.
 - **Icons** from `lucide-react`, sized with Tailwind classes, decorative icons `aria-hidden`.
+- **Charts** with `recharts` only (wrapped in the shadcn `Chart` primitives in `packages/ui`): series colours come from the theme chart tokens (`--chart-1` to `--chart-6`), never literals, so both modes and tenant themes work; every chart has a text alternative (a title and an accessible summary or data table) and does not rely on colour alone.
 - **Toasts** for async results, **Dialog/AlertDialog** for confirmations (submit, cancel, delete always confirm), **Sheet** for side panels, **Command** for searchable pickers.
 
 ---

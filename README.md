@@ -30,6 +30,7 @@ Parity is measured by what the software can do, not by its code. JustERP is desi
 | Backend        | FastAPI engine + worker, Python 3.12, uv workspaces, ruff, mypy strict, pytest |
 | Frontend       | React + TypeScript, shadcn/ui, TanStack Query/Table, Zod, Vite, pnpm           |
 | Icons          | lucide-react (ISC), the only icon set                                          |
+| Charts         | Recharts (MIT), the only plotting library                                      |
 | Frontend tests | Vitest + Testing Library + MSW, Playwright for E2E                             |
 | AI agents      | MCP server (`erp-mcp`, stdio)                                                  |
 
@@ -154,6 +155,10 @@ See which scopes a change would run:
 ```bash
 python3 tools/ci/scopes.py --base origin/master
 ```
+
+## Optional modules
+
+Only `core` is required. Every other module (CRM, sales, inventory, accounting, ...) is chosen per distribution in `justerp.deploy.yaml`; modules that are not listed are not built into the images, not loaded by the API or the worker and not bundled into the web app (`ARCHITECTURE.md` §9.11).
 
 ## Building a module
 
