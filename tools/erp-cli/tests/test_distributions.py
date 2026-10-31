@@ -103,7 +103,7 @@ def test_shipped_distributions_validate() -> None:
 
 
 def test_minimal_is_kernel_only() -> None:
-    sources, origins, chain = resolve_named_chain("minimal", repo_root())
+    sources, _origins, chain = resolve_named_chain("minimal", repo_root())
     assert sources == []
     assert chain == ["minimal"]
 
