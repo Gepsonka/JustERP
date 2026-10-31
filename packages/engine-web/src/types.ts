@@ -80,6 +80,8 @@ export interface EntityMeta {
   module: string;
   table: string;
   label: string;
+  /** Singleton settings entity (issue #37): one document per tenant. */
+  singleton?: boolean;
   naming?: Record<string, unknown> | null;
   title_field?: string | null;
   search_fields?: string[];

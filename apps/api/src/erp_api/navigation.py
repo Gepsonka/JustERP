@@ -4,10 +4,13 @@
 one flat entry per visible entity (plus static path entries modules
 declare), grouped by the shell into sections. The shape matches what
 ``packages/engine-web`` parses (``navigationEntrySchema``): ``section``,
-``label``, ``path`` (always ``/app/<entity>`` for entities) and an
-optional Lucide ``icon`` name. ``None`` icons are omitted from the JSON
-entirely because the frontend schema allows ``undefined`` but not
-``null``.
+``label``, ``path`` (``/app/<entity>`` for entities, ``/app/settings/<entity>``
+for singleton settings entities) and an optional Lucide ``icon`` name.
+``None`` icons are omitted from the JSON entirely because the frontend
+schema allows ``undefined`` but not ``null``. Singleton settings entries
+carry ``"singleton": true`` and never also appear as a regular
+``/app/<entity>`` row: the shell renders them in its Settings area instead
+of under the app's regular navigation.
 
 Sources, in order: the module manifests (``modules/*/module.yaml``,
 shipped inside the API image at ``/app/modules``) declare the curated
@@ -53,12 +56,19 @@ router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(r
 
 
 class NavigationEntryOut(BaseModel):
-    """One menu row the shell renders (matches engine-web's schema)."""
+    """One menu row the shell renders (matches engine-web's schema).
+
+    Singleton settings entities (issue #180) set ``singleton`` to ``True``
+    and link straight to their form at ``/app/settings/<entity>``; the
+    field stays ``None`` (and serializes away via ``exclude_none``) for
+    every other row so older readers see an unchanged shape.
+    """
 
     section: str = Field(min_length=1)
     label: str = Field(min_length=1)
     path: str = Field(min_length=1)
     icon: str | None = None
+    singleton: bool | None = None
 
 
 class NavigationResponse(BaseModel):
@@ -128,7 +138,7 @@ async def build_navigation(
     """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
-        "SELECT key, module, label FROM meta.entity WHERE is_active AND NOT is_child"
+        "SELECT key, module, label, is_singleton FROM meta.entity WHERE is_active AND NOT is_child"
     )
     by_key = {str(row["key"]): row for row in entity_rows}
 
@@ -141,6 +151,29 @@ async def build_navigation(
     def readable(entity_key: str) -> bool:
         return any(
             row.role in role_set and "read" in row.rights for row in bundles[entity_key].permissions
+        )
+
+    def is_singleton(entity_key: str) -> bool:
+        """True when the entity is a singleton settings entity (#37)."""
+        return bool(by_key[entity_key]["is_singleton"])
+
+    def entity_entry(
+        *, section: str, label: str, entity_key: str, icon: str | None
+    ) -> NavigationEntryOut:
+        """One entity row: singletons link to their settings form (#180)."""
+        if is_singleton(entity_key):
+            return NavigationEntryOut(
+                section=section,
+                label=label,
+                path=f"/app/settings/{entity_key}",
+                icon=icon,
+                singleton=True,
+            )
+        return NavigationEntryOut(
+            section=section,
+            label=label,
+            path=f"/app/{entity_key}",
+            icon=icon,
         )
 
     staged: list[tuple[str, NavigationEntryOut]] = []
@@ -161,10 +194,10 @@ async def build_navigation(
                 staged.append(
                     (
                         module,
-                        NavigationEntryOut(
+                        entity_entry(
                             section=section,
                             label=entry.label,
-                            path=f"/app/{entry.entity}",
+                            entity_key=entry.entity,
                             icon=entry.icon,
                         ),
                     )
@@ -193,8 +226,11 @@ async def build_navigation(
             staged.append(
                 (
                     module,
-                    NavigationEntryOut(
-                        section=title, label=str(by_key[key]["label"]), path=f"/app/{key}"
+                    entity_entry(
+                        section=title,
+                        label=str(by_key[key]["label"]),
+                        entity_key=key,
+                        icon=None,
                     ),
                 )
             )

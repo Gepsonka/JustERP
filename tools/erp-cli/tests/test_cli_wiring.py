@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 
 import pytest
 import typer
@@ -94,6 +95,52 @@ def test_modules_upgrade_needs_target(
     result = runner.invoke(app, ["modules", "upgrade"])
     assert result.exit_code != 0
     assert "MODULE" in clean(result.output)
+
+
+def test_modules_install_uses_repo_root(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    clean: Callable[[str | None], str],
+) -> None:
+    """``--repo-root`` redirects module discovery outside the checkout (issue #42)."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
+    other = tmp_path / "other"
+    (other / "modules" / "smod" / "migrations").mkdir(parents=True)
+    (other / "modules" / "smod" / "module.yaml").write_text(
+        "name: smod\ntitle: Scratch\nversion: 0.1.0\ndepends: []\n"
+    )
+    (other / "modules" / "smod" / "migrations" / "0001_init.sql").write_text("select 1;\n")
+    result = runner.invoke(app, ["modules", "install", "smod", "--repo-root", str(other)])
+    assert result.exit_code != 0  # dummy database is unreachable ...
+    assert "unknown module" not in clean(result.output)  # ... but discovery passed
+
+
+def test_modules_repo_root_rejects_missing_modules_dir(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    clean: Callable[[str | None], str],
+) -> None:
+    """``--repo-root`` without ``modules/`` fails with a readable error."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
+    result = runner.invoke(app, ["modules", "upgrade", "--all", "--repo-root", str(tmp_path)])
+    assert result.exit_code != 0
+    assert "no modules/ under --repo-root" in clean(result.output)
+
+
+def test_modules_repo_root_envvar(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    clean: Callable[[str | None], str],
+) -> None:
+    """``$JUSTERP_REPO_ROOT`` is honored when ``--repo-root`` is absent."""
+    monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
+    monkeypatch.setenv("JUSTERP_REPO_ROOT", str(tmp_path))
+    result = runner.invoke(app, ["modules", "upgrade", "--all"])
+    assert result.exit_code != 0
+    assert "no modules/ under --repo-root" in clean(result.output)
 
 
 def test_tenant_create_rejects_bad_slug(

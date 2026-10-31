@@ -1,0 +1,117 @@
+---
+title: "API guide"
+sidebar_position: 4
+---
+
+# API guide
+
+How to call the JustERP API: authentication, the filters DSL, pagination,
+optimistic locking, errors, bulk, aggregate, rate limits, and the
+per-tenant OpenAPI document. The endpoint-by-endpoint listing lives in
+the [API reference](../api-reference/index.md) — generated from the live
+OpenAPI document, never hand-copied. Anything the OpenAPI cannot say is
+explained here.
+
+## Authentication
+
+Every request carries a Supabase Auth JWT in the
+`Authorization: Bearer <jwt>` header. The API verifies the token and
+resolves the caller's tenant memberships from it:
+
+- No or invalid token → `401`. The body distinguishes expired tokens
+  from revoked memberships so clients can tell "sign in again" apart
+  from "you lost access".
+- Valid token, wrong tenant → `403`. Tenant isolation failures are
+  always `403`, never `404`: the API does not leak other tenants'
+  existence.
+- The active tenant comes from the session, never from a query
+  parameter or request body. List memberships with
+  `GET /api/v1/session/tenants`; switch with
+  `POST /api/v1/session/switch-tenant`.
+- Service accounts (JWTs without a user claim) can call only the
+  endpoints that explicitly allow them, such as the membership list.
+
+Permissions are grants of (`role`, `entity`, `right`) resolved per
+request. A missing grant is `403`; the per-tenant document (below)
+only lists operations the caller's roles allow.
+
+## Filters DSL
+
+List, bulk and aggregate endpoints accept a `filters` query parameter
+with a JSON expression. Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`,
+`in`, `not_in`, `like`, `is_null`, `between`. Combinators: `and`, `or`,
+`not`. Field references may use dotted paths for child tables.
+
+```text
+GET /api/v1/resource/crm.Customer?filters={"and":[{"status":{"=":"Active"}},{"created_at":{">=":"2026-01-01"}}]}
+```
+
+Unknown fields, unknown operators and type mismatches are `400` with a
+message naming the offending clause — never an empty result. There is
+no `descendant_of` operator: hierarchical queries are expressed with
+`in` over an explicit id list.
+
+## Pagination
+
+List endpoints page with cursor pagination: `limit` (bounded by the
+server) plus an opaque `cursor` returned with each page. Pass the cursor
+back for the next page; an invalid or expired cursor is `400`. Totals
+are intentionally absent — count with the aggregate endpoint when you
+need one.
+
+## Optimistic locking and 409
+
+Every write of an existing document requires its current `version`.
+`PATCH`, `DELETE`, lifecycle actions and settings writes compare the
+supplied version and answer `409` with the fresh document when it is
+stale — re-read, re-apply, retry. Submitted documents are read-only
+except for fields flagged `allow_on_submit`; attempting anything else is
+`400` (or `409` on a version clash after amend).
+
+## Errors
+
+Error bodies are JSON with a stable `type` discriminator:
+
+| Status | `type`             | Meaning                                                                             |
+| ------ | ------------------ | ----------------------------------------------------------------------------------- |
+| `400`  | `validation_error` | Bad input; `errors` names the fields                                                |
+| `401`  | —                  | Missing/invalid/expired token or revoked membership                                 |
+| `403`  | `forbidden`        | Authenticated but not allowed                                                       |
+| `404`  | `not_found`        | Unknown entity, document or route                                                   |
+| `409`  | `conflict`         | Stale version, name clash, or state violation; `details` carries the fresh document |
+| `422`  | —                  | FastAPI request-shape error (see the reference schemas)                             |
+| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                         |
+
+## Bulk
+
+`POST /api/v1/resource/{entity}/bulk` applies a list of creates,
+updates and deletes in one round trip. Two modes: all-or-nothing
+(`atomic=true`, any item failure fails the batch with `400`/`409`) or
+per-item results. Each item carries its own `version` for locking; bulk
+limits are enforced per request.
+
+## Aggregate
+
+`GET /api/v1/resource/{entity}/aggregate` groups by a field with a
+measure (`count`, `sum`, `avg`, `min`, `max`) over an optional numeric
+field, optional time `bucket`, and the same `filters` DSL as list.
+Use it for dashboard numbers instead of paging through documents.
+
+## Rate limits
+
+Per-tenant and per-user buckets, plus a best-effort IP flood guard in
+front of authentication. Exceeding a bucket answers `429` with a
+`Retry-After` header and a `retry_after` body field. Limits are
+configuration, not contract: read the headers, back off exponentially,
+and never hard-code a request rate.
+
+## Per-tenant OpenAPI
+
+`GET /api/v1/openapi.json` serves the document for the caller's tenant:
+the global shapes from the [API reference](../api-reference/index.md),
+minus every operation the caller's roles lack grants for, plus the
+tenant's custom fields in the per-entity `Create`/`Update` models, plus
+the enabled modules' routers. It carries an `ETag` (version + metadata
+fingerprint) and answers `304` when nothing changed — cache it per
+session, not per request. Metadata, view and navigation endpoints behave
+the same way (`304` on match).
