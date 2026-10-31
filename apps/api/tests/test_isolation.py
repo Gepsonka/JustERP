@@ -257,7 +257,9 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /api/v1/platform/health": "operator health: counts only, no tenant data",
     "GET /api/v1/platform/tenants": "operator tenant list: slugs/names/counts, no personal data",
     "POST /api/v1/platform/tenants": "operator tenant create: echoes request input only",
-    "GET /api/v1/platform/tenants/{slug}": "operator tenant detail: modules/counts, no personal data",
+    "GET /api/v1/platform/tenants/{slug}": (
+        "operator tenant detail: modules/counts, no personal data"
+    ),
     "POST /api/v1/platform/tenants/{slug}/modules/{module}/enable": (
         "operator enable: module-name plans only, no tenant data"
     ),
