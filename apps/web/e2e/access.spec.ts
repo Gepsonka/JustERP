@@ -436,14 +436,14 @@ test.describe("access management", () => {
     await page.getByRole("button", { name: "Create role" }).click();
     await page.getByLabel("Name").fill("E2E Counter");
     await page.getByRole("button", { name: "Create role", exact: true }).click();
-    await expect(page.getByText("E2E Counter")).toBeVisible();
+    await expect(page.getByRole("cell", { name: "E2E Counter", exact: true })).toBeVisible();
 
     await page.goto("/app/admin/access/module-profiles");
     await page.getByRole("button", { name: "Create module profile" }).click();
     await page.getByLabel("Name").fill("E2E Counter profile");
     await page.getByLabel(/Blocked modules/).fill("accounting");
     await page.getByRole("button", { name: "Create profile" }).click();
-    await expect(page.getByText("E2E Counter profile")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "E2E Counter profile" })).toBeVisible();
     await expect(page.getByText("accounting", { exact: true })).toBeVisible();
   });
 });

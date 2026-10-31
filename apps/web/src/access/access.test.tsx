@@ -75,15 +75,26 @@ const MATRIX = {
   ],
 };
 
-function stubAccessBackend(handlers?: {
-  onPutCell?: (body: Record<string, unknown>) => unknown;
-  onPostShare?: (body: Record<string, unknown>) => unknown;
-}): {
-  seenPut: () => Record<string, unknown> | null;
-  seenShare: () => Record<string, unknown> | null;
+interface MatrixPutBody {
+  entity: string;
+  role: string;
+  permlevel: number;
+  if_owner: boolean;
+  rights: Record<string, boolean>;
+}
+
+interface SharePostBody {
+  entity_key: string;
+  document_id: string;
+  shared_with_user_id?: string | null;
+}
+
+function stubAccessBackend(): {
+  seenPut: () => MatrixPutBody | null;
+  seenShare: () => SharePostBody | null;
 } {
-  let seenPut: Record<string, unknown> | null = null;
-  let seenShare: Record<string, unknown> | null = null;
+  let seenPut: MatrixPutBody | null = null;
+  let seenShare: SharePostBody | null = null;
   server.use(
     http.get("/api/v1/meta/navigation", () => HttpResponse.json(NAVIGATION)),
     http.get("/api/v1/access/users", () =>
@@ -100,15 +111,14 @@ function stubAccessBackend(handlers?: {
           member_count: 0,
           created_at: "",
           desk_access: true,
-          ...((await request.json()) as object),
+          ...((await request.json()) as { name: string }),
         },
         { status: 201 },
       ),
     ),
     http.get("/api/v1/access/matrix", () => HttpResponse.json(MATRIX)),
     http.put("/api/v1/access/matrix/cells", async ({ request }) => {
-      seenPut = (await request.json()) as Record<string, unknown>;
-      if (handlers?.onPutCell) return HttpResponse.json(handlers.onPutCell(seenPut));
+      seenPut = (await request.json()) as MatrixPutBody;
       return HttpResponse.json({ reset: false, entity: "crm.Customer" });
     }),
     http.delete("/api/v1/access/matrix/cells", () =>
@@ -129,9 +139,13 @@ function stubAccessBackend(handlers?: {
     ),
     http.get("/api/v1/shares", () => HttpResponse.json([])),
     http.post("/api/v1/shares", async ({ request }) => {
-      seenShare = (await request.json()) as Record<string, unknown>;
-      if (handlers?.onPostShare) return HttpResponse.json(handlers.onPostShare(seenShare));
-      return HttpResponse.json({ id: "share-1", ...seenShare }, { status: 201 });
+      const payload = (await request.json()) as {
+        entity_key: string;
+        document_id: string;
+        shared_with_user_id?: string | null;
+      };
+      seenShare = payload;
+      return HttpResponse.json({ id: "share-1", ...payload }, { status: 201 });
     }),
     http.delete("/api/v1/shares/:id", () => new HttpResponse(null, { status: 204 })),
   );
