@@ -39,7 +39,7 @@ def test_empty_entry_point_group_discovers_nothing() -> None:
 def test_installed_entry_point_exposes_core() -> None:
     modules = discover_modules()
 
-    assert set(modules) == {"core"}
+    assert "core" in modules
     assert isinstance(modules["core"], Module)
     assert modules["core"].name == "core"
 

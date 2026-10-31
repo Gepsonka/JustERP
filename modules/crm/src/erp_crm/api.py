@@ -1,10 +1,9 @@
-"""CRM module API routes: the ``/api/v1/m/crm`` example (issue #32).
+"""CRM module API routers: ``GET /api/v1/m/crm/summary``.
 
-``router`` holds the module's custom endpoints; :class:`CrmModule`
-registers it through ``ctx.routers.add`` like any third-party module
-(``ARCHITECTURE.md`` §9.4, §10.6). The API mounts it under
+``router`` holds the module's custom endpoints; the API mounts it under
 ``/api/v1/m/crm`` with the router-level auth, tenant, rate-limit and
-enablement guard, so the routes below only declare their own grant.
+enablement guard, so the routes below only declare their own grant
+(``ARCHITECTURE.md`` §9.4, §10.6).
 """
 
 from __future__ import annotations
@@ -12,15 +11,13 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID
 
+from erp_api.resource.common import _filter_fields, _offset_placeholders, _split_table
+from erp_api.resource.compiled import _read_spec
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.filters import compile_filter, compile_to_sql
-from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.permissions import PermissionStore, record_filter, require_permission
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
-
-from erp_api.resource.common import _filter_fields, _offset_placeholders, _split_table
-from erp_api.resource.compiled import _read_spec
 
 CUSTOMER = "crm.Customer"
 
@@ -82,13 +79,3 @@ async def customer_summary(
     )
     counts = {str(row["status"]): int(row["n"]) for row in rows}
     return CustomerSummary(counts=counts, total=sum(counts.values()))
-
-
-class CrmModule(Module):
-    """First-party CRM module: registers the CRM API routers."""
-
-    name = "crm"
-
-    def register(self, ctx: RegistrationContext) -> None:
-        """Collect the CRM routers for mounting under ``/api/v1/m/crm``."""
-        ctx.routers.add(router)

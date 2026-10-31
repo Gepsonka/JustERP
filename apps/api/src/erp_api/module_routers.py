@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
-from collections.abc import Collection, Mapping
+from collections.abc import Collection
 from typing import Any
 from uuid import UUID
 
@@ -31,7 +31,6 @@ from erp_core.modules.registration import ModuleEntry, RouterRegistration, regis
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute, APIRouter
 
-from erp_api.crm import CrmModule
 from erp_api.navigation import _modules_dir, enabled_modules_for
 from erp_api.ratelimit import require_rate_limit
 
@@ -140,21 +139,16 @@ def module_openapi_paths(
     return paths
 
 
-def collect_module_entries(
-    group: str = "erp.modules",
-    *,
-    builtin_factories: Mapping[str, type] | None = None,
-) -> dict[str, ModuleEntry]:
-    """Entry-point modules paired with repo manifests, plus first-party builtins.
+def collect_module_entries(group: str = "erp.modules") -> dict[str, ModuleEntry]:
+    """Entry-point modules paired with repo manifests (``ARCHITECTURE.md`` §9.3).
 
-    ``builtins`` are first-party modules with real routers but no installed
-    entry point in every environment (``crm`` today): when the entry point
-    is missing and the repo manifest exists, the factory's module is paired
-    with that manifest. An installed entry point always wins over a builtin.
+    Discovery is entry points (installed modules) plus the manifest —
+    nothing else. An installed module without a repo manifest (a packaged
+    third-party module, or the platform running from an image without a
+    manifest copy) pairs with a minimal manifest carrying its entry-point
+    name; the dependency resolver orders by what the instances declare.
+    The platform never special-cases a business module here (§9.11).
     """
-    factories: dict[str, type] = {"crm": CrmModule}
-    if builtin_factories is not None:
-        factories = {**factories, **dict(builtin_factories)}
     instances = discover_modules(group)
     directory = _modules_dir()
     manifests = load_repo_manifests(directory) if directory is not None else {}
@@ -164,10 +158,6 @@ def collect_module_entries(
         if manifest is None:
             manifest = ModuleManifest(name=name, version="0")
         entries[name] = ModuleEntry(manifest=manifest, module=module)
-    for name, factory in factories.items():
-        if name in entries or name not in manifests:
-            continue
-        entries[name] = ModuleEntry(manifest=manifests[name], module=factory())
     return entries
 
 

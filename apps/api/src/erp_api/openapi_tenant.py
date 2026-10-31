@@ -41,7 +41,7 @@ _BULK_CAP = 200
 
 
 def _safe_name(entity_key: str) -> str:
-    """Turn ``crm.Customer`` into a component-safe ``CrmCustomer``."""
+    """Turn ``acme.Widget`` into a component-safe ``AcmeWidget``."""
     return "".join(part[:1].upper() + part[1:] for part in entity_key.replace(".", "_").split("_"))
 
 

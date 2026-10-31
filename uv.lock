@@ -17,6 +17,7 @@ members = [
     "erp-remote-sdk",
     "erp-worker",
     "justerp",
+    "justerp-module-crm",
 ]
 
 [[package]]
@@ -1240,6 +1241,11 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pip-audit", specifier = ">=2.10" }]
+
+[[package]]
+name = "justerp-module-crm"
+version = "0.1.0"
+source = { editable = "modules/crm" }
 
 [[package]]
 name = "librt"

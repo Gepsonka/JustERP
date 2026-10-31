@@ -1,0 +1,29 @@
+"""CRM module: customer master data and sales pipeline.
+
+``module`` is the ``erp.modules`` entry point (``ARCHITECTURE.md`` §9.3):
+installing this package plus ``erp modules install crm`` makes the module
+available to the API and the worker. The platform never imports this
+package (``ARCHITECTURE.md`` §9.11); the API discovers it through entry
+points and mounts its routers under ``/api/v1/m/crm``.
+"""
+
+from __future__ import annotations
+
+from erp_core.modules.registration import Module, RegistrationContext
+
+from erp_crm.api import CUSTOMER, CustomerSummary, router
+
+__all__ = ["CUSTOMER", "CrmModule", "CustomerSummary", "module", "router"]
+
+
+class CrmModule(Module):
+    """First-party CRM module: registers the CRM API routers."""
+
+    name = "crm"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        """Collect the CRM routers for mounting under ``/api/v1/m/crm``."""
+        ctx.routers.add(router)
+
+
+module = CrmModule()
