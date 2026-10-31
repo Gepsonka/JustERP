@@ -51,10 +51,21 @@ def _schema_type(schema: dict[str, Any]) -> str:
         return f"array[{inner}]"
     if "enum" in schema and isinstance(schema["enum"], list):
         return " | ".join(repr(v) for v in schema["enum"])
+    for combinator in ("anyOf", "oneOf", "allOf"):
+        members = schema.get(combinator)
+        if isinstance(members, list) and members:
+            # ``X | None`` is ``anyOf`` with a null member; flattening it would read "object".
+            labels = [_schema_type(m) for m in members if isinstance(m, dict)]
+            return " | ".join(dict.fromkeys(labels))
     type_name = str(schema.get("type", "object"))
     if schema.get("format"):
         type_name += f" ({schema['format']})"
     return type_name
+
+
+def _cell(text: str) -> str:
+    """Escape ``|`` so a union type stays inside one Markdown table cell."""
+    return text.replace("|", "\\|")
 
 
 def _operation_block(path: str, method: str, operation: dict[str, Any]) -> list[str]:
@@ -77,7 +88,7 @@ def _operation_block(path: str, method: str, operation: dict[str, Any]) -> list[
             lines.append(
                 f"| `{param.get('name')}` | {param.get('in')}"
                 f" | {'yes' if param.get('required') else 'no'}"
-                f" | `{_schema_type(schema)}` |"
+                f" | `{_cell(_schema_type(schema))}` |"
             )
         lines += [""]
     request_body = operation.get("requestBody")
@@ -165,7 +176,7 @@ def render_schemas_page(spec: dict[str, Any]) -> str:
             lines += ["| Property | Type |", "| --- | --- |"]
             for prop in sorted(properties):
                 prop_schema = properties[prop]
-                lines.append(f"| `{prop}` | `{_schema_type(prop_schema)}` |")
+                lines.append(f"| `{prop}` | `{_cell(_schema_type(prop_schema))}` |")
             lines += [""]
     return "\n".join(lines).rstrip() + "\n"
 

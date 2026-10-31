@@ -66,3 +66,28 @@ def test_reference_covers_every_path() -> None:
     assert paths, "global OpenAPI document has no paths"
     for path in paths:
         assert f"`{path}`" in rendered, f"path {path} missing from the reference"
+
+
+def test_nullable_and_composed_types_are_not_flattened_to_object() -> None:
+    """``X | None`` is ``anyOf`` in OpenAPI; it must read ``X | null``, not ``object``."""
+    generator = _load_generator()
+    nullable_bool = {"anyOf": [{"type": "boolean"}, {"type": "null"}], "title": "Singleton"}
+    assert generator._schema_type(nullable_bool) == "boolean | null"
+    ref = {"allOf": [{"$ref": "#/components/schemas/NavigationEntry"}]}
+    assert generator._schema_type(ref) == "NavigationEntry"
+    union = {"anyOf": [{"type": "string"}, {"type": "integer"}, {"type": "string"}]}
+    assert generator._schema_type(union) == "string | integer"
+    assert generator._schema_type({"type": "object"}) == "object"
+
+
+def test_union_types_are_escaped_inside_table_cells() -> None:
+    """An unescaped ``|`` would split the cell and shift every column after it."""
+    generator = _load_generator()
+    assert generator._cell("string | null") == "string \\| null"
+    pages = generator.generate(OUT_DIR)
+    for name, text in pages.items():
+        for line in str(text).splitlines():
+            if line.startswith("| `") and "`" in line:
+                # A property or parameter row has a fixed number of unescaped separators.
+                unescaped = line.replace("\\|", "").count("|")
+                assert unescaped in (3, 5), f"{name}: {line}"

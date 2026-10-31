@@ -27,11 +27,11 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `label` | `string` |
 | `metadata_version` | `integer` |
 | `module` | `string` |
-| `naming` | `object` |
+| `naming` | `object \| null` |
 | `search_fields` | `array[string]` |
 | `singleton` | `boolean` |
 | `table` | `string` |
-| `title_field` | `object` |
+| `title_field` | `string \| null` |
 | `views` | `object` |
 
 ## `CompiledField`
@@ -44,18 +44,18 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | --- | --- |
 | `allow_on_submit` | `boolean` |
 | `default` | `JsonValue` |
-| `depends_on` | `object` |
+| `depends_on` | `string \| null` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
 | `label` | `string` |
 | `module` | `string` |
 | `name` | `string` |
-| `options` | `object` |
+| `options` | `object \| null` |
 | `permlevel` | `integer` |
 | `read_only` | `boolean` |
 | `required` | `boolean` |
 | `storage` | `string` |
-| `target` | `object` |
+| `target` | `string \| null` |
 | `type` | `string` |
 | `unique` | `boolean` |
 
@@ -79,12 +79,12 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
-| `help_text` | `object` |
-| `in_filter` | `object` |
+| `help_text` | `string \| null` |
+| `in_filter` | `boolean \| null` |
 | `in_list_view` | `boolean` |
 | `label` | `string` |
 | `name` | `string` |
-| `options` | `object` |
+| `options` | `array[string] \| null` |
 | `required` | `boolean` |
 | `type` | `string` |
 
@@ -94,12 +94,12 @@ Type: `object`
 
 | Property | Type |
 | --- | --- |
-| `help_text` | `object` |
-| `in_filter` | `object` |
-| `in_list_view` | `object` |
-| `label` | `object` |
-| `options` | `object` |
-| `required` | `object` |
+| `help_text` | `string \| null` |
+| `in_filter` | `boolean \| null` |
+| `in_list_view` | `boolean \| null` |
+| `label` | `string \| null` |
+| `options` | `array[string] \| null` |
+| `required` | `boolean \| null` |
 
 ## `CustomFieldResponse`
 
@@ -109,12 +109,12 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
-| `help_text` | `object` |
+| `help_text` | `string \| null` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
 | `label` | `string` |
 | `name` | `string` |
-| `options` | `object` |
+| `options` | `array[string] \| null` |
 | `orphaned` | `boolean` |
 | `required` | `boolean` |
 | `type` | `string` |
@@ -129,7 +129,7 @@ Type: `object`
 
 ## `JsonValue`
 
-Type: `object`
+Type: `string | integer | number | boolean | array[JsonValue] | object | null`
 
 ## `NavigationEntryOut`
 
@@ -139,10 +139,11 @@ Required: `section`, `label`, `path`
 
 | Property | Type |
 | --- | --- |
-| `icon` | `object` |
+| `icon` | `string \| null` |
 | `label` | `string` |
 | `path` | `string` |
 | `section` | `string` |
+| `singleton` | `boolean \| null` |
 
 ## `NavigationResponse`
 
@@ -161,8 +162,8 @@ Type: `object`
 
 | Property | Type |
 | --- | --- |
-| `columns` | `object` |
-| `default_sort` | `object` |
+| `columns` | `array[string] \| null` |
+| `default_sort` | `SortSpec \| null` |
 | `saved_filters` | `array[SavedFilter]` |
 
 ## `PreferencesResponse`
@@ -171,8 +172,8 @@ Type: `object`
 
 | Property | Type |
 | --- | --- |
-| `columns` | `object` |
-| `default_sort` | `object` |
+| `columns` | `array[string] \| null` |
+| `default_sort` | `SortSpec \| null` |
 | `saved_filters` | `array[SavedFilter]` |
 
 ## `SavedFilter`
@@ -230,6 +231,6 @@ Required: `loc`, `msg`, `type`
 | --- | --- |
 | `ctx` | `object` |
 | `input` | `object` |
-| `loc` | `array[object]` |
+| `loc` | `array[string \| integer]` |
 | `msg` | `string` |
 | `type` | `string` |

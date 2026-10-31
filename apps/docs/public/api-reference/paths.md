@@ -243,11 +243,11 @@ Tags: `resource`
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
-| `filters` | query | no | `object` |
-| `fields` | query | no | `object` |
-| `order_by` | query | no | `object` |
+| `filters` | query | no | `string \| null` |
+| `fields` | query | no | `string \| null` |
+| `order_by` | query | no | `string \| null` |
 | `limit` | query | no | `integer` |
-| `cursor` | query | no | `object` |
+| `cursor` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -290,10 +290,10 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `group_by` | query | yes | `string` |
 | `measure` | query | no | `string` |
-| `field` | query | no | `object` |
-| `bucket` | query | no | `object` |
+| `field` | query | no | `string \| null` |
+| `bucket` | query | no | `string \| null` |
 | `limit` | query | no | `integer` |
-| `filters` | query | no | `object` |
+| `filters` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -450,7 +450,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `limit` | query | no | `integer` |
-| `cursor` | query | no | `object` |
+| `cursor` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -536,7 +536,7 @@ Tags: `resource`
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
-| `q` | query | no | `object` |
+| `q` | query | no | `string \| null` |
 | `limit` | query | no | `integer` |
 
 | Status | Description |
@@ -561,7 +561,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `limit` | query | no | `integer` |
-| `cursor` | query | no | `object` |
+| `cursor` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
