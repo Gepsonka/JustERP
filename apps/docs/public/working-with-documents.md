@@ -23,21 +23,26 @@ Open a record type from the sidebar or the Home tiles to see its list:
   how many are selected and offers **Clear**. Clicking a row (or pressing
   `Enter` on it) opens that record.
 - **Empty lists.** A list with no records says **No … records found** and
-  offers a button to create the first one.
+  offers a **New** button to create the first one.
+- **Import and Export.** The toolbar also shows **Import** and **Export**
+  buttons, but both are disabled placeholders — hovering says “Import is
+  not available in this build” and “Export is not available in this
+  build”.
 
 Record names are assigned automatically (for example `CUST-00001`) — see
 [Record names and history](administration/naming-and-audit.md).
 
 ## Creating and editing a record
 
-Choose **New …** from the command palette or the button on an empty list
-to open a blank form; defaults declared by the module are already filled
-in. Change the fields and choose **Save**. A **Saved** toast confirms the
+Every list has a **New** button in its header; the command palette offers
+the same action as **Section / New …** (for example “Sales / New
+Customer”), and an empty list offers its own **New** button. The header
+button is always shown — without the create right, the server refuses the
+save. A blank form opens with the module's defaults already filled in. Change the fields and choose **Save**. A **Saved** toast confirms the
 write; if something is wrong the form shows the server message next to the
 offending field.
 
-Fields you cannot edit (read-only or computed values) never appear as
-inputs. Link fields — references to another record, such as a comment's
+Fields marked read-only are shown but cannot be changed. Link fields — references to another record, such as a comment's
 target document — offer search-as-you-type so you pick an existing record
 instead of typing an id.
 

@@ -10,8 +10,9 @@ tenant. You only ever see your own tenant's data.
 ## Signing in
 
 Open the app and sign in with your email and password on the
-**Sign in to JustERP** page. After signing in you land on the Home page.
-Signing out is in the user menu at the top right.
+**Sign in to JustERP** page. After signing in you land on the Companies
+list — or on the page you were trying to visit, if a link sent you to
+sign in first. Signing out is in the user menu at the top right.
 
 Your login is created by whoever provisions your tenant — ask your tenant
 admin if you need an account.
@@ -29,20 +30,27 @@ tenant you are not a member of is refused and never signs you out.
 - **Sidebar rail (left).** Navigation: Home plus one entry per record type
   your enabled modules provide (for example Companies and Customers). On
   narrow screens the rail collapses; use the menu button to open it.
-- **Home page.** Shows **Your apps** — one tile per record type, grouped by
-  section — and an **Overview** with up to two charts summarizing the first
-  list on each app (for example customers by status). If there is nothing
-  to chart yet, the Overview says so.
-- **Top bar.** Breadcrumb for where you are, a search trigger, the theme
+- **Home page.** Shows **Your apps** — one tile per record type, labeled
+  with the record type and its section — and an **Overview** with up to
+  two charts. Each chart covers one of your first record types that has a
+  choice field (such as customer status): it groups your records by that
+  field and shows live counts, titled like “Customers by Status” — a ring
+  when there are up to six values, bars when there are more. When there
+  is nothing to summarize, the Overview says “Charts will appear here
+  when there is data to summarize.”
+- **Top bar.** Breadcrumb for where you are, a “Search or jump to…” box
+  that opens the command palette (marked `⌘K`), the theme
   control, and the user menu.
 - **Command palette.** Press `Ctrl+K` (or `⌘K` on macOS) to open the
   command palette: start typing to jump to a page or to a **New …** action
-  that opens a blank form. `Esc` closes it; arrow keys and `Enter` pick a
+  that opens a blank form (every list also has its own **New** button —
+  see [Working with documents](working-with-documents.md)). `Esc` closes it; arrow keys and `Enter` pick a
   result.
 - **Theme.** The sun/moon control in the top bar switches between light,
   dark, and system themes. Your choice is remembered on the device.
 - **Mobile.** On phones the sidebar becomes a bottom bar with Home, Apps,
-  Search, Alerts, and Me. Lists become cards; wide tables stay usable
+  Search, Alerts, and Me. On phones, **Alerts** answers “No new
+  notifications.” Lists become cards; wide tables stay usable
   without overflowing a 375px screen.
 
 ## Where to get help

@@ -59,7 +59,7 @@ Other options: `--manifest` (default `justerp.deploy.yaml`), `--lock`
 (default `~/.cache/erp/build`).
 
 With an up-to-date `justerp.lock` the build runs fully offline and is
-byte-reproducible; without `--frozen` it fetches what drifted and writes
+reproducible; without `--frozen` it fetches what drifted and writes
 the lock. The build generates, under the out directory:
 
 - `Dockerfile.backend` — one multi-stage image for the API, the worker,

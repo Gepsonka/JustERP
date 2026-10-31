@@ -27,7 +27,8 @@ so on.
 - **List** customers: search by name, filter by status, sort any standard
   column, page through 20 at a time. The default sort is most recently
   modified.
-- **Create** a customer with **New …** (command palette) — name is the
+- **Create** a customer with the list's **New** button (or **Sales / New
+  Customer** in the command palette) — name is the
   only required field.
 - **Edit** any field and **Save**. Customers have no submit step: changes
   apply immediately.
@@ -43,6 +44,6 @@ so on.
 - **Sales User** — read, create, and edit customers.
 - **Sales Manager** — as Sales User, plus delete, export, and print.
 
-Export and print grants exist but the Import/Export buttons are disabled
-placeholders in this build — see
-[What is not available yet](../not-available-yet.md).
+Export and print grants exist but the toolbar's **Import** and **Export**
+buttons are disabled in this build (“Import is not available in this
+build”) — see [What is not available yet](../not-available-yet.md).
