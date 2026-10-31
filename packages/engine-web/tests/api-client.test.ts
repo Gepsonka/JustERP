@@ -320,7 +320,10 @@ describe("tenant theme endpoints (issue #109)", () => {
   });
 
   it("reports a 304 as not modified with the cached ETag", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 304 })))
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 304 })),
+    );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
     const result = await api.getTheme({ etag: '"cached"' });
@@ -331,10 +334,7 @@ describe("tenant theme endpoints (issue #109)", () => {
 
   it("saves the override and surfaces every 400 issue as field errors", async () => {
     const fetchMock = vi.fn(async () =>
-      jsonResponse(
-        { errors: [{ field: "extends", message: 'extends "acme"' }] },
-        { status: 400 },
-      ),
+      jsonResponse({ errors: [{ field: "extends", message: 'extends "acme"' }] }, { status: 400 }),
     );
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
@@ -354,7 +354,7 @@ describe("tenant theme endpoints (issue #109)", () => {
   });
 
   it("deletes the theme with DELETE", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }))
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 

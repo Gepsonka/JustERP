@@ -295,7 +295,12 @@ export function ThemeEditorPage(): JSX.Element {
       return { resolved, failures, css, grammar: [] as ThemeIssue[] };
     } catch (error) {
       if (error instanceof ThemeError) {
-        return { resolved: null, failures: [] as ContrastFailure[], css: null, grammar: error.issues };
+        return {
+          resolved: null,
+          failures: [] as ContrastFailure[],
+          css: null,
+          grammar: error.issues,
+        };
       }
       throw error;
     }
@@ -328,7 +333,8 @@ export function ThemeEditorPage(): JSX.Element {
       setServerIssues([]);
       const brand = brandForTheme(theme);
       applyTenantTheme(theme.css, brand);
-      if (tenantId !== null) writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand });
+      if (tenantId !== null)
+        writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand });
       queryClient.setQueryData(["tenant-theme", "editor"], {
         data: theme,
         etag: theme.etag,
@@ -754,5 +760,4 @@ export function ThemeEditorPage(): JSX.Element {
       </div>
     </div>
   );
-
 }

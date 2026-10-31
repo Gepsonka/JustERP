@@ -92,9 +92,7 @@
         "name": "T",
         "extends": "acme"
       },
-      "paths": [
-        "extends"
-      ]
+      "paths": ["extends"]
     },
     {
       "id": "missing-extends",
@@ -106,9 +104,7 @@
           "radius-md": "12px"
         }
       },
-      "paths": [
-        "extends"
-      ]
+      "paths": ["extends"]
     },
     {
       "id": "unknown-color",
@@ -120,9 +116,7 @@
           "nope": "#ffffff"
         }
       },
-      "paths": [
-        "colors.nope"
-      ]
+      "paths": ["colors.nope"]
     },
     {
       "id": "unknown-shadow",
@@ -134,9 +128,7 @@
           "nope": "none"
         }
       },
-      "paths": [
-        "shadow.nope"
-      ]
+      "paths": ["shadow.nope"]
     },
     {
       "id": "unknown-radius",
@@ -148,9 +140,7 @@
           "nope": "4px"
         }
       },
-      "paths": [
-        "radius.nope"
-      ]
+      "paths": ["radius.nope"]
     },
     {
       "id": "unknown-font",
@@ -162,9 +152,7 @@
           "nope": "serif"
         }
       },
-      "paths": [
-        "fonts.nope"
-      ]
+      "paths": ["fonts.nope"]
     },
     {
       "id": "bad-hex-word",
@@ -212,9 +200,7 @@
           "radius-md": "6"
         }
       },
-      "paths": [
-        "radius.radius-md"
-      ]
+      "paths": ["radius.radius-md"]
     },
     {
       "id": "bad-length-unit",
@@ -226,9 +212,7 @@
           "space-1": "8pt"
         }
       },
-      "paths": [
-        "spacing.space-1"
-      ]
+      "paths": ["spacing.space-1"]
     },
     {
       "id": "bad-border-width-unit",
@@ -240,9 +224,7 @@
           "border-width": "2"
         }
       },
-      "paths": [
-        "borderWidth.border-width"
-      ]
+      "paths": ["borderWidth.border-width"]
     },
     {
       "id": "bad-shadow-fn",
@@ -254,10 +236,7 @@
           "shadow-sm": "0 1px 2px var(--x)"
         }
       },
-      "paths": [
-        "shadow.shadow-sm.dark",
-        "shadow.shadow-sm.light"
-      ]
+      "paths": ["shadow.shadow-sm.dark", "shadow.shadow-sm.light"]
     },
     {
       "id": "bad-font-stack",
@@ -269,9 +248,7 @@
           "sans": "Evil; rm -rf"
         }
       },
-      "paths": [
-        "fonts.sans"
-      ]
+      "paths": ["fonts.sans"]
     },
     {
       "id": "broken-alias",

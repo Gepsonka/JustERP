@@ -85,9 +85,7 @@ describe("shared theme conformance vectors", () => {
         } catch (error) {
           expect(error).toBeInstanceOf(ThemeError);
           const paths = (error as ThemeError).issues.map((issue) => issue.path);
-          expect(paths.some((path) => path === spot || path.startsWith(`${spot}.`))).toBe(
-            true,
-          );
+          expect(paths.some((path) => path === spot || path.startsWith(`${spot}.`))).toBe(true);
           continue;
         }
         expect.unreachable(`injection ${JSON.stringify(evil)} accepted at ${spot}`);
@@ -102,8 +100,6 @@ describe("shared theme conformance vectors", () => {
       extends: "justerp",
       radius: { "radius-md": "12px" },
     });
-    expect(() =>
-      themeToCss({ ...resolved, id: 'evil"] :root{--x:1} /*' }),
-    ).toThrow(/theme id/);
+    expect(() => themeToCss({ ...resolved, id: 'evil"] :root{--x:1} /*' })).toThrow(/theme id/);
   });
 });

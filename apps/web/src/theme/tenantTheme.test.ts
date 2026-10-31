@@ -69,10 +69,10 @@ describe("theme cache", () => {
   });
 
   it("maps the built-in theme to no brand", () => {
-    expect(brandForTheme({ id: "justerp", name: "J", override: null, css: "", etag: "" })).toBeNull();
     expect(
-      brandForTheme({ id: "acme", name: "A", override: {}, css: "", etag: "" }),
-    ).toBe("acme");
+      brandForTheme({ id: "justerp", name: "J", override: null, css: "", etag: "" }),
+    ).toBeNull();
+    expect(brandForTheme({ id: "acme", name: "A", override: {}, css: "", etag: "" })).toBe("acme");
   });
 });
 
@@ -137,9 +137,7 @@ describe("useTenantTheme", () => {
   it("switches the applied theme when the tenant changes", async () => {
     writeCachedTheme("tenant-a", { css: ":root-a{}", etag: '"a"', brand: "a" });
     writeCachedTheme("tenant-b", { css: ":root-b{}", etag: '"b"', brand: "b" });
-    server.use(
-      http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 304 })),
-    );
+    server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 304 })));
     useSessionStore.getState().setSession({ tenantId: "tenant-a", userId: "user-1" });
 
     const { rerender } = renderHook(() => useTenantTheme());

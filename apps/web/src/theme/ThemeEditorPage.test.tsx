@@ -60,9 +60,7 @@ describe("ThemeEditorPage", () => {
     useSessionStore.getState().setSession({ tenantId: "tenant-1", userId: "user-1" });
     renderEditor();
 
-    expect(
-      screen.getByRole("alert", { name: "Theme editor unavailable" }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert", { name: "Theme editor unavailable" })).toBeInTheDocument();
   });
 
   it("loads the editor and previews both modes", async () => {
@@ -157,9 +155,7 @@ describe("ThemeEditorPage", () => {
     const primary = screen.getByLabelText("primary light value (hex or {alias})");
     await user.clear(primary);
     await user.type(primary, "#8a2be2");
-    await waitFor(() =>
-      expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled(),
-    );
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled());
 
     await user.click(screen.getByRole("button", { name: "Reset primary to the default" }));
     expect((primary as HTMLInputElement).value).toBe("");
