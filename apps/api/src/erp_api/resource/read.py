@@ -51,8 +51,9 @@ def _apply_get_field_selection(
 
     Mirrors the list endpoint: unknown names are a 400, unreadable fields
     are silently absent (the document was already stripped to the caller's
-    grants), and ``id`` is always kept. ``None`` returns the document as is,
-    so existing callers see no behavior change.
+    grants), and ``id`` plus ``version`` are always kept (the ETag and the
+    next optimistic-locking write need the version). ``None`` returns the
+    document as is, so existing callers see no behavior change.
     """
     if fields is None:
         return document
@@ -70,7 +71,7 @@ def _apply_get_field_selection(
                 {"field": name, "message": f"unknown field {name!r}"} for name in unknown
             ],
         )
-    keep = {"id", *(name for name in wanted if name != "id")}
+    keep = {"id", "version", *(name for name in wanted if name not in ("id", "version"))}
     return {key: value for key, value in document.items() if key in keep}
 
 

@@ -250,6 +250,8 @@ def create_app(
         detail = str(exc.detail) if isinstance(exc.detail, str) else "Request failed"
         if status == 401:
             return problem_response(401, "unauthorized", detail, headers=headers)
+        if status == 403:
+            return problem_response(403, "forbidden", detail, headers=headers)
         if status == 404:
             title = detail if detail != "Not Found" else "Not found"
             return problem_response(404, "not_found", title, headers=headers)

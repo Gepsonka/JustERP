@@ -267,7 +267,7 @@ async def get_resource(
     tx: TransactionContext,
     registries: RegistriesContext,
     fields: str | None = None,
-) -> JSONResponse | Response:
+) -> Response:
     """Read one document by id (404 when missing, deleted or foreign).
 
     ``?fields=a,b`` projects the document like the list endpoint (issue

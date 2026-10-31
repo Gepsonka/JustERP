@@ -50,7 +50,11 @@ def test_me_without_token_is_401() -> None:
     r = client.get("/api/v1/me")
 
     assert r.status_code == 401
-    assert r.json() == {"detail": "Missing bearer token"}
+    body = r.json()
+    assert body["type"] == "unauthorized"
+    assert body["status"] == 401
+    assert body["title"] == "Missing bearer token"
+    assert r.headers["content-type"] == "application/problem+json"
     assert r.headers["www-authenticate"] == "Bearer"
 
 
