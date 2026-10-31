@@ -1,0 +1,157 @@
+---
+title: "Module definition reference"
+sidebar_position: 2
+---
+
+# Module definition reference
+
+Every file a module can ship, the schema that validates it, and the exact
+vocabularies the platform enforces. The [authoring guide](index.md) shows
+these files assembled; this page is the lookup table.
+
+Schemas live in `schemas/` at the repository root: `module.schema.json`,
+`entity.schema.json`, `permissions.schema.json`, `record_rules.schema.json`.
+The metadata compiler (`packages/erp-core/src/erp_core/metadata/sync.py`)
+is authoritative when this page and the code disagree — file a ticket in
+that case.
+
+## Manifest (`module.yaml`)
+
+Validated by `schemas/module.schema.json`. Only `name` and `version` are
+required; everything else unlocks a capability:
+
+| Field                      | Type                       | What it does                                                      |
+| -------------------------- | -------------------------- | ----------------------------------------------------------------- |
+| `name`                     | string `^[a-z][a-z0-9_]*$` | Module identity: directory, entry point, table schema, URL prefix |
+| `version`                  | string                     | Shipped version; bump on every change (forward-only upgrades)     |
+| `title`                    | string                     | Human-readable name shown in the UI                               |
+| `license`                  | string                     | SPDX identifier, e.g. `Apache-2.0`                                |
+| `python_package`           | string                     | Import package of the backend (entry-point target)                |
+| `frontend_package`         | string                     | npm package name of the frontend in `frontend/`                   |
+| `depends`                  | string[]                   | PEP 440 requirements on other modules, e.g. `core >=0.1`          |
+| `optional_depends`         | string[]                   | Soft dependencies: used when present, not required                |
+| `application` / `category` | string                     | Grouping in module lists                                          |
+| `summary` / `description`  | string                     | Short / long description                                          |
+| `icon`                     | string                     | Lucide component name for navigation entries                      |
+| `author` / `website`       | string                     | Provenance                                                        |
+| `auto_install`             | boolean                    | Installed alongside its dependencies automatically                |
+| `demo`                     | boolean                    | Whether `demo/*.yaml` rows load with `--with-sample-data`         |
+| `provides`                 | string[]                   | Capabilities this module satisfies                                |
+| `trust`                    | `first_party` \| `remote`  | First-party code vs. remote module                                |
+| `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav   |
+| `platform`                 | string                     | Platform version range this module supports                       |
+
+## Entities (`metadata/entities/*.yaml`)
+
+Validated by `schemas/entity.schema.json`, then normalized by the sync
+(`_normalize_field`). The entity key is always `Module.Entity`
+(`quality.QualityCheck`).
+
+| Field           | Type     | What it does                                                                                                                        |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `entity`        | string   | Document type name (PascalCase by convention)                                                                                       |
+| `module`        | string   | Owning module (must match the manifest)                                                                                             |
+| `table`         | string   | Physical table as `schema.table` (schema ≈ module name)                                                                             |
+| `label`         | string   | Human-readable label                                                                                                                |
+| `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                             |
+| `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                  |
+| `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation |
+| `title_field`   | string   | Field shown as the document title                                                                                                   |
+| `search_fields` | string[] | Fields the search endpoint matches                                                                                                  |
+| `fields`        | object[] | Field definitions (below)                                                                                                           |
+
+Field flags (`_normalize_field`):
+
+| Flag                            | Type    | Default                                            | Meaning                                    |
+| ------------------------------- | ------- | -------------------------------------------------- | ------------------------------------------ |
+| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label     |
+| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity  |
+| `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
+| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                   |
+| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                          |
+| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents            |
+| `depends_on`                    | string  | —                                                  | Expression gating field visibility         |
+| `permlevel`                     | integer | `0`                                                | Permission level                           |
+| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                  |
+| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter       |
+
+Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
+`currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
+`select`, `multi_select`, `link`, `dynamic_link`, `table`, `attachment`,
+`image`, `json`, `computed`. `computed` is reserved — nothing reads it
+yet; compute derived values in a `before_validate` hook instead.
+
+## Views (`metadata/views/*.yaml`)
+
+View types: `form`, `list`, `kanban`, `calendar`, `report`. A view names
+its entity (`Module.Entity` or short `Entity` for the owning module) and
+carries a `layout` list of elements with stable `id`s — never rename an
+element id in place; views are synced authoritatively like entities.
+
+## Permissions (`metadata/permissions.yaml`)
+
+```yaml
+permissions:
+  - entity: quality.QualityCheck
+    role: Quality Manager
+    permlevel: 0
+    create: true
+    read: true
+```
+
+Rights vocabulary: `create`, `read`, `write`, `delete`, `submit`,
+`cancel`, `export`, `print` (plus `if_owner` to scope row rights to owned
+rows). Omitted rights are denied. Grants are
+enforced on every generic and module-router request and gate the
+per-tenant OpenAPI document.
+
+## Record rules (`metadata/record_rules.yaml`, optional)
+
+Row-level visibility, validated by `schemas/record_rules.schema.json`:
+
+```yaml
+record_rules:
+  - entity: quality.QualityCheck
+    roles: [Quality Inspector]
+    apply_to: [read, write]
+    filter:
+      owner: { me: true }
+```
+
+`apply_to` is a subset of `create`, `read`, `write`, `delete`,
+`submit`, `cancel`, `export`, `print`; `filter` is a filters-DSL
+expression (see the [API guide](../api/index.md)).
+
+## Migrations (`migrations/*.sql`)
+
+Forward-only, numbered (`0001_init.sql`, `0002_*.sql`, …). The platform
+verifies every migration's checksum before applying any of them and
+records each application in the module-migration ledger. Helpers live in
+the `core` schema — `core.create_entity_table(schema, table, is_child)`
+creates a table with the platform columns. Expand/contract discipline:
+add the new shape first, migrate data, remove the old shape in a later
+migration.
+
+## Demo data (`demo/*.yaml`, optional)
+
+Sample rows loaded once per tenant when installing with
+`erp tenant create --with-sample-data` (see the CRM module's
+`demo/customers.yaml` for the format).
+
+## Backend package (`backend/`)
+
+An installable Python package with an `erp.modules` entry point whose
+name equals the module name:
+
+```toml
+[project.entry-points."erp.modules"]
+quality = "erp_quality:module"
+```
+
+The target is a `Module` instance: a `name` attribute and a
+`register(ctx)` method receiving a `RegistrationContext` with `controllers`,
+`hooks`, `routers`, `services` and `jobs` facades. The platform discovers
+backends through entry points only — it never imports module packages by
+path. Backend tests live in the module's own `tests/` directory and run
+with the same pytest setup as the platform suites.

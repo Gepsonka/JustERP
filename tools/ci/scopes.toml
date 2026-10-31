@@ -51,6 +51,19 @@ deps = ["erp-core"]
 src = "apps/mcp"
 tests = "apps/mcp/tests"
 
+[scopes.api-reference]
+kind = "python"
+# The generated public API reference (issue #89): the generator plus the
+# committed pages it produces. Runs the --check drift test whenever the API
+# or the generator changes, mirroring the build:theme --check precedent.
+paths = [
+  "apps/docs/scripts/**",
+  "apps/docs/public/api-reference/**",
+]
+deps = ["api"]
+src = "apps/docs/scripts"
+tests = "apps/docs/scripts/tests"
+
 [scopes.erp-cli]
 kind = "python"
 paths = [

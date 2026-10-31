@@ -42,8 +42,17 @@ features, no invented screens. Anything that is not built yet is listed on
 - [Upgrading](deployment/upgrading.md) — module upgrades and metadata
   checks.
 
-## For developers
+## For module developers
 
-Module authoring, the API reference, and contributor docs live in the
-[internal docs](/internal), starting with the
-[architecture index](/internal/architecture).
+- [Build a module](authoring/index.md) from its own repository, and the
+  [module definition reference](authoring/definition.md).
+- [Extension mechanisms](extensions/index.md) — patches, hooks,
+  controllers, services, routers, jobs, slots.
+- [API guide](api/index.md) and the [generated API
+  reference](api-reference/index.md), built from the engine's OpenAPI
+  document.
+- [Remote modules](remote-modules/index.md) and [frontend
+  modules](frontend/index.md).
+
+Contributor documentation lives in the [internal docs](/internal),
+starting with the [architecture index](/internal/architecture).
