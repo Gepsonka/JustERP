@@ -31,12 +31,14 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from cryptography.fernet import Fernet
 from erp_api.main import create_app
 from erp_api.resource.attachments import attachment_store
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
+from erp_core.webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -142,6 +144,13 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_mentionable_cross_tenant_is_404_and_unchanged",
     ),
     "POST /api/v1/resource/{entity}/bulk": ("test_bulk_cross_tenant_is_404_and_unchanged",),
+    "POST /api/v1/import/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
+    "POST /api/v1/import/{entity}/{job_id}/run": ("test_transfer_jobs_are_tenant_scoped",),
+    "GET /api/v1/import/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
+    "GET /api/v1/import/{entity}/{job_id}/errors": ("test_transfer_jobs_are_tenant_scoped",),
+    "POST /api/v1/export/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
+    "GET /api/v1/export/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
+    "GET /api/v1/export/{entity}/{job_id}/download": ("test_transfer_jobs_are_tenant_scoped",),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
         "test_metadata_etag_is_tenant_scoped",
@@ -181,6 +190,11 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_layout_routes_are_tenant_scoped",
     ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
+    "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
+    "PUT /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
     "GET /api/v1/openapi.json": (
         "test_tenant_openapi_never_leaks_custom_fields",
         "test_tenant_openapi_reflects_custom_field_lifecycle",
@@ -191,6 +205,21 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
     "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
+    "POST /api/v1/webhooks/subscriptions": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "GET /api/v1/webhooks/subscriptions/{subscription_id}/deliveries": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/subscriptions/{subscription_id}/test": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/subscriptions/{subscription_id}/secret/rotate": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
+    "POST /api/v1/webhooks/deliveries/{delivery_id}/redeliver": (
+        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
+    ),
     "GET /api/v1/modules": (
         "test_module_catalog_is_tenant_scoped",
         "test_module_enable_disable_are_tenant_scoped",
@@ -198,6 +227,10 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/modules/{name}": ("test_module_catalog_is_tenant_scoped",),
     "POST /api/v1/modules/{name}/enable": ("test_module_enable_disable_are_tenant_scoped",),
     "POST /api/v1/modules/{name}/disable": ("test_module_enable_disable_are_tenant_scoped",),
+    "POST /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "GET /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "DELETE /api/v1/shares/{share_id}": ("test_shares_cross_tenant_are_denied_and_empty",),
+    "GET /api/v1/permissions/inspect": ("test_inspector_cross_tenant_user_is_404",),
 }
 
 #: Route key -> why it carries no tenant data and needs no scenario.
@@ -208,6 +241,10 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /api/v1/me": "returns only the caller's own identity (see test below)",
     "GET /api/v1/session/tenants": (
         "returns only the caller's own memberships (id/name/slug), like /me"
+    ),
+    "GET /api/v1/webhooks/event-types": (
+        "tenant-independent event-type catalog (standard kinds over the "
+        "caller's own installed entities); no stored tenant rows"
     ),
 }
 
@@ -323,9 +360,22 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM core.comment WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
+                    "DELETE FROM core.doc_share WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await delete_widget_rows(admin, tenant["tenant_id"])
+                await admin.execute(
+                    "DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+                await admin.execute(
+                    "DELETE FROM core.webhook_subscription WHERE tenant_id = $1",
+                    tenant["tenant_id"],
+                )
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -1086,6 +1136,79 @@ async def test_preferences_are_caller_and_tenant_scoped(seed: dict[str, Any]) ->
         await admin.close()
 
 
+async def test_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """One tenant's theme never reaches another tenant (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    theme_a = {"extends": "justerp", "radius": {"radius-md": "13px"}}
+    theme_b = {"extends": "justerp", "radius": {"radius-md": "15px"}}
+    try:
+        saved_a = await _request(app_a, "PUT", "/api/v1/meta/theme", json=theme_a)
+        assert saved_a.status_code == 200, saved_a.text
+
+        # B still sees the built-in default, with no trace of A's override.
+        default_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert default_b.status_code == 200, default_b.text
+        assert default_b.json()["id"] == "justerp"
+        assert default_b.json()["override"] is None
+        assert "13px" not in json.dumps(default_b.json())
+
+        # Each tenant's own write lands in its own row; ETags differ.
+        saved_b = await _request(app_b, "PUT", "/api/v1/meta/theme", json=theme_b)
+        assert saved_b.status_code == 200, saved_b.text
+        got_a = await _request(app_a, "GET", "/api/v1/meta/theme")
+        got_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert got_a.json()["override"] == theme_a
+        assert got_b.json()["override"] == theme_b
+        assert got_a.headers.get("etag") != got_b.headers.get("etag")
+
+        # A's reset returns A to the default and leaves B's theme alone.
+        reset = await _request(app_a, "DELETE", "/api/v1/meta/theme")
+        assert reset.status_code == 204, reset.text
+        again_a = await _request(app_a, "GET", "/api/v1/meta/theme")
+        assert again_a.json()["id"] == "justerp"
+        again_b = await _request(app_b, "GET", "/api/v1/meta/theme")
+        assert again_b.json()["override"] == theme_b
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE target = 'theme' AND tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_theme_mode_is_caller_and_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Theme mode preferences never cross tenants (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    try:
+        first = await _request(app_a, "GET", "/api/v1/meta/theme/mode")
+        assert first.status_code == 200, first.text
+        assert first.json() == {"mode": "system"}
+
+        saved = await _request(app_a, "PUT", "/api/v1/meta/theme/mode", json={"mode": "dark"})
+        assert saved.status_code == 200, saved.text
+        assert saved.json() == {"mode": "dark"}
+
+        other = await _request(app_b, "GET", "/api/v1/meta/theme/mode")
+        assert other.status_code == 200, other.text
+        assert other.json() == {"mode": "system"}
+
+        again = await _request(app_a, "GET", "/api/v1/meta/theme/mode")
+        assert again.json() == {"mode": "dark"}
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM core.user_view_settings WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        await admin.close()
+
+
 async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> None:
     """Tenant A's token cannot switch into tenant B: 403, active tenant unchanged.
 
@@ -1119,7 +1242,8 @@ async def test_revoked_membership_is_401_immediately(seed: dict[str, Any]) -> No
         # Tenant A additionally trusts user A in tenant B, so the switch
         # below proves the 401s are membership-precise, not a blanket lockout.
         role_b = await admin.fetchval(
-            "SELECT id FROM core.role WHERE tenant_id = $1", seed["tenant_b"]["tenant_id"]
+            "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'",
+            seed["tenant_b"]["tenant_id"],
         )
         await admin.execute(
             "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
@@ -1361,6 +1485,71 @@ async def test_tenants_lists_only_own_memberships(seed: dict[str, Any]) -> None:
     assert str(seed["tenant_b"]["tenant_id"]) not in json.dumps(rows_a)
 
 
+async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) -> None:
+    """Tenant B can neither share A's documents nor see or revoke A's shares."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    created = await _request(app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET))
+    assert created.status_code == 201, created.text
+    document_id = created.json()["id"]
+
+    # B holds no share right on the entity (403); even with one, the read
+    # check on A's document would 404. Either way nothing leaks.
+    foreign_share = await _request(
+        app_b,
+        "POST",
+        "/api/v1/shares",
+        json={
+            "entity_key": WIDGET,
+            "document_id": document_id,
+            "shared_with_user_id": str(seed["tenant_b"]["user_id"]),
+        },
+    )
+    assert foreign_share.status_code in (403, 404), foreign_share.text
+
+    foreign_list = await _request(
+        app_b,
+        "GET",
+        "/api/v1/shares",
+        params={"entity_key": WIDGET, "document_id": document_id},
+    )
+    assert foreign_list.status_code == 403, foreign_list.text
+
+    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
+    assert foreign_revoke.status_code == 404, foreign_revoke.text
+
+
+async def test_inspector_cross_tenant_user_is_404(seed: dict[str, Any]) -> None:
+    """The inspector never resolves another tenant's users, and explains own."""
+    app_a = _app_for(seed["tenant_a"])
+    foreign = await _request(
+        app_a,
+        "GET",
+        "/api/v1/permissions/inspect",
+        params={
+            "user_id": str(seed["tenant_b"]["user_id"]),
+            "entity_key": WIDGET,
+            "right": "read",
+        },
+    )
+    assert foreign.status_code == 404, foreign.text
+
+    own = await _request(
+        app_a,
+        "GET",
+        "/api/v1/permissions/inspect",
+        params={
+            "user_id": str(seed["tenant_a"]["user_id"]),
+            "entity_key": WIDGET,
+            "right": "read",
+        },
+    )
+    assert own.status_code == 200, own.text
+    body = own.json()
+    assert body["allowed"] is True
+    assert body["user_id"] == str(seed["tenant_a"]["user_id"])
+
+
 async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:
     """The allowlisted docs routes answer without auth and leak no tenant ids."""
     for path in ("/docs", "/openapi.json"):
@@ -1430,6 +1619,85 @@ async def test_bulk_cross_tenant_is_404_and_unchanged(seed: dict[str, Any], enti
         assert reread.status_code == 200
         assert reread.json() == document
     finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_transfer_jobs_are_tenant_scoped(seed: dict[str, Any], entity: str) -> None:
+    """Import/export jobs never cross tenants: 404 on foreign jobs, own rows only."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    marker = {COMPANY: "company_name", WIDGET: "widget_name"}[entity]
+
+    async def _upload_and_run(app: FastAPI, tag: str) -> str:
+        body = f"{marker}\nIso {tag}\n"
+        upload = await _request(
+            app,
+            "POST",
+            f"/api/v1/import/{entity}",
+            files={"file": ("w.csv", body.encode(), "text/csv")},
+        )
+        assert upload.status_code == 201, upload.text
+        job_id = upload.json()["job"]["id"]
+        run = await _request(
+            app,
+            "POST",
+            f"/api/v1/import/{entity}/{job_id}/run",
+            json={"column_mapping": {marker: marker}},
+        )
+        assert run.status_code == 200, run.text
+        assert run.json()["summary"]["created"] == 1
+        return str(job_id)
+
+    job_a = await _upload_and_run(app_a, "A")
+    job_b = await _upload_and_run(app_b, "B")
+
+    # Foreign import jobs are invisible: status, error report and run are 404.
+    denied = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_a}")
+    assert denied.status_code == 404, denied.text
+    denied = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_a}/errors")
+    assert denied.status_code == 404, denied.text
+    denied = await _request(
+        app_b,
+        "POST",
+        f"/api/v1/import/{entity}/{job_a}/run",
+        json={"column_mapping": {marker: marker}},
+    )
+    assert denied.status_code == 404, denied.text
+    own_status = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_b}")
+    assert own_status.status_code == 200
+
+    # Exports read through the list path: each tenant sees only its own row.
+    started_a = await _request(app_a, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
+    assert started_a.status_code == 201, started_a.text
+    export_a = str(started_a.json()["job_id"])
+    started_b = await _request(app_b, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
+    assert started_b.status_code == 201, started_b.text
+    export_b = str(started_b.json()["job_id"])
+
+    foreign_status = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}")
+    assert foreign_status.status_code == 404
+    foreign_file = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}/download")
+    assert foreign_file.status_code == 404
+
+    download_a = await _request(app_a, "GET", f"/api/v1/export/{entity}/{export_a}/download")
+    assert download_a.status_code == 200, download_a.text
+    assert "Iso A" in download_a.text
+    assert "Iso B" not in download_a.text
+    download_b = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_b}/download")
+    assert download_b.status_code == 200, download_b.text
+    assert "Iso B" in download_b.text
+    assert "Iso A" not in download_b.text
+
+    admin = await _admin()
+    try:
+        assert await _tenant_row_count(admin, entity, seed["tenant_a"]["tenant_id"]) == 1
+        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 1
+    finally:
+        await admin.execute(
+            "DELETE FROM core.transfer_job WHERE tenant_id = ANY($1::uuid[])",
+            [seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]],
+        )
         await admin.close()
 
 
@@ -1743,3 +2011,66 @@ async def test_settings_patch_never_leaks_across_tenants(
         assert (mode_a, mode_b) == ("auto", "manual")
     finally:
         await _drop_settings_scratch(admin, seed)
+
+
+async def test_webhook_subscription_cross_tenant_is_404_and_unchanged(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tenant B can neither see nor touch tenant A's subscriptions or deliveries."""
+    monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HTTP", "true")
+    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HOSTS", "127.0.0.1, localhost")
+    get_webhook_settings.cache_clear()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(
+        app_a,
+        "POST",
+        "/api/v1/webhooks/subscriptions",
+        json={
+            "title": "Iso hook",
+            "target_url": "http://127.0.0.1:9/hook",
+            "event_types": ["*"],
+            "active": True,
+        },
+    )
+    assert created.status_code == 201, created.text
+    sub_id = created.json()["id"]
+    assert created.json()["secret"]
+
+    foreign = [
+        ("GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries"),
+        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/test"),
+        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/secret/rotate"),
+        ("POST", f"/api/v1/webhooks/deliveries/{uuid.uuid4()}/redeliver"),
+    ]
+    for method, path in foreign:
+        response = await _request(app_b, method, path)
+        assert response.status_code == 404, (method, path, response.text)
+
+    # Tenant B's own subscription works and starts with an empty log.
+    mine = await _request(
+        app_b,
+        "POST",
+        "/api/v1/webhooks/subscriptions",
+        json={
+            "title": "B hook",
+            "target_url": "http://127.0.0.1:9/hook",
+            "event_types": ["*"],
+            "active": True,
+        },
+    )
+    assert mine.status_code == 201, mine.text
+    log_b = await _request(
+        app_b, "GET", f"/api/v1/webhooks/subscriptions/{mine.json()['id']}/deliveries"
+    )
+    assert log_b.status_code == 200, log_b.text
+    assert log_b.json()["deliveries"] == []
+    assert log_b.json()["secret_configured"] is True
+
+    # Tenant A's subscription and secret are unchanged.
+    log_a = await _request(app_a, "GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries")
+    assert log_a.status_code == 200, log_a.text
+    assert log_a.json()["deliveries"] == []
+    assert log_a.json()["secret_configured"] is True

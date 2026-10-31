@@ -2,7 +2,7 @@
 -- Follows 002_entity_standards_test.sql: seeds as the table owner (bypasses
 -- RLS), then runs isolation assertions as erp_engine.
 begin;
-select plan(49);
+select plan(50);
 
 select has_table('core', 'tenant', 'core.tenant exists');
 select has_table('core', 'user', 'core.user exists');
@@ -121,9 +121,14 @@ select is(
   array['aaaaaaaa-0000-0000-0000-000000000001',
         'cccccccc-0000-0000-0000-000000000003']::text,
   'tenant A sees its members, including multi-tenant u3');
+-- Every tenant is seeded with the standard roles (#92), so tenant A sees
+-- several roles, all of them its own, including the fixture role.
 select is(
-  (select id::text from core.role),
-  'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'tenant A sees only its own roles');
+  (select count(*)::int from core.role where tenant_id <> '11111111-1111-1111-1111-111111111111'),
+  0, 'tenant A sees only its own roles');
+select ok(
+  exists (select 1 from core.role where id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+  'tenant A sees its fixture role');
 select is(
   (select count(*)::int from core.user_role), 2, 'tenant A sees only its own memberships');
 -- The same-tenant trigger fires before the RLS check (tenant B's role is

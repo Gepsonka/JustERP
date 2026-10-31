@@ -9,7 +9,7 @@ parent document through `parent_entity` (the entity key, e.g.
 `crm.Customer`) plus `parent_id` (the document id), optionally scoped to
 one field (`field_name`, e.g. `files`, or `NULL` for the plain
 Attachments section). Files live in the `core.attachment` table
-(migration `0027_attachments.sql`) and their bytes in RustFS/S3, so they
+(migration `0036_attachments.sql`) and their bytes in RustFS/S3, so they
 get tenant isolation, forced RLS, and per-tenant cleanup for free. `image`
 fields (one picture) and `attachment` fields (many files) are virtual
 metadata types: the document row only carries attachment ids, never

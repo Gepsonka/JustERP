@@ -55,7 +55,7 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 | `label`         | string   | Human-readable label                                                                                                                |
 | `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                             |
 | `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                  |
-| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row         |
+| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row       |
 | `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation |
 | `title_field`   | string   | Field shown as the document title                                                                                                   |
 | `search_fields` | string[] | Fields the search endpoint matches                                                                                                  |
@@ -63,19 +63,20 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 
 Field flags (`_normalize_field`):
 
-| Flag                            | Type    | Default                                            | Meaning                                    |
-| ------------------------------- | ------- | -------------------------------------------------- | ------------------------------------------ |
-| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label     |
-| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity  |
+| Flag                            | Type    | Default                                            | Meaning                                      |
+| ------------------------------- | ------- | -------------------------------------------------- | -------------------------------------------- |
+| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label       |
+| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity    |
 | `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
-| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                   |
-| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                          |
-| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents            |
-| `depends_on`                    | string  | —                                                  | Expression gating field visibility         |
-| `permlevel`                     | integer | `0`                                                | Permission level                           |
-| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                  |
-| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter       |
+| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual   |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                     |
+| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                            |
+| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents              |
+| `depends_on`                    | string  | —                                                  | Expression gating field visibility           |
+| `permlevel`                     | integer | `0`                                                | Permission level                             |
+| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                    |
+| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter         |
+| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -90,6 +91,17 @@ themselves live in `core.attachment` on RustFS/S3 (see the [storage and
 security notes](/internal/api/attachments)). Pictures are
 verified as real PNG/JPEG/GIF/WebP images at upload — anything else,
 including SVG, is refused for `image` fields.
+
+### Importability
+
+Import (`POST /api/v1/import/{entity}`) accepts any field the write
+path accepts, with the file value coerced from text: numbers, `check`,
+dates and times parse from their usual written forms, `select` values
+must be one of the field's `choices`, `link` values look up the target by
+its title field. A field is importable when it is writable —
+`read_only` fields and fields above the caller's permission level are
+rejected like any other write. `unique` fields are the natural
+`key_field` for update-mode imports.
 
 ## Views (`metadata/views/*.yaml`)
 
@@ -110,8 +122,9 @@ permissions:
 ```
 
 Rights vocabulary: `create`, `read`, `write`, `delete`, `submit`,
-`cancel`, `export`, `print` (plus `if_owner` to scope row rights to owned
-rows). Omitted rights are denied. Grants are
+`cancel`, `amend`, `email`, `report`, `import`, `export`, `print`,
+`share`, `set_user_permissions` (plus `if_owner` to scope row rights to
+owned rows). Omitted rights are denied. Grants are
 enforced on every generic and module-router request and gate the
 per-tenant OpenAPI document.
 
@@ -129,7 +142,8 @@ record_rules:
 ```
 
 `apply_to` is a subset of `create`, `read`, `write`, `delete`,
-`submit`, `cancel`, `export`, `print`; `filter` is a filters-DSL
+`submit`, `cancel`, `amend`, `email`, `report`, `import`, `export`,
+`print`, `share`, `set_user_permissions`; `filter` is a filters-DSL
 expression (see the [API guide](../api/index.md)).
 
 ## Migrations (`migrations/*.sql`)

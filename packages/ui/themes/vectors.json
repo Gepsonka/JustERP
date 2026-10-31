@@ -1,0 +1,451 @@
+{
+  "$comment": "Shared theme conformance vectors (issue #109). The TypeScript engine (packages/ui/tests/theme-vectors.test.ts) and the Python port (packages/erp-core/tests/test_theme_vectors.py) run the SAME file, so a drift between resolveTheme/checkContrast and the Python port fails a test. valid: resolve succeeds and every contrast rule passes. invalid: resolve throws and the sorted issue paths equal paths exactly. contrast: resolve succeeds and checkContrast returns exactly failures (ratio rounded to 4 decimals). injections: every string must be rejected in a color, a length, a shadow and a font stack.",
+  "valid": [
+    {
+      "id": "radius-only",
+      "override": {
+        "id": "t-radius",
+        "name": "Rounder",
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "12px"
+        }
+      }
+    },
+    {
+      "id": "harbor-navy",
+      "override": {
+        "id": "t-harbor",
+        "name": "Harbor subset",
+        "extends": "justerp",
+        "colors": {
+          "primary": {
+            "light": "#1d4f91",
+            "dark": "#7fb0f0"
+          },
+          "sidebar": {
+            "light": "#0e1f3a"
+          }
+        },
+        "radius": {
+          "radius-md": "8px"
+        }
+      }
+    },
+    {
+      "id": "overlay-darken",
+      "override": {
+        "id": "t-overlay",
+        "name": "Darker overlay",
+        "extends": "justerp",
+        "colors": {
+          "overlay": "#0a0a0a"
+        }
+      }
+    },
+    {
+      "id": "per-mode-border",
+      "override": {
+        "id": "t-border",
+        "name": "Softer border",
+        "extends": "justerp",
+        "colors": {
+          "border": {
+            "light": "#d8d8d8",
+            "dark": "#2a2a2a"
+          }
+        }
+      }
+    },
+    {
+      "id": "shadow-opacity-fonts",
+      "override": {
+        "id": "t-tokens",
+        "name": "Token mix",
+        "extends": "justerp",
+        "shadow": {
+          "shadow-sm": "0 1px 2px 0 #000000"
+        },
+        "opacity": {
+          "opacity-disabled": "0.38"
+        },
+        "fonts": {
+          "sans": "Inter, system-ui, sans-serif"
+        }
+      }
+    },
+    {
+      "id": "metadata-only",
+      "override": {
+        "id": "acme",
+        "name": "Acme",
+        "description": "No token changes, just an identity.",
+        "extends": "justerp"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "id": "bad-extends",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "acme"
+      },
+      "paths": ["extends"]
+    },
+    {
+      "id": "missing-extends",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "",
+        "radius": {
+          "radius-md": "12px"
+        }
+      },
+      "paths": ["extends"]
+    },
+    {
+      "id": "unknown-color",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "nope": "#ffffff"
+        }
+      },
+      "paths": ["colors.nope"]
+    },
+    {
+      "id": "unknown-shadow",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "shadow": {
+          "nope": "none"
+        }
+      },
+      "paths": ["shadow.nope"]
+    },
+    {
+      "id": "unknown-radius",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "radius": {
+          "nope": "4px"
+        }
+      },
+      "paths": ["radius.nope"]
+    },
+    {
+      "id": "unknown-font",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "fonts": {
+          "nope": "serif"
+        }
+      },
+      "paths": ["fonts.nope"]
+    },
+    {
+      "id": "bad-hex-word",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": "red"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light"
+      ]
+    },
+    {
+      "id": "bad-hex-length",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": "#ffff"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light"
+      ]
+    },
+    {
+      "id": "bad-length",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "6"
+        }
+      },
+      "paths": ["radius.radius-md"]
+    },
+    {
+      "id": "bad-length-unit",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "spacing": {
+          "space-1": "8pt"
+        }
+      },
+      "paths": ["spacing.space-1"]
+    },
+    {
+      "id": "bad-border-width-unit",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "borderWidth": {
+          "border-width": "2"
+        }
+      },
+      "paths": ["borderWidth.border-width"]
+    },
+    {
+      "id": "bad-shadow-fn",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "shadow": {
+          "shadow-sm": "0 1px 2px var(--x)"
+        }
+      },
+      "paths": ["shadow.shadow-sm.dark", "shadow.shadow-sm.light"]
+    },
+    {
+      "id": "bad-font-stack",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "fonts": {
+          "sans": "Evil; rm -rf"
+        }
+      },
+      "paths": ["fonts.sans"]
+    },
+    {
+      "id": "broken-alias",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": "{nope}"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light"
+      ]
+    },
+    {
+      "id": "self-alias",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": "{primary}"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light"
+      ]
+    },
+    {
+      "id": "many-at-once",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "acme",
+        "colors": {
+          "nope": "#ffffff",
+          "primary": "red"
+        },
+        "radius": {
+          "radius-md": "6"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.nope",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light",
+        "extends",
+        "radius.radius-md"
+      ]
+    }
+  ],
+  "contrast": [
+    {
+      "id": "primary-on-primary",
+      "override": {
+        "id": "t-low",
+        "name": "Low contrast",
+        "extends": "justerp",
+        "colors": {
+          "primary": "#eeeeee",
+          "primary-foreground": "#ffffff"
+        }
+      },
+      "failures": [
+        {
+          "mode": "light",
+          "text": "primary",
+          "on": "background",
+          "min": 4.5,
+          "ratio": 1.0549
+        },
+        {
+          "mode": "light",
+          "text": "primary",
+          "on": "card",
+          "min": 4.5,
+          "ratio": 1.1602
+        },
+        {
+          "mode": "light",
+          "text": "primary-foreground",
+          "on": "primary",
+          "min": 4.5,
+          "ratio": 1.1602
+        },
+        {
+          "mode": "light",
+          "text": "ring",
+          "on": "background",
+          "min": 3,
+          "ratio": 1.0549
+        },
+        {
+          "mode": "light",
+          "text": "ring",
+          "on": "card",
+          "min": 3,
+          "ratio": 1.1602
+        },
+        {
+          "mode": "light",
+          "text": "ring",
+          "on": "popover",
+          "min": 3,
+          "ratio": 1.1602
+        },
+        {
+          "mode": "light",
+          "text": "ring",
+          "on": "muted",
+          "min": 3,
+          "ratio": 1.0091
+        },
+        {
+          "mode": "light",
+          "text": "chart-1",
+          "on": "card",
+          "min": 3,
+          "ratio": 1.1602
+        },
+        {
+          "mode": "dark",
+          "text": "primary-foreground",
+          "on": "primary",
+          "min": 4.5,
+          "ratio": 1.1602
+        }
+      ]
+    },
+    {
+      "id": "muted-text-fail",
+      "override": {
+        "id": "t-muted",
+        "name": "Weak muted text",
+        "extends": "justerp",
+        "colors": {
+          "muted-foreground": "#bbbbbb"
+        }
+      },
+      "failures": [
+        {
+          "mode": "light",
+          "text": "muted-foreground",
+          "on": "background",
+          "min": 4.5,
+          "ratio": 1.7455
+        },
+        {
+          "mode": "light",
+          "text": "muted-foreground",
+          "on": "card",
+          "min": 4.5,
+          "ratio": 1.9198
+        },
+        {
+          "mode": "light",
+          "text": "muted-foreground",
+          "on": "popover",
+          "min": 4.5,
+          "ratio": 1.9198
+        },
+        {
+          "mode": "light",
+          "text": "muted-foreground",
+          "on": "muted",
+          "min": 4.5,
+          "ratio": 1.6398
+        }
+      ]
+    }
+  ],
+  "injections": [
+    "url(https://evil.example/x.css)",
+    "expression(alert(1))",
+    "#fff; color: red",
+    "red } :root { --x: y",
+    "{}",
+    "/* comment */",
+    "@import 'evil.css'",
+    "a\\b",
+    "var(--primary)",
+    "rgb(255, 0, 0)",
+    "#gggggg",
+    "<script>alert(1)</script>",
+    "a\rb",
+    "x\" onmouseover=\"alert(1)"
+  ]
+}

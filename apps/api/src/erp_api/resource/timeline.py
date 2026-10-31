@@ -181,11 +181,11 @@ async def read_timeline(
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
 
     # The document must be visible through tenant scope and record rules,
     # exactly as a read: hidden rows surface as 404, never as an empty list.
-    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     visibility = (
         f"SELECT 1 FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"

@@ -40,6 +40,7 @@ def test_load_core_company() -> None:
         "core.Comment",
         "core.Company",
         "core.UserViewSettings",
+        "core.WebhookSubscription",
     ]
     entity = metadata.entities[1]
     assert entity.table_name == "core.company"
@@ -55,6 +56,10 @@ def test_load_core_company() -> None:
         "user_id",
         "view_type",
         "settings",
+        "title",
+        "target_url",
+        "event_types",
+        "active",
     }
     assert metadata.views == ()
 
@@ -100,8 +105,8 @@ async def test_sync_core_populates_company() -> None:
     conn = await _connect()
     try:
         result = await sync_module_metadata("core", conn=conn, repo_root=REPO_ROOT)
-        assert result.entities == 3
-        assert result.fields == 10
+        assert result.entities == 4
+        assert result.fields == 14
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -136,7 +141,7 @@ async def test_sync_is_idempotent() -> None:
         assert second.changed is False
         assert second.version == first.version
         count = await conn.fetchval("select count(*) from meta.entity where module = $1", "core")
-        assert count is not None and int(count) == 3
+        assert count is not None and int(count) == 4
     finally:
         await conn.close()
 

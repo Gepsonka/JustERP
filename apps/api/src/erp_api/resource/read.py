@@ -36,6 +36,9 @@ from erp_api.resource.compiled import (
     _readable_names,
     _record_clause,
     _strip_unreadable,
+    level0_field_names,
+    share_field_union,
+    shared_document_ids,
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 
@@ -46,8 +49,10 @@ async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID
     """Load one document; 403 without any read grant, 404 when hidden."""
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    clause, extra = _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="read", document_id=document_id
+    )
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     query = (
         f"SELECT {select_list} FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -63,6 +68,13 @@ async def read_document(engine: EngineHandle, entity_key: str, document_id: UUID
     )
     if bundle.spec.is_child:
         readable |= set(CHILD_LINK_COLUMNS)
+    readable |= await share_field_union(
+        engine,
+        entity_key=entity_key,
+        compiled=bundle.entity,
+        right="read",
+        document_id=document_id,
+    )
     document = _strip_unreadable(_row_to_document(row), readable=readable)
     document = await _attach_child_tables(engine, bundle, document, readable=readable)
     # Virtual attachment/image values (§20): id lists and single ids.
@@ -92,7 +104,7 @@ async def search_documents(
     spec = bundle.spec
     compiled = bundle.entity
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     query = (q or "").strip()
     if not query:
         return {"items": []}
@@ -104,6 +116,12 @@ async def search_documents(
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=compiled
     )
+    # Slice-1 approximation: search matches at SQL level, so per-row field
+    # scoping is infeasible; any read share on the entity opens the base
+    # (level-0) fields for matching. Row visibility stays fully enforced
+    # by the record clause above.
+    if await shared_document_ids(engine, entity_key=entity_key):
+        readable |= level0_field_names(compiled)
     wanted: list[str] = []
     candidates = [compiled.title_field or "", *compiled.search_fields]
     for candidate in (*candidates, "name"):
@@ -148,7 +166,7 @@ async def search_documents(
     ]
     select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
     clauses = ["tenant_id = $1", "deleted_at IS NULL", f"({' OR '.join(matchers)}) "]
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:
@@ -261,7 +279,7 @@ async def list_documents(
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
     grants = await _bundle_for(engine, entity_key)
-    _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
 
     readable = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
@@ -308,7 +326,7 @@ async def list_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = _record_clause(
+    record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
     if record_clause is not None:
@@ -390,7 +408,17 @@ async def list_documents(
     )
     if spec.is_child:
         readable_names |= set(CHILD_LINK_COLUMNS)
-    items = [_strip_unreadable(_row_to_document(row), readable=readable_names) for row in page]
+    shared_ids = await shared_document_ids(engine, entity_key=entity_key)
+    shared_names = level0_field_names(bundle.entity) if shared_ids else set()
+    items = [
+        _strip_unreadable(
+            _row_to_document(row),
+            readable=(
+                readable_names | shared_names if str(row["id"]) in shared_ids else readable_names
+            ),
+        )
+        for row in page
+    ]
     if fields is not None:
         keep = set(selected)
         items = [{k: v for k, v in item.items() if k in keep} for item in items]

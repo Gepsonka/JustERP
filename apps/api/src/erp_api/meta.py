@@ -18,7 +18,13 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compiled_entity
-from erp_core.permissions import PermissionBundle, forbidden, readable_fields
+from erp_core.permissions import (
+    PermissionBundle,
+    PermissionStore,
+    forbidden,
+    readable_fields,
+    require_module_allowed,
+)
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -32,9 +38,18 @@ async def _compiled_for_request(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> tuple[CompiledEntity, str]:
     # ``read`` on the entity gates the compiled document (issue #26); the
-    # field list is filtered to the caller's permlevels.
+    # field list is filtered to the caller's permlevels. A module profile
+    # blocking the entity's module denies first (issue #92).
     document, etag = await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
-    bundle = await _bundle_for_request(ctx, tx, entity)
+    store = PermissionStore()
+    await require_module_allowed(
+        tx,
+        store,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=entity,
+    )
+    bundle = await store.for_entity(tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity)
     if not any(row.role in set(ctx.roles) and "read" in row.rights for row in bundle.permissions):
         raise forbidden(entity, "read")
     allowed = set(

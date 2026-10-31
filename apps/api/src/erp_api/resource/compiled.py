@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -16,9 +16,14 @@ from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import (
     PermissionBundle,
     PermissionStore,
+    UserPermissionRow,
     forbidden,
     readable_fields,
     record_filter,
+    require_module_allowed,
+    share_allows,
+    user_permission_defaults,
+    user_permission_filter,
 )
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
@@ -94,21 +99,49 @@ async def _bundle_for(engine: EngineHandle, entity_key: str) -> PermissionBundle
     )
 
 
-def _ensure_any_grant(
-    bundle: PermissionBundle, *, engine: EngineHandle, entity_key: str, right: str
+async def _ensure_any_grant(
+    bundle: PermissionBundle,
+    *,
+    engine: EngineHandle,
+    entity_key: str,
+    right: str,
+    document_id: UUID | str | None = None,
 ) -> None:
     """Raise 403 unless some caller role grants ``right`` (owner-blind).
 
-    Row visibility (record rules, ``if_owner``) is enforced by the query
+    A module profile blocking the entity's module denies first (issue #92),
+    whatever the roles allow. A document share grants ``read``/``write`` /
+    ``submit``/``share`` on its document without any role (``document_id``
+    scopes the check; without it any share of the entity opens the gate
+    and the query layer narrows rows to the shared documents). Row
+    visibility (record rules, ``if_owner``) is enforced by the query
     layer, which reads hidden rows as 404: this gate only checks that the
     caller holds the right at all.
     """
+    await require_module_allowed(
+        engine.tx,
+        engine.permissions,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+    )
     wanted = set(engine.roles)
-    if not any(row.role in wanted and right in row.rights for row in bundle.permissions):
-        raise forbidden(entity_key, right)
+    if any(row.role in wanted and right in row.rights for row in bundle.permissions):
+        return
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return
+    raise forbidden(entity_key, right)
 
 
-def _record_clause(
+async def _record_clause(
     engine: EngineHandle,
     bundle: PermissionBundle,
     spec: WriteSpec,
@@ -117,21 +150,37 @@ def _record_clause(
     *,
     offset: int,
     table_alias: str | None = None,
+    roles: Sequence[str] | None = None,
+    user_id: UUID | str | None = None,
 ) -> tuple[str | None, list[Any]]:
     """Compile the record filter to SQL (``(clause, params)`` or ``None``).
 
     ``offset`` is added to the filter's 1-based ``$n`` placeholders, matching
     the ``_offset_placeholders`` convention used for user filters.
     ``table_alias`` renders the clause against a joined table (issue #25).
+    User Permission restrictions (issue #92) are ANDed in; compiled metadata
+    is process-cached so the extra lookup costs no query.
     """
     node = record_filter(
         bundle,
-        roles=engine.roles,
-        user_id=str(engine.user_id),
+        roles=engine.roles if roles is None else roles,
+        user_id=str(engine.user_id) if user_id is None else str(user_id),
         tenant_id=str(engine.tenant_id),
         entity_key=entity_key,
         right=right,
     )
+    user_node = await _user_permission_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    if user_node is not None:
+        node = {"and": [node, user_node]} if node is not None else user_node
+    share_node = await _document_share_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    if share_node is not None:
+        # A share opens its document outside the roles (and their record
+        # rules), so it ORs with the role path instead of narrowing it.
+        node = {"or": [node, share_node]} if node is not None else share_node
     if node is None:
         return None, []
     predicate = compile_filter(node, fields=_filter_fields(spec, table_alias=table_alias))
@@ -141,9 +190,164 @@ def _record_clause(
     return f"({_offset_placeholders(sql, offset)})", list(bound.values())
 
 
+async def _user_permission_clause(
+    engine: EngineHandle, *, entity_key: str, right: str, user_id: UUID | str | None = None
+) -> dict[str, Any] | None:
+    """Compile the caller's User Permission restrictions (or None).
+
+    Loads ``core.user_permission`` through the per-request store and
+    restricts every static ``link`` field of ``entity_key`` to the allowed
+    values, unless the field opts out (``ignore_user_permissions``).
+    """
+    resolved_user = engine.user_id if user_id is None else UUID(str(user_id))
+    rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=resolved_user,
+    )
+    if not rows:
+        return None
+    compiled, _ = await get_compiled_entity(
+        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+    )
+    link_fields = [
+        (item.name, item.target, item.ignore_user_permissions)
+        for item in compiled.fields
+        if item.type == "link" and item.target
+    ]
+    return user_permission_filter(rows, entity_key=entity_key, link_fields=link_fields, right=right)
+
+
+async def _document_share_clause(
+    engine: EngineHandle, *, entity_key: str, right: str, user_id: UUID | str | None = None
+) -> dict[str, Any] | None:
+    """Compile the caller's document shares of one entity (or None).
+
+    A shared document is readable (and writable, when its flags allow)
+    outside the recipient's roles, so the clause lists the shared ids
+    for the caller to OR with the role path. Only rights a share can
+    carry (``read``/``write``/``submit``/``share``) produce a clause.
+    """
+    if right not in ("read", "write", "submit", "share"):
+        return None
+    resolved_user = engine.user_id if user_id is None else UUID(str(user_id))
+    rows = await engine.permissions.for_document_shares(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=resolved_user,
+        entity_key=entity_key,
+    )
+    if not rows:
+        return None
+    if right != "read" and not any(
+        getattr(row, {"write": "can_write", "submit": "can_submit", "share": "can_share"}[right])
+        for row in rows
+    ):
+        return None
+    return {"field": "id", "op": "in", "value": sorted({row.document_id for row in rows})}
+
+
+def user_permission_link_defaults(
+    compiled: CompiledEntity,
+    values: dict[str, Any],
+    *,
+    rows: tuple[UserPermissionRow, ...],
+) -> dict[str, Any]:
+    """Prefill empty static link fields from the caller's defaults (#92).
+
+    Create path only: a link field left empty takes the ``is_default`` value
+    (or the single value when only one applies). Opted-out fields keep
+    their value. Returns ``values`` for chaining.
+    """
+    defaults = user_permission_defaults(rows)
+    if not defaults:
+        return values
+    for item in compiled.fields:
+        if item.type != "link" or not item.target or item.ignore_user_permissions:
+            continue
+        if values.get(item.name) is None and item.target in defaults:
+            values[item.name] = defaults[item.target]
+    return values
+
+
+def check_user_permission_links(
+    entity_key: str,
+    compiled: CompiledEntity,
+    values: Mapping[str, Any],
+    *,
+    rows: tuple[UserPermissionRow, ...],
+) -> None:
+    """Reject link values outside the caller's User Permissions (403).
+
+    Write path (creates and updates, parent and child rows): a value naming
+    a document the caller is restricted away from is a 403 naming the field,
+    never the allowed values. Opted-out fields are skipped.
+    """
+    for item in compiled.fields:
+        if item.type != "link" or not item.target or item.ignore_user_permissions:
+            continue
+        if item.name not in values or values[item.name] is None:
+            continue
+        allowed = {
+            row.value
+            for row in rows
+            if row.entity_key == item.target and (row.apply_to_all or entity_key in row.entities)
+        }
+        if allowed and str(values[item.name]) not in allowed:
+            raise errors.PermissionDenied(
+                f"link {item.name!r} on {entity_key} is outside your"
+                f" permitted {item.target} records"
+            )
+
+
 def _field_levels(compiled: CompiledEntity) -> list[tuple[str, int]]:
     """Entity field names with their metadata permlevels."""
     return [(item.name, item.permlevel) for item in compiled.fields]
+
+
+def level0_field_names(compiled: CompiledEntity) -> set[str]:
+    """Entity field names at permlevel 0 (share-grantable in slice 1)."""
+    return {name for name, level in _field_levels(compiled) if level == 0}
+
+
+async def share_field_union(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    compiled: CompiledEntity,
+    right: str,
+    document_id: UUID | str | None = None,
+) -> set[str]:
+    """Level-0 field names when a share grants ``right`` on the document.
+
+    Shares carry no permlevel granularity in slice 1: a read share shows
+    (and a write share edits) the document's level-0 fields. Returns an
+    empty set when no share applies, so callers union unconditionally.
+    """
+    if document_id is None:
+        return set()
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return level0_field_names(compiled)
+    return set()
+
+
+async def shared_document_ids(engine: EngineHandle, *, entity_key: str) -> set[str]:
+    """Ids of every document shared with the caller on one entity."""
+    rows = await engine.permissions.for_document_shares(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+    )
+    return {str(row.document_id) for row in rows}
 
 
 def _readable_names(
