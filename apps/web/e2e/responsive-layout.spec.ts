@@ -67,7 +67,7 @@ async function installBackend(page: Page): Promise<void> {
     // the breadcrumb degrades to "Home" only.
     if (url.pathname.endsWith("/meta/navigation")) {
       return json(route, 200, {
-        navigation: [{ section: "Entities", label: "Customer", path: "/app/crm.Customer" }],
+        navigation: [{ section: "Entities", label: "Customer", path: "/app/test.Customer" }],
       });
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerFormView);
@@ -114,7 +114,7 @@ test("record identifiers use the naming-series name", async ({ page }) => {
   await expect(page.locator("body")).not.toContainText("rec-1");
 
   // Form header chip shows the `name`; the breadcrumb ends on the title.
-  await page.goto("/app/crm.Customer/rec-2");
+  await page.goto("/app/test.Customer/rec-2");
   await expect(page.getByRole("heading", { name: SHORT_TITLE })).toBeVisible();
   await expect(page.getByText("CUST-00002")).toBeVisible();
   const crumbs = page.getByLabel("Breadcrumb");
@@ -136,7 +136,7 @@ test("form header wraps without overlapping the first card at 800px", async ({ p
   await page.setViewportSize({ width: 800, height: 900 });
   await installBackend(page);
   await signIn(page);
-  await page.goto("/app/crm.Customer/rec-1");
+  await page.goto("/app/test.Customer/rec-1");
   const title = page.getByRole("heading", { name: LONG_TITLE });
   await expect(title).toBeVisible();
 
@@ -170,7 +170,7 @@ test("list, form, tenant dialog and palette fit a 375px viewport", async ({ page
   expect(tabBox!.y + tabBox!.height).toBeLessThanOrEqual(812);
 
   // Form page fits too.
-  await page.goto("/app/crm.Customer/rec-2");
+  await page.goto("/app/test.Customer/rec-2");
   await expect(page.getByRole("heading", { name: SHORT_TITLE })).toBeVisible();
   await expectNoHorizontalOverflow(page);
 
@@ -221,7 +221,7 @@ test("fields flow into columns with the activity panel beside them", async ({ pa
 
   for (const width of [1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.goto("/app/crm.Customer/rec-2");
+    await page.goto("/app/test.Customer/rec-2");
     const nameBox = await page.getByLabel(/Customer name/).boundingBox();
     const emailBox = await page.getByLabel(/Email/).boundingBox();
     expect(nameBox).not.toBeNull();
@@ -244,7 +244,7 @@ test("fields flow into columns with the activity panel beside them", async ({ pa
   // Single-field "Notes" section: the visible card title carries the name;
   // the control label is still associated but visually hidden.
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto("/app/crm.Customer/rec-2");
+  await page.goto("/app/test.Customer/rec-2");
   const area = page.getByRole("textbox", { name: "Notes" });
   const labelClass = await area.evaluate((node) => {
     const label = node.id ? document.querySelector(`label[for="${node.id}"]`) : null;

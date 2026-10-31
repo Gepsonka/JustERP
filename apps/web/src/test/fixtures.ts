@@ -1,10 +1,10 @@
 import type { CompiledView, EntityMeta } from "@justerp/engine";
 
-/** Compiled `crm.Customer` metadata mirroring `modules/crm/metadata`. */
+/** Compiled `test.Customer` metadata mirroring a sample entity (neutral test fixture). */
 export const customerMeta: EntityMeta = {
-  key: "crm.Customer",
-  module: "crm",
-  table: "crm.customer",
+  key: "test.Customer",
+  module: "test",
+  table: "test.customer",
   label: "Customer",
   title_field: "customer_name",
   search_fields: ["customer_name"],
@@ -35,7 +35,7 @@ export const customerMeta: EntityMeta = {
 };
 
 export const customerFormView: CompiledView = {
-  key: "crm.Customer.form",
+  key: "test.Customer.form",
   view_type: "form",
   layout: [
     {
@@ -60,7 +60,7 @@ export const customerFormView: CompiledView = {
 };
 
 export const customerListView: CompiledView = {
-  key: "crm.Customer.list",
+  key: "test.Customer.list",
   view_type: "list",
   layout: [
     {
@@ -77,6 +77,37 @@ export const customerListView: CompiledView = {
     },
   ],
 };
+
+/** Minimal `core.Company` metadata so login-default tests serve a real core entity. */
+export const companyMeta: EntityMeta = {
+  key: "core.Company",
+  module: "core",
+  table: "core.company",
+  label: "Company",
+  title_field: "company_name",
+  search_fields: ["company_name"],
+  metadata_version: 1,
+  fields: [
+    {
+      name: "company_name",
+      type: "data",
+      label: "Company name",
+      required: true,
+      in_list_view: true,
+      in_filter: true,
+    },
+  ],
+  views: {},
+};
+
+export const companyRecords: Record<string, unknown>[] = [
+  {
+    id: "rec-1",
+    name: "COMP-00001",
+    company_name: "Acme",
+    version: 1,
+  },
+];
 
 export const customerRecords: Record<string, unknown>[] = [
   {

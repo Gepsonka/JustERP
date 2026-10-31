@@ -18,7 +18,7 @@ export function AppRoutes(): JSX.Element {
           </RequireAuth>
         }
       >
-        <Route path="/" element={<Navigate to="/app/crm.Customer" replace />} />
+        <Route path="/" element={<Navigate to="/app/core.Company" replace />} />
         <Route path="/app/:entity" element={<ListPage />} />
         <Route path="/app/:entity/new" element={<FormPage />} />
         <Route path="/app/:entity/:id" element={<FormPage />} />

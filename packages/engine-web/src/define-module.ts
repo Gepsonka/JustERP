@@ -75,7 +75,7 @@ export interface FrontendActionApi {
 
 /** An extra button on a document (form menu, list row, ...). */
 export interface FrontendAction {
-  /** Entity the action applies to, e.g. `crm.Customer`. */
+  /** Entity the action applies to, e.g. `test.Customer`. */
   entity: string;
   /** Button label shown to the user. */
   label: string;
@@ -106,7 +106,7 @@ export interface FrontendNavigationEntry {
 export interface FrontendModule {
   /** Module name, matching `module.yaml` (e.g. `loyalty`). */
   name: string;
-  /** Widget overrides keyed by `entity.field`, e.g. `crm.Customer.loyalty_tier`. */
+  /** Widget overrides keyed by `entity.field`, e.g. `test.Customer.loyalty_tier`. */
   widgets?: Record<string, WidgetComponent>;
   /** Slot contributions keyed by standard slot name (see {@link STANDARD_SLOT_NAMES}). */
   slots?: Record<string, SlotComponent | SlotComponent[]>;

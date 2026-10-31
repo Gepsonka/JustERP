@@ -8,9 +8,9 @@ import { AuthProvider } from "./auth.js";
 import { renderWithProviders } from "../test/render.js";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
-import { customerMeta, customerRecords } from "../test/fixtures.js";
+import { companyMeta, companyRecords, customerMeta, customerRecords } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
 const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
 
@@ -59,6 +59,7 @@ beforeEach(() => {
   fakeAuth.signInWithPassword.mockClear();
   fakeAuth.signOut.mockClear();
   server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: customerRecords }));
+  server.use(...fakeBackend("core.Company", { meta: companyMeta, records: companyRecords }));
 });
 
 function renderAppRoutes(route: string): void {
@@ -72,7 +73,7 @@ function renderAppRoutes(route: string): void {
 
 describe("auth shell", () => {
   it("redirects signed-out visitors to /login", async () => {
-    renderAppRoutes("/app/crm.Customer");
+    renderAppRoutes("/app/test.Customer");
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
   });
 
@@ -100,7 +101,7 @@ describe("auth shell", () => {
     await user.type(screen.getByLabelText(/password/i), "secret");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Company" })).toBeVisible();
   });
 
   it("attaches the fresh session token to the /me handshake on sign-in", async () => {
@@ -121,7 +122,7 @@ describe("auth shell", () => {
     await user.type(screen.getByLabelText(/password/i), "secret");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Company" })).toBeVisible();
     // Regression: syncSession used to call /me before the token was stored,
     // so the real backend 401d and bounced every sign-in back to /login.
     expect(seen.length).toBeGreaterThan(0);
@@ -131,7 +132,7 @@ describe("auth shell", () => {
   it("signs out back to /login", async () => {
     const user = userEvent.setup();
     fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
-    renderAppRoutes("/app/crm.Customer");
+    renderAppRoutes("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: /sign out/i }));
@@ -140,7 +141,7 @@ describe("auth shell", () => {
 
   it("returns to the ?next= path after sign-in", async () => {
     const user = userEvent.setup();
-    renderAppRoutes("/login?next=/app/crm.Customer/new");
+    renderAppRoutes("/login?next=/app/test.Customer/new");
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
@@ -156,12 +157,12 @@ describe("auth shell", () => {
 describe("afterLoginPath", () => {
   it("prefers guard state, rejects unsafe ?next=", async () => {
     const { afterLoginPath } = await import("./LoginPage.js");
-    expect(afterLoginPath({ from: "/app/sales.Order" }, "/app/crm.Customer")).toBe(
+    expect(afterLoginPath({ from: "/app/sales.Order" }, "/app/test.Customer")).toBe(
       "/app/sales.Order",
     );
-    expect(afterLoginPath(null, "/app/crm.Customer/new")).toBe("/app/crm.Customer/new");
-    expect(afterLoginPath(null, "https://evil.example/phish")).toBe("/app/crm.Customer");
-    expect(afterLoginPath(null, "//evil.example/phish")).toBe("/app/crm.Customer");
-    expect(afterLoginPath(null, null)).toBe("/app/crm.Customer");
+    expect(afterLoginPath(null, "/app/test.Customer/new")).toBe("/app/test.Customer/new");
+    expect(afterLoginPath(null, "https://evil.example/phish")).toBe("/app/core.Company");
+    expect(afterLoginPath(null, "//evil.example/phish")).toBe("/app/core.Company");
+    expect(afterLoginPath(null, null)).toBe("/app/core.Company");
   });
 });

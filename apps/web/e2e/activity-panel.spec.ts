@@ -15,7 +15,7 @@ const SESSION = {
   user: SUPABASE_USER,
 };
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const DOC = "11111111-1111-1111-1111-111111111111";
 
 function json(route: Route, status: number, body: unknown): Promise<void> {
@@ -57,7 +57,7 @@ function installBackend(page: Page): { posted: { body: string; mentions: string[
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/meta/navigation")) {
       return json(route, 200, {
-        navigation: [{ section: "Sales", label: "Customers", path: "/app/crm.Customer" }],
+        navigation: [{ section: "Sales", label: "Customers", path: "/app/test.Customer" }],
       });
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerFormView);

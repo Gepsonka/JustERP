@@ -9,7 +9,7 @@ import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function hookWrapper(queryClient: QueryClient) {
   useSessionStore.getState().setSession({
@@ -46,7 +46,7 @@ describe("useNavigation", () => {
       ...fakeBackend(ENTITY, {
         meta: customerMeta,
         navigation: [
-          { section: "Sales", label: "Customers", path: "/app/crm.Customer" },
+          { section: "Sales", label: "Customers", path: "/app/test.Customer" },
           { section: "Sales", label: "Orders", path: "/app/sales.Order" },
         ],
       }),
@@ -86,7 +86,7 @@ describe("useNavigation", () => {
     server.use(
       http.get("/api/v1/meta/navigation", () => {
         return HttpResponse.json(
-          { title: "forbidden", details: { missing: "crm.viewer" } },
+          { title: "forbidden", details: { missing: "test.viewer" } },
           { status: 403 },
         );
       }),

@@ -51,8 +51,8 @@ async function installBackend(page: Page): Promise<void> {
     if (url.pathname.endsWith("/meta/navigation")) {
       return json(route, 200, {
         navigation: [
-          { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
-          { section: "Sales", label: "Mystery", path: "/app/crm.Mystery", icon: "NoSuchIcon" },
+          { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
+          { section: "Sales", label: "Mystery", path: "/app/test.Mystery", icon: "NoSuchIcon" },
         ],
       });
     }

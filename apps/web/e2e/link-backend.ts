@@ -24,9 +24,9 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
 }
 
 export const META = {
-  key: "crm.Customer",
-  module: "crm",
-  table: "crm.customer",
+  key: "test.Customer",
+  module: "test",
+  table: "test.customer",
   label: "Customer",
   title_field: "customer_name",
   search_fields: ["customer_name"],
@@ -37,14 +37,14 @@ export const META = {
       name: "primary_contact",
       type: "link",
       label: "Primary contact",
-      options: { target: "crm.Customer" },
+      options: { target: "test.Customer" },
     },
   ],
   views: {},
 };
 
 export const FORM_VIEW = {
-  key: "crm.Customer.form",
+  key: "test.Customer.form",
   view_type: "form",
   layout: [
     {
@@ -58,7 +58,7 @@ export const FORM_VIEW = {
 };
 
 export const LIST_VIEW = {
-  key: "crm.Customer.list",
+  key: "test.Customer.list",
   view_type: "list",
   layout: [
     {
@@ -100,7 +100,7 @@ export async function installBackend(page: Page): Promise<void> {
     }
     if (pathname.endsWith("/meta/navigation")) {
       return json(route, 200, {
-        navigation: [{ section: "Sales", label: "Customers", path: "/app/crm.Customer" }],
+        navigation: [{ section: "Sales", label: "Customers", path: "/app/test.Customer" }],
       });
     }
     if (pathname.endsWith("/views/form")) return json(route, 200, FORM_VIEW);
@@ -113,7 +113,7 @@ export async function installBackend(page: Page): Promise<void> {
   // the shell bounces back to `/login`. Specific routes register after the
   // collection so they win where both match.
   await page.route(
-    (url) => url.pathname === "/api/v1/resource/crm.Customer",
+    (url) => url.pathname === "/api/v1/resource/test.Customer",
     async (route) => {
       if (route.request().method() === "POST") {
         return json(route, 400, {
@@ -136,7 +136,7 @@ export async function installBackend(page: Page): Promise<void> {
     },
   );
   await page.route(
-    (url) => url.pathname === "/api/v1/resource/crm.Customer/search",
+    (url) => url.pathname === "/api/v1/resource/test.Customer/search",
     async (route) => {
       let raw = "";
       try {
@@ -149,7 +149,7 @@ export async function installBackend(page: Page): Promise<void> {
     },
   );
   await page.route(
-    (url) => url.pathname === "/api/v1/resource/crm.Customer/rec-1",
+    (url) => url.pathname === "/api/v1/resource/test.Customer/rec-1",
     async (route) => {
       if (route.request().method() === "GET") {
         return json(route, 200, {
@@ -166,7 +166,7 @@ export async function installBackend(page: Page): Promise<void> {
   // A stored link resolves its title through a plain get (id "c1" is Acme;
   // anything else is a record the caller cannot read).
   await page.route(
-    (url) => url.pathname === "/api/v1/resource/crm.Customer/c1",
+    (url) => url.pathname === "/api/v1/resource/test.Customer/c1",
     async (route) => json(route, 200, ACME),
   );
   // Record forms mount the Activity panel; the stubbed backend has no

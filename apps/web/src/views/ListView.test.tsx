@@ -22,7 +22,7 @@ vi.mock("../app/supabaseClient.js", () => {
   return { getSupabase: () => ({ channel: () => stubChannel() }) };
 });
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function useBackend(records = customerRecords) {
   server.use(...fakeBackend(ENTITY, { meta: customerMeta, listView: customerListView, records }));
@@ -120,7 +120,7 @@ describe("<ListView>", () => {
     server.use(
       http.get(`/api/v1/resource/${ENTITY}`, () =>
         HttpResponse.json(
-          { type: "forbidden", title: "crm.Customer: 'list' not allowed for role viewer" },
+          { type: "forbidden", title: "test.Customer: 'list' not allowed for role viewer" },
           { status: 403 },
         ),
       ),
@@ -129,7 +129,7 @@ describe("<ListView>", () => {
 
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not load records.");
-    expect(alert).toHaveTextContent("crm.Customer: 'list' not allowed for role viewer");
+    expect(alert).toHaveTextContent("test.Customer: 'list' not allowed for role viewer");
   });
 
   it("falls back to in_list_view fields without a list layout", async () => {
@@ -173,7 +173,7 @@ describe("<ListView>", () => {
       expect(screen.queryByRole("table")).not.toBeInTheDocument();
       expect(screen.getByRole("link", { name: /Acme/ })).toHaveAttribute(
         "href",
-        "/app/crm.Customer/rec-1",
+        "/app/test.Customer/rec-1",
       );
     } finally {
       window.matchMedia = originalMatchMedia;

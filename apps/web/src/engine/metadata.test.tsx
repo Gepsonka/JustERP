@@ -13,7 +13,7 @@ import {
   customerRecords,
 } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 
 function useBackend() {
   server.use(

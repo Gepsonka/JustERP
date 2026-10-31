@@ -28,13 +28,13 @@ describe("parseDepends", () => {
   });
 
   it("reads an inline depends list and strips version ranges", () => {
-    expect(parseDepends("depends: [crm >=1.2, core]\n")).toEqual(["crm", "core"]);
+    expect(parseDepends("depends: [beta >=1.2, core]\n")).toEqual(["beta", "core"]);
   });
 
   it("reads a block depends list and strips version ranges", () => {
-    expect(parseDepends("depends:\n  - core >=1.0,<2.0\n  - crm  >=1.2\n")).toEqual([
+    expect(parseDepends("depends:\n  - core >=1.0,<2.0\n  - beta  >=1.2\n")).toEqual([
       "core",
-      "crm",
+      "beta",
     ]);
   });
 
@@ -46,19 +46,16 @@ describe("parseDepends", () => {
 describe("sortByDependency", () => {
   it("orders dependencies before dependents", () => {
     const ordered = sortByDependency([
-      discovered("sales", ["crm", "core"]),
+      discovered("gamma", ["beta", "core"]),
       discovered("core"),
-      discovered("crm", ["core"]),
+      discovered("beta", ["core"]),
     ]);
-    expect(ordered.map((mod) => mod.moduleName)).toEqual(["core", "crm", "sales"]);
+    expect(ordered.map((mod) => mod.moduleName)).toEqual(["core", "beta", "gamma"]);
   });
 
   it("ignores dependencies that ship no frontend package", () => {
-    const ordered = sortByDependency([
-      discovered("loyalty", ["accounting", "core"]),
-      discovered("core"),
-    ]);
-    expect(ordered.map((mod) => mod.moduleName)).toEqual(["core", "loyalty"]);
+    const ordered = sortByDependency([discovered("delta", ["beta", "core"]), discovered("core")]);
+    expect(ordered.map((mod) => mod.moduleName)).toEqual(["core", "delta"]);
   });
 
   it("reports dependency cycles with the modules involved", () => {

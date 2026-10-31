@@ -16,7 +16,7 @@ import {
   customerRecords,
 } from "../test/fixtures.js";
 
-const ENTITY = "crm.Customer";
+const ENTITY = "test.Customer";
 const SESSION_USER = { id: "user-1", email: "test@example.com" } as SupabaseUser;
 const SESSION = { access_token: "test-token", user: SESSION_USER } as SupabaseSession;
 
@@ -57,7 +57,7 @@ function useShellBackend() {
       listView: customerListView,
       records: customerRecords,
       navigation: [
-        { section: "Sales", label: "Customers", path: "/app/crm.Customer", icon: "Users" },
+        { section: "Sales", label: "Customers", path: "/app/test.Customer", icon: "Users" },
       ],
     }),
   );
@@ -82,13 +82,13 @@ function renderShell(route: string): void {
 describe("AppShell", () => {
   it("renders endpoint navigation, tenant switcher and sign-out", async () => {
     useShellBackend();
-    renderShell("/app/crm.Customer");
+    renderShell("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Customers" })).toHaveAttribute(
       "href",
-      "/app/crm.Customer",
+      "/app/test.Customer",
     );
     // The entry's `icon` name resolves through the shared `Icon` component.
     expect(screen.getByRole("link", { name: "Customers" }).querySelector("svg")).not.toBeNull();
@@ -98,7 +98,7 @@ describe("AppShell", () => {
 
   it("opens the command palette with Cmd+K", async () => {
     useShellBackend();
-    renderShell("/app/crm.Customer");
+    renderShell("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     fireEvent.keyDown(window, { key: "k", metaKey: true });
@@ -112,7 +112,7 @@ describe("AppShell", () => {
     window.dispatchEvent(new Event("resize"));
     try {
       useShellBackend();
-      renderShell("/app/crm.Customer/new");
+      renderShell("/app/test.Customer/new");
 
       expect(await screen.findByRole("heading", { name: "New Customer" })).toBeVisible();
       const user = userEvent.setup();
@@ -132,7 +132,7 @@ describe("AppShell", () => {
   it("opens the header menu and signs out from it", async () => {
     const user = userEvent.setup();
     useShellBackend();
-    renderShell("/app/crm.Customer");
+    renderShell("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     // The small-screen menu starts closed; its actions are unreachable until opened.
@@ -163,7 +163,7 @@ describe("AppShell", () => {
         records: customerRecords,
       }),
     );
-    renderShell("/app/crm.Customer");
+    renderShell("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     const nav = screen.getByRole("navigation", { name: "Primary" });
@@ -185,7 +185,7 @@ describe("AppShell", () => {
         records: customerRecords,
       }),
     );
-    renderShell("/app/crm.Customer");
+    renderShell("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
     const nav = screen.getByRole("navigation", { name: "Primary" });
