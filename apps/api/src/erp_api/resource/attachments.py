@@ -277,6 +277,7 @@ def _attachment_item(attachment: attachments.Attachment, *, entity_key: str) -> 
         "checksum_sha256": attachment.checksum_sha256,
         "status": attachment.status,
         "uploaded_by": str(attachment.uploaded_by) if attachment.uploaded_by is not None else None,
+        "attached_at": attachment.attached_at.isoformat() if attachment.attached_at is not None else None,
     }
 
 
@@ -304,7 +305,7 @@ async def list_attachments(
     s3, s3_settings = store
     rows = await engine.tx.connection.fetch(
         "SELECT id, parent_entity, parent_id, field_name, storage_key, filename,"
-        " content_type, size_bytes, checksum_sha256, status, uploaded_by"
+        " content_type, size_bytes, checksum_sha256, status, uploaded_by, attached_at"
         " FROM core.attachment"
         " WHERE tenant_id = $1 AND parent_entity = $2 AND parent_id = $3"
         " AND status = 'attached'"
@@ -347,7 +348,7 @@ async def download_attachment(
     """Mint a fresh download URL for one file (read on the parent)."""
     stored = await engine.tx.connection.fetchrow(
         "SELECT id, parent_entity, parent_id, field_name, filename,"
-        " content_type, size_bytes, checksum_sha256, status, uploaded_by"
+        " content_type, size_bytes, checksum_sha256, status, uploaded_by, attached_at"
         " FROM core.attachment WHERE id = $1 AND tenant_id = $2",
         attachment_id,
         engine.tenant_id,
