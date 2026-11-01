@@ -81,13 +81,9 @@ async def _transition(
 
 async def _approve(app: Any, order: dict[str, Any]) -> dict[str, Any]:
     """Submit for approval and approve (small orders: Purchase Manager)."""
-    pending = await _transition(
-        app, ORDER, order["id"], "Submit for Approval", order["version"]
-    )
+    pending = await _transition(app, ORDER, order["id"], "Submit for Approval", order["version"])
     assert pending.status_code == 200, pending.text
-    approved = await _transition(
-        app, ORDER, order["id"], "Approve", pending.json()["version"]
-    )
+    approved = await _transition(app, ORDER, order["id"], "Approve", pending.json()["version"])
     assert approved.status_code == 200, approved.text
     return approved.json()
 
@@ -192,9 +188,7 @@ async def test_client_totals_are_overwritten(purchasing_tenants: dict[str, Any])
 
 
 async def test_totals_round_half_up(purchasing_tenants: dict[str, Any]) -> None:
-    manager = app_for(
-        purchasing_tenants["users"]["manager"], ("Purchase Manager", "Stock Manager")
-    )
+    manager = app_for(purchasing_tenants["users"]["manager"], ("Purchase Manager", "Stock Manager"))
     masters = await _seed_masters(manager, tag="ROUND")
     order = await _seed_order(
         manager,
@@ -343,15 +337,16 @@ async def test_stale_version_conflicts(purchasing_tenants: dict[str, Any]) -> No
     approved = await _transition(manager, ORDER, order["id"], "Approve", pending.json()["version"])
     assert approved.status_code == 200, approved.text
     reread = await api_request(
-        manager, "POST", MAKE_RECEIPT.format(id=order["id"]), json={"warehouse": masters["warehouse"]["id"]}
+        manager,
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": masters["warehouse"]["id"]},
     )
     assert reread.status_code == 201, reread.text
 
 
 async def test_direct_workflow_state_write_refused(purchasing_tenants: dict[str, Any]) -> None:
-    manager = app_for(
-        purchasing_tenants["users"]["manager"], ("Purchase Manager", "Stock Manager")
-    )
+    manager = app_for(purchasing_tenants["users"]["manager"], ("Purchase Manager", "Stock Manager"))
     masters = await _seed_masters(manager, tag="WS")
 
     refused = await api_request(
@@ -421,7 +416,10 @@ async def test_partial_receipt_then_completed(purchasing_tenants: dict[str, Any]
     assert reread.json()["status"] == "To Receive"
 
     second = await api_request(
-        manager, "POST", MAKE_RECEIPT.format(id=order["id"]), json={"warehouse": masters["warehouse"]["id"]}
+        manager,
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": masters["warehouse"]["id"]},
     )
     assert second.status_code == 201, second.text
     assert second.json()["receipt"]["id"] != first.json()["receipt"]["id"]
@@ -434,7 +432,10 @@ async def test_partial_receipt_then_completed(purchasing_tenants: dict[str, Any]
     assert reread.json()["status"] == "Completed"
 
     empty = await api_request(
-        manager, "POST", MAKE_RECEIPT.format(id=order["id"]), json={"warehouse": masters["warehouse"]["id"]}
+        manager,
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": masters["warehouse"]["id"]},
     )
     assert empty.status_code == 409, empty.text
 
@@ -520,7 +521,9 @@ async def test_make_receipt_write_grant_is_owner_aware(
     try:
         from purchasing_helpers import add_user as _add_user
 
-        other_buyer = await _add_user(admin, purchasing_tenants["tenant_id"], "otherbuyer", "Purchase User")
+        other_buyer = await _add_user(
+            admin, purchasing_tenants["tenant_id"], "otherbuyer", "Purchase User"
+        )
     finally:
         await admin.close()
     stranger = app_for(other_buyer, ("Purchase User", "Stock User"))
@@ -589,7 +592,9 @@ async def test_cancel_receipt_with_consumed_stock_fails_cleanly(
             ],
         },
     )
-    issued = await _transition(manager, "inventory.StockEntry", issue["id"], "submit", issue["version"])
+    issued = await _transition(
+        manager, "inventory.StockEntry", issue["id"], "submit", issue["version"]
+    )
     assert issued.status_code == 200, issued.text
     assert await _bin_qty(tenant_id, masters["warehouse"]["id"], masters["item"]["id"]) == Decimal(
         "0"
@@ -623,9 +628,7 @@ async def test_cancelled_order_keeps_cancelled_on_receipt_cancel(
     assert submitted.status_code == 200, submitted.text
 
     reread = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
-    cancelled = await _transition(
-        manager, ORDER, order["id"], "Cancel", reread.json()["version"]
-    )
+    cancelled = await _transition(manager, ORDER, order["id"], "Cancel", reread.json()["version"])
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["status"] == "Cancelled"
 
@@ -639,7 +642,8 @@ async def test_cancelled_order_keeps_cancelled_on_receipt_cancel(
 
 async def test_empty_order_cannot_approve(purchasing_tenants: dict[str, Any]) -> None:
     manager = app_for(
-        purchasing_tenants["users"]["manager"], ("Purchase Manager", "Purchase User", "Stock Manager")
+        purchasing_tenants["users"]["manager"],
+        ("Purchase Manager", "Purchase User", "Stock Manager"),
     )
     masters = await _seed_masters(manager, tag="EMPTY")
     order = await _create(

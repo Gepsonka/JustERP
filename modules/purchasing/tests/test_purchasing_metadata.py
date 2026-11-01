@@ -79,11 +79,15 @@ def test_purchasing_entity_shapes() -> None:
     assert by_key["purchasing.PurchaseReceiptLine"].is_child is True
     assert by_key["purchasing.PurchaseOrder"].is_submittable is True
     assert by_key["purchasing.PurchaseReceipt"].is_submittable is True
-    for key in ("purchasing.Supplier", "purchasing.PurchaseOrderLine", "purchasing.PurchaseReceiptLine"):
+    for key in (
+        "purchasing.Supplier",
+        "purchasing.PurchaseOrderLine",
+        "purchasing.PurchaseReceiptLine",
+    ):
         assert by_key[key].is_submittable is False
 
     order = _fields_for("purchasing.PurchaseOrder")
-    assert {name for name in order} >= {
+    assert set(order) >= {
         "supplier",
         "order_date",
         "required_by_date",
@@ -101,7 +105,7 @@ def test_purchasing_entity_shapes() -> None:
     assert _target_of("purchasing.PurchaseOrder", "supplier") == "purchasing.Supplier"
 
     order_line = _fields_for("purchasing.PurchaseOrderLine")
-    assert {name for name in order_line} >= {
+    assert set(order_line) >= {
         "item",
         "qty",
         "rate",
@@ -113,7 +117,7 @@ def test_purchasing_entity_shapes() -> None:
     assert _target_of("purchasing.PurchaseOrderLine", "item") == "inventory.Item"
 
     receipt = _fields_for("purchasing.PurchaseReceipt")
-    assert {name for name in receipt} >= {
+    assert set(receipt) >= {
         "supplier",
         "purchase_order",
         "posting_date",
@@ -161,9 +165,7 @@ def test_purchasing_workflow_matches_architecure_example() -> None:
     assert states["Approved"]["docstatus"] == 1
     assert states["Rejected"]["docstatus"] == 0
     assert states["Cancelled"]["docstatus"] == 2
-    transitions = {
-        (item["from"], item["name"]): item for item in normalized["transitions"]
-    }
+    transitions = {(item["from"], item["name"]): item for item in normalized["transitions"]}
     assert transitions[("Draft", "Submit for Approval")]["to"] == "Pending Approval"
     small = transitions[("Pending Approval", "Approve")]
     assert small["to"] == "Approved"

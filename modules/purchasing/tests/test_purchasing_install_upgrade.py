@@ -70,9 +70,7 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
             "supplier",
         ):
             await admin.execute(f"DELETE FROM purchasing.{table} WHERE tenant_id = $1", tenant_id)
-        await admin.execute(
-            "DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id
-        )
+        await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
@@ -146,7 +144,8 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
     try:
         await admin.execute(
             "INSERT INTO purchasing.supplier"
-            " (tenant_id, name, supplier_name, owner_id) VALUES ($1, 'SUP-00001', 'Upgrade Co', $2)",
+            " (tenant_id, name, supplier_name, owner_id)"
+            " VALUES ($1, 'SUP-00001', 'Upgrade Co', $2)",
             tenant_id,
             user_id,
         )
