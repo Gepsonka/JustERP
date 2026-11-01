@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, cast
 from zoneinfo import ZoneInfo
 
 from babel import Locale
@@ -22,7 +22,11 @@ from babel.dates import format_time as _babel_time
 from babel.lists import format_list as _babel_list
 from babel.numbers import (
     format_currency as _babel_currency,
+)
+from babel.numbers import (
     format_decimal as _babel_decimal,
+)
+from babel.numbers import (
     format_percent as _babel_percent,
 )
 
@@ -104,9 +108,7 @@ def _coerce_datetime(value: Any) -> datetime | date:
 
 def _in_zone(moment: datetime, time_zone: str | None) -> datetime:
     if moment.tzinfo is None:
-        return moment.replace(tzinfo=ZoneInfo("UTC" if time_zone else "UTC")).astimezone(
-            ZoneInfo(time_zone or "UTC")
-        )
+        return moment.replace(tzinfo=ZoneInfo("UTC")).astimezone(ZoneInfo(time_zone or "UTC"))
     if time_zone:
         return moment.astimezone(ZoneInfo(time_zone))
     return moment
@@ -124,9 +126,9 @@ def format_time(value: Any, *, locale: str, style: str = "short") -> str:
     if isinstance(moment, datetime):
         moment = _in_zone(moment, None)
     elif isinstance(moment, time):
-        return _babel_time(
-            datetime.combine(date.today(), moment), format=style, locale=supported_locale(locale)
-        )
+        moment = datetime.combine(date.today(), moment)
+    else:
+        moment = datetime.combine(moment, time.min)
     return _babel_time(moment, format=style, locale=supported_locale(locale))
 
 
@@ -137,6 +139,8 @@ def format_datetime(
     moment = _coerce_datetime(value)
     if isinstance(moment, datetime):
         moment = _in_zone(moment, time_zone)
+    else:
+        moment = datetime.combine(moment, time.min)
     return (
         f"{_babel_date(moment, format=style, locale=supported_locale(locale))}, "
         f"{_babel_time(moment, format='short', locale=supported_locale(locale))}"
@@ -167,9 +171,7 @@ def format_integer(value: Any, *, locale: str) -> str:
     return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
 
 
-def format_currency(
-    value: Any, currency: str, *, locale: str, display: str = "symbol"
-) -> str:
+def format_currency(value: Any, currency: str, *, locale: str, display: str = "symbol") -> str:
     """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``)."""
     return _babel_currency(
         _number(value, name="value"),
@@ -186,7 +188,7 @@ def format_percent(value: Any, *, locale: str) -> str:
 
 def format_list(items: list[str], *, locale: str, style: str = "standard") -> str:
     """Join names (``Intl.ListFormat(locale, {style, type: "conjunction"})``)."""
-    return _babel_list(list(items), style=style, locale=supported_locale(locale))
+    return str(_babel_list(list(items), style=cast(Any, style), locale=supported_locale(locale)))
 
 
 def format_relative_time(value: datetime, *, locale: str, now: datetime | None = None) -> str:
@@ -202,22 +204,22 @@ def format_relative_time(value: datetime, *, locale: str, now: datetime | None =
     past = reference >= value
     seconds = int(delta.total_seconds())
     if seconds < 60:
-        unit, count = "second", max(seconds, 1)
+        unit = "second"
     elif seconds < 3600:
-        unit, count = "minute", seconds // 60
+        unit = "minute"
     elif seconds < 86400:
-        unit, count = "hour", seconds // 3600
+        unit = "hour"
     elif seconds < 7 * 86400:
-        unit, count = "day", seconds // 86400
+        unit = "day"
     elif seconds < 30 * 86400:
-        unit, count = "week", seconds // (7 * 86400)
+        unit = "week"
     elif seconds < 365 * 86400:
-        unit, count = "month", seconds // (30 * 86400)
+        unit = "month"
     else:
-        unit, count = "year", seconds // (365 * 86400)
+        unit = "year"
     words = format_timedelta(
         delta,
-        granularity=unit,
+        granularity=cast(Any, unit),
         locale=supported_locale(locale),
         add_direction=not past,
     )

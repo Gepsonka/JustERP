@@ -125,7 +125,7 @@
   "error.code.not_found": "Não encontrado.",
   "error.code.forbidden": "Você não tem acesso {right} a {entity}.",
   "error.code.conflict": "Esta alteração conflita com os dados atuais.",
-  "error.code.unique": "{field} deve ser único: {value} já está em uso.",
+  "error.code.duplicate": "Este {field} já está em uso.",
   "error.code.stale_version": "Este registro mudou desde que você o abriu. Recarregue e tente novamente.",
   "error.code.missing_field": "Campo obrigatório ausente: {field}.",
   "format.relative_past": "{when} atrás"

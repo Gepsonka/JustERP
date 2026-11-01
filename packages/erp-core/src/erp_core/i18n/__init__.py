@@ -35,8 +35,8 @@ from erp_core.i18n.formats import (
 from erp_core.i18n.messageformat import MessageFormatError, format_message
 from erp_core.i18n.registry import (
     DEFAULT_LANGUAGE,
-    Language,
     SUPPORTED_LANGUAGES,
+    Language,
     allowed_languages,
     canonical_tag,
     fallback_chain,
@@ -49,10 +49,10 @@ from erp_core.i18n.registry import (
 
 __all__ = [
     "DEFAULT_LANGUAGE",
+    "SUPPORTED_LANGUAGES",
     "Language",
     "MessageFormatError",
     "RenderContext",
-    "SUPPORTED_LANGUAGES",
     "allowed_languages",
     "available_catalogs",
     "canonical_tag",

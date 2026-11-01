@@ -53,9 +53,10 @@ def _read_package_json(package: str, directory: str, language: str) -> dict[str,
     except OSError:
         return None
     try:
-        return json.loads(candidate.read_text(encoding="utf-8"))
+        parsed = json.loads(candidate.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def _messages(document: dict[str, Any] | None) -> dict[str, str]:

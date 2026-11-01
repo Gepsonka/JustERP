@@ -125,7 +125,7 @@
   "error.code.not_found": "‫Ńôt̃ f̄o̅ŭṅd̈.‬",
   "error.code.forbidden": "‫Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě {right} áĉc̃ēs̅s̆ ṫö {entity}.‬",
   "error.code.conflict": "‫T́ĥĩs̄ c̅h̆ȧn̈g̉e̊ c̋ǒn̏f̽ĺîc̃t̄s̅ w̆i̇ẗh̉ t̊h̋ě c̏u̽ŕr̂ẽn̄t̅ d̆ȧẗả.‬",
-  "error.code.unique": "‫{field} ḿûs̃t̄ b̅ĕ u̇n̈ỉq̊űě: {value} íŝ ãl̄r̅ĕȧd̈ỷ ůs̋ěd̏.‬",
+  "error.code.duplicate": "‫T́ĥĩs̄ {field} íŝ ãl̄r̅ĕȧd̈ỷ i̊n̋ ǔs̏e̽.‬",
   "error.code.stale_version": "‫T́ĥĩs̄ r̅ĕċör̉d̊ c̋ȟȁn̽ǵêd̃ s̄i̅n̆ċë ỷo̊ű ǒp̏e̽ńêd̃ īt̅. R̆ėl̈ỏåd̋ ǎn̏d̽ t́r̂ỹ āg̅ăi̇n̈.‬",
   "error.code.missing_field": "‫Ḿîs̃s̄i̅n̆ġ r̈ẻq̊űǐȑe̽d́ f̂ĩēl̅d̆: {field}.‬",
   "format.relative_past": "‫{when} áĝõ‬"

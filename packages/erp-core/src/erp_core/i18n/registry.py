@@ -22,8 +22,8 @@ from typing import Final
 
 __all__ = [
     "DEFAULT_LANGUAGE",
-    "Language",
     "SUPPORTED_LANGUAGES",
+    "Language",
     "allowed_languages",
     "canonical_tag",
     "fallback_chain",

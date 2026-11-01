@@ -111,9 +111,7 @@ def test_merge_overrides_prefers_requested_language_then_recency() -> None:
     ]
     assert merge_overrides(rows, language="pt-BR") == {"crm.Customer.label": "Cliente"}
     assert merge_overrides(rows, language="pt") == {"crm.Customer.label": "Cliente (pt)"}
-    later = rows + [
-        {"target": "crm.Customer.label", "language": "pt-BR", "value": "Cliente 2"},
-    ]
+    later = [*rows, {"target": "crm.Customer.label", "language": "pt-BR", "value": "Cliente 2"}]
     assert merge_overrides(later, language="pt-BR") == {"crm.Customer.label": "Cliente 2"}
 
 
@@ -138,10 +136,7 @@ def test_resolve_label_prefers_overrides_then_catalogs_then_default() -> None:
         )
         == "Mandant"
     )
-    assert (
-        resolve_label("crm.Customer.fields.a.label", "A", language="de", catalogs=[])
-        == "A"
-    )
+    assert resolve_label("crm.Customer.fields.a.label", "A", language="de", catalogs=[]) == "A"
     assert isinstance(catalogs, list)
 
 

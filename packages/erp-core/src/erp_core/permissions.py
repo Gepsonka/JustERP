@@ -181,7 +181,11 @@ class PermissionBundle:
 
 def forbidden(entity_key: str, right: str) -> errors.PermissionDenied:
     """Build the 403 for a denied action (names entity and right only)."""
-    return errors.PermissionDenied(f"Requires {right!r} on {entity_key}")
+    return errors.PermissionDenied(
+        f"Requires {right!r} on {entity_key}",
+        code="forbidden",
+        params={"entity": entity_key, "right": right},
+    )
 
 
 def _matching(

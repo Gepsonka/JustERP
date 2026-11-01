@@ -1,0 +1,284 @@
+"""Request language resolution and problem+json localization (issue #254).
+
+``Accept-Language`` in, ``Content-Language`` out. Problem responses keep
+stable ``type`` codes and field names and localize ``title``, ``detail``
+and per-field messages: titles always, details and field messages
+whenever the error carries a stable ``code`` (``error.code.<code>``
+catalog template), English source text otherwise. The OpenAPI document
+and identifiers stay English.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+from erp_core import errors
+from erp_core.i18n import kernel_translate
+from erp_core.i18n.metadata_labels import merge_overrides
+from erp_core.i18n.registry import (
+    SUPPORTED_LANGUAGES,
+    allowed_languages,
+    canonical_tag,
+    fallback_chain,
+    find_language,
+    is_supported,
+    negotiate_language,
+    parse_accept_language,
+)
+
+__all__ = [
+    "fetch_string_overrides",
+    "fetch_tenant_language",
+    "fetch_user_language",
+    "localize_field_errors",
+    "problem_title",
+    "request_language",
+    "resolve_request_language",
+    "validate_tenant_languages",
+    "validate_user_language",
+]
+
+#: problem+json type → catalog title key. ``type`` codes stay stable;
+#: only the human-readable title localizes.
+PROBLEM_TITLE_KEYS: dict[str, str] = {
+    "validation_error": "problem.validation_error",
+    "not_found": "problem.not_found",
+    "forbidden": "problem.forbidden",
+    "conflict": "problem.conflict",
+    "unauthorized": "problem.unauthorized",
+    "method_not_allowed": "problem.method_not_allowed",
+    "rate_limited": "problem.rate_limited",
+    "internal_error": "problem.internal_error",
+    "feature_unavailable": "problem.feature_unavailable",
+    "invitations_unsafe_auth_configuration": "problem.invitations_unsafe",
+    "http_error": "problem.http_error",
+}
+
+
+def request_language(accept_language: str | None) -> str:
+    """Negotiate a language from an ``Accept-Language`` header, stateless.
+
+    Problem handlers use this (no database available there); the result
+    always has a kernel catalog, so titles never miss.
+    """
+    return negotiate_language(parse_accept_language(accept_language))
+
+
+def problem_title(problem_type: str, language: str) -> str:
+    """Localized problem title (English source text as the fallback)."""
+    key = PROBLEM_TITLE_KEYS.get(problem_type)
+    if key is None:
+        return kernel_translate("problem.http_error", language=language, default="Request failed")
+    english = kernel_translate(key, language="en", default=problem_type)
+    return kernel_translate(key, language=language, default=english)
+
+
+def localize_field_errors(
+    entries: list[dict[str, str]] | None, *, language: str
+) -> list[dict[str, str]] | None:
+    """Localize per-field messages carrying a stable ``code``.
+
+    Entries without a code (or without a template for it) keep their
+    English source message; ``field`` and ``code`` are never renamed.
+    """
+    if not entries:
+        return entries
+    localized: list[dict[str, str]] = []
+    for entry in entries:
+        code = entry.get("code")
+        if not code:
+            localized.append(dict(entry))
+            continue
+        template_key = f"error.code.{code}"
+        template = kernel_translate(template_key, language="en", default="")
+        if not template:
+            localized.append(dict(entry))
+            continue
+        args = {"field": entry.get("field", ""), **_entry_params(entry)}
+        message = kernel_translate(template_key, language=language, args=args, default="")
+        localized.append({**entry, "message": message or entry.get("message", "")})
+    return localized
+
+
+def _entry_params(entry: dict[str, str]) -> dict[str, Any]:
+    return {key: value for key, value in entry.items() if key not in ("field", "code", "message")}
+
+
+def localize_detail(exc: BaseException, *, language: str) -> str:
+    """Localized detail for a coded error, else the English source text."""
+    code = getattr(exc, "code", None)
+    params = dict(getattr(exc, "params", None) or {})
+    if not code:
+        return str(exc)
+    template_key = f"error.code.{code}"
+    if not kernel_translate(template_key, language="en", default=""):
+        return str(exc)
+    try:
+        return kernel_translate(template_key, language=language, args=params, default=str(exc))
+    except Exception:
+        return str(exc)
+
+
+async def fetch_tenant_language(
+    connection: Any, *, tenant_id: UUID
+) -> tuple[str, list[str] | None]:
+    """Tenant default language and configured allowed list (None = all)."""
+    row = await connection.fetchrow(
+        "SELECT default_language, allowed_languages FROM core.tenant WHERE id = $1",
+        tenant_id,
+    )
+    if row is None:
+        return "en", None
+    return str(row["default_language"] or "en"), (
+        list(row["allowed_languages"]) if row["allowed_languages"] is not None else None
+    )
+
+
+async def fetch_user_language(connection: Any, *, tenant_id: UUID, user_id: UUID) -> str | None:
+    """The user's profile language for this tenant, if set."""
+    row = await connection.fetchrow(
+        "SELECT language FROM core.tenant_member WHERE tenant_id = $1 AND user_id = $2",
+        tenant_id,
+        user_id,
+    )
+    if row is None or not row["language"]:
+        return None
+    return str(row["language"])
+
+
+async def resolve_request_language(
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    user_id: UUID | None,
+    accept_language: str | None,
+) -> str:
+    """Full resolution order: user, tenant default, Accept-Language, en."""
+    default, configured = await fetch_tenant_language(connection, tenant_id=tenant_id)
+    user_language: str | None = None
+    if user_id is not None:
+        user_language = await fetch_user_language(connection, tenant_id=tenant_id, user_id=user_id)
+    allowed = allowed_languages(configured)
+    preferences = [user_language or "", default or "", *parse_accept_language(accept_language)]
+    return negotiate_language(preferences, allowed=allowed)
+
+
+async def fetch_string_overrides(
+    connection: Any, *, entity_key: str, language: str
+) -> dict[str, str]:
+    """Tenant ``string_override`` rows relevant to one entity and language.
+
+    Covers metadata paths under the entity (``<entity>.fields.…``) and
+    catalog keys; the chain merge (requested → base) happens in
+    :func:`merge_overrides`. RLS scopes the read to the current tenant.
+    """
+    rows = await connection.fetch(
+        "SELECT target, payload FROM meta.customization"
+        " WHERE kind = 'string_override' AND NOT is_orphaned"
+        " AND (target = $1 OR target LIKE $2)",
+        label_path(entity_key),
+        f"{entity_key}.%",
+    )
+    catalog_rows = await connection.fetch(
+        "SELECT target, payload FROM meta.customization"
+        " WHERE kind = 'string_override' AND NOT is_orphaned"
+        " AND target NOT LIKE '%.%'"
+    )
+    merged: list[dict[str, Any]] = []
+    for row in (*rows, *catalog_rows):
+        payload = row["payload"]
+        if isinstance(payload, str):
+            import json
+
+            try:
+                payload = json.loads(payload)
+            except ValueError:
+                continue
+        if not isinstance(payload, dict):
+            continue
+        merged.append(
+            {
+                "target": str(row["target"]),
+                "language": str(payload.get("language", "")),
+                "value": payload.get("value"),
+            }
+        )
+    chain = list(fallback_chain(language))
+    return merge_overrides(
+        [item for item in merged if item["language"] in chain], language=language
+    )
+
+
+def label_path(entity_key: str) -> str:
+    return f"{entity_key}.label"
+
+
+def validate_user_language(tag: str, configured: list[str] | None) -> str:
+    """Canonicalize and validate a profile language against the allowed set.
+
+    Accepts regional variants whose base language is usable (``de-AT``
+    for ``de``); pseudo-locales only when the tenant explicitly allows
+    them. Raises ``ValidationError`` (code ``invalid``) otherwise.
+    """
+    canonical = canonical_tag(tag)
+    if configured:
+        # A tenant restriction is strict: only listed languages validate
+        # (pseudo-locales validate only when explicitly listed).
+        usable = {canonical_tag(code) for code in configured if code and code.strip()}
+    else:
+        usable = {entry.code for entry in SUPPORTED_LANGUAGES if not entry.pseudo}
+    for candidate in fallback_chain(canonical):
+        if candidate not in usable:
+            continue
+        entry = find_language(candidate)
+        if entry is None:
+            continue
+        return canonical
+    raise errors.ValidationError(
+        f"Invalid language {tag!r}",
+        field_errors=[{"field": "language", "code": "invalid", "message": "unsupported language"}],
+        code="invalid",
+    )
+
+
+def validate_tenant_languages(
+    default: str | None, allowed: list[str] | None
+) -> tuple[str | None, list[str] | None]:
+    """Canonicalize and validate tenant language settings (admin writes).
+
+    Every entry must name a supported language; the default must itself be
+    allowed (pseudo-locales are never a tenant default). Returns the
+    normalized pair, raising ``ValidationError`` (code ``invalid``) on the
+    first problem.
+    """
+
+    def fail(detail: str) -> errors.ValidationError:
+        return errors.ValidationError(
+            f"Invalid tenant language settings: {detail}",
+            field_errors=[{"field": "default_language", "code": "invalid", "message": detail}],
+            code="invalid",
+        )
+
+    normalized_allowed: list[str] | None = None
+    if allowed is not None:
+        normalized_allowed = []
+        for code in allowed:
+            entry = find_language(code)
+            if entry is None:
+                raise fail(f"unsupported language {code!r}")
+            normalized_allowed.append(canonical_tag(code))
+    normalized_default: str | None = None
+    if default is not None:
+        entry = find_language(default)
+        if entry is None:
+            raise fail(f"unsupported default language {default!r}")
+        if entry.pseudo:
+            raise fail("the tenant default language cannot be a pseudo-locale")
+        normalized_default = canonical_tag(default)
+    effective = allowed_languages(normalized_allowed)
+    if normalized_default is not None and normalized_default not in effective:
+        raise fail(f"{normalized_default!r} is not in the allowed languages")
+    if not is_supported(normalized_default or "en"):
+        raise fail(f"unsupported default language {default!r}")
+    return normalized_default, normalized_allowed

@@ -14,8 +14,7 @@ silently in production.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
-from typing import Any, Final, Union
+from typing import Any, Final
 
 from erp_core.i18n import formats as _formats
 
@@ -56,16 +55,16 @@ class _Plural:
     name: str
     ordinal: bool
     offset: float
-    options: dict[str, tuple["_Node", ...]]
+    options: dict[str, tuple[_Node, ...]]
 
 
 @dataclass(frozen=True)
 class _Select:
     name: str
-    options: dict[str, tuple["_Node", ...]]
+    options: dict[str, tuple[_Node, ...]]
 
 
-_Node = Union[_Text, _Argument, _Plural, _Select]
+_Node = _Text | _Argument | _Plural | _Select
 
 
 class _Parser:
@@ -190,7 +189,7 @@ class _Parser:
                     break
                 depth -= 1
             self.pos += 1
-        style = self.pattern[start:self.pos].strip() or None
+        style = self.pattern[start : self.pos].strip() or None
         if self.pos >= len(self.pattern):
             raise MessageFormatError("unterminated '{': missing '}'")
         self.pos += 1
@@ -244,7 +243,7 @@ class _Parser:
             self.pattern[self.pos].isdigit() or self.pattern[self.pos] in ".-"
         ):
             self.pos += 1
-        literal = self.pattern[start:self.pos]
+        literal = self.pattern[start : self.pos]
         if not literal:
             raise MessageFormatError(f"expected a number at offset {self.pos}")
         return literal
@@ -255,7 +254,7 @@ class _Parser:
             self.pattern[self.pos].isalnum() or self.pattern[self.pos] in "_.$"
         ):
             self.pos += 1
-        name = self.pattern[start:self.pos].strip()
+        name = self.pattern[start : self.pos].strip()
         if not name:
             raise MessageFormatError(f"expected an argument name at offset {self.pos}")
         return name

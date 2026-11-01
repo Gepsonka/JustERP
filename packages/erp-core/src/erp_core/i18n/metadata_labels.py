@@ -164,8 +164,7 @@ def localize_compiled_entity(
         if choices:
             options = dict(item["options"])
             options["choices"] = [
-                label(label_path_for_option(entity_key, name, choice), choice)
-                for choice in choices
+                label(label_path_for_option(entity_key, name, choice), choice) for choice in choices
             ]
             item["options"] = options
         fields.append(item)
@@ -185,7 +184,9 @@ def _localize_view(view: Any, entity_key: str, view_type: str, label: Any) -> An
     localized = dict(view)
     layout = localized.get("layout")
     if isinstance(layout, list):
-        localized["layout"] = [_localize_node(node, entity_key, view_type, label) for node in layout]
+        localized["layout"] = [
+            _localize_node(node, entity_key, view_type, label) for node in layout
+        ]
     return localized
 
 

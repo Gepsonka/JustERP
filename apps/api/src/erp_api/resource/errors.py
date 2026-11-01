@@ -18,7 +18,10 @@ def _field_errors_from_pydantic(exc: PydanticValidationError) -> list[dict[str, 
     problems: list[dict[str, str]] = []
     for item in exc.errors(include_url=False):
         loc = ".".join(str(part) for part in item["loc"]) or "body"
-        problems.append({"field": loc, "message": item["msg"]})
+        # Missing values are "required", everything else "invalid": the
+        # API localizes both through the catalog (issue #254).
+        code = "required" if item["type"] == "missing" else "invalid"
+        problems.append({"field": loc, "code": code, "message": item["msg"]})
     return problems
 
 
@@ -112,11 +115,16 @@ def data_violation_error(entity_key: str, *, column: str | None) -> errors.Valid
     """Build the 400 for a database data-rule violation (pure: unit-testable)."""
     if column is not None:
         message = f"Invalid {entity_key} value for {column!r}: rejected by the database"
-        problems = [{"field": column, "message": "rejected by the database"}]
+        problems = [{"field": column, "code": "invalid", "message": "rejected by the database"}]
     else:
         message = f"Invalid {entity_key} values: rejected by the database"
-        problems = [{"field": "body", "message": "rejected by the database"}]
-    return errors.ValidationError(message, field_errors=problems)
+        problems = [{"field": "body", "code": "invalid", "message": "rejected by the database"}]
+    return errors.ValidationError(
+        message,
+        field_errors=problems,
+        code="invalid",
+        params={"entity": entity_key},
+    )
 
 
 def reraise_db_error(
@@ -176,12 +184,17 @@ def validate_write_values(
     model = spec.partial_model if partial else spec.model
     unknown = sorted(k for k in body if k not in spec.writable and k not in spec.read_only)
     denied = sorted(k for k in body if k in spec.read_only and k not in exclude)
-    problems = [{"field": k, "message": f"unknown field {k!r}"} for k in unknown]
-    problems += [{"field": k, "message": f"field {k!r} is read-only"} for k in denied]
+    problems = [{"field": k, "code": "invalid", "message": f"unknown field {k!r}"} for k in unknown]
+    problems += [
+        {"field": k, "code": "invalid", "message": f"field {k!r} is read-only"}
+        for k in denied
+    ]
     if problems:
         raise errors.ValidationError(
             f"Invalid {entity_key} document: {len(problems)} field problem(s)",
             field_errors=problems,
+            code="invalid",
+            params={"entity": entity_key},
         )
     candidate = {k: v for k, v in body.items() if k in spec.writable}
     try:

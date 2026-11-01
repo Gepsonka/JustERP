@@ -125,7 +125,7 @@
   "error.code.not_found": "Not found.",
   "error.code.forbidden": "You do not have {right} access to {entity}.",
   "error.code.conflict": "This change conflicts with the current data.",
-  "error.code.unique": "{field} must be unique: {value} is already used.",
+  "error.code.duplicate": "This {field} is already in use.",
   "error.code.stale_version": "This record changed since you opened it. Reload and try again.",
   "error.code.missing_field": "Missing required field: {field}.",
   "format.relative_past": "{when} ago"

@@ -1312,6 +1312,82 @@
           }
         ]
       },
+      "LanguageListOut": {
+        "additionalProperties": false,
+        "description": "Supported languages plus the tenant's settings and the resolution.",
+        "properties": {
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Languages",
+            "type": "array"
+          },
+          "current": {
+            "title": "Current",
+            "type": "string"
+          },
+          "default_language": {
+            "title": "Default Language",
+            "type": "string"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageOut"
+            },
+            "title": "Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "languages",
+          "default_language",
+          "allowed_languages",
+          "current"
+        ],
+        "title": "LanguageListOut",
+        "type": "object"
+      },
+      "LanguageOut": {
+        "additionalProperties": false,
+        "description": "One supported language (issue #254 §1).",
+        "properties": {
+          "beta": {
+            "default": false,
+            "title": "Beta",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "english_name": {
+            "title": "English Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pseudo": {
+            "default": false,
+            "title": "Pseudo",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "english_name",
+          "direction"
+        ],
+        "title": "LanguageOut",
+        "type": "object"
+      },
       "LedgerConfig": {
         "additionalProperties": false,
         "description": "The compiled ``ledger`` block of an append-only entity (§20, issue #46).\n\n``dimensions`` key the generated ``<table>_balance`` cache, ``amounts``\nare the numeric fields summed into it, and ``allow_negative`` decides\nwhether a posting may drive a cached balance below zero. Compiled\nfrom the entity ``definition`` and validated against the final field\nlist, so a module patch or tenant customization that removes a\ndimension fails here with the entity and layer instead of corrupting\npostings later.",
@@ -2924,6 +3000,52 @@
         "title": "TenantDetailOut",
         "type": "object"
       },
+      "TenantLanguageOut": {
+        "additionalProperties": false,
+        "description": "The tenant's language settings (issue #254 §1).",
+        "properties": {
+          "allowed_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages"
+          },
+          "default_language": {
+            "title": "Default Language",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "default_language",
+          "allowed_languages"
+        ],
+        "title": "TenantLanguageOut",
+        "type": "object"
+      },
       "TenantMembership": {
         "additionalProperties": false,
         "description": "One tenant the calling user holds a role in (§15.1).",
@@ -3282,6 +3404,39 @@
           }
         },
         "title": "UpdateProfileIn",
+        "type": "object"
+      },
+      "UpdateTenantLanguageIn": {
+        "additionalProperties": false,
+        "description": "New default language and/or allowed-language restriction.",
+        "properties": {
+          "allowed_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages"
+          },
+          "default_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Language"
+          }
+        },
+        "title": "UpdateTenantLanguageIn",
         "type": "object"
       },
       "UpdateUserIn": {
@@ -6232,6 +6387,36 @@
           }
         ],
         "summary": "Read Features",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/meta/languages": {
+      "get": {
+        "description": "Kernel language registry with the tenant default language, the allowed-language restriction, and the resolved language for the caller (user, tenant default, Accept-Language, then English).",
+        "operationId": "list_languages_api_v1_meta_languages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguageListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the supported languages",
         "tags": [
           "meta"
         ]
@@ -10808,6 +10993,90 @@
         "summary": "Delete Share",
         "tags": [
           "shares"
+        ]
+      }
+    },
+    "/api/v1/tenants/current": {
+      "get": {
+        "description": "Tenant default language and allowed-language restriction.",
+        "operationId": "read_current_tenant_api_v1_tenants_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLanguageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Show the tenant's language settings",
+        "tags": [
+          "tenants"
+        ]
+      },
+      "patch": {
+        "description": "Tenant admin only: change the default language and/or restrict the allowed languages. The default must itself be allowed.",
+        "operationId": "update_current_tenant_api_v1_tenants_current_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantLanguageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLanguageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unsupported language or default outside the allowed set."
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          },
+          "403": {
+            "description": "Missing an admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update the tenant's language settings",
+        "tags": [
+          "tenants"
         ]
       }
     },

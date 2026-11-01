@@ -23,7 +23,14 @@ from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
+from erp_api.i18n import (
+    localize_detail,
+    localize_field_errors,
+    problem_title,
+    request_language,
+)
 from erp_api.inspector import router as inspector_router
+from erp_api.languages import router as languages_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.modules import router as modules_router
@@ -45,6 +52,7 @@ from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
+from erp_api.tenants import router as tenants_router
 from erp_api.theme import router as theme_router
 from erp_api.transfer import router as transfer_router
 from erp_api.users import invitation_router as users_invitation_router
@@ -169,11 +177,14 @@ def create_app(
             allow_headers=["*"],
         )
 
-    # Navigation first: ``/meta/{entity}`` below would otherwise swallow ``/meta/navigation``.
+    # Navigation and languages first: ``/meta/{entity}`` below would
+    # otherwise swallow ``/meta/navigation`` and ``/meta/languages``.
     # Custom fields and preferences next: ``/{entity}/custom-fields`` and
     # ``/{entity}/views/{view_type}/preferences`` sit under the generic
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
+    app.include_router(languages_router)
+    app.include_router(tenants_router)
     app.include_router(features_router)
     app.include_router(config_router)
     app.include_router(customization_router)
@@ -215,34 +226,80 @@ def create_app(
             "scopes": list(ctx.scopes),
         }
 
+    def _handler_language(request: Request) -> str:
+        # Stateless negotiation for problem responses (issue #254): the
+        # handlers have no tenant context, so Accept-Language decides and
+        # Content-Language reports which catalog localized the members.
+        return request_language(request.headers.get("accept-language"))
+
     @app.exception_handler(errors.NotFound)
-    async def not_found_handler(_req: Request, exc: errors.NotFound) -> JSONResponse:
-        return problem_response(404, "not_found", str(exc))
+    async def not_found_handler(request: Request, exc: errors.NotFound) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            404,
+            "not_found",
+            problem_title("not_found", language),
+            detail=localize_detail(exc, language=language),
+            language=language,
+        )
 
     @app.exception_handler(errors.PermissionDenied)
-    async def forbidden_handler(_req: Request, exc: errors.PermissionDenied) -> JSONResponse:
-        return problem_response(403, "forbidden", str(exc))
+    async def forbidden_handler(request: Request, exc: errors.PermissionDenied) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            403,
+            "forbidden",
+            problem_title("forbidden", language),
+            detail=localize_detail(exc, language=language),
+            language=language,
+        )
 
     @app.exception_handler(errors.FeatureUnavailable)
     async def feature_unavailable_handler(
-        _req: Request, exc: errors.FeatureUnavailable
+        request: Request, exc: errors.FeatureUnavailable
     ) -> JSONResponse:
-        return problem_response(503, "feature_unavailable", str(exc), details=exc.details or None)
+        language = _handler_language(request)
+        return problem_response(
+            503,
+            "feature_unavailable",
+            problem_title("feature_unavailable", language),
+            detail=localize_detail(exc, language=language),
+            details=exc.details or None,
+            language=language,
+        )
 
     @app.exception_handler(errors.ValidationError)
-    async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:
-        return problem_response(400, "validation_error", str(exc), errors=exc.field_errors or None)
+    async def validation_handler(request: Request, exc: errors.ValidationError) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            400,
+            "validation_error",
+            problem_title("validation_error", language),
+            detail=localize_detail(exc, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language),
+            language=language,
+        )
 
     @app.exception_handler(errors.UnprocessableError)
-    async def unprocessable_handler(_req: Request, exc: errors.UnprocessableError) -> JSONResponse:
+    async def unprocessable_handler(
+        request: Request, exc: errors.UnprocessableError
+    ) -> JSONResponse:
         # 422 shares the validation_error shape with a distinct status:
         # 400 is a semantic rejection, 422 a request-shape one (FastAPI
         # body errors arrive here too via RequestValidationError above,
         # idempotency fingerprint mismatches via UnprocessableError).
-        return problem_response(422, "validation_error", str(exc), errors=exc.field_errors or None)
+        language = _handler_language(request)
+        return problem_response(
+            422,
+            "validation_error",
+            problem_title("validation_error", language),
+            detail=localize_detail(exc, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language),
+            language=language,
+        )
 
     @app.exception_handler(429)
-    async def rate_limit_handler(_req: Request, exc: HTTPException) -> JSONResponse:
+    async def rate_limit_handler(request: Request, exc: HTTPException) -> JSONResponse:
         retry_after = exc.headers.get("Retry-After", "1") if exc.headers else "1"
         try:
             wait = max(1, int(retry_after))
@@ -253,72 +310,139 @@ def create_app(
             for name in ("RateLimit-Limit", "RateLimit-Remaining", "RateLimit-Reset"):
                 if name in exc.headers:
                     headers[name] = exc.headers[name]
+        language = _handler_language(request)
         return problem_response(
             429,
             "rate_limited",
-            "Rate limit exceeded, retry shortly",
+            problem_title("rate_limited", language),
             retry_after=wait,
             headers=headers,
+            language=language,
         )
 
     @app.exception_handler(errors.InvitationsUnsafeError)
     async def invitations_unsafe_handler(
-        _req: Request, exc: errors.InvitationsUnsafeError
+        request: Request, exc: errors.InvitationsUnsafeError
     ) -> JSONResponse:
-        return problem_response(409, "invitations_unsafe_auth_configuration", str(exc))
+        language = _handler_language(request)
+        return problem_response(
+            409,
+            "invitations_unsafe_auth_configuration",
+            problem_title("invitations_unsafe_auth_configuration", language),
+            detail=localize_detail(exc, language=language),
+            language=language,
+        )
 
     @app.exception_handler(errors.ConflictError)
-    async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:
+    async def conflict_handler(request: Request, exc: errors.ConflictError) -> JSONResponse:
+        language = _handler_language(request)
         return problem_response(
             409,
             "conflict",
-            str(exc),
-            errors=exc.field_errors or None,
+            problem_title("conflict", language),
+            detail=localize_detail(exc, language=language),
+            errors=localize_field_errors(exc.field_errors, language=language),
             details=exc.details or None,
+            language=language,
         )
 
     @app.exception_handler(RequestValidationError)
     async def request_validation_handler(
-        _req: Request, exc: RequestValidationError
+        request: Request, exc: RequestValidationError
     ) -> JSONResponse:
-        problems = [
-            {
-                "field": ".".join(str(part) for part in item["loc"]) or "body",
-                "message": str(item["msg"]),
-            }
-            for item in exc.errors()
-        ]
+        # FastAPI body errors carry no stable code of their own: a missing
+        # value is "required", everything else "invalid" (issue #254).
+        problems = []
+        for item in exc.errors():
+            error_type = str(item.get("type", ""))
+            code = "required" if error_type == "missing" else "invalid"
+            problems.append(
+                {
+                    "field": ".".join(str(part) for part in item["loc"]) or "body",
+                    "code": code,
+                    "message": str(item["msg"]),
+                }
+            )
+        language = _handler_language(request)
         return problem_response(
-            422, "validation_error", "Request failed validation", errors=problems or None
+            422,
+            "validation_error",
+            problem_title("validation_error", language),
+            detail=problem_title("validation_error", language),
+            errors=localize_field_errors(problems, language=language),
+            language=language,
         )
 
     @app.exception_handler(StarletteHTTPException)
-    async def http_exception_handler(_req: Request, exc: StarletteHTTPException) -> JSONResponse:
+    async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
         # Covers the stragglers that previously returned FastAPI's default
         # ``{"detail": ...}`` body: missing/invalid bearer tokens (401),
         # unknown routes (404), wrong methods (405), and the explicit
         # ``HTTPException`` raises in session/module routers. Every one
         # keeps its status code and ``WWW-Authenticate`` header but adopts
-        # the shared problem+json shape (issue #104, slice 1).
+        # the shared problem+json shape (issue #104, slice 1). Titles
+        # follow Accept-Language; the raised detail stays the source text.
+        language = _handler_language(request)
         status = int(exc.status_code)
         headers = dict(exc.headers) if exc.headers else None
         detail = str(exc.detail) if isinstance(exc.detail, str) else "Request failed"
         if status == 401:
-            return problem_response(401, "unauthorized", detail, headers=headers)
+            return problem_response(
+                401,
+                "unauthorized",
+                problem_title("unauthorized", language),
+                detail=None if detail == "Unauthorized" else detail,
+                language=language,
+                headers=headers,
+            )
         if status == 403:
-            return problem_response(403, "forbidden", detail, headers=headers)
+            return problem_response(
+                403,
+                "forbidden",
+                problem_title("forbidden", language),
+                detail=None if detail == "Forbidden" else detail,
+                language=language,
+                headers=headers,
+            )
         if status == 404:
-            title = detail if detail != "Not Found" else "Not found"
-            return problem_response(404, "not_found", title, headers=headers)
+            title = problem_title("not_found", language)
+            detail_out = None if detail == "Not Found" else detail
+            return problem_response(
+                404,
+                "not_found",
+                title,
+                detail=detail_out,
+                language=language,
+                headers=headers,
+            )
         if status == 405:
-            return problem_response(405, "method_not_allowed", detail, headers=headers)
+            return problem_response(
+                405,
+                "method_not_allowed",
+                problem_title("method_not_allowed", language),
+                detail=None if detail == "Method Not Allowed" else detail,
+                language=language,
+                headers=headers,
+            )
         problem_type = "rate_limited" if status == 429 else "http_error"
-        return problem_response(status, problem_type, detail, headers=headers)
+        return problem_response(
+            status,
+            problem_type,
+            problem_title(problem_type, language),
+            language=language,
+            headers=headers,
+        )
 
     @app.exception_handler(Exception)
-    async def unhandled_handler(_req: Request, _exc: Exception) -> JSONResponse:
+    async def unhandled_handler(request: Request, _exc: Exception) -> JSONResponse:
         logger.exception("unhandled exception")
-        return problem_response(500, "internal_error", "Internal server error")
+        language = _handler_language(request)
+        return problem_response(
+            500,
+            "internal_error",
+            problem_title("internal_error", language),
+            language=language,
+        )
 
     return app
 

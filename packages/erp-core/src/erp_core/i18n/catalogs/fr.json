@@ -125,7 +125,7 @@
   "error.code.not_found": "Introuvable.",
   "error.code.forbidden": "Vous n’avez pas l’accès {right} à {entity}.",
   "error.code.conflict": "Cette modification entre en conflit avec les données actuelles.",
-  "error.code.unique": "{field} doit être unique : {value} est déjà utilisé.",
+  "error.code.duplicate": "Ce {field} est déjà utilisé.",
   "error.code.stale_version": "Cet enregistrement a changé depuis son ouverture. Rechargez et réessayez.",
   "error.code.missing_field": "Champ obligatoire manquant : {field}.",
   "format.relative_past": "il y a {when}"

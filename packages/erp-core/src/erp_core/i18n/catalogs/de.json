@@ -125,7 +125,7 @@
   "error.code.not_found": "Nicht gefunden.",
   "error.code.forbidden": "Dir fehlt der {right}-Zugriff auf {entity}.",
   "error.code.conflict": "Diese Änderung widerspricht den aktuellen Daten.",
-  "error.code.unique": "{field} muss eindeutig sein: {value} wird bereits verwendet.",
+  "error.code.duplicate": "Dieses {field} wird bereits verwendet.",
   "error.code.stale_version": "Dieser Datensatz hat sich geändert, seit du ihn geöffnet hast. Lade neu und versuche es erneut.",
   "error.code.missing_field": "Pflichtfeld fehlt: {field}.",
   "format.relative_past": "vor {when}"

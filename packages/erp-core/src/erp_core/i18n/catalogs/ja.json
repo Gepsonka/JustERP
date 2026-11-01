@@ -125,7 +125,7 @@
   "error.code.not_found": "見つかりません。",
   "error.code.forbidden": "{entity}への{right}アクセス権がありません。",
   "error.code.conflict": "この変更は現在のデータと競合しています。",
-  "error.code.unique": "{field}は一意である必要があります: {value}は既に使われています。",
+  "error.code.duplicate": "この{field}は既に使用されています。",
   "error.code.stale_version": "開いてからレコードが変更されました。再読み込みしてもう一度お試しください。",
   "error.code.missing_field": "必須項目がありません: {field}。",
   "format.relative_past": "{when}前"
