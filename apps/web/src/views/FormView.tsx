@@ -610,6 +610,9 @@ function FormBody({
   const [announcement, setAnnouncement] = useState<string | null>(null);
   // A failed action keeps its idempotency key so the retry replays it.
   const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
+  // Double clicks never double-submit: the ref guards the race between
+  // the first click and the re-render that disables the buttons.
+  const actionInFlight = useRef(false);
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
   // fall back to open so the page keeps working without localStorage.
@@ -691,6 +694,8 @@ function FormBody({
   ): Promise<Document | null> {
     const actionVersion = options?.versionOverride ?? currentVersion;
     if (documentId === null || actionVersion === null) return null;
+    if (actionInFlight.current) return null;
+    actionInFlight.current = true;
     const key = options?.idempotencyKey ?? newIdempotencyKey();
     setTransitioning(true);
     setServerError(null);
@@ -748,6 +753,7 @@ function FormBody({
       setRetryAction(() => () => runDocAction(action, { comment, idempotencyKey: key, successMessage }).then(() => undefined));
       return null;
     } finally {
+      actionInFlight.current = false;
       setTransitioning(false);
     }
   }
@@ -1139,8 +1145,13 @@ function FormBody({
           )}
         </div>
       )}
-      {/* Action results are announced to assistive tech (§11). */}
-      <p aria-live="polite" role="status" className="sr-only">
+      {/* Action results are announced to assistive tech (issue 272). */}
+      <p
+        aria-live="polite"
+        role="status"
+        data-testid="lifecycle-announcement"
+        className="sr-only"
+      >
         {announcement}
       </p>
       {/* Single mount: stacks below the form on narrow screens, sits beside
