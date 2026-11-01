@@ -10476,7 +10476,7 @@
     },
     "/api/v1/reporting/reports/query": {
       "get": {
-        "description": "List the registered query reports (module YAML, validated at load).",
+        "description": "List the registered query reports the caller may run.\n\nReports whose ``allowed_roles`` exclude the caller are omitted\nentirely (like a hidden saved report reads 404): the catalog\nleaks no titles, parameters or columns to unrunnable roles.",
         "operationId": "list_query_reports_api_v1_reporting_reports_query_get",
         "responses": {
           "200": {
