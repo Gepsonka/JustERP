@@ -8,9 +8,10 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
 import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
-import { useI18n, useSessionStore } from "@justerp/engine";
+import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
 import {
+  apiFetch,
   fetchQueryReports,
   measureLabelsOf,
   fetchRunDownload,
@@ -129,10 +130,7 @@ export function ReportViewerPage(): JSX.Element {
   useEffect(() => {
     if (reportId === undefined) return;
     let cancelled = false;
-    const token = useSessionStore.getState().accessToken;
-    fetch(`/api/v1/resource/reporting.Report/${encodeURIComponent(reportId)}`, {
-      headers: token ? { authorization: `Bearer ${token}` } : {},
-    })
+    apiFetch(`/api/v1/resource/reporting.Report/${encodeURIComponent(reportId)}`)
       .then(async (response) => {
         if (!response.ok || cancelled) return;
         const body = (await response.json()) as { title?: unknown };

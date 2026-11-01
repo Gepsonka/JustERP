@@ -24,7 +24,6 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.aggregate import (
@@ -54,6 +53,7 @@ from erp_api.resource.compiled import (
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 from erp_core import errors
+from erp_reporting.query_reports import _jsonable
 
 __all__ = [
     "BUILDER_MAX_GROUPS",
@@ -130,15 +130,6 @@ def validate_builder_definition(definition: Any) -> dict[str, Any]:
         "sort": sort,
         "limit": min(limit, BUILDER_MAX_ROWS),
     }
-
-
-def _jsonable(value: Any) -> Any:
-    """Serialize numerics as strings where the REST API does (§20)."""
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, UUID):
-        return str(value)
-    return value
 
 
 async def run_builder(

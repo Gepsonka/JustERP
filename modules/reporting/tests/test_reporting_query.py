@@ -447,6 +447,47 @@ def test_aggregate_multi_entity_gate(repo: Any) -> None:
         )
 
 
+async def test_aggregate_multi_entity_read_gate(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Aggregate reports refuse callers ruled on ANY ``reads`` entity (403)."""
+    import json as _json
+
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    admin = await _admin()
+    try:
+        entities_dir = tmp_path / "modules" / "crm" / "metadata" / "entities"
+        entities_dir.mkdir(parents=True, exist_ok=True)
+        (entities_dir / "customer.yaml").write_text("entity: Customer\ntable: crm.customer\n")
+        write_query_repo(
+            tmp_path,
+            "SELECT COUNT(*) AS n FROM t99.widget WHERE tenant_id = :tenant_id",
+            scope="aggregate",
+            record_id_column=None,
+            columns=["n"],
+            reads=["t99.Widget", "crm.Customer"],
+            allowed_roles=["Tenant Admin", "Sales User"],
+        )
+        monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
+        await admin.execute(
+            "INSERT INTO meta.record_rule"
+            " (entity_key, module, roles, apply_to, filter, is_active)"
+            " VALUES ('crm.Customer', 'crm', $1, $2, $3::jsonb, TRUE)",
+            ["Sales User"],
+            ["read"],
+            _json.dumps({"field": "owner_id", "op": "=", "value": "$user.id"}),
+        )
+        invalidate_all_cached()
+        seller_app = app_for(seed["seller"], ("Sales User",))
+        refused = await _post(seller_app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}})
+        assert refused.status_code == 403, refused.text
+    finally:
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 'crm'")
+        invalidate_all_cached()
+        await admin.close()
+
+
 async def test_create_run_rejects_bad_bodies(seed: dict[str, Any]) -> None:
     app = app_for(seed["tenant_a"])
     bad = [
