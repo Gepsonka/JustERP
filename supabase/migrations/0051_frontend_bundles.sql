@@ -32,5 +32,8 @@ drop policy if exists engine_all on meta.frontend_bundle;
 create policy engine_all on meta.frontend_bundle
   for all to erp_engine using (true) with check (true);
 
-grant select, insert, update, delete on meta.frontend_bundle to erp_engine;
+-- Read only for the engine role (tenant requests list and serve bundles): this table decides which
+-- JavaScript every tenant loads, so only the platform's owner-level jobs (install, upgrade, uninstall,
+-- `erp modules publish-frontend`) write it.
+grant select on meta.frontend_bundle to erp_engine;
 revoke all on meta.frontend_bundle from public, anon, authenticated;
