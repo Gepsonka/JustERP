@@ -1,7 +1,7 @@
 -- pgTAP: core.Comment collaboration table (issue #35, ARCHITECTURE.md §20).
 -- Runs in a rolled-back transaction: nothing created here reaches the
--- shared database. The core module migration (0003_comment.sql) owns the
--- table; CI installs modules before running pgTAP, so it exists here.
+-- shared database. Platform migration 0048 owns the table (the kernel,
+-- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
 select plan(20);
 
