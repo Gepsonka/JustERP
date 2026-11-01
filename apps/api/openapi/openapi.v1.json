@@ -2711,6 +2711,47 @@
         "title": "SortSpec",
         "type": "object"
       },
+      "StockBalanceResponse": {
+        "description": "Balances for one item, tenant-scoped through the Bin cache.",
+        "properties": {
+          "balances": {
+            "description": "Per-warehouse breakdown (only when no warehouse is named)",
+            "items": {
+              "$ref": "#/components/schemas/WarehouseBalance"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "item": {
+            "description": "Item id",
+            "title": "Item",
+            "type": "string"
+          },
+          "qty": {
+            "description": "On-hand quantity (decimal as string)",
+            "title": "Qty",
+            "type": "string"
+          },
+          "warehouse": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Warehouse id when the query names one",
+            "title": "Warehouse"
+          }
+        },
+        "required": [
+          "item",
+          "qty"
+        ],
+        "title": "StockBalanceResponse",
+        "type": "object"
+      },
       "SubscriptionCreate": {
         "additionalProperties": false,
         "description": "Create a subscription; the secret comes back once in the response.",
@@ -3681,6 +3722,27 @@
           "operations"
         ],
         "title": "ViewPatchUpdate",
+        "type": "object"
+      },
+      "WarehouseBalance": {
+        "description": "One Bin row: the quantity of an item in one warehouse.",
+        "properties": {
+          "qty": {
+            "description": "On-hand quantity (decimal as string)",
+            "title": "Qty",
+            "type": "string"
+          },
+          "warehouse": {
+            "description": "Warehouse id",
+            "title": "Warehouse",
+            "type": "string"
+          }
+        },
+        "required": [
+          "warehouse",
+          "qty"
+        ],
+        "title": "WarehouseBalance",
         "type": "object"
       },
       "WorkflowPutRequest": {
@@ -5764,6 +5826,85 @@
         "summary": "Run Import Job",
         "tags": [
           "transfer"
+        ]
+      }
+    },
+    "/api/v1/inventory/stock": {
+      "get": {
+        "description": "Return Bin balances for one item (tenant-scoped Bin reads).\n\nThe item — and the warehouse when named — load through the generic\nread, so another tenant's masters read as 404 exactly like every\nother lookup, while the quantities come from the ``inventory.stock``\nservice over the Bin cache.",
+        "operationId": "inventory_stock_balance",
+        "parameters": [
+          {
+            "description": "Item id",
+            "in": "query",
+            "name": "item",
+            "required": true,
+            "schema": {
+              "description": "Item id",
+              "format": "uuid",
+              "title": "Item",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Warehouse id",
+            "in": "query",
+            "name": "warehouse",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Warehouse id",
+              "title": "Warehouse"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockBalanceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Missing or invalid item id"
+          },
+          "403": {
+            "description": "No read grant on stock balances"
+          },
+          "404": {
+            "description": "Unknown item (or warehouse) in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Stock balances for one item",
+        "tags": [
+          "inventory"
         ]
       }
     },

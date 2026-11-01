@@ -89,7 +89,6 @@ async def test_concurrent_issues_on_one_bin(inventory_tenants: dict[str, Any]) -
     assert balance.json()["qty"] == "3"
 
     import asyncpg
-
     from inventory_helpers import ADMIN_DSN
 
     admin = await asyncpg.connect(ADMIN_DSN)

@@ -58,7 +58,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/crm" },
-      items: ["modules/crm"],
+      items: ["modules/crm", "modules/inventory"],
     },
     {
       type: "category",

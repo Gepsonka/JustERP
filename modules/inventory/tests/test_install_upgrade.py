@@ -53,7 +53,8 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
             tenant_id,
         )
         await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'core', 'enabled')",
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'core', 'enabled')",
             tenant_id,
         )
         await admin.execute(
@@ -83,9 +84,7 @@ async def test_on_install_seeds_main_warehouse_idempotently(
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         async with admin.transaction():
-            await admin.execute(
-                "SELECT set_config('app.tenant_id', $1, true)", str(tenant_id)
-            )
+            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             ctx = SimpleNamespace(connection=admin, tenant_id=tenant_id)
             await inventory_module.on_install(ctx)
             await inventory_module.on_install(ctx)
@@ -107,9 +106,7 @@ async def test_on_install_seeds_main_warehouse_idempotently(
                 tenant_id,
             )
         async with admin.transaction():
-            await admin.execute(
-                "SELECT set_config('app.tenant_id', $1, true)", str(tenant_id)
-            )
+            await admin.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
             await inventory_module.on_install(
                 SimpleNamespace(connection=admin, tenant_id=tenant_id)
             )

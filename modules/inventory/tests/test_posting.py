@@ -57,13 +57,19 @@ async def _seed_entry(
 
 async def _submit(app: Any, entry_id: str, version: int = 1) -> Any:
     return await api_request(
-        app, "POST", f"/api/v1/resource/{ENTRY}/{entry_id}/actions/submit", json={"version": version}
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry_id}/actions/submit",
+        json={"version": version},
     )
 
 
 async def _cancel(app: Any, entry_id: str, version: int) -> Any:
     return await api_request(
-        app, "POST", f"/api/v1/resource/{ENTRY}/{entry_id}/actions/cancel", json={"version": version}
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry_id}/actions/cancel",
+        json={"version": version},
     )
 
 

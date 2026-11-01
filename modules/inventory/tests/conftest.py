@@ -13,8 +13,8 @@ from typing import Any
 
 import asyncpg
 import pytest_asyncio
-from erp_core.db import close_pool
 from erp_api.module_routers import clear_module_enabled_cache
+from erp_core.db import close_pool
 from erp_core.metadata.compiler import invalidate_all_cached
 from inventory_helpers import ADMIN_DSN, add_user, cleanup_tenant, make_member
 
@@ -35,7 +35,8 @@ async def inventory_tenants() -> AsyncIterator[dict[str, Any]]:
     ):
         for module in modules:
             await admin.execute(
-                "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
+                "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+                " VALUES ($1, $2, 'enabled')",
                 tenant,
                 module,
             )

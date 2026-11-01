@@ -70,7 +70,10 @@ async def test_unknown_uom_posts_without_masterdata(
     ).json()
     warehouse = (
         await api_request(
-            app, "POST", "/api/v1/resource/inventory.Warehouse", json={"warehouse_name": "UOM store"}
+            app,
+            "POST",
+            "/api/v1/resource/inventory.Warehouse",
+            json={"warehouse_name": "UOM store"},
         )
     ).json()
 
@@ -126,9 +129,7 @@ async def test_uom_validated_when_masterdata_present(
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        await admin.execute(
-            "DELETE FROM masterdata.uom WHERE tenant_id = $1", tenant_id
-        )
+        await admin.execute("DELETE FROM masterdata.uom WHERE tenant_id = $1", tenant_id)
         await admin.execute(
             "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'masterdata'",
             tenant_id,

@@ -43,9 +43,7 @@ def _request_state(ctx: Any) -> tuple[Any, UUID, UUID | None]:
     try:
         tenant_id = UUID(str(ctx.tenant_id))
     except (ValueError, TypeError, AttributeError) as exc:
-        raise errors.IntegrationError(
-            f"{STOCK_ENTRY} hooks need a tenant-scoped context"
-        ) from exc
+        raise errors.IntegrationError(f"{STOCK_ENTRY} hooks need a tenant-scoped context") from exc
     raw_document = getattr(ctx, "document_id", None)
     document_id = UUID(str(raw_document)) if raw_document is not None else None
     return connection, tenant_id, document_id

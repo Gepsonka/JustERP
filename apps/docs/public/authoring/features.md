@@ -140,3 +140,37 @@ erp modules check --modules shop --strict-features
 Test your module twice — with and without each optional provider —
 so both paths stay green. The Apps catalog shows the same report per
 module ("works without X, feature Y off"), computed from the manifests.
+
+## Example: stock balances (`inventory.stock`)
+
+The inventory module offers its balances two ways behind one id
+(`ARCHITECTURE.md` §20): gate on the feature, call the service.
+Declare the dependency with the skip fallback so your module installs
+without inventory:
+
+```yaml
+provides:
+  features: [sales.stock_check]
+uses:
+  - feature: inventory.stock
+    fallback: skip
+    reason: Available-to-promise needs on-hand quantities
+```
+
+Read balances through the service — never the balance table — so your
+numbers always agree with the app's:
+
+```python
+svc = ctx.services.optional("inventory.stock")
+if svc is None:  # inventory absent: degrade (skip the check, hide the badge)
+    ...
+on_hand = await svc.get_balance(connection, tenant_id, item_id)
+need = await svc.available(connection, tenant_id, item_id, warehouse_id)
+```
+
+`get_balance` sums the Bin cache across warehouses (or one warehouse
+when named); unknown combinations read as zero. `available` equals on
+hand until reservations land — the call shape already carries the
+warehouse, so no caller changes when they do. Users of the HTTP API
+take the same numbers from `GET /api/v1/inventory/stock?item=&warehouse=`
+(see the [API reference](../api-reference/paths.md)).

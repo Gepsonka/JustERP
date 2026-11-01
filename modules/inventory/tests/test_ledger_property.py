@@ -27,7 +27,7 @@ pytestmark = pytest.mark.db
 
 ENTRY = "inventory.StockEntry"
 
-# One example drives a few items × warehouses × actions; shrinking keeps
+# One example drives a few items, warehouses and actions; shrinking keeps
 # failing sequences minimal while 200 examples cover the interleavings.
 ACTIONS = st.lists(
     st.tuples(
@@ -45,9 +45,7 @@ def _tracked() -> dict[tuple[int, int], Decimal]:
     return defaultdict(lambda: Decimal("0"))
 
 
-async def _expected(
-    admin: asyncpg.Connection, tenant_id: UUID
-) -> dict[tuple[UUID, UUID], Decimal]:
+async def _expected(admin: asyncpg.Connection, tenant_id: UUID) -> dict[tuple[UUID, UUID], Decimal]:
     """Ledger sums per (warehouse, item) straight from the entries."""
     rows = await admin.fetch(
         "SELECT warehouse, item, COALESCE(SUM(qty), 0) AS total"
@@ -151,14 +149,13 @@ async def test_bin_always_equals_ledger_sum(
                     # entry stays open and nothing changes.
                     after_bins = await _cached(admin, tenant_id)
                     after_count = await admin.fetchval(
-                        "SELECT COUNT(*) FROM inventory.stock_ledger_entry"
-                        " WHERE tenant_id = $1",
+                        "SELECT COUNT(*) FROM inventory.stock_ledger_entry WHERE tenant_id = $1",
                         tenant_id,
                     )
                     if after_count == before_count:
                         assert after_bins == before_bins
                     else:
-                        for _, wh, it, leg_qty in legs:
+                        for _, wh, it, _leg_qty in legs:
                             before_bins[(wh, it)] = before_bins.get((wh, it), Decimal("0"))
                     del submitted[entry_id]
                 else:
@@ -197,7 +194,11 @@ async def test_bin_always_equals_ledger_sum(
                 app,
                 "POST",
                 f"/api/v1/resource/{ENTRY}",
-                json={"entry_type": action.capitalize(), "posting_date": "2026-03-01", "lines": lines},
+                json={
+                    "entry_type": action.capitalize(),
+                    "posting_date": "2026-03-01",
+                    "lines": lines,
+                },
             )
             assert created.status_code == 201, created.text
             entry_id = created.json()["id"]
@@ -275,7 +276,10 @@ async def test_rebuild_repairs_corrupted_bin(inventory_tenants: dict[str, Any]) 
     ).json()
     assert (
         await api_request(
-            app, "POST", f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit", json={"version": 1}
+            app,
+            "POST",
+            f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
+            json={"version": 1},
         )
     ).status_code == 200
 

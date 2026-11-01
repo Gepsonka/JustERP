@@ -742,6 +742,29 @@ Tags: `transfer`
 | `409` | A row conflicts (atomic import) |
 | `422` | Validation Error |
 
+## `/api/v1/inventory/stock`
+
+### `GET /api/v1/inventory/stock`
+
+Stock balances for one item
+
+Operation ID: `inventory_stock_balance`
+
+Tags: `inventory`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `item` | query | yes | `string (uuid)` |
+| `warehouse` | query | no | `string (uuid) \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Missing or invalid item id |
+| `403` | No read grant on stock balances |
+| `404` | Unknown item (or warehouse) in this tenant |
+| `422` | Validation Error |
+
 ## `/api/v1/invitations`
 
 ### `GET /api/v1/invitations`

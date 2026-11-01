@@ -56,9 +56,7 @@ class StockBalanceResponse(BaseModel):
     model_config = {"extra": "ignore"}
 
     item: str = Field(description="Item id")
-    warehouse: str | None = Field(
-        default=None, description="Warehouse id when the query names one"
-    )
+    warehouse: str | None = Field(default=None, description="Warehouse id when the query names one")
     qty: str = Field(description="On-hand quantity (decimal as string)")
     balances: list[WarehouseBalance] = Field(
         default_factory=list,
@@ -123,12 +121,12 @@ async def stock_balance(
         await read_document(engine, WAREHOUSE, warehouse)
     svc = await _service(registries)
     if warehouse is not None:
-        qty = await svc.get_balance(
-            tx.connection, UUID(ctx.tenant_id), item, warehouse
-        )
+        qty = await svc.get_balance(tx.connection, UUID(ctx.tenant_id), item, warehouse)
         return StockBalanceResponse(item=str(item), warehouse=str(warehouse), qty=str(qty))
     total = await svc.get_balance(tx.connection, UUID(ctx.tenant_id), item)
-    rows = await stock_service.list_balances(tx.connection, tenant_id=UUID(ctx.tenant_id), item_id=item)
+    rows = await stock_service.list_balances(
+        tx.connection, tenant_id=UUID(ctx.tenant_id), item_id=item
+    )
     return StockBalanceResponse(
         item=str(item),
         warehouse=None,

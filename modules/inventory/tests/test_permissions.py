@@ -48,13 +48,14 @@ async def test_stock_user_create_submit_but_not_edit_masters(
         },
     )
     submit = await api_request(
-        user_app, "POST", f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit", json={"version": 1}
+        user_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
+        json={"version": 1},
     )
     assert submit.status_code == 200, submit.text
 
-    stock = await api_request(
-        user_app, "GET", f"/api/v1/inventory/stock?item={item['id']}"
-    )
+    stock = await api_request(user_app, "GET", f"/api/v1/inventory/stock?item={item['id']}")
     assert stock.status_code == 200, stock.text
 
     patch = await api_request(
@@ -96,7 +97,10 @@ async def test_stock_manager_holds_full_set(inventory_tenants: dict[str, Any]) -
         )
     ).status_code == 200
     cancel = await api_request(
-        manager, "POST", f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel", json={"version": 2}
+        manager,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
+        json={"version": 2},
     )
     assert cancel.status_code == 200, cancel.text
 
@@ -135,12 +139,10 @@ async def test_bin_and_ledger_are_read_only_for_everyone(
     admin_app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(inventory_tenants["users"]["manager"], ("Stock Manager",))
     for app in (admin_app, manager_app):
-        created = await api_request(
-            app, "POST", f"/api/v1/resource/{entity}", json={"qty": "1"}
-        )
+        created = await api_request(app, "POST", f"/api/v1/resource/{entity}", json={"qty": "1"})
         assert created.status_code in (400, 403), created.text
 
-    item = await _seed(admin_app, ITEM, {"item_code": "PM-4", "item_name": "Listed"})
+    await _seed(admin_app, ITEM, {"item_code": "PM-4", "item_name": "Listed"})
     listed = await api_request(admin_app, "GET", f"/api/v1/resource/{entity}")
     assert listed.status_code == 200, listed.text
     assert isinstance(listed.json(), dict)
@@ -158,12 +160,8 @@ async def test_cross_tenant_reads_are_404(inventory_tenants: dict[str, Any]) -> 
     assert (
         await api_request(mine, "GET", f"/api/v1/resource/{WAREHOUSE}/{warehouse['id']}")
     ).status_code == 404
-    assert (
-        await api_request(mine, "GET", f"/api/v1/resource/{BIN}")
-    ).status_code == 200
-    assert (
-        await api_request(mine, "GET", f"/api/v1/resource/{ITEM}")
-    ).status_code == 200
+    assert (await api_request(mine, "GET", f"/api/v1/resource/{BIN}")).status_code == 200
+    assert (await api_request(mine, "GET", f"/api/v1/resource/{ITEM}")).status_code == 200
 
 
 async def test_stock_user_cannot_cancel(inventory_tenants: dict[str, Any]) -> None:
@@ -190,7 +188,10 @@ async def test_stock_user_cannot_cancel(inventory_tenants: dict[str, Any]) -> No
     ).status_code == 200
 
     cancel = await api_request(
-        user_app, "POST", f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel", json={"version": 2}
+        user_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
+        json={"version": 2},
     )
     assert cancel.status_code == 403, cancel.text
 
@@ -199,7 +200,5 @@ async def test_line_child_rows_reject_direct_writes(inventory_tenants: dict[str,
     """Child rows are managed through the parent, never directly."""
     admin_app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
 
-    created = await api_request(
-        admin_app, "POST", f"/api/v1/resource/{LINE}", json={"qty": "1"}
-    )
+    created = await api_request(admin_app, "POST", f"/api/v1/resource/{LINE}", json={"qty": "1"})
     assert created.status_code == 400, created.text

@@ -21,7 +21,6 @@ from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
-
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, LedgerReversal, post_entries, reverse_entries
 
@@ -103,8 +102,7 @@ async def _master_ok(
 ) -> dict[str, Any] | None:
     """Load a live Item/Warehouse row tenant-scoped (``None`` when gone)."""
     return await connection.fetchrow(
-        f"SELECT id, disabled FROM {table}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        f"SELECT id, disabled FROM {table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         master_id,
         tenant_id,
     )
@@ -149,7 +147,9 @@ async def validate_stock_lines(
                 f"Invalid {STOCK_ENTRY} document: {where}.item is not a valid id",
                 field_errors=[{"field": f"{where}.item", "message": "item is not a valid id"}],
             ) from exc
-        item = await _master_ok(connection, "inventory.item", tenant_id=tenant_id, master_id=item_id)
+        item = await _master_ok(
+            connection, "inventory.item", tenant_id=tenant_id, master_id=item_id
+        )
         if item is None:
             raise errors.ValidationError(
                 f"Invalid {STOCK_ENTRY} document: {where}.item points at an unknown item",
@@ -186,9 +186,13 @@ async def validate_stock_lines(
             )
         source_id = _optional_uuid(raw["source_warehouse"], where, "source_warehouse")
         target_id = _optional_uuid(raw["target_warehouse"], where, "target_warehouse")
-        if source_id is not None and await _master_ok(
-            connection, "inventory.warehouse", tenant_id=tenant_id, master_id=source_id
-        ) is None:
+        if (
+            source_id is not None
+            and await _master_ok(
+                connection, "inventory.warehouse", tenant_id=tenant_id, master_id=source_id
+            )
+            is None
+        ):
             raise errors.ValidationError(
                 f"Invalid {STOCK_ENTRY} document: {where}.source_warehouse is unknown",
                 field_errors=[
@@ -198,9 +202,13 @@ async def validate_stock_lines(
                     }
                 ],
             )
-        if target_id is not None and await _master_ok(
-            connection, "inventory.warehouse", tenant_id=tenant_id, master_id=target_id
-        ) is None:
+        if (
+            target_id is not None
+            and await _master_ok(
+                connection, "inventory.warehouse", tenant_id=tenant_id, master_id=target_id
+            )
+            is None
+        ):
             raise errors.ValidationError(
                 f"Invalid {STOCK_ENTRY} document: {where}.target_warehouse is unknown",
                 field_errors=[
@@ -255,8 +263,7 @@ async def validate_stock_lines(
         elif entry_type == ENTRY_TRANSFER:
             if source_id is None or target_id is None:
                 raise errors.ValidationError(
-                    f"Invalid {STOCK_ENTRY} document:"
-                    f" {where} of a Transfer needs both warehouses",
+                    f"Invalid {STOCK_ENTRY} document: {where} of a Transfer needs both warehouses",
                     field_errors=[
                         {
                             "field": f"{where}.source_warehouse",
@@ -308,10 +315,7 @@ async def _validate_uom_codes(
     table reads as skip (the module left mid-request), never as a failure
     — items keep their plain-text UOM codes without the module (§9.12).
     """
-    wanted = {
-        line.item_id
-        for line in lines
-    }
+    wanted = {line.item_id for line in lines}
     codes = {
         UUID(str(row["id"])): (row["uom"] if row["uom"] is None else str(row["uom"]))
         for row in await connection.fetch(

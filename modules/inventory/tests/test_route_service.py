@@ -204,14 +204,13 @@ async def test_stock_route_without_module_is_not_found(
 
         plain = await make_member(admin, "plain", ["Tenant Admin"])
         await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'core', 'enabled')",
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'core', 'enabled')",
             plain["tenant_id"],
         )
         try:
             app = app_for(plain, ("Tenant Admin",))
-            response = await api_request(
-                app, "GET", f"/api/v1/inventory/stock?item={UUID(int=0)}"
-            )
+            response = await api_request(app, "GET", f"/api/v1/inventory/stock?item={UUID(int=0)}")
             assert response.status_code == 404, response.text
         finally:
             from inventory_helpers import cleanup_tenant
@@ -266,17 +265,13 @@ async def test_stock_service_reads_bins(inventory_tenants: dict[str, Any]) -> No
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        assert (
-            await service.get_balance(admin, tenant_id, UUID(ids["item"])) == Decimal("14")
-        )
-        assert (
-            await service.get_balance(admin, tenant_id, UUID(ids["item"]), UUID(ids["first"]))
-            == Decimal("10")
-        )
-        assert (
-            await service.available(admin, tenant_id, UUID(ids["item"]), UUID(ids["second"]))
-            == Decimal("4")
-        )
+        assert await service.get_balance(admin, tenant_id, UUID(ids["item"])) == Decimal("14")
+        assert await service.get_balance(
+            admin, tenant_id, UUID(ids["item"]), UUID(ids["first"])
+        ) == Decimal("10")
+        assert await service.available(
+            admin, tenant_id, UUID(ids["item"]), UUID(ids["second"])
+        ) == Decimal("4")
         assert await service.get_balance(admin, tenant_id, UUID(int=1)) == Decimal("0")
     finally:
         await admin.close()
