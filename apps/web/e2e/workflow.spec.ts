@@ -241,6 +241,7 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/app\//);
   await expect(
     page.getByRole("button", { name: "Submit for Approval", exact: true }),
   ).toBeVisible();
@@ -313,6 +314,7 @@ test.describe("workflow transitions end to end (#44)", () => {
     await page.getByLabel(/email/i).fill("test@example.com");
     await page.getByLabel(/password/i).fill("secret");
     await page.getByRole("button", { name: "Sign in" }).click();
+    await page.waitForURL(/\/app\//);
 
     await expect(page.getByRole("heading", { name: "Workflows" })).toBeVisible();
     await expect(page.getByText("States")).toBeVisible();

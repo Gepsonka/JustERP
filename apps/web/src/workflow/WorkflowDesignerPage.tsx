@@ -704,8 +704,8 @@ export function WorkflowDesignerPage(): JSX.Element {
             <Textarea
               id="workflow-yaml-note"
               readOnly
-              rows={2}
-              value="Save validates the schema, the state graph and the tenant ceiling; problems name the field."
+              rows={3}
+              value="Save validates the schema, the state graph and the tenant ceiling; problems name the field. Tenant edits may narrow step roles (never add approvers), add comments and conditions or tighten one as '(module) and (extra)', and add side stages looping through one module stage — never shortcuts between module stages."
             />
           </div>
         </div>

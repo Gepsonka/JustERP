@@ -614,6 +614,93 @@ async def test_workflow_customization_endpoints(members: dict[str, Any]) -> None
     assert forbidden_put.status_code == 403, forbidden_put.text
 
 
+async def test_workflow_ceiling_enforced_on_put(members: dict[str, Any]) -> None:
+    """PUT rejects widened roles, replaced conditions, shortcuts and system events."""
+    admin_app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+
+    def attempt(mutate: Any) -> Any:
+        payload = json.loads(json.dumps(WORKFLOW))
+        payload.pop("entity", None)
+        mutate(payload)
+        return payload
+
+    widened = attempt(
+        lambda payload: next(t for t in payload["transitions"] if t["name"] == "Approve").update(
+            roles=["Purchase Manager", "Tenant Admin", "Director"]
+        )
+    )
+    refused = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=widened)
+    assert refused.status_code == 400, refused.text
+    assert "never widen" in refused.text
+
+    replaced = attempt(
+        lambda payload: next(t for t in payload["transitions"] if t["name"] == "Approve").update(
+            condition="doc.status == 'Lead'"
+        )
+    )
+    refused = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=replaced)
+    assert refused.status_code == 400, refused.text
+    assert "may not replace the condition" in refused.text
+
+    shortcut = attempt(
+        lambda payload: payload["transitions"].append(
+            {
+                "name": "Fast track",
+                "from": "Draft",
+                "to": "Approved",
+                "roles": ["Tenant Admin"],
+            }
+        )
+    )
+    refused = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=shortcut)
+    assert refused.status_code == 400, refused.text
+    assert "between module states" in refused.text
+
+    bypass = attempt(
+        lambda payload: (
+            payload["states"].append({"name": "On Hold", "docstatus": 0}),
+            payload["transitions"].append(
+                {
+                    "name": "Hold",
+                    "from": "Pending Approval",
+                    "to": "On Hold",
+                    "roles": ["Tenant Admin"],
+                }
+            ),
+            payload["transitions"].append(
+                {
+                    "name": "Sneak through",
+                    "from": "On Hold",
+                    "to": "Approved",
+                    "roles": ["Tenant Admin"],
+                }
+            ),
+        )
+    )
+    refused = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=bypass)
+    assert refused.status_code == 400, refused.text
+    assert "exactly one module state" in refused.text
+
+    forged = attempt(
+        lambda payload: next(t for t in payload["transitions"] if t["name"] == "Approve").update(
+            on_success="deleted"
+        )
+    )
+    refused = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=forged)
+    assert refused.status_code == 400, refused.text
+    assert "on_success" in refused.text
+
+    tightened = attempt(
+        lambda payload: next(t for t in payload["transitions"] if t["name"] == "Approve").update(
+            condition="(doc.status == 'Active') and (doc.phone != '')"
+        )
+    )
+    saved = await _request(admin_app, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=tightened)
+    assert saved.status_code == 200, saved.text
+    reset = await _request(admin_app, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+    assert reset.status_code == 204, reset.text
+
+
 async def test_sla_breach_emits_once(members: dict[str, Any]) -> None:
     """Overdue documents emit workflow.sla_breached exactly once."""
     from erp_worker.workflow_sla import check_workflow_sla

@@ -1389,10 +1389,10 @@ async def repoint_customization(
 #
 # One ``workflow`` customization row per entity replaces the module's
 # workflow outright (validated with the same schema and semantic rules,
-# plus the permission ceiling: a tenant may add states and roles and
-# tighten transitions but never remove a module transition, drop a
-# module state, change a state's docstatus, narrow roles, drop
-# require_comment or remove a condition). Preview dry-runs the ceiling
+# plus the permission ceiling: roles may narrow but never widen,
+# conditions may be added or AND-tightened but never replaced, new paths
+# between module states are rejected and added states must be side states
+# of exactly one module state). Preview dry-runs the ceiling
 # against the live module workflow before anything is persisted.
 # ---------------------------------------------------------------------------
 

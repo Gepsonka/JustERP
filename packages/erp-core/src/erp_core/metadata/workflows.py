@@ -16,6 +16,7 @@ one place; transitions run through ``POST .../actions/{action}``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any, Final
@@ -24,12 +25,17 @@ from erp_core import errors
 
 __all__ = [
     "ALLOWED_DOCSTATUS_MOVES",
+    "RESERVED_EVENT_NAMES",
     "check_workflow_ceiling",
     "evaluate_transition_condition",
     "find_available_transitions",
     "normalize_workflow",
     "validate_workflow",
 ]
+
+#: System event kinds a tenant ``on_success`` name may never reuse: faking
+#: one would forge engine events for webhook and automation consumers.
+RESERVED_EVENT_NAMES: Final = frozenset({"created", "updated", "submitted", "cancelled", "deleted"})
 
 #: Docstatus moves a workflow transition may make. Submit is 0 -> 1 and
 #: cancel is 1 -> 2; anything else (0 -> 2, backwards, out of cancelled)
@@ -261,12 +267,14 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
                 field_name="transitions",
             )
         on_success = raw.get("on_success")
-        if on_success is not None and (not isinstance(on_success, str) or not on_success.strip()):
-            raise _fail(
-                source,
-                f"transition {action!r} 'on_success' must be a non-empty string",
-                field_name="transitions",
-            )
+        if on_success is not None:
+            if not isinstance(on_success, str) or not on_success.strip():
+                raise _fail(
+                    source,
+                    f"transition {action!r} 'on_success' must be a non-empty string",
+                    field_name="transitions",
+                )
+            _check_on_success(on_success.strip(), source=source, action=action)
         transitions.append(
             {
                 "name": action,
@@ -311,6 +319,38 @@ def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, 
 def validate_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, Any]:
     """Alias of :func:`normalize_workflow` for call-site readability."""
     return normalize_workflow(payload, source=source)
+
+
+def _check_on_success(name: str, *, source: str, action: str) -> None:
+    """Validate a transition's ``on_success`` event name (issue #44).
+
+    The name is emitted as ``{entity}.{name}`` through the outbox, where
+    webhooks and automation listen — so it must be a lowercase dotted
+    path (max 64 chars) and must never collide with the engine's own
+    event kinds (``created``, ``updated``, ``submitted``, ``cancelled``,
+    ``deleted``, anything under ``workflow.``): a tenant event must not
+    be able to fake a system event.
+    """
+    if len(name) > 64 or re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", name) is None:
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must be a lowercase dotted name"
+            " (a-z, 0-9, _, dots; max 64 chars)",
+            field_name="transitions",
+        )
+    if name in RESERVED_EVENT_NAMES:
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must not reuse the system event {name!r}",
+            field_name="transitions",
+        )
+    if name == "workflow" or name.startswith("workflow."):
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must not live under 'workflow.'"
+            " (the engine owns that namespace)",
+            field_name="transitions",
+        )
 
 
 def _check_condition(expression: str, *, source: str, action: str) -> None:
@@ -393,10 +433,18 @@ def check_workflow_ceiling(
 ) -> None:
     """Enforce the tenant permission ceiling over a module workflow (§8).
 
-    A tenant may add states and transitions and tighten transitions, but
-    may never remove a module transition, drop a module state, change a
-    module state's docstatus, narrow a transition's roles, drop a
-    ``require_comment``, or remove a condition.
+    Customizations tighten, never loosen: a tenant may narrow a module
+    transition's roles (never add a role), add ``require_comment`` (never
+    drop it), and add a condition where the module has none or tighten an
+    existing one by AND-ing an extra clause (``(<module>) and (<extra>)``
+    textually — never replace it). New transitions between two module
+    states are rejected (a new path bypasses the module's approvals). A
+    tenant may add a state only as a SIDE STATE of exactly one module
+    state ``S``: every transition into it comes from ``S`` (or from
+    another side state of ``S``), every transition out of it goes to
+    ``S`` or to another side state of ``S``, and its ``docstatus`` equals
+    ``S``'s. Removing a module state or transition, or changing a
+    module state's docstatus, is rejected.
     """
     base_transitions = base.get("transitions")
     tenant_transitions = tenant.get("transitions")
@@ -445,12 +493,20 @@ def check_workflow_ceiling(
             )
         base_roles = set(base_item.get("roles") or [])
         tenant_roles = set(tenant_item.get("roles") or [])
-        if not base_roles.issubset(tenant_roles):
+        if not tenant_roles:
             action_name = base_item["name"]
             raise _fail(
                 source,
-                f"tenant workflow may not narrow roles of module transition"
-                f" {action_name!r} (may only add roles)",
+                f"tenant workflow may not leave module transition {action_name!r} "
+                "with no roles (narrow, never empty)",
+            )
+        if not tenant_roles.issubset(base_roles):
+            action_name = base_item["name"]
+            added = sorted(tenant_roles - base_roles)
+            raise _fail(
+                source,
+                f"tenant workflow may not add {added!r} to module transition"
+                f" {action_name!r} (roles may only narrow, never widen)",
             )
         if base_item.get("require_comment") and not tenant_item.get("require_comment"):
             action_name = base_item["name"]
@@ -458,9 +514,141 @@ def check_workflow_ceiling(
                 source,
                 f"tenant workflow may not drop require_comment of transition {action_name!r}",
             )
-        if base_item.get("condition") and not tenant_item.get("condition"):
-            action_name = base_item["name"]
+        _check_condition_ceiling(base_item, tenant_item, source=source)
+    _check_side_states(base, tenant, base_by_key, tenant_by_key, source=source)
+
+
+def _check_condition_ceiling(
+    base_item: Mapping[str, Any], tenant_item: Mapping[str, Any], *, source: str
+) -> None:
+    """Enforce the condition rule: add where none, AND-tighten where one.
+
+    The tenant condition must equal the module condition, or equal
+    ``(<module condition>) and (<extra>)`` textually with a non-empty,
+    parseable extra clause. Replacing the module condition (for example
+    ``doc.total > 100000`` with ``doc.total > 1``) is a loosening and is
+    rejected, as is dropping it.
+    """
+    from erp_core.expressions import ExpressionSyntaxError, parse
+
+    action_name = base_item["name"]
+    base_condition = base_item.get("condition")
+    tenant_condition = tenant_item.get("condition")
+    if not base_condition:
+        return
+    if not isinstance(tenant_condition, str) or not tenant_condition.strip():
+        raise _fail(
+            source,
+            f"tenant workflow may not remove the condition of transition {action_name!r}",
+        )
+    base_text = str(base_condition).strip()
+    tenant_text = tenant_condition.strip()
+    if tenant_text == base_text:
+        return
+    prefix = f"({base_text}) and ("
+    if tenant_text.startswith(prefix) and tenant_text.endswith(")"):
+        extra = tenant_text[len(prefix) : -1].strip()
+        if extra:
+            try:
+                parse(extra)
+            except ExpressionSyntaxError as exc:
+                raise _fail(
+                    source,
+                    f"tenant workflow adds an invalid condition clause to transition"
+                    f" {action_name!r}: {exc}",
+                ) from exc
+            return
+    raise _fail(
+        source,
+        f"tenant workflow may not replace the condition of transition {action_name!r}:"
+        " keep it or tighten it as '(<module condition>) and (<extra>)'",
+    )
+
+
+def _check_side_states(
+    base: Mapping[str, Any],
+    tenant: Mapping[str, Any],
+    base_by_key: dict[tuple[str, str], Any],
+    tenant_by_key: dict[tuple[str, str], Any],
+    *,
+    source: str,
+) -> None:
+    """Enforce the side-state rule for tenant-added states and transitions.
+
+    A new transition between two module states is a shortcut around the
+    module's approvals and is rejected. A tenant-added state must attach
+    to exactly one module state ``S``: every transition touching it must
+    run between it and ``S`` or between two side states of ``S``, and its
+    ``docstatus`` must equal ``S``'s — so ``Pending Approval`` → ``On Hold`` →
+    ``Pending Approval`` is accepted, while ``Draft`` → ``Approved`` and
+    ``Pending Approval`` → ``On Hold`` → ``Approved`` are rejected.
+    """
+    module_states = {
+        str(state["name"]): state for state in base.get("states", []) if isinstance(state, Mapping)
+    }
+    tenant_states = {
+        str(state["name"]): state
+        for state in tenant.get("states", [])
+        if isinstance(state, Mapping)
+    }
+    added = set(tenant_states) - set(module_states)
+    parent: dict[str, str] = {}
+
+    def find(name: str) -> str:
+        root = name
+        while parent.get(root, root) != root:
+            root = parent[root]
+        while parent.get(name, name) != name:
+            parent[name], name = root, parent[name]
+        return root
+
+    def union(left: str, right: str) -> None:
+        parent[find(left)] = find(right)
+
+    for (from_name, _), item in tenant_by_key.items():
+        assert isinstance(item, Mapping)
+        if (from_name, item["name"]) in base_by_key:
+            continue
+        to_name = item["to"]
+        from_module = from_name in module_states
+        to_module = to_name in module_states
+        if from_module and to_module:
             raise _fail(
                 source,
-                f"tenant workflow may not remove the condition of transition {action_name!r}",
+                f"tenant workflow may not add transition {item['name']!r} from"
+                f" {from_name!r} to {to_name!r}: new paths between module states"
+                " bypass the module's approvals (add a side state instead)",
             )
+        if not from_module and not to_module:
+            union(from_name, to_name)
+    components: dict[str, set[str]] = {}
+    for name in added:
+        components.setdefault(find(name), set()).add(name)
+    for _root, members in components.items():
+        incident: set[str] = set()
+        for (from_name, _), item in tenant_by_key.items():
+            assert isinstance(item, Mapping)
+            if (from_name, item["name"]) in base_by_key:
+                continue
+            to_name = item["to"]
+            if from_name in members and to_name in module_states:
+                incident.add(to_name)
+            if to_name in members and from_name in module_states:
+                incident.add(from_name)
+        if len(incident) != 1:
+            names = sorted(members)
+            raise _fail(
+                source,
+                f"tenant state(s) {names!r} must attach to exactly one module state"
+                f" (touches {sorted(incident) or 'none'}): side states may only loop"
+                " through their own module state",
+            )
+        host = next(iter(incident))
+        host_docstatus = module_states[host].get("docstatus", 0)
+        for name in sorted(members):
+            if tenant_states[name].get("docstatus", 0) != host_docstatus:
+                raise _fail(
+                    source,
+                    f"tenant state {name!r} must share the docstatus of its module"
+                    f" state {host!r} ({host_docstatus})",
+                )

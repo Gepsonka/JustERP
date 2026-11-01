@@ -12,7 +12,7 @@ How approval flows move documents (normative contract: `ARCHITECTURE.md`
 
 Module workflows ship in `metadata/workflows/*.yaml` (schema:
 `schemas/workflow.schema.json`) and sync into `meta.workflow` (one row
-per entity; migration 0041, trigger repair 0042, grants 0043). Sync
+per entity; migrations 0043 (tables), 0044 (trigger repair), 0045 (grants). Sync
 validates the schema plus the semantic rules: unique state names, known
 transition endpoints, no duplicate `(from, name)`, every state reachable
 from the initial draft state, initial docstatus 0, conditions that parse
@@ -27,8 +27,10 @@ submit/cancel semantics allow). The `meta_changed` trigger fans out on
 on old databases) and passes it to `compile_entity_document`, which
 merges the tenant's latest `workflow` customization: validated with the
 same rules, then ceiling-checked (`check_workflow_ceiling` — base
-transitions stay with the same target, superset roles, kept
-`require_comment` and conditions, unchanged state docstatus), then
+transitions stay with the same target, narrowed-or-equal roles, kept
+`require_comment`, added-or-AND-tightened conditions, no new paths
+between module states, added states only as side states of one module
+state with matching docstatus), then
 `read_only` fields checked against the compiled fields. The effective
 workflow rides on `CompiledEntity.workflow`, so the fingerprint/ETag
 moves on tenant workflow writes with no metadata-version bump.
@@ -53,7 +55,7 @@ documents start in the initial state. Per-state edit rights
 (`edit_roles` omitted = no restriction, `[]` = transitions only) and
 `read_only` locks run in `patch_document` before any write.
 
-The `core.enforce_lifecycle_immutable` trigger (migration 0044) allows
+The `core.enforce_lifecycle_immutable` trigger (migration 0046) allows
 `workflow_state` next to `docstatus` on submitted/cancelled rows, since
 both are engine-owned lifecycle state.
 

@@ -36,7 +36,7 @@ def _base() -> dict[str, Any]:
                 "name": "Approve",
                 "from": "Pending Approval",
                 "to": "Approved",
-                "roles": ["Purchase Manager"],
+                "roles": ["Purchase Manager", "Tenant Admin"],
                 "condition": "doc.grand_total <= 100000",
             },
             {
@@ -166,14 +166,49 @@ def test_ceiling_forbids_removing_module_transition() -> None:
         check_workflow_ceiling(base, tenant, source="tenant")
 
 
-def test_ceiling_forbids_narrowing_roles_and_dropping_comment() -> None:
+def test_ceiling_allows_narrowing_roles() -> None:
     base = normalize_workflow(_base(), source="base")
     payload = _base()
     for transition in payload["transitions"]:
         if transition["name"] == "Approve":
+            transition["roles"] = ["Purchase Manager"]
+    tenant = normalize_workflow(payload, source="t")
+    check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_widening_roles() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Approve":
+            transition["roles"] = ["Purchase Manager", "Tenant Admin", "Director"]
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="never widen"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_empty_roles() -> None:
+    base = normalize_workflow(_base(), source="base")
+    tenant = normalize_workflow(_base(), source="tenant")
+    for transition in tenant["transitions"]:
+        if transition["name"] == "Approve":
             transition["roles"] = []
-    with pytest.raises(errors.ValidationError):
-        check_workflow_ceiling(base, normalize_workflow(payload, source="t"), source="t")
+    with pytest.raises(errors.ValidationError, match="no roles"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_allows_adding_require_comment() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Approve":
+            transition["require_comment"] = True
+    tenant = normalize_workflow(payload, source="t")
+    check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_dropping_require_comment() -> None:
+    base = normalize_workflow(_base(), source="base")
     payload = _base()
     for transition in payload["transitions"]:
         if transition["name"] == "Reject":
@@ -183,7 +218,65 @@ def test_ceiling_forbids_narrowing_roles_and_dropping_comment() -> None:
         check_workflow_ceiling(base, tenant, source="t")
 
 
-def test_ceiling_allows_adding_states_roles_and_tightening() -> None:
+def test_ceiling_allows_adding_condition_where_module_has_none() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Reject":
+            transition["condition"] = "doc.grand_total > 10"
+    tenant = normalize_workflow(payload, source="t")
+    check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_allows_and_tightening_condition() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Approve (Director)":
+            transition["condition"] = "(doc.grand_total > 100000) and (doc.department == 'Sales')"
+    tenant = normalize_workflow(payload, source="t")
+    check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_replacing_condition() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Approve (Director)":
+            transition["condition"] = "doc.grand_total > 1"
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="may not replace the condition"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_dropping_condition() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] == "Approve (Director)":
+            transition.pop("condition")
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="may not remove the condition"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_direct_transition_between_module_states() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    payload["transitions"].append(
+        {
+            "name": "Fast track",
+            "from": "Draft",
+            "to": "Approved",
+            "roles": ["Director"],
+        }
+    )
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="between module states"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_accepts_side_state_loop() -> None:
     base = normalize_workflow(_base(), source="base")
     payload = _base()
     payload["states"].append({"name": "On Hold", "docstatus": 0})
@@ -203,9 +296,79 @@ def test_ceiling_allows_adding_states_roles_and_tightening() -> None:
             "roles": ["Purchase Manager"],
         }
     )
-    for transition in payload["transitions"]:
-        if transition["name"] == "Approve":
-            transition["roles"] = ["Purchase Manager", "Senior Manager"]
-            transition["require_comment"] = True
     tenant = normalize_workflow(payload, source="t")
     check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_bypass_through_side_state() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    payload["states"].append({"name": "On Hold", "docstatus": 0})
+    payload["transitions"].append(
+        {
+            "name": "Hold",
+            "from": "Pending Approval",
+            "to": "On Hold",
+            "roles": ["Purchase Manager"],
+        }
+    )
+    payload["transitions"].append(
+        {
+            "name": "Sneak through",
+            "from": "On Hold",
+            "to": "Approved",
+            "roles": ["Purchase Manager"],
+        }
+    )
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="exactly one module state"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_ceiling_rejects_side_state_docstatus_mismatch() -> None:
+    base = normalize_workflow(_base(), source="base")
+    payload = _base()
+    payload["states"].append({"name": "On Hold", "docstatus": 1})
+    payload["transitions"].append(
+        {
+            "name": "Hold",
+            "from": "Pending Approval",
+            "to": "On Hold",
+            "roles": ["Purchase Manager"],
+        }
+    )
+    tenant = normalize_workflow(payload, source="t")
+    with pytest.raises(errors.ValidationError, match="must share the docstatus"):
+        check_workflow_ceiling(base, tenant, source="t")
+
+
+def test_on_success_accepts_valid_names() -> None:
+    payload = _base()
+    payload["transitions"][1] = {
+        **payload["transitions"][1],
+        "on_success": "review.requested",
+    }
+    workflow = normalize_workflow(payload, source="test")
+    assert workflow["transitions"][1]["on_success"] == "review.requested"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "deleted",
+        "submitted",
+        "created",
+        "updated",
+        "cancelled",
+        "workflow.escalated",
+        "workflow",
+        "Approved",
+        "has space",
+        "x" * 65,
+    ],
+)
+def test_on_success_rejects_reserved_and_malformed_names(name: str) -> None:
+    payload = _base()
+    payload["transitions"][1] = {**payload["transitions"][1], "on_success": name}
+    with pytest.raises(errors.ValidationError, match="on_success"):
+        normalize_workflow(payload, source="test")

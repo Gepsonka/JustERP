@@ -4,12 +4,15 @@ sidebar_position: 5
 ---
 
 Tenant Admins can reshape any approval flow for their tenant — add a
-review stage, add approvers, tighten who may move a step — without a
-deploy. The workflow is stored as a tenant customization, so it survives
+review stage, narrow who may move a step, tighten a condition — without
+a deploy. The workflow is stored as a tenant customization, so it survives
 module upgrades, and it applies to every record of that type for your
 tenant only. Other tenants never see it. The module's flow stays the
-ceiling: your version may add states and roles and tighten steps, but it
-may never remove a module step, drop a module stage, or loosen a rule.
+ceiling: your version may narrow step roles (never add approvers), add
+requirement comments and conditions, and add side stages that loop
+through one module stage — but it may never remove a module step, drop
+a module stage, replace a condition, or add a shortcut between module
+stages.
 
 ## Opening the designer
 
