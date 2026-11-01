@@ -97,3 +97,109 @@ def test_pdf_backend_available_probe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert pdf_backend_available() is False
     monkeypatch.delenv("PRINTING_PDF_BACKEND", raising=False)
     os.environ.pop("PRINTING_PDF_BACKEND", None)
+
+
+# ---------------------------------------------------------------------------
+# URL fetching: the worker must never fetch or read for a tenant template.
+# ---------------------------------------------------------------------------
+
+import base64 as _base64
+
+import pytest as _pytest
+
+from erp_printing.pdf import MAX_DATA_URI_BYTES, print_url_fetcher
+
+_PIXEL = _base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode("ascii")
+
+
+def test_fetcher_rejects_network_and_file_urls() -> None:
+    for url in (
+        "file:///etc/passwd",
+        "file://localhost/etc/hostname",
+        "http://127.0.0.1:1/",
+        "http://169.254.169.254/latest/meta-data/",
+        "https://internal.example/logo.png",
+        "ftp://files.example/x.pdf",
+        "//cdn.example/x.png",
+        "/absolute/path.png",
+        "relative/path.png",
+    ):
+        with _pytest.raises(ValueError, match="[Dd]isabled|fetching"):
+            print_url_fetcher(url)
+
+
+def test_fetcher_accepts_small_data_image() -> None:
+    result = print_url_fetcher(f"data:image/png;base64,{_PIXEL}")
+    assert result["mime_type"] == "image/png"
+    assert result["string"] == _base64.b64decode(_PIXEL)
+
+
+def test_fetcher_rejects_non_image_non_base64_and_oversized() -> None:
+    with _pytest.raises(ValueError, match="image"):
+        print_url_fetcher("data:text/plain;base64,aGk=")
+    with _pytest.raises(ValueError, match="base64"):
+        print_url_fetcher("data:image/png,AAAA")
+    with _pytest.raises(ValueError, match="malformed"):
+        print_url_fetcher("data:image/png;base64")
+    big = _base64.b64encode(b"z" * (MAX_DATA_URI_BYTES + 1)).decode("ascii")
+    with _pytest.raises(ValueError, match="exceeds"):
+        print_url_fetcher(f"data:image/png;base64,{big}")
+
+
+def test_fetcher_size_cap_is_module_level(monkeypatch: _pytest.MonkeyPatch) -> None:
+    import erp_printing.pdf as pdf_module
+
+    monkeypatch.setattr(pdf_module, "MAX_DATA_URI_BYTES", 10)
+    with _pytest.raises(ValueError, match="exceeds"):
+        print_url_fetcher(f"data:image/png;base64,{_PIXEL}")
+
+
+@_pytest.mark.skipif(
+    not pdf_backend_available("weasyprint"),
+    reason="WeasyPrint/Pango is unavailable here; the fetcher units above prove the rule",
+)
+def test_weasyprint_sends_zero_requests_for_hostile_urls() -> None:
+    """A template full of fetch vectors typesets with no request leaving.
+
+    A counting HTTP server proves the deny-all fetcher (plus the PDF
+    sanitizer) holds end to end: images, stylesheets, @import, @font-face,
+    and file links all degrade without a single connection.
+    """
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits: list[str] = []
+
+    class CountingHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802
+            hits.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.end_headers()
+            self.wfile.write(b"\x89PNG\r\n\x1a\n")
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), CountingHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        html = (
+            "<html><head>"
+            f'<link rel="stylesheet" href="http://127.0.0.1:{port}/a.css">'
+            f"<style>@import url(http://127.0.0.1:{port}/b.css); "
+            f"@font-face {{ font-family: X; src: url(http://127.0.0.1:{port}/c.woff2); }} "
+            f".a {{ background: url(http://127.0.0.1:{port}/d.png); }}</style>"
+            "</head><body>"
+            f'<img src="http://127.0.0.1:{port}/e.png">'
+            f'<img src="file:///etc/passwd"><a href="file:///etc/hostname">x</a>'
+            "<h1>Hello</h1></body></html>"
+        )
+        pdf = WeasyPrintPdfRenderer().render_pdf(html, PageOptions())
+        assert pdf.startswith(b"%PDF")
+        assert hits == [], f"worker fetched URLs: {hits}"
+    finally:
+        server.shutdown()
+        thread.join(timeout=5)

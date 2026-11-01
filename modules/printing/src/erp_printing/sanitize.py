@@ -234,6 +234,39 @@ def _escape_attr(text: str) -> str:
     return _escape_text(text).replace('"', "&quot;")
 
 
+def _strip_at_rule(css: str, rule: str) -> str:
+    """Remove ``@rule ...;`` statements (``@import``), paren- and quote-aware."""
+    out: list[str] = []
+    index = 0
+    lowered = css.lower()
+    while True:
+        found = lowered.find(rule, index)
+        if found < 0:
+            out.append(css[index:])
+            break
+        out.append(css[index:found])
+        pos = found + len(rule)
+        depth = 0
+        quote: str | None = None
+        while pos < len(css):
+            char = css[pos]
+            if quote is not None:
+                if char == quote:
+                    quote = None
+            elif char in ("'", '"'):
+                quote = char
+            elif char == "(":
+                depth += 1
+            elif char == ")":
+                depth = max(0, depth - 1)
+            elif char == ";" and depth == 0:
+                pos += 1
+                break
+            pos += 1
+        index = pos
+    return "".join(out)
+
+
 def _strip_font_face(css: str) -> str:
     """Remove ``@font-face`` blocks: web fonts fetch at render time."""
     out: list[str] = []
@@ -267,11 +300,8 @@ def _scrub_style_block(css: str, *, for_pdf: bool = False) -> str:
     ``data:`` URLs: every other ``url()`` would make the renderer fetch
     at print time (the deny-all fetcher is the backstop).
     """
-    lowered = css.lower()
-    if "@import" in lowered:
-        lines = [line for line in css.splitlines() if "@import" not in line.lower()]
-        css = "\n".join(lines)
-    if for_pdf and "@font-face" in lowered:
+    css = _strip_at_rule(css, "@import")
+    if for_pdf and "@font-face" in css.lower():
         css = _strip_font_face(css)
     out: list[str] = []
     remainder = css

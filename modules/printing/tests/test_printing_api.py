@@ -595,3 +595,22 @@ async def test_unavailable_storage_is_503(
         assert response.status_code == 503, response.text
     finally:
         invalidate_feature_cache()
+
+
+async def test_save_validates_template_syntax(tenants: dict[str, Any]) -> None:
+    """Broken templates fail at save (400), in the child — never the loop."""
+    admin_app = _app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bad = await _request(
+        admin_app,
+        "POST",
+        FORMATS,
+        json={"entity": CUSTOMER, "title": "Broken", "template": "Hello {{ doc.name "},
+    )
+    assert bad.status_code == 400, bad.text
+    assert "invalid template" in bad.text
+
+    created = await _seed_format(admin_app, title="Fixable")
+    refused = await _request(
+        admin_app, "PATCH", f"{FORMATS}/{created['id']}", json={"template": "{% if x %}"}
+    )
+    assert refused.status_code == 400, refused.text
