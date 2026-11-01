@@ -1,16 +1,18 @@
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
-import { useI18n } from "@justerp/engine";
+import { useFeature, useI18n } from "@justerp/engine";
 
 /**
  * Bottom-bar alerts tab for narrow viewports (issues #54, #225). Contributed by the notifications
  * module through the `app.mobile.tabs` slot, so a build without the module shows no tab and makes
  * no inbox request. It opens the inbox page; the label comes from the kernel catalog.
  */
-export function NotificationsMobileTab(): JSX.Element {
+export function NotificationsMobileTab(): JSX.Element | null {
   const navigate = useNavigate();
   const { t } = useI18n();
+  const { available } = useFeature("notifications.inbox");
+  if (!available) return null;
   return (
     <button
       type="button"

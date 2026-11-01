@@ -1,6 +1,7 @@
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell } from "lucide-react";
+import { useFeature } from "@justerp/engine";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -29,7 +30,15 @@ const PREVIEW_ROWS = 5;
  * bell and makes no inbox request. When the inbox fails to load the
  * menu keeps the neutral empty state instead of breaking the header.
  */
-export function NotificationsBell(): JSX.Element {
+export function NotificationsBell(): JSX.Element | null {
+  // Gate on the tenant's feature verdict: a tenant that has not enabled the module (or a build without
+  // it) must not poll an inbox route that answers 404 for it. The polling hooks live in the inner
+  // component so they never run while the feature is unavailable or still loading.
+  const { available } = useFeature("notifications.inbox");
+  return available ? <NotificationsBellMenu /> : null;
+}
+
+function NotificationsBellMenu(): JSX.Element {
   const navigate = useNavigate();
   const unread = useUnreadCount();
   const preview = useNotifications(false);

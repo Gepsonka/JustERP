@@ -22,6 +22,7 @@ export const STANDARD_SLOT_NAMES: readonly string[] = [
   "app.dashboard.widgets",
   "app.navbar.right",
   "app.header.actions",
+  "app.mobile.tabs",
 ];
 
 const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
@@ -30,12 +31,13 @@ const ENTITY_SLOT_SUFFIX =
 const ENTITY_SLOT_PATTERN = new RegExp(`^${ENTITY_KEY_PATTERN}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 const TEMPLATE_SLOT_PATTERN = new RegExp(`^\\{entity\\}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 
-/** True for `app.dashboard.widgets`, `app.navbar.right`, `app.header.actions` and `{entity}.*` slots. */
+/** True for the `app.*` shell slots (dashboard, navbar, header actions, mobile tabs) and `{entity}.*` slots. */
 export function isStandardSlotName(name: string): boolean {
   return (
     name === "app.dashboard.widgets" ||
     name === "app.navbar.right" ||
     name === "app.header.actions" ||
+    name === "app.mobile.tabs" ||
     ENTITY_SLOT_PATTERN.test(name) ||
     // Generic contributions serve every entity (e.g. the import/export
     // list toolbar): `{entity}.list.toolbar` matches all lists.
