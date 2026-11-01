@@ -1,0 +1,17 @@
+# Sales Order kanban board (ARCHITECTURE.md §17.1). Columns come from
+# the `status` select choices, so the board stays in sync with the
+# entity; `column_order` only pins their left-to-right order and
+# `show_empty` keeps values with no cards visible as drop targets.
+view: SalesOrder.kanban
+entity: sales.SalesOrder
+type: kanban
+layout:
+  - kanban:
+      id: kb_sales_orders
+      group_by: status
+      title_field: name
+      card_fields: [customer, order_date, grand_total]
+      badge_fields: [status]
+      column_order: [Draft, To Deliver, Completed, Cancelled]
+      show_empty: true
+      card_limit: 20
