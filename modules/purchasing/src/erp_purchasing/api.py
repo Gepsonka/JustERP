@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from erp_api.registries import EngineRegistries, get_engine_registries
@@ -33,6 +33,7 @@ from erp_core.permissions import PermissionStore, can, forbidden, require_permis
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
+from erp_purchasing.hooks import remaining_for_order
 from erp_purchasing.totals import to_decimal
 
 ORDER = "purchasing.PurchaseOrder"
@@ -154,19 +155,12 @@ async def make_receipt(
             field_errors=[{"field": "purchase_order", "message": "only approved orders receive"}],
         )
 
-    stored = await tx.connection.fetch(
-        "SELECT id, item, qty, rate, received_qty"
-        " FROM purchasing.purchase_order_line"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
-        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
-        engine.tenant_id,
-        order_id,
-    )
+    stored = await remaining_for_order(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
     open_lines = {
         UUID(str(row["id"])): {
             "item": UUID(str(row["item"])),
-            "rate": to_decimal(row["rate"]),
-            "remaining": to_decimal(row["qty"]) - to_decimal(row["received_qty"]),
+            "rate": to_decimal(row["rate"] or 0),
+            "remaining": to_decimal(row["remaining"]),
         }
         for row in stored
     }
@@ -182,8 +176,7 @@ async def make_receipt(
             info = open_lines.get(requested.purchase_order_line)
             if info is None:
                 raise errors.ValidationError(
-                    f"Invalid {ORDER} document:"
-                    f" lines[{index}] is not a line of this order",
+                    f"Invalid {ORDER} document: lines[{index}] is not a line of this order",
                     field_errors=[
                         {
                             "field": f"lines[{index}].purchase_order_line",

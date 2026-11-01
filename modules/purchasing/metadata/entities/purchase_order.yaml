@@ -52,22 +52,25 @@ fields:
     default: Draft
     in_list_view: true
     in_filter: true
+    # The receipt submit/cancel hooks move the fulfillment status on
+    # submitted orders through SQL, which the lifecycle trigger only
+    # permits for `allow_on_submit` fields. Direct client edits stay
+    # refused by the `before_update` hook below: the field reads as
+    # engine-managed through the API.
+    allow_on_submit: true
 
   - name: subtotal
     type: decimal
     label: Subtotal
-    default: 0
     in_list_view: true
 
   - name: tax_total
     type: decimal
     label: Tax total
-    default: 0
 
   - name: grand_total
     type: decimal
     label: Grand total
-    default: 0
     in_list_view: true
 
   - name: approval_cents

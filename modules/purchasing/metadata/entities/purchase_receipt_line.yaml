@@ -32,4 +32,3 @@ fields:
   - name: rate
     type: decimal
     label: Rate
-    default: 0

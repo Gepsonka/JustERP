@@ -43,6 +43,11 @@ class PurchasingModule(Module):
         )
         ctx.hooks.register(
             purchasing_hooks.ORDER,
+            "before_update",
+            purchasing_hooks.guard_order_status_before_update,
+        )
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
             "before_submit",
             purchasing_hooks.validate_order_before_submit,
         )
@@ -77,16 +82,12 @@ class PurchasingModule(Module):
         printing module is installed; enabling printing later does not
         retro-seed (the administrator copies the documented template).
         """
-        await ensure_default_formats(
-            tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id
-        )
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         """Insert print formats a newer version ships (existing rows kept)."""
         del from_version
-        await ensure_default_formats(
-            tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id
-        )
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = PurchasingModule()

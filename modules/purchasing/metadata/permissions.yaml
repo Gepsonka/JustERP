@@ -8,10 +8,11 @@
 # transitions need the `write` grant, never `submit`: withholding
 # `submit` from Purchase User and Director keeps the approval workflow
 # the only path to Approved for them, while managers keep direct
-# submit/cancel for exceptional cases. Purchase roles also read the
-# inventory masters they order (items, warehouses); posting stock
-# itself stays behind the inventory grants, so submitting a receipt
-# needs a stock role next to the purchase one.
+# submit/cancel for exceptional cases. Permissions stay module-owned:
+# ordering items and warehouses reads the inventory masters through
+# the stock roles, and posting stock stays behind the inventory
+# create/submit grants — a purchaser who receives goods holds a stock
+# role next to the purchase one (see the user guide).
 permissions:
   - entity: purchasing.Supplier
     role: Tenant Admin
@@ -192,30 +193,6 @@ permissions:
     export: true
     print: true
   - entity: purchasing.PurchaseReceiptLine
-    role: Director
-    permlevel: 0
-    read: true
-  - entity: inventory.Item
-    role: Purchase User
-    permlevel: 0
-    read: true
-  - entity: inventory.Item
-    role: Purchase Manager
-    permlevel: 0
-    read: true
-  - entity: inventory.Item
-    role: Director
-    permlevel: 0
-    read: true
-  - entity: inventory.Warehouse
-    role: Purchase User
-    permlevel: 0
-    read: true
-  - entity: inventory.Warehouse
-    role: Purchase Manager
-    permlevel: 0
-    read: true
-  - entity: inventory.Warehouse
     role: Director
     permlevel: 0
     read: true

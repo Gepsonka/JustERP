@@ -21,6 +21,7 @@ members = [
     "justerp-module-inventory",
     "justerp-module-masterdata",
     "justerp-module-printing",
+    "justerp-module-purchasing",
     "justerp-module-webhooks",
 ]
 
@@ -1296,6 +1297,11 @@ source = { editable = "modules/masterdata" }
 name = "justerp-module-printing"
 version = "0.1.0"
 source = { editable = "modules/printing" }
+
+[[package]]
+name = "justerp-module-purchasing"
+version = "0.1.0"
+source = { editable = "modules/purchasing" }
 
 [[package]]
 name = "justerp-module-webhooks"

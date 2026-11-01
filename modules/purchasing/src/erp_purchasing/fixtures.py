@@ -21,7 +21,8 @@ import asyncpg
 __all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
 
 DEFAULT_ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
-<p>Purchase Order {{ doc.name }} &mdash; {{ doc.status }} &mdash; printed {{ now()|format_datetime }}</p>
+<p>Purchase Order {{ doc.name }} &mdash; {{ doc.status }}</p>
+<p>Printed {{ now()|format_datetime }}</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
   <tr><td>Order date</td><td>{{ doc.order_date }}</td></tr>
@@ -32,7 +33,8 @@ DEFAULT_ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 {% if doc.lines|default([]) %}<h2>Lines</h2>
 <table>
   <tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
-  {% for line in doc.lines %}<tr><td>{{ line.item }}</td><td>{{ line.qty }}</td><td>{{ line.rate }}</td><td>{{ line.amount }}</td></tr>
+  {% for line in doc.lines %}<tr><td>{{ line.item }}</td><td>{{ line.qty }}</td>
+  <td>{{ line.rate }}</td><td>{{ line.amount }}</td></tr>
   {% endfor %}
 </table>{% endif %}
 """

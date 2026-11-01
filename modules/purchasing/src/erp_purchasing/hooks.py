@@ -10,10 +10,11 @@ overwrites what the client sent, so totals are always server-side.
 Submit and cancel hooks move the fulfillment ``status`` (Draft, then
 To Receive on approval, Completed once fully received, Cancelled).
 Receipt hooks validate each line against the order's remaining
-quantities under row locks (authoritative at submit: ``make-receipt``
-only pre-checks), move ``received_qty``, then post (or, on cancel,
-cancel) a Receipt ``inventory.StockEntry`` through the engine
-create/submit services in the same transaction.
+quantities under a per-order row lock (authoritative at submit:
+``make-receipt`` only pre-checks), refresh the status from the
+received aggregate, then post (or, on cancel, cancel) a Receipt
+``inventory.StockEntry`` through the engine create/submit services in
+the same transaction.
 
 All functions take the request hook context and use its transaction
 connection: raising rolls the document back with the side effects, like
@@ -43,8 +44,11 @@ __all__ = [
     "RECEIPT_LINE",
     "STOCK_ENTRY",
     "cancel_order_on_cancel",
+    "guard_order_status_before_update",
+    "lock_order",
     "recompute_order_totals_after_insert",
     "recompute_order_totals_after_update",
+    "remaining_for_order",
     "reverse_receipt_on_cancel",
     "submit_order_on_submit",
     "submit_receipt_on_submit",
@@ -101,19 +105,73 @@ async def _order_id_by_name(connection: Any, *, tenant_id: UUID, name: str) -> U
     return UUID(str(row_id))
 
 
-async def _order_lines(
-    connection: Any, *, tenant_id: UUID, order_id: UUID, lock: bool = False
-) -> list[dict[str, Any]]:
-    """Stored order lines in posting order, optionally locked for update."""
-    query = (
-        "SELECT id, item, qty, rate, tax_rate, received_qty"
+async def _order_lines(connection: Any, *, tenant_id: UUID, order_id: UUID) -> list[dict[str, Any]]:
+    """Stored order lines in posting order."""
+    rows = await connection.fetch(
+        "SELECT id, item, qty, rate, tax_rate"
         " FROM purchasing.purchase_order_line"
         " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
-        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC"
+        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
+        tenant_id,
+        order_id,
     )
-    if lock:
-        query += " FOR UPDATE"
-    return [dict(row) for row in await connection.fetch(query, tenant_id, order_id)]
+    return [dict(row) for row in rows]
+
+
+async def lock_order(connection: Any, *, tenant_id: UUID, order_id: UUID) -> None:
+    """Take the order's row lock for one receipt submit or cancel.
+
+    Received quantities live as the aggregate over submitted receipts
+    (never as stored counters: the child lifecycle trigger freezes
+    order lines once the order submits), so concurrent receipts for
+    the same order serialize here instead of over-receiving. The lock
+    releases at transaction end, covering the whole submit/cancel.
+    """
+    row = await connection.fetchrow(
+        "SELECT id FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        order_id,
+        tenant_id,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown {ORDER} document {order_id}")
+
+
+async def remaining_for_order(
+    connection: Any, *, tenant_id: UUID, order_id: UUID
+) -> list[dict[str, Any]]:
+    """Per-line remaining quantities: ordered minus submitted receipts.
+
+    The single source of truth for what is still open (see migration
+    0003): each line's ``received`` sums the submitted receipts
+    pointing at it, and ``remaining`` is what `make-receipt` drafts
+    and the submit hook enforces. Draft receipts never count.
+    """
+    rows = await connection.fetch(
+        "SELECT l.id AS id, l.item AS item, l.qty AS qty, l.rate AS rate,"
+        " COALESCE(t.received, 0) AS received"
+        " FROM purchasing.purchase_order_line l"
+        " LEFT JOIN ("
+        " SELECT rl.purchase_order_line AS line_ref, SUM(rl.qty) AS received"
+        " FROM purchasing.purchase_receipt_line rl"
+        " JOIN purchasing.purchase_receipt r"
+        " ON r.id = rl.parent_id AND r.tenant_id = rl.tenant_id"
+        " WHERE rl.tenant_id = $1 AND r.purchase_order = $2"
+        " AND rl.parent_field = 'lines' AND r.docstatus = 1"
+        " AND rl.deleted_at IS NULL AND r.deleted_at IS NULL"
+        " GROUP BY rl.purchase_order_line"
+        " ) t ON t.line_ref = l.id::text"
+        " WHERE l.tenant_id = $1 AND l.parent_id = $2 AND l.parent_field = 'lines'"
+        " AND l.deleted_at IS NULL ORDER BY l.idx ASC, l.id ASC",
+        tenant_id,
+        order_id,
+    )
+    claimed = []
+    for row in rows:
+        record = dict(row)
+        record["remaining"] = to_decimal(record["qty"]) - to_decimal(record["received"])
+        claimed.append(record)
+    return claimed
 
 
 async def _apply_order_totals(
@@ -129,7 +187,8 @@ async def _apply_order_totals(
     for line in lines:
         amount = compute_line_amount(line, round_amount)
         await connection.execute(
-            "UPDATE purchasing.purchase_order_line SET amount = $1"
+            "UPDATE purchasing.purchase_order_line"
+            " SET amount = $1, rate = COALESCE(rate, 0), tax_rate = COALESCE(tax_rate, 0)"
             " WHERE id = $2 AND tenant_id = $3",
             amount,
             UUID(str(line["id"])),
@@ -236,8 +295,7 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
         )
     for index, line in enumerate(lines):
         item = await connection.fetchrow(
-            "SELECT 1 FROM inventory.item"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            "SELECT 1 FROM inventory.item WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             UUID(str(line["item"])),
             tenant_id,
         )
@@ -248,6 +306,37 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
                     {"field": f"lines[{index}].item", "message": "item is unknown or deleted"}
                 ],
             )
+
+
+async def guard_order_status_before_update(doc: Any, ctx: Any) -> None:
+    """Refuse direct client edits of the fulfillment status.
+
+    ``status`` is engine-managed: the approval submit moves it to
+    To Receive and the receipt submit/cancel hooks recompute it — all
+    through SQL, never through PATCH — so any PATCH-driven change is
+    client-driven and refused. Compares the incoming document against
+    the stored row (``before_update`` runs before the platform writes).
+    """
+    if not isinstance(doc, dict):
+        return
+    connection, tenant_id, document_id = _request_state(ctx)
+    if document_id is None:
+        raise errors.IntegrationError(f"{ORDER} status guard has no document id")
+    stored = await connection.fetchval(
+        "SELECT status FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        document_id,
+        tenant_id,
+    )
+    if stored is None:
+        raise errors.NotFound(f"Unknown {ORDER} document {document_id}")
+    if doc.get("status") != stored:
+        raise errors.ValidationError(
+            f"Invalid {ORDER} document: status is engine-managed",
+            field_errors=[
+                {"field": "status", "message": "status moves through receipts, not edits"}
+            ],
+        )
 
 
 async def submit_order_on_submit(doc: Any, ctx: Any) -> None:
@@ -363,11 +452,11 @@ async def _claim_receipt_lines(
             f"Invalid {RECEIPT} document: supplier differs from the order's supplier",
             field_errors=[{"field": "supplier", "message": "must match the order's supplier"}],
         )
+    if lock:
+        await lock_order(connection, tenant_id=tenant_id, order_id=order_id)
     order_lines = {
         UUID(str(row["id"])): row
-        for row in await _order_lines(
-            connection, tenant_id=tenant_id, order_id=order_id, lock=lock
-        )
+        for row in await remaining_for_order(connection, tenant_id=tenant_id, order_id=order_id)
     }
     claims: list[tuple[UUID, UUID, Decimal]] = []
     for index, line in enumerate(lines):
@@ -409,7 +498,7 @@ async def _claim_receipt_lines(
                 f"Invalid {RECEIPT} document: {where}.qty must be positive",
                 field_errors=[{"field": f"{where}.qty", "message": "qty must be positive"}],
             )
-        remaining = to_decimal(source["qty"]) - to_decimal(source["received_qty"])
+        remaining = to_decimal(source["remaining"])
         if qty > remaining:
             raise errors.ValidationError(
                 f"Invalid {RECEIPT} document:"
@@ -423,21 +512,43 @@ async def _claim_receipt_lines(
 
 
 async def _refresh_order_status(
-    connection: Any, *, tenant_id: UUID, order_id: UUID
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    order_id: UUID,
+    delta: dict[UUID, Decimal] | None = None,
 ) -> str:
-    """Recompute the fulfillment status from received quantities.
+    """Recompute the fulfillment status from the received aggregate.
 
     Completed once every line is fully received, else To Receive. The
-    caller holds the order-line locks, so the read-and-set is atomic.
+    caller holds the order lock, so the read-and-set is atomic.
+    ``delta`` adjusts for the in-flight receipt the aggregate cannot
+    see yet: submitting adds its lines (the receipt is still a draft
+    here), cancelling subtracts them (it is still submitted here). A
+    cancelled order keeps Cancelled: receipts draining after a cancel
+    must not resurrect its fulfillment state.
     """
-    open_lines = await connection.fetchval(
-        "SELECT COUNT(*) FROM purchasing.purchase_order_line"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
-        " AND deleted_at IS NULL AND received_qty < qty",
-        tenant_id,
+    docstatus = await connection.fetchval(
+        "SELECT docstatus FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         order_id,
+        tenant_id,
     )
-    status = "To Receive" if int(open_lines or 0) > 0 else "Completed"
+    if docstatus is None or int(docstatus) != 1:
+        row = await connection.fetchrow(
+            "SELECT status FROM purchasing.purchase_order WHERE id = $1 AND tenant_id = $2",
+            order_id,
+            tenant_id,
+        )
+        return str(row["status"]) if row is not None else "Cancelled"
+    remaining = await remaining_for_order(connection, tenant_id=tenant_id, order_id=order_id)
+    adjustments = delta or {}
+    still_open = any(
+        to_decimal(line["remaining"]) - to_decimal(adjustments.get(UUID(str(line["id"])), 0))
+        > 0
+        for line in remaining
+    )
+    status = "To Receive" if still_open else "Completed"
     await connection.execute(
         "UPDATE purchasing.purchase_order SET status = $1 WHERE id = $2 AND tenant_id = $3",
         status,
@@ -460,19 +571,23 @@ async def validate_receipt_before_submit(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{RECEIPT} submit hook has no document id")
     receipt = await _receipt_row(connection, tenant_id=tenant_id, receipt_id=document_id)
     lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
-    await _claim_receipt_lines(connection, tenant_id=tenant_id, receipt=receipt, lines=lines, lock=True)
+    await _claim_receipt_lines(
+        connection, tenant_id=tenant_id, receipt=receipt, lines=lines, lock=True
+    )
 
 
 async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
-    """Track quantities, then post the Receipt stock entry (same transaction).
+    """Refresh the order status, then post the Receipt stock entry.
 
-    Re-validates the claims authoritatively (a draft outlives its order:
-    a concurrent receipt may have consumed the remainder since), moves
-    ``received_qty`` and the order status, then creates and submits the
-    ``inventory.StockEntry`` through the engine services and links it
-    back on the receipt. The caller needs the inventory create/submit
-    grants on top of the purchase ones — submitting a receipt is a stock
-    posting, so it fails with 403, not silent stock, without them.
+    Re-validates the claims authoritatively (a draft outlives its
+    order: a concurrent receipt may have consumed the remainder
+    since), refreshes the order status from the received aggregate,
+    then creates and submits the ``inventory.StockEntry`` through the
+    engine services and links it back on the receipt — all in the
+    receipt's transaction. The caller needs the inventory
+    create/submit grants on top of the purchase ones: submitting a
+    receipt is a stock posting, so it fails with 403, not silent
+    stock, without them.
     """
     connection, tenant_id, document_id = _request_state(ctx)
     if document_id is None:
@@ -482,23 +597,19 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
     order_id, claims = await _claim_receipt_lines(
         connection, tenant_id=tenant_id, receipt=receipt, lines=lines, lock=True
     )
-    for source_id, _, qty in claims:
-        await connection.execute(
-            "UPDATE purchasing.purchase_order_line"
-            " SET received_qty = received_qty + $1"
-            " WHERE id = $2 AND tenant_id = $3",
-            qty,
-            source_id,
-            tenant_id,
-        )
-    await _refresh_order_status(connection, tenant_id=tenant_id, order_id=order_id)
+    await _refresh_order_status(
+        connection,
+        tenant_id=tenant_id,
+        order_id=order_id,
+        delta={source_id: qty for source_id, _, qty in claims},
+    )
     warehouse = UUID(str(receipt["warehouse"]))
     created = await ctx.insert(
         STOCK_ENTRY,
         {
             "entry_type": "Receipt",
             "posting_date": receipt["posting_date"],
-            "remarks": f"Purchase receipt {receipt_id}",
+            "remarks": f"Purchase receipt {document_id}",
             "lines": [
                 {"item": item_id, "qty": qty, "target_warehouse": warehouse}
                 for _, item_id, qty in claims
@@ -509,8 +620,7 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
         ctx.engine, STOCK_ENTRY, UUID(str(created["id"])), {"version": int(created["version"])}
     )
     await connection.execute(
-        "UPDATE purchasing.purchase_receipt SET stock_entry = $1"
-        " WHERE id = $2 AND tenant_id = $3",
+        "UPDATE purchasing.purchase_receipt SET stock_entry = $1 WHERE id = $2 AND tenant_id = $3",
         UUID(str(created["id"])),
         document_id,
         tenant_id,
@@ -533,37 +643,18 @@ async def reverse_receipt_on_cancel(doc: Any, ctx: Any) -> None:
     if document_id is None:
         raise errors.IntegrationError(f"{RECEIPT} cancel hook has no document id")
     receipt = await _receipt_row(connection, tenant_id=tenant_id, receipt_id=document_id)
-    lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
     try:
         order_id = UUID(str(receipt["purchase_order"]))
     except (ValueError, TypeError, AttributeError) as exc:
         raise errors.IntegrationError(f"{RECEIPT} {document_id} has no usable order link") from exc
-    await _order_lines(connection, tenant_id=tenant_id, order_id=order_id, lock=True)
-    for line in lines:
-        try:
-            source_id = UUID(str(line["purchase_order_line"]))
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise errors.IntegrationError(
-                f"{RECEIPT} {document_id} has no usable order line link"
-            ) from exc
-        decreased = await connection.fetchval(
-            "UPDATE purchasing.purchase_order_line"
-            " SET received_qty = received_qty - $1"
-            " WHERE id = $2 AND tenant_id = $3 AND deleted_at IS NULL"
-            " RETURNING received_qty",
-            to_decimal(line["qty"]),
-            source_id,
-            tenant_id,
-        )
-        if decreased is None:
-            raise errors.IntegrationError(
-                f"{RECEIPT} {document_id} points at a missing order line"
-            )
-        if to_decimal(decreased) < 0:
-            raise errors.IntegrationError(
-                f"{RECEIPT} {document_id} would drive an order line negative"
-            )
-    await _refresh_order_status(connection, tenant_id=tenant_id, order_id=order_id)
+    await lock_order(connection, tenant_id=tenant_id, order_id=order_id)
+    lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
+    given_back = {
+        UUID(str(line["purchase_order_line"])): -to_decimal(line["qty"]) for line in lines
+    }
+    await _refresh_order_status(
+        connection, tenant_id=tenant_id, order_id=order_id, delta=given_back
+    )
     if receipt.get("stock_entry") is None:
         raise errors.IntegrationError(f"{RECEIPT} {document_id} has no posted stock entry")
     entry = await ctx.get(STOCK_ENTRY, receipt["stock_entry"])
