@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
-import { ApiError, type TenantMember, type UserPermission } from "@justerp/engine";
+import { ApiError, useI18n, type TenantMember, type UserPermission } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -59,6 +59,7 @@ function ValuePicker({
   value: string | null;
   onPick: (id: string, label: string) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [label, setLabel] = useState<string | null>(value);
   const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
@@ -82,7 +83,7 @@ function ValuePicker({
         })),
       );
     } catch {
-      setError("Search failed — type the record id instead.");
+      setError(t("access.user_permissions.search_failed"));
       setOptions([]);
     } finally {
       setSearching(false);
@@ -91,19 +92,23 @@ function ValuePicker({
 
   return (
     <div className="flex flex-col gap-1.5">
-      <Label htmlFor={id}>Record</Label>
+      <Label htmlFor={id}>{t("access.user_permissions.record_label")}</Label>
       <Input
         id={id}
         value={query}
         disabled={entity === ""}
         onChange={(event) => void onSearch(event.target.value)}
-        placeholder={entity === "" ? "Pick an entity first" : "Search records…"}
+        placeholder={
+          entity === ""
+            ? t("access.user_permissions.pick_entity_first")
+            : t("access.user_permissions.search_records")
+        }
         autoComplete="off"
       />
       <div aria-live="polite">
         {searching && (
           <p role="status" className="text-xs text-muted-foreground">
-            Searching…
+            {t("access.user_permissions.searching")}
           </p>
         )}
         {error !== null && (
@@ -113,7 +118,10 @@ function ValuePicker({
         )}
       </div>
       {options.length > 0 && (
-        <ul aria-label="Record options" className="flex max-h-48 flex-col gap-1 overflow-y-auto">
+        <ul
+          aria-label={t("access.user_permissions.record_options")}
+          className="flex max-h-48 flex-col gap-1 overflow-y-auto"
+        >
           {options.map((option) => (
             <li key={option.id}>
               <Button
@@ -127,9 +135,9 @@ function ValuePicker({
                   setQuery("");
                   setOptions([]);
                 }}
-                aria-label={`Pick record ${option.name}`}
+                aria-label={t("access.user_permissions.pick_record", { name: option.name })}
               >
-                <span className="min-w-0 flex-1 truncate text-left">{option.name}</span>
+                <span className="min-w-0 flex-1 truncate text-start">{option.name}</span>
               </Button>
             </li>
           ))}
@@ -137,7 +145,8 @@ function ValuePicker({
       )}
       {label !== null && value !== null && (
         <p className="text-xs text-muted-foreground">
-          Selected: {label} <span className="font-mono">({value.slice(0, 8)}…)</span>
+          {t("access.user_permissions.selected_record", { label })}{" "}
+          <span className="font-mono">({value.slice(0, 8)}…)</span>
         </p>
       )}
     </div>
@@ -155,6 +164,7 @@ function RestrictionDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const createPermission = useCreateUserPermission();
   const bulkPermissions = useBulkUserPermissions();
   const [mode, setMode] = useState<"single" | "bulk">("single");
@@ -196,15 +206,19 @@ function RestrictionDialog({
     };
     try {
       if (mode === "single") {
-        if (userId === "") throw new Error("Pick the member this restriction applies to.");
+        if (userId === "") throw new Error(t("access.user_permissions.pick_member_error"));
         await createPermission.mutateAsync({ user_id: userId, ...payload });
       } else {
-        if (bulkIds.length === 0) throw new Error("Tick at least one member.");
+        if (bulkIds.length === 0) throw new Error(t("access.user_permissions.tick_member_error"));
         await bulkPermissions.mutateAsync({ user_ids: bulkIds, ...payload });
       }
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Saving failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("access.user_permissions.save_failed"),
+      );
     }
   }
 
@@ -216,16 +230,17 @@ function RestrictionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label="Add User Permission">
+      <DialogContent aria-label={t("access.user_permissions.dialog_label")}>
         <DialogHeader>
-          <DialogTitle>Add User Permission</DialogTitle>
-          <DialogDescription>
-            Restrict members to one record of a linked type — it applies to every entity linking to
-            it, in lists, link search, reports and exports.
-          </DialogDescription>
+          <DialogTitle>{t("access.user_permissions.dialog_title")}</DialogTitle>
+          <DialogDescription>{t("access.user_permissions.dialog_hint")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
-          <div className="flex gap-2" role="group" aria-label="Assignment mode">
+          <div
+            className="flex gap-2"
+            role="group"
+            aria-label={t("access.user_permissions.assignment_label")}
+          >
             <Button
               type="button"
               variant={mode === "single" ? "default" : "outline"}
@@ -233,7 +248,7 @@ function RestrictionDialog({
               onClick={() => setMode("single")}
               aria-pressed={mode === "single"}
             >
-              One member
+              {t("access.user_permissions.mode_single")}
             </Button>
             <Button
               type="button"
@@ -243,19 +258,19 @@ function RestrictionDialog({
               aria-pressed={mode === "bulk"}
             >
               <Users className="size-4" aria-hidden="true" />
-              Bulk
+              {t("access.user_permissions.mode_bulk")}
             </Button>
           </div>
           {mode === "single" ? (
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="up-user">Member</Label>
+              <Label htmlFor="up-user">{t("access.user_permissions.member_label")}</Label>
               <select
                 id="up-user"
                 className="h-11 rounded-md border border-input bg-background px-3 text-sm"
                 value={userId}
                 onChange={(event) => setUserId(event.target.value)}
               >
-                <option value="">Pick a member…</option>
+                <option value="">{t("access.user_permissions.pick_member")}</option>
                 {members.map((member) => (
                   <option key={member.id} value={member.id}>
                     {member.label}
@@ -265,7 +280,9 @@ function RestrictionDialog({
             </div>
           ) : (
             <fieldset className="flex max-h-48 flex-col gap-1 overflow-y-auto">
-              <legend className="text-sm font-medium">Members ({bulkIds.length} selected)</legend>
+              <legend className="text-sm font-medium">
+                {t("access.user_permissions.bulk_legend", { count: bulkIds.length })}
+              </legend>
               {members.map((member) => (
                 <label
                   key={member.id}
@@ -283,7 +300,7 @@ function RestrictionDialog({
             </fieldset>
           )}
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="up-entity">Linked entity</Label>
+            <Label htmlFor="up-entity">{t("access.user_permissions.entity_label")}</Label>
             <select
               id="up-entity"
               className="h-11 rounded-md border border-input bg-background px-3 text-sm"
@@ -310,16 +327,18 @@ function RestrictionDialog({
               checked={applyToAll}
               onCheckedChange={(checked) => setApplyToAll(checked === true)}
             />
-            Apply to every entity linking to {entity === "" ? "this type" : entity}
+            {t("access.user_permissions.apply_all", {
+              entity: entity === "" ? t("access.user_permissions.this_type") : entity,
+            })}
           </label>
           {!applyToAll && (
             <div className="flex flex-col gap-1.5">
-              <Label htmlFor="up-scope">Only these entities (comma-separated)</Label>
+              <Label htmlFor="up-scope">{t("access.user_permissions.scope_label")}</Label>
               <Input
                 id="up-scope"
                 value={scope}
                 onChange={(event) => setScope(event.target.value)}
-                placeholder="sales.SalesOrder, crm.Customer"
+                placeholder={t("access.user_permissions.scope_placeholder")}
               />
             </div>
           )}
@@ -332,7 +351,7 @@ function RestrictionDialog({
               checked={isDefault}
               onCheckedChange={(checked) => setIsDefault(checked === true)}
             />
-            Default — prefill this record in new documents
+            {t("access.user_permissions.default_label")}
           </label>
           {error !== null && (
             <p role="alert" className="text-sm text-destructive">
@@ -344,7 +363,7 @@ function RestrictionDialog({
               Cancel
             </Button>
             <Button type="submit" disabled={pending || !canSave}>
-              {pending ? "Saving…" : "Add restriction"}
+              {pending ? t("access.common.saving") : t("access.user_permissions.add_restriction")}
             </Button>
           </DialogFooter>
         </form>
@@ -360,6 +379,7 @@ function RestrictionDialog({
  * link-value rules — bulk assignment covers that need instead.
  */
 export function UserPermissionsPage(): JSX.Element {
+  const { t } = useI18n();
   const membersQuery = useTenantMembers("");
   const permissionsQuery = useUserPermissions(null);
   const deletePermission = useDeleteUserPermission();
@@ -371,7 +391,7 @@ export function UserPermissionsPage(): JSX.Element {
   if (membersQuery.isPending || permissionsQuery.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading User Permissions…
+        {t("access.user_permissions.loading")}
       </p>
     );
   }
@@ -381,9 +401,11 @@ export function UserPermissionsPage(): JSX.Element {
       (permissionsQuery.error instanceof ApiError && permissionsQuery.error.isForbidden());
     return (
       <p role="alert" className="text-sm text-destructive">
-        {forbidden ? "User Permissions need an admin role." : "Could not load User Permissions."}{" "}
+        {forbidden
+          ? t("access.user_permissions.load_forbidden")
+          : t("access.user_permissions.load_failed")}{" "}
         <Button variant="outline" size="sm" onClick={() => void permissionsQuery.refetch()}>
-          Retry
+          {t("access.common.retry")}
         </Button>
       </p>
     );
@@ -399,15 +421,16 @@ export function UserPermissionsPage(): JSX.Element {
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div>
-          <CardTitle>User Permissions</CardTitle>
+          <CardTitle>{t("access.user_permissions.title")}</CardTitle>
           <CardDescription>
-            {permissionsQuery.data.length} restrictions. Each one narrows a member to specific
-            records of a linked type, everywhere that type is linked.
+            {t("access.user_permissions.description", {
+              count: (permissionsQuery.data ?? []).length,
+            })}
           </CardDescription>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Label htmlFor="up-filter" className="sr-only">
-            Filter by member
+            {t("access.user_permissions.filter_label")}
           </Label>
           <select
             id="up-filter"
@@ -415,35 +438,38 @@ export function UserPermissionsPage(): JSX.Element {
             value={filterUser}
             onChange={(event) => setFilterUser(event.target.value)}
           >
-            <option value="">Every member</option>
+            <option value="">{t("access.user_permissions.every_member")}</option>
             {members.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.label}
               </option>
             ))}
           </select>
-          <Button size="sm" onClick={() => setDialogOpen(true)} aria-label="Add User Permission">
+          <Button
+            size="sm"
+            onClick={() => setDialogOpen(true)}
+            aria-label={t("access.user_permissions.dialog_label")}
+          >
             <Plus className="size-4" aria-hidden="true" />
-            Add restriction
+            {t("access.user_permissions.add_button")}
           </Button>
         </div>
       </CardHeader>
       <CardContent className="overflow-x-auto">
         {rows.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            No restrictions{filterUser === "" ? " yet" : " for this member"} — members see every
-            record their roles allow.
+            {t("access.user_permissions.empty", { filtered: filterUser !== "" })}
           </p>
         ) : (
-          <Table aria-label="User Permissions">
+          <Table aria-label={t("access.user_permissions.title")}>
             <TableHeader>
               <TableRow>
-                <TableHead>Member</TableHead>
-                <TableHead>Restricted to</TableHead>
-                <TableHead>Scope</TableHead>
-                <TableHead>Default</TableHead>
+                <TableHead>{t("access.user_permissions.col_member")}</TableHead>
+                <TableHead>{t("access.user_permissions.col_restricted")}</TableHead>
+                <TableHead>{t("access.user_permissions.col_scope")}</TableHead>
+                <TableHead>{t("access.user_permissions.col_default")}</TableHead>
                 <TableHead>
-                  <span className="sr-only">Actions</span>
+                  <span className="sr-only">{t("access.roles.col_actions")}</span>
                 </TableHead>
               </TableRow>
             </TableHeader>
@@ -451,7 +477,7 @@ export function UserPermissionsPage(): JSX.Element {
               {rows.map((row) => (
                 <TableRow key={row.id}>
                   <TableCell className="font-medium">
-                    {labelOf.get(row.user_id) ?? "Someone"}
+                    {labelOf.get(row.user_id) ?? t("access.inspector.someone")}
                   </TableCell>
                   <TableCell>
                     {row.entity_key}{" "}
@@ -461,7 +487,7 @@ export function UserPermissionsPage(): JSX.Element {
                   </TableCell>
                   <TableCell>
                     {row.apply_to_all ? (
-                      "Every entity"
+                      t("access.user_permissions.every_entity")
                     ) : (
                       <span className="flex flex-wrap gap-1">
                         {row.entities.map((name) => (
@@ -472,14 +498,20 @@ export function UserPermissionsPage(): JSX.Element {
                       </span>
                     )}
                   </TableCell>
-                  <TableCell>{row.is_default ? "Yes" : "—"}</TableCell>
+                  <TableCell>
+                    {row.is_default
+                      ? t("access.common.yes")
+                      : t("access.user_permissions.not_default")}
+                  </TableCell>
                   <TableCell>
                     <span className="flex justify-end">
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={`Remove restriction on ${row.entity_key}`}
+                        aria-label={t("access.user_permissions.remove_label", {
+                          entity: row.entity_key,
+                        })}
                         onClick={() => setConfirmDelete(row)}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
@@ -505,9 +537,9 @@ export function UserPermissionsPage(): JSX.Element {
         onOpenChange={(open) => {
           if (!open) setConfirmDelete(null);
         }}
-        title="Remove this restriction?"
-        description="The member sees every record their roles allow again, on their next request."
-        confirmLabel="Remove restriction"
+        title={t("access.user_permissions.remove_title")}
+        description={t("access.user_permissions.remove_description")}
+        confirmLabel={t("access.user_permissions.remove_confirm")}
         onConfirm={() => {
           if (confirmDelete !== null) deletePermission.mutate(confirmDelete.id);
         }}

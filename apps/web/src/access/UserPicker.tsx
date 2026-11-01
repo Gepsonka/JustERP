@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { JSX } from "react";
+import { formatList, useI18n } from "@justerp/engine";
 import type { TenantMember } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
 import { useTenantMembers } from "./useAccess.js";
@@ -24,6 +25,7 @@ export function UserPicker({
   disabled?: boolean;
 }): JSX.Element {
   const [query, setQuery] = useState("");
+  const { t, language } = useI18n();
   const membersQuery = useTenantMembers(query);
   const options = (membersQuery.data ?? []).filter((member) => !excludeIds.includes(member.id));
 
@@ -35,24 +37,24 @@ export function UserPicker({
         value={query}
         disabled={disabled}
         onChange={(event) => setQuery(event.target.value)}
-        placeholder="Search members…"
+        placeholder={t("access.picker.search_placeholder")}
         autoComplete="off"
       />
       <div aria-live="polite">
         {membersQuery.isPending && (
           <p role="status" className="text-xs text-muted-foreground">
-            Searching members…
+            {t("access.picker.searching")}
           </p>
         )}
         {membersQuery.isError && (
           <p role="alert" className="text-xs text-destructive">
-            Could not search members.
+            {t("access.picker.search_failed")}
           </p>
         )}
       </div>
       {options.length > 0 && (
         <ul
-          aria-label={`${label} options`}
+          aria-label={t("access.picker.options_label", { label })}
           className="flex max-h-48 flex-col gap-1 overflow-y-auto"
         >
           {options.slice(0, 8).map((member) => (
@@ -67,12 +69,12 @@ export function UserPicker({
                   onPick(member);
                   setQuery("");
                 }}
-                aria-label={`Pick ${member.label}`}
+                aria-label={t("access.picker.pick_member", { label: member.label })}
               >
-                <span className="min-w-0 flex-1 truncate text-left">{member.label}</span>
+                <span className="min-w-0 flex-1 truncate text-start">{member.label}</span>
                 {member.roles.length > 0 && (
                   <span className="shrink-0 text-xs text-muted-foreground">
-                    {member.roles.slice(0, 2).join(", ")}
+                    {formatList(member.roles.slice(0, 2), language)}
                   </span>
                 )}
               </Button>

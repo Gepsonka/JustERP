@@ -1,16 +1,7 @@
 import type { JSX } from "react";
 import { NavLink, Outlet } from "react-router-dom";
-import { useIsTenantAdmin } from "@justerp/engine";
+import { useI18n, useIsTenantAdmin } from "@justerp/engine";
 import { cn } from "@justerp/ui";
-
-const TABS = [
-  { to: "/app/admin/access/matrix", label: "Permission matrix" },
-  { to: "/app/admin/access/roles", label: "Roles" },
-  { to: "/app/admin/access/role-profiles", label: "Role profiles" },
-  { to: "/app/admin/access/module-profiles", label: "Module profiles" },
-  { to: "/app/admin/access/user-permissions", label: "User permissions" },
-  { to: "/app/admin/access/inspector", label: "Inspector" },
-];
 
 /**
  * Admin area shell for role and access management (issue #92, slice 2):
@@ -19,17 +10,17 @@ const TABS = [
  */
 export function AccessLayout(): JSX.Element {
   const isAdmin = useIsTenantAdmin();
+  const { t } = useI18n();
   if (!isAdmin) {
     return (
       <div className="p-4 md:p-6">
-        <h1 className="text-xl font-semibold">Access management</h1>
+        <h1 className="text-xl font-semibold">{t("access.layout.title")}</h1>
         <p
           role="alert"
-          aria-label="Access management unavailable"
+          aria-label={t("access.layout.unavailable_label")}
           className="mt-2 text-sm text-muted-foreground"
         >
-          Access management is limited to tenant admins (Tenant Admin, Administrator or System
-          Manager). Ask an admin for access.
+          {t("access.layout.unavailable")}
         </p>
       </div>
     );
@@ -37,14 +28,31 @@ export function AccessLayout(): JSX.Element {
   return (
     <div className="flex flex-col gap-4 p-4 md:p-6">
       <div>
-        <h1 className="text-xl font-semibold">Access management</h1>
+        <h1 className="text-xl font-semibold">{t("access.layout.title")}</h1>
         <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-          Roles, profiles, User Permissions, shares and the permission inspector. Changes apply on
-          the next request and are written to the audit log.
+          {t("access.layout.description")}
         </p>
       </div>
-      <nav aria-label="Access management" className="flex flex-wrap gap-1">
-        {TABS.map((tab) => (
+      <nav aria-label={t("access.layout.nav_label")} className="flex flex-wrap gap-1">
+        {(
+          [
+            { to: "/app/admin/access/matrix", label: t("access.layout.tab_matrix") },
+            { to: "/app/admin/access/roles", label: t("access.layout.tab_roles") },
+            {
+              to: "/app/admin/access/role-profiles",
+              label: t("access.layout.tab_role_profiles"),
+            },
+            {
+              to: "/app/admin/access/module-profiles",
+              label: t("access.layout.tab_module_profiles"),
+            },
+            {
+              to: "/app/admin/access/user-permissions",
+              label: t("access.layout.tab_user_permissions"),
+            },
+            { to: "/app/admin/access/inspector", label: t("access.layout.tab_inspector") },
+          ] as const
+        ).map((tab) => (
           <NavLink
             key={tab.to}
             to={tab.to}

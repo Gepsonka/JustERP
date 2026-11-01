@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { JSX } from "react";
 import { Pencil, Settings2, Trash2 } from "lucide-react";
-import { fieldLabel, useIsTenantAdmin, type CustomField } from "@justerp/engine";
+import { fieldLabel, useI18n, useIsTenantAdmin, type CustomField } from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -53,6 +53,7 @@ export function CustomizeDialog({
   open,
   onOpenChange,
 }: CustomizeDialogProps): JSX.Element {
+  const { t } = useI18n();
   const fieldsQuery = useCustomFields(entity);
   const [tab, setTab] = useState("add");
   const [editing, setEditing] = useState<CustomField | null>(null);
@@ -108,21 +109,23 @@ export function CustomizeDialog({
             locks body scroll, so without this the Save/Reset actions in a
             long field list would be unreachable (#41). */}
         <DialogContent
-          aria-label={`Customize ${entityLabel}`}
+          aria-label={t("custom.dialog.label", { label: entityLabel })}
           className="max-h-[90vh] overflow-y-auto sm:max-w-3xl"
         >
           <DialogHeader>
-            <DialogTitle>Customize {entityLabel}</DialogTitle>
-            <DialogDescription>
-              Custom fields apply to this tenant only and appear in the form, list, and filters.
-            </DialogDescription>
+            <DialogTitle>{t("custom.dialog.title", { label: entityLabel })}</DialogTitle>
+            <DialogDescription>{t("custom.dialog.hint")}</DialogDescription>
           </DialogHeader>
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList>
-              <TabsTrigger value="add">{editing === null ? "Add field" : "Edit field"}</TabsTrigger>
-              <TabsTrigger value="fields">Fields ({fields.length})</TabsTrigger>
-              <TabsTrigger value="layout">Layout</TabsTrigger>
-              <TabsTrigger value="overrides">Overrides</TabsTrigger>
+              <TabsTrigger value="add">
+                {editing === null ? t("custom.fields.add") : t("custom.fields.edit")}
+              </TabsTrigger>
+              <TabsTrigger value="fields">
+                {t("custom.dialog.fields_tab", { count: fields.length })}
+              </TabsTrigger>
+              <TabsTrigger value="layout">{t("custom.dialog.layout_tab")}</TabsTrigger>
+              <TabsTrigger value="overrides">{t("custom.dialog.overrides_tab")}</TabsTrigger>
             </TabsList>
             <TabsContent value="add">
               <CustomFieldForm
@@ -138,21 +141,19 @@ export function CustomizeDialog({
                   className="mt-2"
                   onClick={() => setEditing(null)}
                 >
-                  Cancel editing
+                  {t("custom.dialog.cancel_editing")}
                 </Button>
               )}
             </TabsContent>
             <TabsContent value="fields">
-              {fieldsQuery.isPending && <p role="status">Loading…</p>}
+              {fieldsQuery.isPending && <p role="status">{t("custom.dialog.loading")}</p>}
               {fieldsQuery.isError && (
                 <p role="alert" className="text-sm text-destructive">
-                  Could not load custom fields.
+                  {t("custom.dialog.load_failed")}
                 </p>
               )}
               {fieldsQuery.isSuccess && fields.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  No custom fields yet. Add the first one on the “Add field” tab.
-                </p>
+                <p className="text-sm text-muted-foreground">{t("custom.dialog.empty")}</p>
               )}
               {fields.length > 0 && (
                 <ul className="grid gap-2">
@@ -167,14 +168,14 @@ export function CustomizeDialog({
                         </p>
                         <p className="truncate font-mono text-xs text-muted-foreground">
                           {field.name} · {field.type}
-                          {field.required ? " · required" : ""}
+                          {field.required ? t("custom.dialog.required_suffix") : ""}
                         </p>
                       </div>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={`Edit ${field.name}`}
+                        aria-label={t("custom.dialog.edit_field", { name: field.name })}
                         onClick={() => startEdit(field)}
                       >
                         <Pencil className="size-4" aria-hidden="true" />
@@ -183,7 +184,7 @@ export function CustomizeDialog({
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={`Deactivate ${field.name}`}
+                        aria-label={t("custom.dialog.deactivate_field", { name: field.name })}
                         disabled={deleteField.isPending}
                         onClick={() => setDeleting(field)}
                       >
@@ -199,12 +200,14 @@ export function CustomizeDialog({
             </TabsContent>
             <TabsContent value="overrides">
               <div className="flex flex-col gap-6">
-                <section aria-label="Field overrides">
-                  <h3 className="mb-2 text-sm font-semibold">Field overrides</h3>
+                <section aria-label={t("custom.dialog.overrides_label")}>
+                  <h3 className="mb-2 text-sm font-semibold">
+                    {t("custom.dialog.overrides_title")}
+                  </h3>
                   <FieldManager entity={entity} />
                 </section>
-                <section aria-label="Orphaned customizations">
-                  <h3 className="mb-2 text-sm font-semibold">Orphaned customizations</h3>
+                <section aria-label={t("custom.orphans.title")}>
+                  <h3 className="mb-2 text-sm font-semibold">{t("custom.orphans.title")}</h3>
                   <OrphanPanel entity={entity} />
                 </section>
               </div>
@@ -215,14 +218,13 @@ export function CustomizeDialog({
       <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Deactivate “{deleting?.label}”?</AlertDialogTitle>
-            <AlertDialogDescription>
-              The field disappears from the form, list, and filters, but values already saved on
-              records are kept. Re-creating a field with the same name brings them back.
-            </AlertDialogDescription>
+            <AlertDialogTitle>
+              {t("custom.dialog.deactivate_title", { label: deleting?.label ?? "" })}
+            </AlertDialogTitle>
+            <AlertDialogDescription>{t("custom.dialog.deactivate_hint")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogCancel>{t("access.common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
                 if (deleting !== null) {
@@ -230,7 +232,7 @@ export function CustomizeDialog({
                 }
               }}
             >
-              Deactivate
+              {t("custom.dialog.deactivate")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -249,6 +251,7 @@ export interface CustomizeButtonProps {
  * Tenant Admins; everyone else never sees it.
  */
 export function CustomizeButton({ entity, entityLabel }: CustomizeButtonProps): JSX.Element | null {
+  const { t } = useI18n();
   const isAdmin = useIsTenantAdmin();
   const [open, setOpen] = useState(false);
   if (!isAdmin) return null;
@@ -256,7 +259,7 @@ export function CustomizeButton({ entity, entityLabel }: CustomizeButtonProps): 
     <>
       <Button type="button" variant="outline" onClick={() => setOpen(true)}>
         <Settings2 className="size-4" aria-hidden="true" />
-        Customize
+        {t("custom.dialog.customize")}
       </Button>
       {open && (
         <CustomizeDialog
