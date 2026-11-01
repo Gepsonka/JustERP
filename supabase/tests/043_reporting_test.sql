@@ -4,7 +4,7 @@
 -- target rule (exactly one of report/definition). Scratch schema is t43
 -- (the schema name MUST match the file number). Run with `supabase test db`.
 begin;
-select plan(21);
+select plan(23);
 
 select has_schema('reporting', 'reporting schema exists');
 select has_table('reporting', 'report', 'report exists');
@@ -43,13 +43,6 @@ select throws_ok(
      values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 'sideways') $$,
   '23514'::char(5), null::text, 'report_run rejects unknown statuses');
 
--- A run names exactly one target (saved report, query report, or ad-hoc
--- definition): zero or two targets are refused by ck_report_run_target.
-select throws_ok(
-  $$ insert into reporting.report_run (tenant_id, name, entity_key)
-     values ('00000000-0000-0000-0000-000000000000', 'RPTR-X', 't.Widget') $$,
-  '23514'::char(5), null::text, 'report_run refuses a targetless run');
-
 -- Tenant isolation: a row written for one tenant is invisible to another.
 -- (Runs as erp_engine with the tenant setting, like the request path.)
 grant usage on schema extensions to erp_engine;
@@ -66,6 +59,14 @@ select is(
 select is(
   (select count(*)::int from reporting.report_run),
   1, 'own tenant run is visible with app.tenant_id set');
+
+-- A run never names both a saved report and a query report
+-- (ck_report_run_target).
+select throws_ok(
+  $$ insert into reporting.report_run (tenant_id, name, entity_key, report_id, query_name)
+     select '43434343-4343-4343-4343-434343434343', 'RPTR-X', 't.Widget', id, 'q'
+       from reporting.report where tenant_id = '43434343-4343-4343-4343-434343434343' $$,
+  '23514'::char(5), null::text, 'report_run refuses a doubly-targeted run');
 select set_config('app.tenant_id', '99999999-9999-9999-9999-999999999999', true);
 select is(
   (select count(*)::int from reporting.report),
@@ -77,6 +78,19 @@ select set_config('app.tenant_id', '', true);
 select is(
   (select count(*)::int from reporting.report),
   0, 'report rows are invisible without app.tenant_id set');
+
+-- Deleting a referenced report tombstones its runs (neither pointer
+-- set) instead of cascading: history survives, the worker reads the
+-- row as failed.
+reset role;
+delete from reporting.report
+  where tenant_id = '43434343-4343-4343-4343-434343434343';
+select is(
+  (select count(*)::int from reporting.report_run),
+  1, 'deleting the report tombstones the run instead of cascading');
+select is(
+  (select report_id from reporting.report_run),
+  null, 'tombstoned run keeps history with a null report_id');
 
 select * from finish();
 rollback;

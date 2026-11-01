@@ -355,6 +355,34 @@ async def test_saved_builder_report_runs_successfully(seed: dict[str, Any]) -> N
         await admin.close()
 
 
+async def test_deleted_saved_report_marks_run_failed(seed: dict[str, Any]) -> None:
+    """A run whose report (or grant) is gone fails instead of retrying forever."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"])
+        report_id = await _create_saved_report(
+            app,
+            {
+                "title": "Gone",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": {"fields": ["widget_name"], "limit": 10},
+                "allowed_roles": [],
+            },
+        )
+        created = await _request(app, "POST", RUNS, {"kind": "run", "report_id": str(report_id)})
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+        await admin.execute("DELETE FROM reporting.report WHERE id = $1", report_id)
+        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "failed", outcome
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.json()["status"] == "failed"
+        assert status.json()["error"]
+    finally:
+        await admin.close()
+
+
 async def test_saved_query_report_runs_successfully(
     seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
 ) -> None:

@@ -18,6 +18,7 @@ import logging
 from typing import Any
 from uuid import UUID
 
+from erp_core import errors
 from erp_core.db import EngineTransaction
 from erp_core.events import WorkerEvent, on_event
 from erp_core.storage import s3_settings_from_env
@@ -50,7 +51,7 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         return {"skipped": "already_claimed"}
     try:
         return await _render_claimed(ctx, claimed)
-    except (ValueError, RuntimeError) as exc:
+    except (ValueError, RuntimeError, errors.DomainError) as exc:
         # Deterministic failure (unknown report, bad definition, missing
         # storage, disabled printing feature): record it and return — the
         # runner would roll back a raise along with this very update, then
