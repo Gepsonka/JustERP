@@ -1,8 +1,10 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useI18n } from "@justerp/engine";
 import { useAuth } from "./auth.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
+import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 
 interface LocationState {
   from?: string;
@@ -16,6 +18,7 @@ export function afterLoginPath(state: LocationState | null, next: string | null)
 /** Email + password sign-in. */
 export function LoginPage(): JSX.Element {
   const { status, signIn } = useAuth();
+  const { t } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
@@ -37,7 +40,7 @@ export function LoginPage(): JSX.Element {
       await signIn(email.trim(), password);
       navigate(from, { replace: true });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Sign-in failed.");
+      setError(caught instanceof Error ? caught.message : t("auth.sign_in.failed"));
     } finally {
       setPending(false);
     }
@@ -46,13 +49,13 @@ export function LoginPage(): JSX.Element {
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <section
-        aria-label="Sign in"
+        aria-label={t("auth.sign_in.submit")}
         className="w-full max-w-sm rounded-lg border border-border bg-card p-6"
       >
-        <h1 className="text-xl font-semibold text-foreground">Sign in to JustERP</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("auth.sign_in.title")}</h1>
         <form onSubmit={(event) => void onSubmit(event)} className="mt-4 flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-sm text-foreground">
-            Email
+            {t("auth.sign_in.email")}
             <input
               type="email"
               autoComplete="email"
@@ -64,7 +67,7 @@ export function LoginPage(): JSX.Element {
             />
           </label>
           <label className="flex flex-col gap-1 text-sm text-foreground">
-            Password
+            {t("auth.sign_in.password")}
             <input
               type="password"
               autoComplete="current-password"
@@ -85,8 +88,9 @@ export function LoginPage(): JSX.Element {
             disabled={pending || status === "loading"}
             className="rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
           >
-            {pending ? "Signing in…" : "Sign in"}
+            {pending ? t("auth.sign_in.pending") : t("auth.sign_in.submit")}
           </button>
+          <LanguageSwitcher id="login-language" />
         </form>
       </section>
     </main>

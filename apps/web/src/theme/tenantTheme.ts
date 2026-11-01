@@ -3,7 +3,7 @@ import { useSessionStore, type TenantTheme } from "@justerp/engine";
 import { getApi } from "../app/api.js";
 
 /**
- * Tenant theme loader (issue #109, `ARCHITECTURE.md` §17.7).
+ * Tenant theme loader (issue 109, `ARCHITECTURE.md` §17.7).
  *
  * Exactly one `<style id="justerp-tenant-theme">` carries the tenant
  * CSS and `<html data-brand>` scopes it; the built-in `theme.css` stays

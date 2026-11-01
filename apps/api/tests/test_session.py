@@ -188,7 +188,8 @@ async def test_switch_tenant_rejects_non_member(
             body = response.json()
             assert body["type"] == "forbidden"
             assert body["status"] == 403
-            assert body["title"] == "Not a member of the requested tenant"
+            assert body["title"] == "Forbidden"
+            assert body["detail"] == "Not a member of the requested tenant"
             assert response.headers["content-type"] == "application/problem+json"
             assert await _active_tenant(admin, session_seed["user_id"]) == session_seed["tenant_a"]
     finally:
@@ -242,7 +243,8 @@ async def test_switch_tenant_rejects_service_accounts(
     body = response.json()
     assert body["type"] == "unauthorized"
     assert body["status"] == 401
-    assert body["title"] == "Service accounts cannot switch tenants"
+    assert body["title"] == "Sign-in required"
+    assert body["detail"] == "Service accounts cannot switch tenants"
     assert response.headers["content-type"] == "application/problem+json"
     assert response.headers["www-authenticate"] == "Bearer"
 
@@ -281,7 +283,8 @@ async def test_switch_tenant_without_token_is_401() -> None:
     body = response.json()
     assert body["type"] == "unauthorized"
     assert body["status"] == 401
-    assert body["title"] == "Missing bearer token"
+    assert body["title"] == "Sign-in required"
+    assert body["detail"] == "Missing bearer token"
     assert response.headers["content-type"] == "application/problem+json"
 
 

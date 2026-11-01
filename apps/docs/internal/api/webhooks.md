@@ -76,12 +76,13 @@ deleting a subscription parks pending/failed rows as `dead` via the
 `trg_webhook_subscription_cleanup` trigger (delete also cascades the
 secret row).
 
-## Config-as-code stays kernel plumbing
+## Config-as-code kind (module-owned)
 
 The `webhooks` config kind (export/plan/apply of subscriptions without
-secrets) stays in `packages/erp-core/src/erp_core/config/kinds.py` until
-ticket #224 extracts config-as-code: it reads the `webhooks.*` tables,
-degrades when the module is absent (empty export, apply fails with an
-install hint), and never imports the module — syntactic validation and
-secret encryption are kernel-local, while the full SSRF check stays on
-the module's write path and at delivery time.
+secrets) is contributed by this module through the kernel kind
+interface (`Module.config_kinds`, issue #224): it reads the
+`webhooks.*` tables, is simply unused when the `config_as_code` engine
+is absent, and never does network IO — syntactic validation and secret
+encryption are kind-local (the engine-held key read straight from the
+environment), while the full SSRF check stays on the module's write
+path and at delivery time.

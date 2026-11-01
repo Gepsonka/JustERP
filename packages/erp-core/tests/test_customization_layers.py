@@ -100,6 +100,8 @@ def _valid_payload(kind: str) -> Any:
             "colors": {"primary": {"light": "#1d4f91", "dark": "#7fb0f0"}},
             "radius": {"radius-md": "8px"},
         }
+    if kind == "string_override":
+        return {"language": "de", "value": "Mandantenname"}
     if kind == "workflow":
         return {
             "workflow": "approval",

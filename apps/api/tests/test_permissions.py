@@ -241,7 +241,7 @@ async def test_ungranted_role_is_denied_everywhere(members: dict[str, Any]) -> N
     listed = await _request(visitor_app, "GET", f"/api/v1/resource/{WIDGET}")
     assert listed.status_code == 403
     assert listed.json()["type"] == "forbidden"
-    assert WIDGET in listed.json()["title"] and "read" in listed.json()["title"]
+    assert WIDGET in listed.json()["detail"] and "read" in listed.json()["detail"]
     denied = await _request(visitor_app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}")
     assert denied.status_code == 403
     refused = await _request(
@@ -251,7 +251,7 @@ async def test_ungranted_role_is_denied_everywhere(members: dict[str, Any]) -> N
         json={"widget_name": "Nope"},
     )
     assert refused.status_code == 403
-    assert WIDGET in refused.json()["title"] and "create" in refused.json()["title"]
+    assert WIDGET in refused.json()["detail"] and "create" in refused.json()["detail"]
 
 
 async def test_record_rule_hides_rows_from_list_and_read(members: dict[str, Any]) -> None:
@@ -363,7 +363,7 @@ async def test_tenant_permission_rule_tightens_module_grant(
             json={"phone": "+31-20-9999999", "version": current.json()["version"]},
         )
         assert tightened.status_code == 403
-        assert WIDGET in tightened.json()["title"]
+        assert WIDGET in tightened.json()["detail"]
     finally:
         await admin.execute(
             "DELETE FROM meta.customization WHERE target = $1 AND kind = 'permission_rule'",

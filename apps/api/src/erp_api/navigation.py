@@ -301,6 +301,52 @@ async def build_navigation(
                 )
             )
 
+    # Runtime frontend bundles (issue #67, §17.5 Phase 2): path entries a
+    # runtime module declares in its `bundle.json` navigation. Only for
+    # modules enabled for the tenant and installed in the database; like
+    # manifest path entries they carry no entity permission of their own.
+    bundle_rows = await tx.connection.fetch(
+        "select b.module, b.navigation from meta.frontend_bundle b "
+        "join meta.installed_module i on i.name = b.module and i.state = 'installed' "
+        "where b.module = any($1)",
+        enabled,
+    )
+    for row in bundle_rows:
+        module = str(row["module"])
+        raw_navigation = row["navigation"]
+        navigation_value: object = raw_navigation
+        if isinstance(raw_navigation, str):
+            try:
+                navigation_value = json.loads(raw_navigation)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(navigation_value, list):
+            continue
+        for item in navigation_value:
+            if not isinstance(item, dict):
+                continue
+            nav_section = item.get("section")
+            nav_label = item.get("label")
+            nav_path = item.get("path")
+            if not all(
+                isinstance(value, str) and value for value in (nav_section, nav_label, nav_path)
+            ):
+                continue
+            if not str(nav_path).startswith("/"):
+                continue
+            nav_icon = item.get("icon")
+            staged.append(
+                (
+                    module,
+                    NavigationEntryOut(
+                        section=str(nav_section),
+                        label=str(nav_label),
+                        path=str(nav_path),
+                        icon=nav_icon if isinstance(nav_icon, str) else None,
+                    ),
+                )
+            )
+
     # Only modules with at least one visible item appear above, and
     # enabled_modules reports exactly those modules (the kernel excluded:
     # it needs no enablement and has no frontend module). Callers with no

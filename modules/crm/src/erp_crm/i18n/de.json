@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "language": "de",
+    "source": "en",
+    "provenance": "machine-assisted, not reviewed by a native speaker",
+    "completeness": "complete",
+    "namespace": "crm",
+    "cldr": "47"
+  },
+  "crm.Customer.label": "Kunde",
+  "crm.Customer.fields.customer_name.label": "Kundenname",
+  "crm.Customer.fields.kind.label": "Art",
+  "crm.Customer.fields.kind.options.Company": "Firma",
+  "crm.Customer.fields.kind.options.Person": "Person",
+  "crm.Customer.fields.email.label": "E-Mail",
+  "crm.Customer.fields.phone.label": "Telefon",
+  "crm.Customer.fields.tax_id.label": "Steuernummer",
+  "crm.Customer.fields.website.label": "Webseite",
+  "crm.Customer.fields.industry.label": "Branche",
+  "crm.Customer.fields.status.label": "Status",
+  "crm.Customer.fields.status.options.Lead": "Interessent",
+  "crm.Customer.fields.status.options.Active": "Aktiv",
+  "crm.Customer.fields.status.options.Inactive": "Inaktiv",
+  "crm.Customer.fields.tags.label": "Stichwörter",
+  "crm.Customer.fields.notes.label": "Notizen",
+  "crm.lead.convert_title": "Interessenten-Umwandlung",
+  "crm.lead.convert_action": "In Verkaufschance umwandeln",
+  "crm.lead.converted": "Dieser Interessent wurde bereits in die Verkaufschance {name} umgewandelt.",
+  "crm.lead.converted_simple": "Dieser Interessent ist bereits umgewandelt.",
+  "crm.lead.status": "Interessenten-Status: {status}",
+  "crm.lead.convert_failed": "Umwandlung fehlgeschlagen."
+}

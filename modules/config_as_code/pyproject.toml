@@ -1,0 +1,28 @@
+[project]
+name = "justerp-module-config-as-code"
+version = "0.1.0"
+description = "JustERP configuration-as-code module: versioned YAML export, diff, plan and apply"
+requires-python = ">=3.12"
+# The config API validates uploads against schemas/config.schema.json, which
+# moves with the module (issue #224: strict absence keeps the schema out of
+# a build without this module). The kernel still needs jsonschema for
+# manifests and metadata sync, so it stays installed everywhere; this entry
+# documents the module's own edge.
+dependencies = ["jsonschema>=4.26.0"]
+
+[project.entry-points."erp.modules"]
+config_as_code = "erp_config_as_code:module"
+
+[project.entry-points."erp.cli"]
+config = "erp_config_as_code.cli:config_app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_config_as_code"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]

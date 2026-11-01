@@ -749,7 +749,11 @@ def compile_entity_document(
     for every other layer failure.
     """
     if not entity or not bool(entity.get("is_active", False)):
-        raise errors.NotFound(f"Unknown entity {entity.get('key', '?')!r}")
+        raise errors.NotFound(
+            f"Unknown entity {entity.get('key', '?')!r}",
+            code="not_found",
+            params={"entity": str(entity.get("key", "?"))},
+        )
     entity_key = str(entity["key"])
     skipped = {str(item) for item in (skip_customization_ids or ())}
     customizations = [item for item in customizations if str(item.get("id", "?")) not in skipped]
@@ -1504,7 +1508,9 @@ async def get_compiled_entity(
         entity_key,
     )
     if entity_row is None:
-        raise errors.NotFound(f"Unknown entity {entity_key!r}")
+        raise errors.NotFound(
+            f"Unknown entity {entity_key!r}", code="not_found", params={"entity": entity_key}
+        )
     field_rows = [
         _row_dict(row)
         for row in await connection.fetch(

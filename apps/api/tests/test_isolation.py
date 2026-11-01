@@ -251,9 +251,6 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/access/matrix": ("test_access_routes_are_tenant_scoped",),
     "PUT /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
     "DELETE /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
-    "GET /api/v1/config/export": ("test_config_routes_are_tenant_scoped",),
-    "POST /api/v1/config/plan": ("test_config_routes_are_tenant_scoped",),
-    "POST /api/v1/config/apply": ("test_config_routes_are_tenant_scoped",),
     "GET /api/v1/users": ("test_users_routes_are_tenant_scoped",),
     "GET /api/v1/users/assignables": ("test_users_routes_are_tenant_scoped",),
     "POST /api/v1/users/invite": ("test_users_routes_are_tenant_scoped",),
@@ -1362,7 +1359,8 @@ async def test_switch_tenant_to_foreign_tenant_is_403(seed: dict[str, Any]) -> N
         body = response.json()
         assert body["type"] == "forbidden"
         assert body["status"] == 403
-        assert body["title"] == "Not a member of the requested tenant"
+        assert body["title"] == "Forbidden"
+        assert body["detail"] == "Not a member of the requested tenant"
 
         active = await admin.fetchval(
             'SELECT active_tenant_id FROM core."user" WHERE id = $1', seed["tenant_a"]["user_id"]
@@ -1895,63 +1893,6 @@ async def test_access_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         assert user_a not in labels_b
     finally:
         await _request(app_a, "DELETE", f"/api/v1/access/roles/{role_id}")
-
-
-async def test_config_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
-    """Config export/plan/apply never cross tenants: B sees only its own
-    export, and applying A's export to B leaves A untouched (issue #106)."""
-    app_a = _app_for(seed["tenant_a"])
-    app_b = _app_for(seed["tenant_b"])
-    document = {
-        "format_version": 1,
-        "kinds": {
-            "roles": [{"name": "IsoSupport", "description": "Isolation support"}],
-            "customizations": [
-                {
-                    "target": WIDGET,
-                    "kind": "custom_field",
-                    "payload": {"name": "x_iso", "type": "data", "label": "Iso"},
-                }
-            ],
-        },
-    }
-    applied = await _request(app_a, "POST", "/api/v1/config/apply", json=document)
-    assert applied.status_code == 200, applied.text
-    assert applied.json()["ok"] is True
-
-    export_a = await _request(app_a, "GET", "/api/v1/config/export")
-    export_b = await _request(app_b, "GET", "/api/v1/config/export")
-    assert export_a.status_code == 200, export_a.text
-    assert export_b.status_code == 200, export_b.text
-    roles_b = [item["data"]["name"] for item in export_b.json()["kinds"].get("roles", [])]
-    assert "IsoSupport" not in roles_b
-    targets_b = [
-        item["data"]["target"] for item in export_b.json()["kinds"].get("customizations", [])
-    ]
-    assert WIDGET not in targets_b
-
-    # B plans A's export: creates, never conflicts; applying changes B only.
-    plan = await _request(app_b, "POST", "/api/v1/config/plan", json=export_a.json())
-    assert plan.status_code == 200, plan.text
-    assert plan.json()["errors"] == []
-    assert {action["action"] for action in plan.json()["actions"]} <= {
-        "create",
-        "noop",
-        "delete",
-    }
-    apply = await _request(app_b, "POST", "/api/v1/config/apply", json=export_a.json())
-    assert apply.status_code == 200, apply.text
-    assert apply.json()["ok"] is True
-
-    def _snapshot(payload: dict[str, Any]) -> dict[str, list[Any]]:
-        return {
-            kind: sorted((item["identifier"], item["fingerprint"]) for item in items)
-            for kind, items in payload["kinds"].items()
-        }
-
-    export_a_after = await _request(app_a, "GET", "/api/v1/config/export")
-    assert export_a_after.status_code == 200, export_a_after.text
-    assert _snapshot(export_a_after.json()) == _snapshot(export_a.json())
 
 
 async def test_allowlisted_inert_routes_carry_no_tenant_data(seed: dict[str, Any]) -> None:

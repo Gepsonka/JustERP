@@ -1,5 +1,6 @@
 import { defineFrontendModule } from "@justerp/engine";
 import { NotificationsBell } from "./NotificationsBell.js";
+import { NotificationsMobileTab } from "./NotificationsMobileTab.js";
 import { NotificationsPage } from "./NotificationsPage.js";
 import {
   deleteNotification,
@@ -35,6 +36,7 @@ export {
   notificationTarget,
   notificationKeys,
   NotificationsBell,
+  NotificationsMobileTab,
   NotificationsPage,
   setEmailPreference,
   UNREAD_POLL_MS,
@@ -52,6 +54,7 @@ export default defineFrontendModule({
   name: "notifications",
   slots: {
     "app.header.actions": NotificationsBell,
+    "app.mobile.tabs": NotificationsMobileTab,
   },
   routes: [
     {

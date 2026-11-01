@@ -106,6 +106,36 @@ export class FrontendRegistry {
     for (const listener of this.listeners) listener();
   }
 
+  /** True when a module with `name` is registered. */
+  hasModule(name: string): boolean {
+    return this.moduleNames.has(name);
+  }
+
+  /**
+   * Remove one module and every ownership claim it holds (widgets,
+   * routes, actions, navigation), so a newer runtime bundle can replace
+   * the build-time module of the same name. Returns false when nothing
+   * was registered under `name`.
+   */
+  unregisterModule(name: string): boolean {
+    const index = this.modules.findIndex((mod) => mod.name === name);
+    if (index === -1) return false;
+    this.modules.splice(index, 1);
+    this.moduleNames.delete(name);
+    for (const owners of [
+      this.widgetOwners,
+      this.routeOwners,
+      this.actionOwners,
+      this.navigationOwners,
+    ]) {
+      for (const [key, owner] of [...owners]) {
+        if (owner === name) owners.delete(key);
+      }
+    }
+    this.bump();
+    return true;
+  }
+
   /** Register one module definition. Throws on invalid or duplicate keys. */
   registerModule(mod: FrontendModule): void {
     if (typeof mod.name !== "string" || mod.name.length === 0) {

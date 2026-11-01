@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "language": "en",
+    "source": "en",
+    "provenance": "Source language: authored with the module, reviewed in pull requests.",
+    "completeness": "complete",
+    "namespace": "crm",
+    "cldr": "47"
+  },
+  "crm.Customer.label": "Customer",
+  "crm.Customer.fields.customer_name.label": "Customer name",
+  "crm.Customer.fields.kind.label": "Kind",
+  "crm.Customer.fields.kind.options.Company": "Company",
+  "crm.Customer.fields.kind.options.Person": "Person",
+  "crm.Customer.fields.email.label": "Email",
+  "crm.Customer.fields.phone.label": "Phone",
+  "crm.Customer.fields.tax_id.label": "Tax ID",
+  "crm.Customer.fields.website.label": "Website",
+  "crm.Customer.fields.industry.label": "Industry",
+  "crm.Customer.fields.status.label": "Status",
+  "crm.Customer.fields.status.options.Lead": "Lead",
+  "crm.Customer.fields.status.options.Active": "Active",
+  "crm.Customer.fields.status.options.Inactive": "Inactive",
+  "crm.Customer.fields.tags.label": "Tags",
+  "crm.Customer.fields.notes.label": "Notes",
+  "crm.lead.convert_title": "Lead conversion",
+  "crm.lead.convert_action": "Convert to opportunity",
+  "crm.lead.converted": "This lead is already converted to opportunity {name}.",
+  "crm.lead.converted_simple": "This lead is already converted.",
+  "crm.lead.status": "Lead status: {status}",
+  "crm.lead.convert_failed": "Conversion failed."
+}

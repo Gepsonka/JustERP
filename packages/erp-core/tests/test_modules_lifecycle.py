@@ -430,8 +430,7 @@ async def test_config_apply_goes_through_service(
     admin: asyncpg.Connection, tenants: list[UUID]
 ) -> None:
     """Config-as-code ``modules`` apply enables via the service (hook runs)."""
-    from erp_core.config import apply_plan, plan_for_apply
-    from erp_core.config.model import ConfigItem, TenantConfig
+    from erp_core.config_kinds import ApplyContext, get_config_kind
 
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls, names=("sales",))
@@ -441,20 +440,11 @@ async def test_config_apply_goes_through_service(
         " values ('sales', '1.0.0', 'installed')"
         " on conflict (name) do update set state = 'installed', updated_at = now()"
     )
-    desired = TenantConfig(
-        format_version=1,
-        tenant_slug=None,
-        exported_at=None,
-        metadata_hash={},
-        combined_hash=None,
-        kinds={
-            "modules": (ConfigItem(identifier="sales", fingerprint=None, data={"module": "sales"}),)
-        },
-    )
+    kind = get_config_kind("modules")
     try:
-        plan = await plan_for_apply(admin, tenant_id=tenant_id, desired=desired)
-        report = await apply_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
-        assert report.ok, report.errors
+        ctx = ApplyContext(connection=admin, tenant_id=tenant_id, modules=modules)
+        outcome = await kind.apply_item(ctx, {"module": "sales"}, "create")
+        assert outcome == "created", outcome
         assert {name for _, name, _ in calls} == {"sales"}
         assert await _enabled(admin, tenant_id) >= {"sales"}
     finally:

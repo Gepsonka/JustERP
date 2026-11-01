@@ -1,10 +1,9 @@
 # Standard distribution: the kernel plus the first-party optional
 # facilities (ARCHITECTURE.md §9.13).
 #
-# Intended members once extracted: notifications, import_export,
-# config_as_code (tickets #223 import/export, #224
-# config-as-code, #225 notifications; #222 webhooks already landed). Only
-# modules present in `modules/`
+# Intended members once extracted: notifications, config_as_code
+# (tickets #224 config-as-code, #225 notifications; #222 webhooks and
+# #223 import/export already landed). Only modules present in `modules/`
 # are listed below: the resolver warns (not fails) on a named entry
 # missing from the repository so this file can land before the extractions
 # (`erp build --strict` fails instead).
@@ -21,5 +20,6 @@ modules:
     source: builtin
   - name: import_export
     source: builtin
+  - name: config_as_code
   - name: notifications
     source: builtin

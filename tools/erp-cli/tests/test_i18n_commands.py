@@ -1,0 +1,128 @@
+"""Unit tests for `erp i18n` (issue 254): pseudo generation freshness, the
+hardcoded-string scanner, and catalog namespace/key helpers. Pure (no
+database, no repo checkout needed except the real catalogs for the
+freshness test).
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from erp_cli.i18n import (
+    catalog_namespaces,
+    check_catalogs,
+    check_hardcoded,
+    hardcoded_strings,
+    pseudo_catalog,
+)
+
+REPO = Path(__file__).resolve().parents[3]
+REPO_CATALOGS = REPO / "packages/erp-core/src/erp_core/i18n/catalogs"
+
+
+def test_pseudo_catalogs_are_fresh() -> None:
+    """Committed pseudo-locales match what `erp i18n pseudo --write` makes."""
+    english = {
+        key: value
+        for key, value in json.loads(
+            (REPO / "packages/erp-core/src/erp_core/i18n/catalogs/en.json").read_text(
+                encoding="utf-8"
+            )
+        ).items()
+        if key != "_meta"
+    }
+    for pseudo in ("en-XA", "ar-XB"):
+        committed = json.loads(
+            (REPO / f"packages/erp-core/src/erp_core/i18n/catalogs/{pseudo}.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        assert committed == pseudo_catalog(pseudo, english)
+
+
+def test_hardcoded_scanner_flags_rendered_text(tmp_path: Path) -> None:
+    component = tmp_path / "Widget.tsx"
+    component.write_text(
+        "export function W(): JSX.Element {\n  return <p>Hello there</p>;\n}\n",
+        encoding="utf-8",
+    )
+    findings = hardcoded_strings(component)
+    assert any("jsx text" in finding for finding in findings)
+
+
+def test_hardcoded_scanner_skips_code_and_symbols(tmp_path: Path) -> None:
+    component = tmp_path / "Widget.tsx"
+    component.write_text(
+        "const t = (s: string): string => s;\n"
+        "export function W(): JSX.Element {\n"
+        "  return (\n"
+        '    <button type="button" aria-label={t("shell.nav.search")}>\n'
+        "      <kbd>⌘K</kbd>\n"
+        "    </button>\n"
+        "  );\n"
+        "}\n",
+        encoding="utf-8",
+    )
+    assert hardcoded_strings(component) == []
+
+
+def test_hardcoded_scanner_flags_toasts(tmp_path: Path) -> None:
+    module = tmp_path / "actions.ts"
+    module.write_text('toast("Saved");\n', encoding="utf-8")
+    assert hardcoded_strings(module) != []
+
+
+def test_catalog_namespaces_cover_kernel_and_crm() -> None:
+    namespaces = catalog_namespaces(REPO)
+    assert "kernel" in namespaces
+    assert "crm" in namespaces
+
+
+def test_check_catalogs_is_green_on_the_repo() -> None:
+    assert check_catalogs(REPO) == []
+
+
+DUMMY = "dummy"
+
+
+def _scratch_module(root: Path, *, languages: list[str], keys: list[str]) -> None:
+    import shutil
+
+    # The real kernel catalogs: the scratch root exercises only the new
+    # module namespace, with the kernel side already green.
+    kernel_dir = root / "packages/erp-core/src/erp_core/i18n/catalogs"
+    kernel_dir.mkdir(parents=True)
+    for catalog in REPO_CATALOGS.glob("*.json"):
+        shutil.copy(catalog, kernel_dir / catalog.name)
+    module = root / "modules" / DUMMY
+    i18n_dir = module / "src" / f"erp_{DUMMY}" / "i18n"
+    i18n_dir.mkdir(parents=True)
+    english = {key: f"Source {key}" for key in keys}
+    (i18n_dir / "en.json").write_text(json.dumps(english), encoding="utf-8")
+    for language in languages:
+        translated = dict(english)
+        if language != "ja":
+            # Incomplete on purpose for every language but Japanese.
+            translated.pop(keys[-1])
+        (i18n_dir / f"{language}.json").write_text(json.dumps(translated), encoding="utf-8")
+    (module / "module.yaml").write_text(
+        f"name: {DUMMY}\nversion: 0.1.0\ni18n:\n  languages: [{', '.join(languages)}]\n",
+        encoding="utf-8",
+    )
+
+
+def test_new_module_language_is_a_drop_in(tmp_path: Path) -> None:
+    """A new module language ships as files plus a manifest entry (issue 254).
+
+    No code change: a scratch module with ``i18n/<lang>.json`` catalogs
+    and ``i18n.languages`` in its manifest passes ``check`` once its
+    translations are complete, and fails before that with only the
+    missing-key complaint.
+    """
+    keys = [f"{DUMMY}.area.title", f"{DUMMY}.area.action"]
+    _scratch_module(tmp_path, languages=["de", "ja"], keys=keys)
+    problems = check_catalogs(tmp_path)
+    assert problems == [f"{DUMMY}: de.json is missing key '{DUMMY}.area.action'"]
+    # The typo'd-key guard keeps working on scratch roots too.
+    assert check_hardcoded(tmp_path) == []

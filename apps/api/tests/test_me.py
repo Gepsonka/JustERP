@@ -53,7 +53,8 @@ def test_me_without_token_is_401() -> None:
     body = r.json()
     assert body["type"] == "unauthorized"
     assert body["status"] == 401
-    assert body["title"] == "Missing bearer token"
+    assert body["title"] == "Sign-in required"
+    assert body["detail"] == "Missing bearer token"
     assert r.headers["content-type"] == "application/problem+json"
     assert r.headers["www-authenticate"] == "Bearer"
 

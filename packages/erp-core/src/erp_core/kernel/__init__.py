@@ -23,7 +23,11 @@ __all__ = ["KERNEL_FEATURES", "KERNEL_NAME"]
 KERNEL_NAME = "core"
 
 #: Features the kernel always provides (§9.12): availability-only flags
-#: plus ``attachments.upload`` (needs ``S3_ENDPOINT_URL``). Single source
+#: plus ``attachments.upload`` (needs ``S3_ENDPOINT_URL``) and
+#: ``config.kinds`` (the configuration-kind registry interface in
+#: :mod:`erp_core.config_kinds`; always present, even in a build without
+#: the optional ``config_as_code`` module, where contributed kinds simply
+#: stay unused). Single source
 #: for :func:`erp_core.kernel.features.register_kernel_features` and the
 #: degradation report (:func:`erp_core.modules.features.build_degradation`).
 KERNEL_FEATURES: tuple[str, ...] = (
@@ -32,4 +36,5 @@ KERNEL_FEATURES: tuple[str, ...] = (
     "comments",
     "themes",
     "attachments.upload",
+    "config.kinds",
 )

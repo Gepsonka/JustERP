@@ -1,0 +1,59 @@
+/**
+ * Per-side locale formatting tests (issue #254 §7): the TypeScript
+ * `Intl` helpers. Cross-implementation pinning lives in the shared
+ * vectors; these cover locales and styles whose CLDR spellings drift
+ * between ICU and Babel revisions (documented per case).
+ */
+import { describe, expect, it } from "vitest";
+import {
+  firstWeekday,
+  formatCurrency,
+  formatDate,
+  formatInteger,
+  formatList,
+  formatNumber,
+  formatPercent,
+  formatRelativeTime,
+} from "../src/i18n/format.js";
+
+describe("locale formatting", () => {
+  it("formats grouped decimals per locale", () => {
+    expect(formatNumber(1234.5, "en")).toBe("1,234.5");
+    expect(formatNumber(1234.5, "de")).toBe("1.234,5");
+    expect(formatInteger(1234.4, "de")).toBe("1.234");
+  });
+
+  it("formats currency per locale", () => {
+    expect(formatCurrency(1234.56, "EUR", "de")).toContain("1.234,56");
+    expect(formatCurrency(1234.56, "EUR", "de")).toContain("€");
+    expect(formatCurrency(1234.56, "USD", "en")).toContain("$1,234.56");
+  });
+
+  it("formats percent per locale", () => {
+    expect(formatPercent(0.25, "en")).toBe("25%");
+    expect(formatPercent(0.25, "de")).toContain("25");
+  });
+
+  it("formats stable English dates and German time", () => {
+    expect(formatDate("2025-01-12T00:00:00Z", "en")).toBe("Jan 12, 2025");
+    // German spellings drift between CLDR revisions; only assert shape.
+    expect(formatDate("2025-01-12T00:00:00Z", "de")).toMatch(/12\..*2025/);
+    expect(formatDate("2025-01-12T00:00:00Z", "de", "short")).toMatch(/12\.\d\.?\d?\.25/);
+  });
+
+  it("joins lists per locale", () => {
+    expect(formatList(["a", "b", "c"], "en")).toBe("a, b, and c");
+    expect(formatList(["a", "b"], "de")).toContain("und");
+  });
+
+  it("phrases relative time in the largest fitting unit", () => {
+    const now = new Date("2025-06-01T12:00:00Z");
+    expect(formatRelativeTime(new Date("2025-06-01T11:00:00Z"), "en", now)).toBe("1 hour ago");
+    expect(formatRelativeTime(new Date("2025-06-01T13:00:00Z"), "en", now)).toContain("in 1 hour");
+  });
+
+  it("reads the first weekday from CLDR", () => {
+    expect(firstWeekday("en")).toBe(0);
+    expect(firstWeekday("de")).toBe(0);
+  });
+});

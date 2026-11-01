@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
         "contributing/error-boundaries",
         "contributing/upgrade-tests",
         "contributing/adding-a-config-kind",
+        "contributing/adding-a-cli-command",
       ],
     },
     {
@@ -75,6 +76,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "architecture",
         "feature-dependencies",
+        "i18n-architecture",
         "metadata-compiler",
         "adr/README",
         "adr/template",

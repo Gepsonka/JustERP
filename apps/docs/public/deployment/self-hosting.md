@@ -131,3 +131,35 @@ per tenant and needs `ENGINE_DATABASE_URL` in addition to `DATABASE_URL`.
 ## Upgrading
 
 See [Upgrading](upgrading.md) for module upgrades and metadata checks.
+
+## Runtime frontend modules
+
+Self-hosted images keep the build-time path: `erp build` bakes every
+module's frontend into the web app, and installing a module means
+rebuilding. A self-hosting operator may additionally publish a
+module's frontend bundle to a running platform without rebuilding —
+useful for first-party modules developed out of band:
+
+```bash
+pnpm --filter @justerp/module-crm build:bundle   # produces frontend/dist/
+erp modules publish-frontend crm                 # validate + publish
+```
+
+The Platform API install/upgrade job publishes `frontend/dist`
+automatically when the module ships it, and uninstall removes the
+files. The API and the CLI must point at the same bundle store: set
+`JUSTERP_FRONTEND_BUNDLES_DIR` to a shared volume (or a path both
+reach) or published bundles 404 on serve. The serving route needs no
+change to the reverse proxy — same-origin `/api` traffic already
+proxies to the API, and the page CSP stays `script-src 'self'`.
+
+Trust on a self-hosted install defaults to trusting installed
+bundles: signatures are verified when present but not required.
+To require them, set `JUSTERP_FRONTEND_SIGNING_REQUIRED=1` with the
+active public key in `JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY` (PEM) and
+its id in `JUSTERP_FRONTEND_SIGNING_KEY_ID`. Rotation: generate a new
+key pair, publish bundles signed with the new key, then put the old
+public key in `JUSTERP_FRONTEND_SIGNING_PREVIOUS_PUBLIC_KEY` for one
+grace period so bundles signed with either key verify; bundles carry
+their `keyId`, and the record keeps the latest one. Remove the
+previous key once every bundle is re-signed.

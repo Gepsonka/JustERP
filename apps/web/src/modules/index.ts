@@ -16,3 +16,12 @@ export const frontendModules: FrontendModule[] = [
   webhooksModule,
 ];
 
+/** Build-time module versions by name (the runtime loader's baseline). */
+export const frontendModuleVersions: Record<string, string> = {
+  "crm": "0.3.0",
+  "import_export": "0.1.0",
+  "notifications": "0.1.0",
+  "printing": "0.1.0",
+  "webhooks": "0.1.0",
+};
+

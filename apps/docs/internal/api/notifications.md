@@ -22,7 +22,7 @@ and the [module guide](/modules/notifications).
 | Metadata entity + permissions + navigation                   | `modules/notifications/metadata/`, `modules/notifications/module.yaml` |
 | Tables + `recipient_email` lookup                             | `modules/notifications/migrations/0001_init.sql` (schema `notifications`) |
 | Bell, history page                                           | `modules/notifications/frontend/src/` (`app.header.actions` slot, `/app/notifications` route) |
-| pgTAP                                                        | `supabase/tests/035_notifications_test.sql`                           |
+| pgTAP                                                        | `supabase/tests/037_notifications_test.sql`                           |
 
 ## Flow
 

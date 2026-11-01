@@ -9,6 +9,7 @@
  */
 import * as React from "react";
 import { TriangleAlert } from "lucide-react";
+import { englishCatalog, formatMessage, useI18nOptional } from "@justerp/engine";
 import { Button } from "./ui/button.js";
 import { Card, CardContent } from "./ui/card.js";
 import { cn } from "../cn.js";
@@ -60,6 +61,26 @@ export interface ErrorBoundaryFallbackProps {
  * a Retry button, and collapsed technical details in development only.
  * Production never sees a raw stack trace.
  */
+/**
+ * Translate a boundary key with the provider when mounted, else the
+ * static English source catalog (issue 254): fallbacks also render
+ * above a crashed provider, where no context exists. No hard-coded
+ * user-visible English — the strings come from the kernel catalog.
+ */
+function useBoundaryText(): (key: string) => string {
+  const i18n = useI18nOptional();
+  return (key: string) => {
+    if (i18n !== null) return i18n.t(key);
+    const pattern = englishCatalog[key];
+    if (pattern === undefined) return key;
+    try {
+      return formatMessage(pattern, "en");
+    } catch {
+      return pattern;
+    }
+  };
+}
+
 export function DefaultErrorFallback({
   error,
   reset,
@@ -68,23 +89,25 @@ export function DefaultErrorFallback({
   showDetails = isDev(),
 }: ErrorBoundaryFallbackProps): React.JSX.Element {
   const chunk = isChunkLoadError(error);
+  const t = useBoundaryText();
   return (
     <Card className={cn("my-2")}>
       <CardContent role="alert" className="flex flex-col items-start gap-2 py-6">
         <p className="flex items-center gap-2 text-sm font-medium">
           <TriangleAlert className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          {chunk ? "Could not load this part of the app." : "Something went wrong in this section."}
+          {chunk ? t("error.boundary.chunk_title") : t("error.boundary.section_title")}
         </p>
         {chunk ? (
-          <p className="text-sm text-muted-foreground">Check your connection, then try again.</p>
+          <p className="text-sm text-muted-foreground">{t("error.boundary.chunk_hint")}</p>
         ) : null}
         <Button type="button" variant="outline" size="sm" onClick={reset}>
-          Retry
+          {t("error.boundary.retry")}
         </Button>
         {showDetails ? (
           <details className="w-full text-xs">
             <summary className="cursor-pointer text-muted-foreground">
-              Technical details{name !== undefined ? ` (${name})` : ""}
+              {t("error.boundary.details")}
+              {name !== undefined ? ` (${name})` : ""}
             </summary>
             <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-2 font-mono break-all whitespace-pre-wrap">
               {error.message}
