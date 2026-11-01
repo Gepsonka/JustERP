@@ -11,6 +11,13 @@
 # permissions ship here.) Child lines carry the same grants as their
 # parent: rows are written only through the parent's `lines` field, and
 # the write path judges each row against the child entity's grants.
+# Link targets stay with their owning module (a module never widens
+# another module's grants): quoting and delivering cross into CRM and
+# inventory masters, so shop sellers carry Sales User + Stock User — the
+# former owns the sales documents, the latter reads the masters and
+# posts the stock entries. Delivering judges both sides: the note's
+# grants plus the linked Stock Entry's grants, exactly like a stock
+# entry itself.
 permissions:
   - entity: sales.Quotation
     role: Tenant Admin
