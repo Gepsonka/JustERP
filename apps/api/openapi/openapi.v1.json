@@ -882,13 +882,49 @@
         "title": "FeaturesResponse",
         "type": "object"
       },
+      "FrontendBundleSignatureOut": {
+        "description": "Ed25519 signature over the raw entry bytes (``bundle.json``).",
+        "properties": {
+          "key_id": {
+            "minLength": 1,
+            "title": "Key Id",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "value"
+        ],
+        "title": "FrontendBundleSignatureOut",
+        "type": "object"
+      },
       "FrontendModuleEntryOut": {
         "description": "One enabled runtime module: where to load it and what to check.",
         "properties": {
+          "depends": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends",
+            "type": "array"
+          },
           "entry": {
             "minLength": 1,
             "title": "Entry",
             "type": "string"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Files",
+            "type": "array"
           },
           "integrity": {
             "minLength": 1,
@@ -899,6 +935,23 @@
             "minLength": 1,
             "title": "Module",
             "type": "string"
+          },
+          "shared": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Shared",
+            "type": "object"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrontendBundleSignatureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "version": {
             "minLength": 1,

@@ -272,6 +272,17 @@ Type: `object`
 | --- | --- |
 | `features` | `array[FeatureStateOut]` |
 
+## `FrontendBundleSignatureOut`
+
+Type: `object`
+
+Required: `key_id`, `value`
+
+| Property | Type |
+| --- | --- |
+| `key_id` | `string` |
+| `value` | `string` |
+
 ## `FrontendModuleEntryOut`
 
 Type: `object`
@@ -280,9 +291,13 @@ Required: `module`, `version`, `entry`, `integrity`
 
 | Property | Type |
 | --- | --- |
+| `depends` | `array[string]` |
 | `entry` | `string` |
+| `files` | `array[object]` |
 | `integrity` | `string` |
 | `module` | `string` |
+| `shared` | `object` |
+| `signature` | `FrontendBundleSignatureOut \| null` |
 | `version` | `string` |
 
 ## `FrontendModulesResponse`

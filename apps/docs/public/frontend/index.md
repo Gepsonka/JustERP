@@ -105,3 +105,103 @@ entry (`./src/index.ts`) and a `private: true` marker; see
 `modules/core/frontend/package.json`. Theming comes from chart tokens
 (`--chart-1` … `--chart-6`) and UI primitives from `@justerp/ui` —
 never hard-code colors, radii or raw SVGs in module UI.
+
+## Runtime loading (Phase 2)
+
+Build-time bundling stays the default for self-hosted images: the app
+ships with its modules baked in and needs a rebuild per module change.
+The hosted service instead installs modules at runtime without
+rebuilding the platform image — the web shell then loads each
+module's frontend bundle with dynamic `import()`.
+
+### Bundle format
+
+A module author builds a self-contained ES module (single file) with
+the shared dependencies external:
+
+```bash
+pnpm --filter @justerp/module-crm build:bundle
+pnpm --filter @justerp/module-crm build:bundle -- --platform ">=0.1,<2"
+pnpm --filter @justerp/module-crm build:bundle -- --sign-key key.pem --key-id 2026-11
+```
+
+The build writes `frontend/dist/index.js` (plus any imported CSS) and a
+`bundle.json` manifest: module name, version, entry, per-file paths
+with SHA-384 hashes and sizes, module `depends`, the platform version
+range, the shared-dependency versions it was built against, and the
+optional signature (Ed25519 over the raw entry bytes) and navigation
+entries. The manifest is validated on publish — bad manifests, hash
+mismatches, platform-range violations, path escapes (`..`, absolute
+paths) and oversize bundles are refused before anything is stored.
+Declare the platform range and navigation in
+`frontend/bundle.meta.json` next to the package:
+
+```json
+{
+  "platform": ">=0.1",
+  "navigation": [{ "section": "Sales", "label": "Loyalty", "path": "/loyalty", "icon": "Gift" }]
+}
+```
+
+### Import maps and shared dependencies
+
+The shell serves every shared dependency as a versioned ES module
+under `/shared/` (`react`, `react-dom`, `react-dom/client`,
+`react/jsx-runtime`, `@justerp/engine`, `@justerp/ui`,
+`lucide-react`, `react-router-dom`, `react-router`,
+`@tanstack/*`) and installs an inline import map in `index.html`
+before any module script, mapping the bare specifiers to those URLs.
+`pnpm --filter @justerp/web build:shared` rebuilds the files (the
+`dev` and `build` scripts run it first); `index.html` and
+`src/shared/versions.ts` are committed and freshness-checked, the
+built files are not. Production builds externalize the same
+specifiers, so shell and runtime modules share one copy of React —
+hooks keep working across the boundary. In `dev` the app keeps Vite's
+normal pre-bundling, so runtime modules there run against a second
+copy: hook-using modules must be verified in a production build
+(`vite build && vite preview`).
+
+Module UI must only import the shared bare specifiers plus code it
+bundles itself. In particular: use the shared `@tanstack/react-router`
+and `react-router-dom` copies for routing (never bundle your own),
+resolve icons through the `icon:` names (Lucide, rendered by the
+shell), and keep route components free of assumptions about the
+shell's router state.
+
+### Loader, isolation, trust
+
+After sign-in the shell fetches the tenant's enabled bundles from
+`GET /api/v1/meta/frontend-modules` and, per bundle in dependency
+order: refuses shared-dependency majors it was not built against,
+fetches the entry and verifies its SHA-384 before executing, verifies
+the Ed25519 signature when the deployment requires it, imports the
+module and registers it through the same `defineFrontendModule`
+registry as the bundled modules. A bundle present in both loads once —
+the runtime bundle wins only when strictly newer. Every bundle is
+isolated: a failing bundle records a visible, logged reason (toast
+plus error report) and disables itself without breaking the shell,
+and every loaded route and slot renders inside an error boundary that
+unregisters the module on a render throw.
+
+Trust follows the delivery model: self-hosted installs trust installed
+bundles (signature checking optional), while the hosted service sets
+`JUSTERP_FRONTEND_SIGNING_REQUIRED=1` so the loader refuses unsigned
+bundles. Third-party frontend code is never loaded into the shared
+origin on the hosted service — customer code runs as remote modules
+or in sandboxed iframes instead (see
+[Remote modules](../remote-modules/index.md)); in-process runtime
+bundles are first-party or vetted code only.
+
+### Publishing
+
+```bash
+erp modules publish-frontend crm            # validate + publish to the running platform
+erp modules publish-frontend crm --sign-key-file key.pem --key-id 2026-11
+```
+
+The Platform API install/upgrade job publishes `frontend/dist`
+automatically when the module ships it; uninstall removes the files
+and the record. The API and the CLI must point at the same bundle
+store (`$JUSTERP_FRONTEND_BUNDLES_DIR`, a shared volume in
+production). See [Self-hosting](../deployment/self-hosting.md) for
+the operator side.

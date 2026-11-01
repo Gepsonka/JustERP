@@ -27,6 +27,7 @@ function info(overrides?: Partial<RuntimeModuleInfo>): RuntimeModuleInfo {
     shared: {},
     depends: [],
     signature: null,
+    files: [],
     ...overrides,
   };
 }

@@ -6,14 +6,15 @@ decision, alternatives, consequences, open questions.
 
 ## Accepted
 
-| ADR                                         | Decision                                                     |
-| ------------------------------------------- | ------------------------------------------------------------ |
-| [0001](0001-distribution-manifest.md)       | `dist-manifest.json` + `erp build` for reproducible installs |
-| [0002](0002-build-time-frontend-loading.md) | Module UI ships in the web-app build, not via federation     |
-| [0003](0003-pgmq-queue-backend.md)          | pgmq behind the transactional outbox                         |
-| [0004](0004-separate-child-tables.md)       | One-to-many lines in their own tables, not JSONB arrays      |
-| [0005](0005-uuidv7-primary-keys.md)         | Time-ordered UUIDv7 primary keys                             |
-| [0006](0006-index-management.md)            | Index management for sorts, keyset and custom-field filters  |
+| ADR                                             | Decision                                                                                 |
+| ----------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [0001](0001-distribution-manifest.md)           | `dist-manifest.json` + `erp build` for reproducible installs                             |
+| [0002](0002-build-time-frontend-loading.md)     | Module UI ships in the web-app build, not via federation (runtime loading added by 0007) |
+| [0007](0007-runtime-frontend-module-loading.md) | Runtime ES-module bundles via import maps; build-time stays the default                  |
+| [0003](0003-pgmq-queue-backend.md)              | pgmq behind the transactional outbox                                                     |
+| [0004](0004-separate-child-tables.md)           | One-to-many lines in their own tables, not JSONB arrays                                  |
+| [0005](0005-uuidv7-primary-keys.md)             | Time-ordered UUIDv7 primary keys                                                         |
+| [0006](0006-index-management.md)                | Index management for sorts, keyset and custom-field filters                              |
 
 ## Still open (see `ARCHITECTURE.md` §27)
 

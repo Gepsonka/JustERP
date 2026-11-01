@@ -592,9 +592,7 @@ def manifest_to_dict(manifest: BundleManifest) -> dict[str, Any]:
         "name": manifest.name,
         "version": manifest.version,
         "entry": manifest.entry,
-        "files": [
-            {"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files
-        ],
+        "files": [{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files],
         "depends": list(manifest.depends),
         "platform": manifest.platform,
         "shared": dict(manifest.shared),
@@ -621,9 +619,7 @@ async def upsert_bundle_row(conn: asyncpg.Connection, manifest: BundleManifest) 
         manifest.version,
         manifest.entry,
         manifest.entry_integrity,
-        json.dumps(
-            [{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]
-        ),
+        json.dumps([{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]),
         json.dumps(list(manifest.navigation)),
         manifest.signature.key_id if manifest.signature is not None else None,
         json.dumps(manifest_to_dict(manifest)),
