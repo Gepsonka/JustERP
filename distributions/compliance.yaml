@@ -1,0 +1,14 @@
+# Compliance distribution: standard plus compliance (ARCHITECTURE.md §9.13).
+#
+# GDPR access/anonymization support for tenants that need it; the hosted
+# service enables it for every tenant (offboarding path).
+#
+# yaml-language-server: $schema=../schemas/distribution.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: compliance
+extends: standard
+platform: ">=0.1,<0.2"
+modules:
+  - name: compliance
+    source: builtin

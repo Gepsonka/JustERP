@@ -32,6 +32,31 @@ Required: `tenant_id`
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
 
+## `AnonymizationExecute`
+
+Type: `object`
+
+Required: `run_id`, `confirmation`
+
+| Property | Type |
+| --- | --- |
+| `confirmation` | `string` |
+| `run_id` | `string (uuid)` |
+
+## `AnonymizationScope`
+
+Type: `object`
+
+Required: `kind`, `entity`
+
+| Property | Type |
+| --- | --- |
+| `document_id` | `string (uuid) \| null` |
+| `entity` | `string` |
+| `filters` | `string \| null` |
+| `include_attachments` | `boolean` |
+| `kind` | `string` |
+
 ## `AssignablesOut`
 
 Type: `object`
@@ -99,6 +124,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `name` | `string` |
 | `options` | `object \| null` |
 | `permlevel` | `integer` |
+| `personal_data` | `boolean` |
 | `read_only` | `boolean` |
 | `required` | `boolean` |
 | `storage` | `string` |
@@ -270,6 +296,21 @@ Required: `requested`
 | `applied` | `boolean` |
 | `requested` | `string` |
 | `to_enable` | `array[string]` |
+
+## `ExportCreate`
+
+Type: `object`
+
+Required: `kind`
+
+| Property | Type |
+| --- | --- |
+| `document_id` | `string (uuid) \| null` |
+| `entity` | `string \| null` |
+| `include_attachments` | `boolean` |
+| `kind` | `string` |
+| `one_time_use` | `boolean` |
+| `retention_days` | `integer` |
 
 ## `FeatureStateOut`
 

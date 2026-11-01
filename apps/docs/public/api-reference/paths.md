@@ -534,6 +534,252 @@ Tags: `access`
 | `403` | Caller is not a tenant admin. |
 | `422` | Validation Error |
 
+## `/api/v1/compliance/anonymizations`
+
+### `GET /api/v1/compliance/anonymizations`
+
+List anonymization runs (Tenant Admin only)
+
+Operation ID: `list_anonymizations_api_v1_compliance_anonymizations_get`
+
+Tags: `compliance`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+
+## `/api/v1/compliance/anonymizations/execute`
+
+### `POST /api/v1/compliance/anonymizations/execute`
+
+Execute a previewed anonymization (Tenant Admin only)
+
+Operation ID: `execute_anonymization_api_v1_compliance_anonymizations_execute_post`
+
+Tags: `compliance`
+
+Request body: `AnonymizationExecute`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown run (or another tenant's). |
+| `409` | Stale preview, expired preview, or cancelled run. |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/anonymizations/log/entries`
+
+### `GET /api/v1/compliance/anonymizations/log/entries`
+
+Anonymization audit log (Tenant Admin only)
+
+Operation ID: `list_anonymization_log_api_v1_compliance_anonymizations_log_entries_get`
+
+Tags: `compliance`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+
+## `/api/v1/compliance/anonymizations/preview`
+
+### `POST /api/v1/compliance/anonymizations/preview`
+
+Preview an anonymization (Tenant Admin only)
+
+Operation ID: `preview_anonymization_api_v1_compliance_anonymizations_preview_post`
+
+Tags: `compliance`
+
+Request body: `AnonymizationScope`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/anonymizations/{run_id}`
+
+### `GET /api/v1/compliance/anonymizations/{run_id}`
+
+Anonymization run status and result (Tenant Admin only)
+
+Operation ID: `get_anonymization_api_v1_compliance_anonymizations__run_id__get`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `run_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown run (or another tenant's). |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/anonymizations/{run_id}/cancel`
+
+### `POST /api/v1/compliance/anonymizations/{run_id}/cancel`
+
+Cancel an anonymization run (Tenant Admin only)
+
+Operation ID: `cancel_anonymization_api_v1_compliance_anonymizations__run_id__cancel_post`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `run_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown run (or another tenant's). |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/exports`
+
+### `GET /api/v1/compliance/exports`
+
+List export jobs (Tenant Admin only)
+
+Operation ID: `list_exports_api_v1_compliance_exports_get`
+
+Tags: `compliance`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+
+### `POST /api/v1/compliance/exports`
+
+Create an export job (Tenant Admin only)
+
+Operation ID: `create_export_api_v1_compliance_exports_post`
+
+Tags: `compliance`
+
+Request body: `ExportCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/exports/{job_id}`
+
+### `GET /api/v1/compliance/exports/{job_id}`
+
+Export job status and progress (Tenant Admin only)
+
+Operation ID: `get_export_api_v1_compliance_exports__job_id__get`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown export (or another tenant's). |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/compliance/exports/{job_id}`
+
+Delete an export file (Tenant Admin only)
+
+Operation ID: `delete_export_api_v1_compliance_exports__job_id__delete`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown export (or another tenant's). |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/exports/{job_id}/cancel`
+
+### `POST /api/v1/compliance/exports/{job_id}/cancel`
+
+Cancel an export job (Tenant Admin only)
+
+Operation ID: `cancel_export_api_v1_compliance_exports__job_id__cancel_post`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown export (or another tenant's). |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/exports/{job_id}/download`
+
+### `GET /api/v1/compliance/exports/{job_id}/download`
+
+Download a finished export (Tenant Admin only)
+
+Operation ID: `download_export_api_v1_compliance_exports__job_id__download_get`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown export (or another tenant's). |
+| `410` | The one-time link was already used, or the file expired. |
+| `422` | Validation Error |
+
+## `/api/v1/compliance/exports/{job_id}/run`
+
+### `POST /api/v1/compliance/exports/{job_id}/run`
+
+Run an export job inline (Tenant Admin only)
+
+Operation ID: `run_export_api_v1_compliance_exports__job_id__run_post`
+
+Tags: `compliance`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `job_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown export (or another tenant's). |
+| `409` | The export was cancelled. |
+| `422` | Validation Error |
+
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`

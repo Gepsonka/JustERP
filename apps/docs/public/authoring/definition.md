@@ -98,6 +98,28 @@ security notes](/internal/api/attachments)). Pictures are
 verified as real PNG/JPEG/GIF/WebP images at upload — anything else,
 including SVG, is refused for `image` fields.
 
+### Personal data (`personal_data: true`)
+
+Fields that hold personal data — names, emails, phones, addresses where
+they are personal — carry `personal_data: true` (default `false`). The
+sync persists the flag to `meta.field.personal_data`, the compiler
+serves it on the compiled field (`GET /api/v1/meta/{entity}` shows it),
+and the optional compliance module's anonymization job replaces exactly
+those values with type-aware, non-reversible placeholders, scrubbing
+the same values from the audit diffs. Module patches may add or modify
+the flag; tenant custom fields may declare it in their payload; tenants
+cannot loosen it through `property_override` (it is not an overridable
+property). Never flag business keys, amounts, or ledger dimensions —
+the anonymization trigger exception only opens `personal_data` columns,
+so a flagged ledger amount could never be anonymized without
+corrupting the ledger.
+
+Free-text bodies (comments, notes, rendered templates) are not
+flagged: anonymization replaces whole field values, it does not redact
+inside prose — see [Data exports and
+anonymization](../administration/compliance.md) for what the job does
+and does not touch.
+
 ### Importability
 
 Import (`POST /api/v1/import_export/import/{entity}`, issue #223) accepts any field the write

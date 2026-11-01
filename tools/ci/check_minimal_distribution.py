@@ -59,6 +59,17 @@ CONFIG_RE = re.compile(
     r"|/api/v1/config\b|config\.schema\.json"
 )
 
+#: The compliance module (issue #71): a minimal boot has no export job
+#: table, anonymization log, compliance route, job, retention schedule or
+#: UI. The pattern names the module surface (not bare "compliance":
+#: section 19 and GDPR comments are kernel vocabulary that a minimal
+#: build keeps).
+COMPLIANCE_RE = re.compile(
+    r"(?i)erp_compliance|module-compliance|compliance\.export"
+    r"|compliance\.anonymization|/api/v1/compliance|compliance\.purge_expired"
+    r"|compliance\.export_job|compliance\.anonymization"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -241,6 +252,13 @@ def check_build(
                     "the optional config_as_code module must leave no trace"
                     " in a minimal build"
                 )
+            compliance = COMPLIANCE_RE.search(text)
+            if compliance:
+                failures.append(
+                    f"{label} mentions compliance ({compliance.group(0)!r}): "
+                    "the optional compliance module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -299,6 +317,11 @@ def check_build(
                 failures.append(
                     f"backend requirements mention notifications ({notification.group(0)!r})"
                 )
+            compliance = COMPLIANCE_RE.search(req_text)
+            if compliance:
+                failures.append(
+                    f"backend requirements mention compliance ({compliance.group(0)!r})"
+                )
             if re.search(r"(?i)openpyxl", req_text):
                 failures.append(
                     "backend requirements mention openpyxl: the XLSX dependency is"
@@ -321,6 +344,8 @@ def check_build(
             failures.append("helm values mention notifications")
         if CONFIG_RE.search(helm_text):
             failures.append("helm values mention config as code")
+        if COMPLIANCE_RE.search(helm_text):
+            failures.append("helm values mention compliance")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):

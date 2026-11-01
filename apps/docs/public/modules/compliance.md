@@ -1,0 +1,50 @@
+---
+title: Compliance
+sidebar_position: 11
+---
+
+Tenant data export (GDPR access requests and the hosted offboarding
+path) and personal data anonymization. Optional module: without it
+there is no export route, anonymization wizard, or retention job
+(ARCHITECTURE.md §9.11, §9.12).
+
+## What it provides
+
+- `compliance.export` — full-tenant ZIP exports and data-subject JSON
+  exports (`POST /api/v1/compliance/exports`, `/{id}/run`,
+  `/{id}/download`, `/{id}/cancel`), with progress, cancellation,
+  short-lived (optionally one-time) download links and retention
+  deletion. See [Data exports and
+  anonymization](../administration/compliance.md) for the format.
+- `compliance.anonymization` — dry-run preview plus irreversible
+  execute (`POST /api/v1/compliance/anonymizations/preview`,
+  `/execute`), with per-entity progress, cancellation, and the
+  append-only `compliance.anonymization_log` audit.
+- `compliance.purge_expired` — daily schedule deleting export files
+  past retention and cancelling stale previews.
+
+Tenant customizations join the full export in the config-as-code format
+through a graceful `config.export` use: enabled when config_as_code is
+enabled, skipped otherwise.
+
+## The `personal_data` flag (kernel)
+
+Fields that hold personal data carry `personal_data: true` in entity
+YAML (default `false`); module patches may set it and tenant custom
+fields may declare it. The metadata serves it on the compiled field
+(`GET /api/v1/meta/{entity}`), and the anonymization job replaces
+exactly those values. Flag names, emails, phones and addresses where
+they are personal — never business keys, amounts, or ledger dimensions.
+
+## For module authors
+
+- Flag personal fields in your own entity YAML (one concern per
+  module; the kernel never names this module).
+- Exports read your tables through the tenant scope, so nothing special
+  is needed — but keep tenant data in entity tables (never side tables
+  outside the metadata) or the export cannot see it.
+- Anonymization only rewrites `personal_data` columns through the
+  single trigger exception; ledger amounts and non-personal columns
+  stay immutable by construction. If your entity stores personal data
+  in free-text bodies or snapshots (comments, rendered PDFs, payloads),
+  document the gap: the job does not scrub those.

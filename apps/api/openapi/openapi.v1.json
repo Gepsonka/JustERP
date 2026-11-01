@@ -33,6 +33,83 @@
         "title": "AcceptOut",
         "type": "object"
       },
+      "AnonymizationExecute": {
+        "additionalProperties": false,
+        "description": "Execute a previewed run: the run id plus the typed confirmation.",
+        "properties": {
+          "confirmation": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "confirmation"
+        ],
+        "title": "AnonymizationExecute",
+        "type": "object"
+      },
+      "AnonymizationScope": {
+        "additionalProperties": false,
+        "description": "What to anonymize: one document, one entity's filtered set, or a subject.",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Entity",
+            "type": "string"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "include_attachments": {
+            "default": false,
+            "title": "Include Attachments",
+            "type": "boolean"
+          },
+          "kind": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "entity"
+        ],
+        "title": "AnonymizationScope",
+        "type": "object"
+      },
       "AssignablesOut": {
         "additionalProperties": false,
         "description": "Pickers for the invite dialog and the member editor.",
@@ -287,6 +364,11 @@
             "default": 0,
             "title": "Permlevel",
             "type": "integer"
+          },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
           },
           "read_only": {
             "default": false,
@@ -862,6 +944,65 @@
           "requested"
         ],
         "title": "EnableResultOut",
+        "type": "object"
+      },
+      "ExportCreate": {
+        "additionalProperties": false,
+        "description": "Create an export job (runs on ``POST /exports/{id}/run``).",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity"
+          },
+          "include_attachments": {
+            "default": true,
+            "title": "Include Attachments",
+            "type": "boolean"
+          },
+          "kind": {
+            "maxLength": 20,
+            "minLength": 1,
+            "title": "Kind",
+            "type": "string"
+          },
+          "one_time_use": {
+            "default": false,
+            "title": "One Time Use",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "default": 7,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ExportCreate",
         "type": "object"
       },
       "FeatureStateOut": {
@@ -6086,6 +6227,672 @@
         "summary": "List Users",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations": {
+      "get": {
+        "description": "Newest-first anonymization runs for the tenant (bounded page).",
+        "operationId": "list_anonymizations_api_v1_compliance_anonymizations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Anonymizations Api V1 Compliance Anonymizations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List anonymization runs (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/execute": {
+      "post": {
+        "description": "Irreversibly replace every previewed personal value (audited).\n\nVerifies the typed confirmation and re-hashes the dataset: anything\nthe preview did not cover fails closed. Every executed entity appends\nan ``anonymization_log`` row (field names, never values).",
+        "operationId": "execute_anonymization_api_v1_compliance_anonymizations_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymizationExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Execute Anonymization Api V1 Compliance Anonymizations Execute Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's)."
+          },
+          "409": {
+            "description": "Stale preview, expired preview, or cancelled run."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute a previewed anonymization (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/log/entries": {
+      "get": {
+        "description": "Append-only audit of every execution (field names, never values).",
+        "operationId": "list_anonymization_log_api_v1_compliance_anonymizations_log_entries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Anonymization Log Api V1 Compliance Anonymizations Log Entries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Anonymization audit log (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/preview": {
+      "post": {
+        "description": "Dry-run: counts per entity and field plus the confirmation token.\n\nNever writes personal data anywhere. The token (the run id) binds the\nlater execute to this exact preview: changed datasets fail closed.",
+        "operationId": "preview_anonymization_api_v1_compliance_anonymizations_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymizationScope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Anonymization Api V1 Compliance Anonymizations Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview an anonymization (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/{run_id}": {
+      "get": {
+        "description": "One run: preview counts, confirmation, result and audit trail.",
+        "operationId": "get_anonymization_api_v1_compliance_anonymizations__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Anonymization Api V1 Compliance Anonymizations  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Anonymization run status and result (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/{run_id}/cancel": {
+      "post": {
+        "description": "Flag a running anonymization for cancellation (checked per entity).",
+        "operationId": "cancel_anonymization_api_v1_compliance_anonymizations__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Anonymization Api V1 Compliance Anonymizations  Run Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel an anonymization run (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports": {
+      "get": {
+        "description": "Newest-first export jobs for the tenant (bounded page).",
+        "operationId": "list_exports_api_v1_compliance_exports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Exports Api V1 Compliance Exports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List export jobs (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      },
+      "post": {
+        "description": "Stage an export job; ``POST /exports/{id}/run`` executes it inline.",
+        "operationId": "create_export_api_v1_compliance_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Export Api V1 Compliance Exports Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create an export job (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}": {
+      "delete": {
+        "description": "Delete the stored file now (the job row stays as the audit trail).",
+        "operationId": "delete_export_api_v1_compliance_exports__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Delete Export Api V1 Compliance Exports  Job Id  Delete",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete an export file (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      },
+      "get": {
+        "description": "One export job: status, progress, manifest and integrity hashes.",
+        "operationId": "get_export_api_v1_compliance_exports__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Export Api V1 Compliance Exports  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export job status and progress (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/cancel": {
+      "post": {
+        "description": "Flag a running export for cancellation (checked between files).",
+        "operationId": "cancel_export_api_v1_compliance_exports__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Export Api V1 Compliance Exports  Job Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel an export job (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/download": {
+      "get": {
+        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links refuse replays with 410 and delete the stored file, so a\nforwarded link never works twice.",
+        "operationId": "download_export_api_v1_compliance_exports__job_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "title": "Response Download Export Api V1 Compliance Exports  Job Id  Download Get"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's)."
+          },
+          "410": {
+            "description": "The one-time link was already used, or the file expired."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download a finished export (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/run": {
+      "post": {
+        "description": "Execute the job in the request: full exports stream a ZIP to S3.",
+        "operationId": "run_export_api_v1_compliance_exports__job_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Run Export Api V1 Compliance Exports  Job Id  Run Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's)."
+          },
+          "409": {
+            "description": "The export was cancelled."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run an export job inline (Tenant Admin only)",
+        "tags": [
+          "compliance"
         ]
       }
     },
