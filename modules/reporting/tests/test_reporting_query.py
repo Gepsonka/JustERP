@@ -664,6 +664,69 @@ def test_allowlist_gates_calls(repo: Any, monkeypatch: Any) -> None:
         )
 
 
+def test_unproduced_columns_rejected_at_registration(repo: Any) -> None:
+    with pytest.raises(reports.QueryReportError, match="does not produce column"):
+        _validate(
+            columns=["id", "widget_name", "nope"],
+            sql="SELECT id, widget_name FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+    with pytest.raises(reports.QueryReportError, match="does not produce column"):
+        _validate(
+            record_id_column="missing_id",
+            columns=["missing_id", "widget_name"],
+            sql="SELECT id, widget_name FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+
+
+def test_intersect_and_except_rejected(repo: Any) -> None:
+    with pytest.raises(reports.QueryReportError, match="must be a SELECT statement"):
+        _validate(
+            sql="SELECT id FROM t99.widget WHERE tenant_id = :tenant_id"
+            " INTERSECT SELECT id FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+    with pytest.raises(reports.QueryReportError, match="must be a SELECT statement"):
+        _validate(
+            sql="SELECT id FROM t99.widget WHERE tenant_id = :tenant_id"
+            " EXCEPT SELECT id FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+
+
+async def test_int_param_range_checked(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    admin = await _admin()
+    try:
+        write_query_repo(
+            tmp_path,
+            "SELECT id, widget_name FROM t99.widget"
+            " WHERE tenant_id = :tenant_id AND (:n IS NULL OR id = :n)",
+            columns=["id", "widget_name"],
+            parameters=[{"name": "n", "type": "int", "required": False}],
+        )
+        monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
+        app = app_for(seed["tenant_a"])
+        huge = await _post(app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {"n": 2**70}})
+        assert huge.status_code == 400, huge.text
+        assert "bigint" in huge.text
+    finally:
+        await admin.close()
+
+
+async def test_nul_byte_param_rejected(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    admin = await _admin()
+    try:
+        write_query_repo(tmp_path, WIDGET_SQL)
+        monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
+        app = app_for(seed["tenant_a"])
+        nul = await _post(app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {"status": "a\x00b"}})
+        assert nul.status_code == 400, nul.text
+        assert "NUL" in nul.text
+    finally:
+        await admin.close()
+
+
 def test_allowed_roles_default_to_tenant_admin(repo: Any) -> None:
     report = _validate()
     assert report.allowed_roles == ("Tenant Admin",)

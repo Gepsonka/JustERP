@@ -311,6 +311,8 @@ def _coerce_value(raw: Any, type: str, name: str) -> Any:
     """Type-check one parameter value (400 on mismatch, never coerce blindly)."""
     if raw is None:
         return None
+    if isinstance(raw, str) and "\x00" in raw:
+        raise _fail(f"Invalid parameter {name!r}: must not contain NUL bytes")
     try:
         if type == "text":
             if not isinstance(raw, str):
@@ -319,6 +321,8 @@ def _coerce_value(raw: Any, type: str, name: str) -> Any:
         if type == "int":
             if isinstance(raw, bool) or not isinstance(raw, int):
                 raise ValueError("must be an integer")
+            if not -(2**63) <= raw < 2**63:
+                raise ValueError("must fit in a bigint")
             return raw
         if type == "decimal":
             if isinstance(raw, bool) or not isinstance(raw, int | float | str):
@@ -420,8 +424,6 @@ def validate_query_report(
         or not all(isinstance(item, str) and item for item in raw_columns)
     ):
         raise _fail(f"{source}: 'columns' must be a non-empty list of result columns")
-    if scope == "rows" and record_id_column not in raw_columns:
-        raise _fail(f"{source}: 'columns' must include the record_id_column")
     sql = data.get("sql")
     if not isinstance(sql, str) or not sql.strip():
         raise _fail(f"{source}: 'sql' is required")
@@ -434,7 +436,10 @@ def validate_query_report(
         raise _fail(f"{source}: 'allowed_roles' must be a non-empty list of role names")
     root = repo_root or _repo_root()
     tables = _resolve_entity_tables(root, [str(item) for item in reads], source=source)
-    used = _validate_sql(sql, source=source, tables=tables)
+    expected_columns = [str(column) for column in raw_columns]
+    if scope == "rows" and record_id_column not in raw_columns:
+        raise _fail(f"{source}: 'columns' must include the record_id_column")
+    used = _validate_sql(sql, source=source, tables=tables, expected_columns=expected_columns)
     declared = {param.name for param in parameters}
     # NOTE: tenant scoping always uses the engine-provided ``:tenant_id``
     # binding, never a declared parameter.
@@ -626,6 +631,7 @@ def _validate_sql(
     *,
     source: str,
     tables: dict[str, tuple[str, str]],
+    expected_columns: list[str],
 ) -> set[str]:
     """Validate report SQL through its AST (raises 400 on anything exotic).
 
@@ -649,7 +655,13 @@ def _validate_sql(
     if len(statements) != 1:
         raise _fail(f"{source}: sql must be a single SELECT statement")
     root = statements[0]
-    if not isinstance(root, (_exp.Select, _exp.Union)):
+    if isinstance(root, _exp.Union):
+        branches = list(_union_branches(root))
+        if not branches:
+            raise _fail(f"{source}: sql must be a SELECT statement")
+    elif isinstance(root, _exp.Select):
+        branches = [root]
+    else:
         raise _fail(f"{source}: sql must be a SELECT statement")
     ctes = {cte.alias.lower() for cte in root.find_all(_exp.CTE) if cte.alias}
     declared = {(schema, name) for schema, name in tables.values()}
@@ -736,7 +748,43 @@ def _validate_sql(
     # filtering on it is rejected (RLS stays the safety net underneath).
     if "tenant_id" not in placeholders:
         raise _fail(f"{source}: sql must scope rows by tenant_id")
+    _check_produced_columns(branches, expected_columns, source=source)
     return placeholders
+
+
+def _union_branches(root: Any) -> Any:
+    """Top-level SELECT branches of a UNION (nested unions flattened)."""
+    from sqlglot import exp as _exp
+
+    for side in (root.args.get("this"), root.args.get("expression")):
+        if isinstance(side, _exp.Union):
+            yield from _union_branches(side)
+        elif isinstance(side, _exp.Select):
+            yield side
+
+
+def _check_produced_columns(
+    branches: list[Any], expected_columns: list[str], *, source: str
+) -> None:
+    """Every branch must produce the declared result columns.
+
+    A ``record_id_column`` or ``columns`` entry the SQL never selects
+    would fail at run time with a raw database error; it fails here
+    instead. ``SELECT *`` branches cannot be proven statically and are
+    left to the run (explicit columns are preferred).
+    """
+    for branch in branches:
+        produced = {name.lower() for name in branch.named_selects}
+        if "*" in produced:
+            continue
+        missing = [
+            column for column in expected_columns if column.lower() not in produced
+        ]
+        if missing:
+            raise _fail(
+                f"{source}: sql does not produce column {missing[0]!r}"
+                " (it must select every declared column)"
+            )
 
 
 def _repo_root() -> Path:
