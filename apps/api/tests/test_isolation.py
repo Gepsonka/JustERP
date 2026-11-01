@@ -2740,8 +2740,8 @@ async def test_users_self_service_is_caller_scoped(
     async def _no_sign_out(base_url: str, anon_key: str, token: str) -> None:
         return None
 
-    # The route checks these before it reaches the (stubbed) Supabase call: set them so the test does not
-    # depend on the environment it runs in.
+    # The route checks these before it reaches the (stubbed) Supabase call: set them so the test
+    # does not depend on the environment it runs in.
     monkeypatch.setenv("SUPABASE_URL", "http://auth.test")
     monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-test")
     monkeypatch.setattr("erp_api.users._supabase_global_sign_out", _no_sign_out)
