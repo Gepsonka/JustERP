@@ -46,6 +46,7 @@ ignore_packages = [
   "justerp-module-import-export",
   "justerp-module-config-as-code",
   "justerp-module-notifications",
+  "justerp-module-compliance",
   "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]
 
