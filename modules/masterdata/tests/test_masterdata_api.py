@@ -308,6 +308,64 @@ async def test_write_needs_grant_read_is_open(tenants: dict[str, Any]) -> None:
     assert missing.status_code == 403
 
 
+async def test_rate_patch_date_and_unrelated_field(tenants: dict[str, Any]) -> None:
+    """PATCH on a date-bearing document rewrites every column (issue #277).
+
+    The update path merges the changes over the serialized current read;
+    without the shared write coercion the unchanged ``rate_date`` (and the
+    ``decimal``/``link`` columns) reached asyncpg as strings (500
+    ``toordinal``). A malformed date is a 400 naming the field instead.
+    """
+    app = _app_for(tenants["admin"], ("Tenant Admin",))
+    usd = await _create_currency(app, "USD")
+    eur = await _create_currency(app, "EUR", "Euro")
+    response = await _request(
+        app,
+        "POST",
+        "/api/v1/resource/masterdata.CurrencyRate",
+        json={
+            "from_currency": usd["id"],
+            "to_currency": eur["id"],
+            "rate_date": "2026-03-01",
+            "rate": "0.90",
+            "source": "ECB",
+        },
+    )
+    assert response.status_code == 201, response.text
+    rate = response.json()
+
+    dated = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}",
+        json={"version": rate["version"], "rate_date": "2026-03-02"},
+    )
+    assert dated.status_code == 200, dated.text
+    assert dated.json()["rate_date"] == "2026-03-02"
+
+    relabeled = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}",
+        json={"version": dated.json()["version"], "source": "FED"},
+    )
+    assert relabeled.status_code == 200, relabeled.text
+    assert relabeled.json()["source"] == "FED"
+    assert relabeled.json()["rate_date"] == "2026-03-02"
+    assert relabeled.json()["rate"] == "0.90"
+
+    malformed = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}",
+        json={"version": relabeled.json()["version"], "rate_date": "not-a-date"},
+    )
+    assert malformed.status_code == 400, malformed.text
+    assert any(
+        error["field"] == "rate_date" for error in malformed.json()["errors"]
+    ), malformed.text
+
+
 def test_module_registers_named_services() -> None:
     import asyncio
     from pathlib import Path
