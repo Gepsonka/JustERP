@@ -500,6 +500,8 @@ def _load_permission_rows(
     module_dir: Path,
     entity_keys: set[str],
     kinds: tuple[tuple[str, str, str], ...],
+    *,
+    repo_root: Path | None = None,
 ) -> tuple[list[PermissionRow], list[RecordRuleRow]]:
     """Load ``permissions.yaml`` + ``record_rules.yaml`` (issue #26).
 
@@ -509,12 +511,15 @@ def _load_permission_rows(
     """
     permissions: list[PermissionRow] = []
     record_rules: list[RecordRuleRow] = []
+    # ``module_dir.parents[1]`` is the repo root for ``modules/<name>/``
+    # checkouts; kernel callers pass ``repo_root`` explicitly.
+    root = repo_root if repo_root is not None else module_dir.parents[1]
     for filename, schema_name, top_key in kinds:
         path = module_dir / "metadata" / filename
         if not path.is_file():
             continue
         data = _read_yaml(path)
-        _validate_with_schema(data, _load_schema(module_dir.parents[1], schema_name), str(path))
+        _validate_with_schema(data, _load_schema(root, schema_name), str(path))
         items = data.get(top_key, [])
         assert isinstance(items, list)
         for index, item in enumerate(items):
@@ -831,7 +836,9 @@ async def _sync_field_indexes(
             await drop_field_index(conn, location[0], location[1], fieldname)
 
 
-async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadata) -> SyncResult:
+async def _sync_in_transaction(
+    conn: asyncpg.Connection, metadata: ModuleMetadata, *, update_installed: bool = True
+) -> SyncResult:
     existing_entities = {
         record["key"]: record
         for record in await conn.fetch(
@@ -1136,10 +1143,12 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
     )
     changed = changed or record_rules_changed
 
-    installed = await conn.fetchrow(
-        "select version, state from meta.installed_module where name = $1", metadata.module
-    )
-    if (
+    installed = None
+    if update_installed:
+        installed = await conn.fetchrow(
+            "select version, state from meta.installed_module where name = $1", metadata.module
+        )
+    if update_installed and (
         installed is None
         or installed["version"] != metadata.version
         or installed["state"] != "installed"

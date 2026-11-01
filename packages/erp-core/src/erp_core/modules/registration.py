@@ -559,6 +559,12 @@ async def register_modules(
     )
     routers = router_registry if router_registry is not None else RouterRegistry()
     features = feature_registry if feature_registry is not None else FeatureRegistry()
+    # The kernel is not a module (§9.11): its features register first, on
+    # every boot, even with no modules at all. Same-module re-provides
+    # merge, so a second call (tests, reloads) never fails.
+    from erp_core.kernel.features import register_kernel_features
+
+    register_kernel_features(features)
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
     # Manifest-declared features first, so ``Module.register`` merges its

@@ -1,0 +1,23 @@
+"""The kernel: always present, never a module (``ARCHITECTURE.md`` §9.11).
+
+``core`` is the registry itself — the platform packages plus the platform
+migrations — responsible for loading modules and for the few essential
+facilities every deployment needs (identity, tenancy, permissions,
+metadata engine, themes, audit, comments, attachments, view renderers, the
+module system, jobs). It has no manifest, cannot be enabled, disabled or
+uninstalled, and is never listed among modules.
+
+This package owns the kernel's own metadata (``core`` schema entities such
+as Company, Comment and UserViewSettings), its feature registrations, and
+its navigation entries. Optional modules never import from here to reach
+the kernel; they declare dependencies and features instead (§9.12).
+"""
+
+from __future__ import annotations
+
+__all__ = ["KERNEL_NAME"]
+
+#: The kernel's metadata identity: schema, entity keys (``core.Company``)
+#: and feature provider. Not a module: never listed in ``modules:``,
+#: ``meta.installed_module`` or ``meta.tenant_module``.
+KERNEL_NAME = "core"
