@@ -193,6 +193,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_layout_routes_are_tenant_scoped",
     ),
     "GET /api/v1/meta/navigation": ("test_navigation_is_tenant_scoped",),
+    "GET /api/v1/meta/features": ("test_features_are_tenant_scoped",),
     "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
@@ -2199,6 +2200,118 @@ async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:
         app_a, "GET", "/api/v1/meta/navigation", headers={"if-none-match": first.headers["etag"]}
     )
     assert cached.status_code == 304
+
+
+async def test_features_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Feature verdicts follow the caller's own enablement, never the other's.
+
+    A scratch provider (``courier`` → ``post.send``, never a business
+    module) is enabled for tenant A only: A sees the feature available,
+    B sees it unavailable with the enablement reason. Kernel flags need
+    nobody enabled. Neither body nor validator leaks a tenant id, and
+    each tenant's ETag round-trips independently.
+    """
+    from erp_api.registries import build_engine_registries
+    from erp_core.modules.manifest import ModuleManifest
+    from erp_core.modules.registration import Module, ModuleEntry
+
+    class CourierModule(Module):
+        name = "courier"
+
+        def register(self, ctx: Any) -> None:
+            ctx.features.provide("post.send")
+
+    registries = await build_engine_registries(
+        {
+            "courier": ModuleEntry(
+                manifest=ModuleManifest(
+                    name="courier",
+                    version="1.0.0",
+                    provides_features=("post.send",),
+                ),
+                module=CourierModule(),
+            ),
+        }
+    )
+
+    def _app_with(member: dict[str, UUID]) -> FastAPI:
+        app = create_app()
+        app.state.engine_registries = registries
+
+        def _override() -> RequestContext:
+            return _ctx_for(member)
+
+        app.dependency_overrides[get_request_context] = _override
+        return app
+
+    app_a = _app_with(seed["tenant_a"])
+    app_b = _app_with(seed["tenant_b"])
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'courier', 'enabled')"
+            " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled'",
+            seed["tenant_a"]["tenant_id"],
+        )
+
+        response_a = await _request(app_a, "GET", "/api/v1/meta/features")
+        response_b = await _request(app_b, "GET", "/api/v1/meta/features")
+        assert response_a.status_code == 200, response_a.text
+        assert response_b.status_code == 200, response_b.text
+        verdicts_a = {row["id"]: row for row in response_a.json()["features"]}
+        verdicts_b = {row["id"]: row for row in response_b.json()["features"]}
+        assert verdicts_a["post.send"]["available"] is True
+        assert verdicts_a["post.send"]["provider"] == "courier"
+        assert verdicts_b["post.send"]["available"] is False
+        assert "not enabled" in (verdicts_b["post.send"]["reason"] or "")
+        for body in (response_a.json(), response_b.json()):
+            dumped = json.dumps(body)
+            assert str(seed["tenant_a"]["tenant_id"]) not in dumped
+            assert str(seed["tenant_b"]["tenant_id"]) not in dumped
+        assert response_a.headers["etag"] != response_b.headers["etag"]
+
+        cached_a = await _request(
+            app_a,
+            "GET",
+            "/api/v1/meta/features",
+            headers={"if-none-match": response_a.headers["etag"]},
+        )
+        assert cached_a.status_code == 304
+        cached_b = await _request(
+            app_b,
+            "GET",
+            "/api/v1/meta/features",
+            headers={"if-none-match": response_b.headers["etag"]},
+        )
+        assert cached_b.status_code == 304
+        # A's validator means nothing to B: per-tenant validators never hit.
+        cross = await _request(
+            app_b,
+            "GET",
+            "/api/v1/meta/features",
+            headers={"if-none-match": response_a.headers["etag"]},
+        )
+        assert cross.status_code == 200
+    finally:
+        try:
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE module = 'courier' AND tenant_id = $1",
+                seed["tenant_a"]["tenant_id"],
+            )
+        finally:
+            await admin.close()
+        from erp_core.modules.features import (
+            invalidate_feature_cache,
+            set_feature_manifests,
+            set_feature_registry,
+        )
+        from erp_core.services import set_service_registry
+
+        set_feature_registry(None)
+        set_feature_manifests(None)
+        set_service_registry(None)
+        invalidate_feature_cache()
 
 
 async def test_tenant_openapi_never_leaks_custom_fields(seed: dict[str, Any]) -> None:

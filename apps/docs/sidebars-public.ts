@@ -34,7 +34,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Module authoring",
       link: { type: "doc", id: "authoring/index" },
-      items: ["authoring/index", "authoring/definition"],
+      items: ["authoring/index", "authoring/definition", "authoring/features"],
     },
     {
       type: "category",

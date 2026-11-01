@@ -118,8 +118,11 @@ select lives_ok(
       partition of audit.change_log for values from ('1999-02-01') to ('1999-03-01')$$,
   'can stage a second expired partition');
 
+-- Only the staged 1999 partitions are asserted: on a database created in an earlier month the previous
+-- month's partition has expired by now as well (retention 1 keeps the current month only).
 select is(
-  (select audit.drop_expired_partitions(1)),
+  (select array_agg(p order by p) from unnest(audit.drop_expired_partitions(1)) as p
+    where p like 'change_log_1999_%'),
   array['change_log_1999_01', 'change_log_1999_02'],
   'retention 1 drops both expired partitions');
 select is(
