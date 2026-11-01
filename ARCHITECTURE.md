@@ -53,6 +53,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 - **One write path.** Every write goes through the core engine so hooks, permissions, audit, and events always run. No direct client writes to business tables.
 - **Append-only for money and stock.** Financial and inventory effects are ledger entries. Balances are derived, never edited.
 - **Boring infrastructure.** Prefer PostgreSQL features (queues, cron, LISTEN/NOTIFY, RLS) over adding new infrastructure until scale demands it.
+- **One codebase, two ways to run it.** JustERP must be easy to self-host (a few commands, one tenant, no outside accounts) and must also run as a hosted multi-tenant service operated by the maintainer for everyone, with modules installed at runtime. Neither is a fork or a special case of the other (9.15).
 
 ---
 
@@ -175,6 +176,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 - **Tenant custom fields** live in a `custom` JSONB column, described by metadata, with optional per-tenant partial expression indexes (see Section 6).
 - **Isolation** is enforced twice: in the engine (every query filtered) and in PostgreSQL via RLS (safety net).
 - A **dedicated tier** (one Supabase project per large customer) can run the same code later, because nothing in the design assumes multiple tenants share a database.
+- **Self-hosting is the one-tenant case** of the same system, and the hosted service is the many-tenant case: nothing may assume either a single tenant or a fixed, build-time module set (9.15).
 
 ---
 
@@ -900,6 +902,36 @@ A distribution is the set of modules built into one deployment. **Named distribu
 ### 9.14 API reference UI
 
 The API serves **ReDoc**, not Swagger UI, at `/docs` (self-hosted bundle, no CDN, MIT license) for the deployment's static document and the per-tenant document; the Docusaurus API reference stays generated from the same OpenAPI document.
+
+### 9.15 Delivery models: self-hosted and the hosted service
+
+Directive: JustERP is delivered in two ways from **one codebase and the same images**. Both are first-class, and neither may be weakened to serve the other.
+
+**Self-hosted: easy by design.** Anyone can run it on their own infrastructure.
+
+- A working system from a fresh machine in a few commands: a documented quick start on the `standard` distribution with one Compose file (Helm for Kubernetes). No account anywhere, no external service required, no CDN, no phone-home.
+- Sensible defaults and a small, validated configuration (environment variables with an example file). Bring your own Postgres/Supabase or use the bundled local stack. S3, SMTP and other external services are optional: the features that need them report themselves unavailable (9.12) instead of failing.
+- Upgrade by pulling a newer image; migrations are forward-only and run as a job. Backup and restore are documented, and a health check says what is wrong.
+- A self-hosted install is the multi-tenant system with one tenant (more are allowed). It chooses its modules at build time (9.13) and may add trusted modules at runtime (below).
+- CI proves the quick start: boot the `standard` distribution from the Compose file and run a smoke test.
+
+**Hosted service, operated by the maintainer for everyone.** The same platform as a multi-tenant SaaS.
+
+- Self-service tenant sign-up and provisioning; tenant lifecycle (create, suspend, export, delete) with per-tenant data export and erasure; plans and quotas (users, storage, API rate, job concurrency) with metering hooks; a platform-admin operator console on the Platform API, separate from tenant administration; the optional dedicated tier (5).
+- Tenants cannot affect each other: tenant-scoped storage prefixes, queues, caches, logs and metrics, per-tenant rate limits and job concurrency, and RLS as the safety net (5).
+- Customers enable modules for themselves at runtime from a catalog (per-tenant enablement, 9.7), and **modules are installed at runtime**: the operator adds or upgrades a module without rebuilding the platform image.
+- Hosted-only concerns (sign-up, plans, billing, the operator console UI) are optional modules of their own, absent from self-hosted builds (strict absence, 9.11). The hosted service is the platform plus a distribution plus operations configuration, never a fork.
+
+**Two switches for modules.** The **build** decides what a process can load (9.8, 9.13); the **runtime** decides what is installed in the database and enabled for each tenant (9.7). The hosted service needs the runtime switch to grow without a rebuild:
+
+1. **Artifact.** A module is a versioned, signed package (Python distribution, manifest, migrations, built frontend bundle) held in a module store. The format is decided in section 27.
+2. **Install, upgrade, uninstall** are Platform API jobs (they exist): validate the manifest and the dependency and feature resolution against the running platform version, run the module's migrations (forward-only, idempotent, short lock timeouts, online-safe), and register it in `meta.installed_module`. Installing enables nothing for any tenant. Uninstall keeps tenant data unless a purge is explicitly requested.
+3. **Activation.** API and worker replicas pick up new or changed modules through a rolling reload (the registry change is signalled with NOTIFY, replicas drain and reload, no downtime), and the web app loads a module's frontend bundle at runtime instead of from the build. A module becomes visible to tenants once the operator marks it available, and active for a tenant when that tenant enables it.
+4. **Compatibility.** A module declares the platform range it supports and installs outside it are refused. During a rollout replicas run different module sets, so migrations are additive first (expand, then contract) and every request path must tolerate a module that is installed but not yet loaded.
+
+**Trust boundary.** In-process modules run with the platform's privileges and can read every tenant's rows. On the hosted service only first-party or vetted, signed modules are installed in-process. Customer-written and third-party code runs out of process as remote modules with a scoped service principal (14) or in the script sandbox (10.8), never in the shared API and worker processes. A self-hosting operator may install whatever they choose; the trust level is theirs.
+
+**What this asks of every change.** Nothing in the kernel or a module assumes a single tenant, a build-time-only module set, or a particular host. Per-tenant state is always tenant-scoped. Module installs and upgrades are re-runnable jobs. No feature depends on a hosted-only service, and none depends on being self-hosted. Both the quick-start smoke test and the multi-tenant isolation tests stay green.
 
 ## 10. Extension Mechanisms
 
@@ -1782,7 +1814,7 @@ Standalone module repositories run the same levels with `erp test` (9.10), inclu
 - **RLS forced** on all tenant tables, including for the table owner.
 - **No raw SQL from users:** filters and reports compile from whitelisted metadata.
 - **Expressions are parsed,** never `eval`'d (frontend and backend).
-- **Module trust:** only first-party code runs in-process. Third-party code runs as remote modules or in the script sandbox.
+- **Module trust:** only first-party code runs in-process. Third-party code runs as remote modules or in the script sandbox. On the hosted multi-tenant service only first-party or vetted, signed modules are installed in-process, because in-process code can read every tenant's data (9.15).
 - **Secrets:** stored in a secrets manager or Supabase Vault, never in metadata or module YAML.
 - **Signed webhooks** with timestamps for replay protection, both directions.
 - **Rate limiting** per user, tenant, and service account.
@@ -2078,7 +2110,9 @@ erp tenant enable acme quality
 
 | Decision                | Options                                                  | Recommendation                                                                                                   |
 | ----------------------- | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Frontend module loading | Build-time vs runtime                                    | Build-time first                                                                                                 |
+| Frontend module loading | Build-time vs runtime                                    | Build-time for self-hosted builds; runtime loading is required for the hosted service (9.15)                     |
+| Runtime module install  | Module artifact format and store (wheel + OCI, signed)   | Signed wheel plus a built frontend bundle in a module store; decide before the hosted service opens (9.15)       |
+| Hosted-service modules  | Vetted first-party only vs a reviewed third-party tier   | First-party and vetted modules in-process; everything else as remote modules (9.15)                              |
 | Queue backend           | pgmq vs Redis-based                                      | pgmq first, swap behind `@job` if needed                                                                         |
 | Script sandbox runtime  | JS isolate service vs WebAssembly                        | Decide in Phase 4; automation rules first                                                                        |
 | Child table storage     | Separate tables vs JSONB arrays                          | Separate tables (queryable, reportable)                                                                          |
