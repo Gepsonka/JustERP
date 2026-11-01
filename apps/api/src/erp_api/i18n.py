@@ -22,7 +22,6 @@ from erp_core.i18n.registry import (
     canonical_tag,
     fallback_chain,
     find_language,
-    is_supported,
     negotiate_language,
     parse_accept_language,
 )
@@ -122,16 +121,17 @@ def localize_detail(exc: BaseException, *, language: str) -> str:
 
 async def fetch_tenant_language(
     connection: Any, *, tenant_id: UUID
-) -> tuple[str, list[str] | None]:
-    """Tenant default language and configured allowed list (None = all)."""
+) -> tuple[str | None, list[str] | None]:
+    """Tenant default language (None = no opinion) and allowed list (None = all)."""
     row = await connection.fetchrow(
         "SELECT default_language, allowed_languages FROM core.tenant WHERE id = $1",
         tenant_id,
     )
     if row is None:
-        return "en", None
-    return str(row["default_language"] or "en"), (
-        list(row["allowed_languages"]) if row["allowed_languages"] is not None else None
+        return None, None
+    return (
+        str(row["default_language"]) if row["default_language"] else None,
+        list(row["allowed_languages"]) if row["allowed_languages"] is not None else None,
     )
 
 
@@ -154,7 +154,11 @@ async def resolve_request_language(
     user_id: UUID | None,
     accept_language: str | None,
 ) -> str:
-    """Full resolution order: user, tenant default, Accept-Language, en."""
+    """Full resolution order: user, tenant default, Accept-Language, en.
+
+    An unset tenant default (None) contributes nothing, so the request
+    language applies until an admin chooses — every step stays live.
+    """
     default, configured = await fetch_tenant_language(connection, tenant_id=tenant_id)
     user_language: str | None = None
     if user_id is not None:
@@ -172,21 +176,25 @@ async def fetch_string_overrides(
     Covers metadata paths under the entity (``<entity>.fields.…``) and
     catalog keys; the chain merge (requested → base) happens in
     :func:`merge_overrides`. RLS scopes the read to the current tenant.
+    An empty ``entity_key`` returns every override (the frontend string
+    merge layers tenant values over both kernel and module catalogs).
     """
-    rows = await connection.fetch(
-        "SELECT target, payload FROM meta.customization"
-        " WHERE kind = 'string_override' AND NOT is_orphaned"
-        " AND (target = $1 OR target LIKE $2)",
-        label_path(entity_key),
-        f"{entity_key}.%",
-    )
-    catalog_rows = await connection.fetch(
-        "SELECT target, payload FROM meta.customization"
-        " WHERE kind = 'string_override' AND NOT is_orphaned"
-        " AND target NOT LIKE '%.%'"
-    )
+    if entity_key:
+        # The entity label path (``<entity>.label``) starts with the same
+        # prefix, so one LIKE covers every metadata path under the entity.
+        rows = await connection.fetch(
+            "SELECT target, payload FROM meta.customization"
+            " WHERE kind = 'string_override' AND NOT is_orphaned"
+            " AND target LIKE $1",
+            f"{entity_key}.%",
+        )
+    else:
+        rows = await connection.fetch(
+            "SELECT target, payload FROM meta.customization"
+            " WHERE kind = 'string_override' AND NOT is_orphaned"
+        )
     merged: list[dict[str, Any]] = []
-    for row in (*rows, *catalog_rows):
+    for row in rows:
         payload = row["payload"]
         if isinstance(payload, str):
             import json
@@ -209,9 +217,6 @@ async def fetch_string_overrides(
         [item for item in merged if item["language"] in chain], language=language
     )
 
-
-def label_path(entity_key: str) -> str:
-    return f"{entity_key}.label"
 
 
 def validate_user_language(tag: str, configured: list[str] | None) -> str:
@@ -279,6 +284,4 @@ def validate_tenant_languages(
     effective = allowed_languages(normalized_allowed)
     if normalized_default is not None and normalized_default not in effective:
         raise fail(f"{normalized_default!r} is not in the allowed languages")
-    if not is_supported(normalized_default or "en"):
-        raise fail(f"unsupported default language {default!r}")
     return normalized_default, normalized_allowed

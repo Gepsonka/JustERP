@@ -35,7 +35,7 @@ class TenantLanguageOut(BaseModel):
     id: UUID
     name: str
     slug: str
-    default_language: str
+    default_language: str | None
     allowed_languages: list[str] | None
 
 

@@ -11,6 +11,8 @@ language by the web app.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
@@ -25,7 +27,12 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from erp_api.i18n import fetch_tenant_language, fetch_user_language
+from erp_api.i18n import (
+    fetch_string_overrides,
+    fetch_tenant_language,
+    fetch_user_language,
+    resolve_request_language,
+)
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
@@ -50,7 +57,7 @@ class LanguageListOut(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     languages: list[LanguageOut]
-    default_language: str
+    default_language: str | None
     allowed_languages: list[str]
     current: str
 
@@ -107,3 +114,54 @@ async def list_languages(
     return JSONResponse(
         content=payload.model_dump(mode="json"), headers={"Content-Language": current}
     )
+
+
+class StringsOut(BaseModel):
+    """Tenant string overrides for one language (issue #254 §4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    language: str
+    strings: dict[str, str]
+
+
+@router.get(
+    "/strings",
+    response_model=StringsOut,
+    summary="Show the tenant's string overrides for one language",
+    description=(
+        "Merged ``string_override`` values keyed by catalog key or metadata "
+        "path for the requested language (requested, then base language). "
+        "The web app layers these over the static catalogs so a tenant "
+        "admin can override any string for their tenant only."
+    ),
+    responses={401: {"description": "Missing or invalid token."}},
+)
+async def read_strings(
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    language: str | None = None,
+) -> JSONResponse:
+    """Return the tenant's winning override per string for a language."""
+    tenant_id = UUID(ctx.tenant_id)
+    try:
+        user_id = UUID(ctx.user_id)
+    except ValueError:
+        user_id = None
+    resolved = language or await resolve_request_language(
+        tx.connection,
+        tenant_id=tenant_id,
+        user_id=user_id,
+        accept_language=request.headers.get("accept-language"),
+    )
+    overrides = await fetch_string_overrides(tx.connection, entity_key="", language=resolved)
+    payload = StringsOut(language=resolved, strings=overrides)
+    body = payload.model_dump(mode="json")
+    etag = hashlib.sha256(
+        json.dumps(body, sort_keys=True).encode(), usedforsecurity=False
+    ).hexdigest()[:16]
+    quoted = f'"{resolved}:{etag}"'
+    if request.headers.get("if-none-match") == quoted:
+        return JSONResponse(status_code=304, content=None, headers={"ETag": quoted})
+    return JSONResponse(content=body, headers={"ETag": quoted, "Content-Language": resolved})
