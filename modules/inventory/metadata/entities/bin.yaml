@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Bin: the read-only balance cache of the stock ledger (issue #50,
+# ARCHITECTURE.md §20: "Never store a balance you cannot rebuild"). Its
+# table is the generated `<entry table>_balance` cache that
+# `erp_core.ledger.post_entries` and `ledger.rebuild_balances` maintain;
+# nothing else ever writes it. Every grant on this entity is read-only
+# (permissions.yaml), so the generic API can list and inspect balances
+# but never change one — drift is repaired by the rebuild, not by edits.
+entity: Bin
+module: inventory
+table: inventory.stock_ledger_entry_balance
+label: Bin
+submittable: false
+search_fields: []
+fields:
+  - name: warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Warehouse
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    read_only: true
+    in_list_view: true

@@ -1,0 +1,15 @@
+# Bin list view (ARCHITECTURE.md §7.4): the read-only stock balance
+# cache. No form view — balances are rebuilt from the ledger, never
+# edited.
+view: Bin.list
+entity: inventory.Bin
+type: list
+layout:
+  - table:
+      id: tbl_bins
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_warehouse, field: warehouse }
+      - column: { id: c_item, field: item }
+      - column: { id: c_qty, field: qty }

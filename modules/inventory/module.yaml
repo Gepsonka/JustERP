@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: inventory
+title: Inventory
+version: 0.1.0
+python_package: erp_inventory
+depends:
+  - core >=0.1
+application: true
+category: Stock
+summary: Stock items, warehouses, stock entries and balances on the ledger framework
+icon: Package
+provides:
+  features: [inventory.stock]
+uses:
+  - feature: masterdata.uom
+    fallback: skip
+    reason: Validate item UOM codes against master data units when that module is enabled
+# Stable top-level prefix for the stock balance route (ARCHITECTURE.md
+# §9.11): the module router mounts here in addition to /api/v1/m/inventory
+# so the paths other modules and the web client use never change.
+api_prefix: /api/v1/inventory
+navigation:
+  - label: Items
+    icon: Package
+    entity: inventory.Item
+    section: Inventory
+  - label: Warehouses
+    icon: Warehouse
+    entity: inventory.Warehouse
+    section: Inventory
+  - label: Stock Entries
+    icon: ArrowLeftRight
+    entity: inventory.StockEntry
+    section: Inventory
+  - label: Stock Balance
+    icon: Scale
+    entity: inventory.Bin
+    section: Inventory
+  - label: Stock Ledger
+    icon: BookOpen
+    entity: inventory.StockLedgerEntry
+    section: Inventory

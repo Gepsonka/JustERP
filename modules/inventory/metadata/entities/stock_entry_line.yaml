@@ -1,0 +1,33 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Stock Entry Line: one movement of one item (issue #50). A child table
+# (`is_child`): rows are written only through the parent Stock Entry's
+# `lines` field, never directly, and freeze once the entry is submitted
+# (the child lifecycle guard). Per-type warehouse rules (receipt needs a
+# target, issue a source, transfer both and different) are enforced by
+# the submit path, which reads these rows from the database.
+entity: StockEntryLine
+module: inventory
+table: inventory.stock_entry_line
+label: Stock Entry Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: source_warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Source warehouse
+
+  - name: target_warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Target warehouse

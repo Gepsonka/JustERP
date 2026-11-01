@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Warehouse: where stock lives (issue #50). Tenant-scoped; the name is
+# the business key (unique per tenant). `parent_warehouse` builds a
+# warehouse tree (cycles are refused by the write path); `company` is an
+# optional link to the kernel's `core.Company` — every module may rely
+# on the kernel (ARCHITECTURE.md §9.11).
+entity: Warehouse
+module: inventory
+table: inventory.warehouse
+label: Warehouse
+submittable: false
+naming:
+  series: "WH-.#####"
+title_field: warehouse_name
+search_fields: [warehouse_name]
+fields:
+  - name: warehouse_name
+    type: data
+    label: Warehouse name
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: parent_warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Parent warehouse
+    in_list_view: true
+
+  - name: company
+    type: link
+    target: core.Company
+    label: Company
+
+  - name: disabled
+    type: check
+    label: Disabled
+    default: false
+    in_list_view: true
+    in_filter: true

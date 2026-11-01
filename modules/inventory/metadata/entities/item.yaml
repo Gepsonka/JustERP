@@ -1,0 +1,63 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Item: stock or service master record (issue #50). Tenant-scoped like
+# every inventory entity; `item_code` is the business key (unique per
+# tenant). `uom` stays a plain text code: the optional masterdata module
+# is only a `uses` feature dependency (ARCHITECTURE.md §9.12), so a link
+# field must not target it — the submit path validates the code against
+# `masterdata.Uom` only when that module is enabled, and skips otherwise.
+entity: Item
+module: inventory
+table: inventory.item
+label: Item
+submittable: false
+naming:
+  series: "ITEM-.#####"
+title_field: item_name
+search_fields: [item_code, item_name]
+fields:
+  - name: item_code
+    type: data
+    label: Item code
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: item_name
+    type: data
+    label: Item name
+    required: true
+    in_list_view: true
+
+  - name: description
+    type: text
+    label: Description
+
+  - name: uom
+    type: data
+    label: UOM
+    in_list_view: true
+    in_filter: true
+
+  - name: is_stock_item
+    type: check
+    label: Stock item
+    default: true
+    in_list_view: true
+    in_filter: true
+
+  - name: reorder_level
+    type: quantity
+    label: Reorder level
+    in_list_view: true
+
+  - name: reorder_qty
+    type: quantity
+    label: Reorder quantity
+
+  - name: disabled
+    type: check
+    label: Disabled
+    default: false
+    in_list_view: true
+    in_filter: true

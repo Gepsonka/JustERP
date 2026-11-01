@@ -1,0 +1,140 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the inventory module (ARCHITECTURE.md §15.2,
+# issue #50). Tenant Admin holds every right on the writable entities;
+# Stock Manager holds the full stock set; Stock User reads everything
+# and creates + submits Stock Entries (draft edits stay with the
+# managers). Bin and Stock Ledger Entry are read-only for everyone —
+# balances rebuild from the ledger, they are never edited.
+permissions:
+  - entity: inventory.Item
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.Item
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.Item
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: inventory.Warehouse
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.Warehouse
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.Warehouse
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: inventory.StockEntry
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.StockEntry
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.StockEntry
+    role: Stock User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: inventory.StockEntryLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.StockEntryLine
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: inventory.StockEntryLine
+    role: Stock User
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+  - entity: inventory.Bin
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: inventory.Bin
+    role: Stock Manager
+    permlevel: 0
+    read: true
+  - entity: inventory.Bin
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: inventory.StockLedgerEntry
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: inventory.StockLedgerEntry
+    role: Stock Manager
+    permlevel: 0
+    read: true
+  - entity: inventory.StockLedgerEntry
+    role: Stock User
+    permlevel: 0
+    read: true
