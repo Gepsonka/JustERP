@@ -50,6 +50,7 @@ from erp_api.resource.compiled import (
     _flush_hook_side_effects,
     _qualified,
     _reject_unwritable_fields,
+    reject_ledger_write,
     share_field_union,
     user_permission_link_defaults,
 )
@@ -336,6 +337,7 @@ async def create_document(
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    reject_ledger_write(entity_key, compiled, action="create")
     _require_parent_entity(bundle, entity_key, "create")
     levels = _field_levels(compiled)
     _reject_unwritable_fields(
@@ -495,6 +497,7 @@ async def patch_document(
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    reject_ledger_write(entity_key, compiled, action="patch")
     _require_parent_entity(bundle, entity_key, "patch")
     current = await read_document(engine, entity_key, document_id)
     status = int(current["docstatus"])

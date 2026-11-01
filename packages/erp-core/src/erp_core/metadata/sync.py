@@ -21,9 +21,10 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
@@ -259,6 +260,111 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                     f"{source}: fields[{index}] type 'table' stores its rows in the"
                     " child table, so 'storage' must be 'virtual'"
                 )
+    if data.get("ledger") is not None:
+        _validate_ledger(data["ledger"], fields, data, source)
+
+
+#: Columns the posting service manages on every ledger table (migration
+#: 0048 adds them): entity metadata must not declare fields under these names.
+_LEDGER_RESERVED_FIELDS: Final = frozenset(
+    {"source_entity", "source_id", "reversal_of", "is_reversal"}
+)
+
+#: Field types a ledger amount may sum: the balance cache stores numerics.
+_LEDGER_AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
+
+#: Field types that can never be a ledger dimension (no stored column).
+_LEDGER_NON_DIMENSION_TYPES: Final = frozenset({"table", "computed"})
+
+
+def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], source: str) -> None:
+    """Validate the ``ledger`` block of one entity (issue #46, ARCHITECTURE.md §20).
+
+    Dimensions and amounts must name declared column fields (amounts must
+    be numeric); a field cannot serve as both; the service-managed link
+    columns are reserved; and a ledger is never submittable, a singleton,
+    or a child table (ledger rows are inserted by ``post_entries`` and
+    carry no docstatus lifecycle of their own).
+    """
+    entity_name = data.get("entity", "?")
+    if not isinstance(ledger, dict):
+        raise MetadataValidationError(f"{source}: 'ledger' must be a mapping")
+    unknown = sorted(set(ledger) - {"dimensions", "amounts", "allow_negative"})
+    if unknown:
+        raise MetadataValidationError(f"{source}: unknown ledger option(s): {', '.join(unknown)}")
+    for lifecycle in ("submittable", "singleton", "is_child"):
+        if bool(data.get(lifecycle, False)):
+            raise MetadataValidationError(
+                f"{source}: entity {entity_name!r} declares 'ledger' and"
+                f" {lifecycle!r}: ledger rows are append-only entries written"
+                " by the posting service, never lifecycle documents"
+            )
+    by_name: dict[str, Any] = {
+        item["name"]: item
+        for item in fields
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    reserved = sorted(set(by_name) & _LEDGER_RESERVED_FIELDS)
+    if reserved:
+        raise MetadataValidationError(
+            f"{source}: field(s) {', '.join(reserved)} are reserved for the"
+            " ledger posting links (source_entity, source_id, reversal_of,"
+            " is_reversal) and cannot be declared on a ledger entity"
+        )
+    dimensions = ledger.get("dimensions")
+    amounts = ledger.get("amounts")
+    for key, value in (("dimensions", dimensions), ("amounts", amounts)):
+        if not isinstance(value, list) or not value:
+            raise MetadataValidationError(
+                f"{source}: 'ledger.{key}' must be a non-empty list of field names"
+            )
+        for name in value:
+            if not isinstance(name, str) or not name.strip():
+                raise MetadataValidationError(
+                    f"{source}: 'ledger.{key}' must be a non-empty list of field names"
+                )
+        duplicates = sorted({name for name in value if value.count(name) > 1})
+        if duplicates:
+            raise MetadataValidationError(
+                f"{source}: 'ledger.{key}' lists {', '.join(duplicates)} more than once"
+            )
+    overlap = sorted(set(dimensions) & set(amounts))
+    if overlap:
+        raise MetadataValidationError(
+            f"{source}: field(s) {', '.join(overlap)} cannot be both a"
+            " ledger dimension and a ledger amount"
+        )
+    for name in dimensions:
+        field = by_name.get(name)
+        if field is None:
+            raise MetadataValidationError(
+                f"{source}: ledger dimension {name!r} is not a field of entity {entity_name!r}"
+            )
+        if (
+            field.get("type") in _LEDGER_NON_DIMENSION_TYPES
+            or field.get("storage", "column") != "column"
+        ):
+            raise MetadataValidationError(
+                f"{source}: ledger dimension {name!r} must be a stored column"
+                " field (no table, computed, or custom/virtual field)"
+            )
+    for name in amounts:
+        field = by_name.get(name)
+        if field is None:
+            raise MetadataValidationError(
+                f"{source}: ledger amount {name!r} is not a field of entity {entity_name!r}"
+            )
+        if (
+            field.get("type") not in _LEDGER_AMOUNT_TYPES
+            or field.get("storage", "column") != "column"
+        ):
+            raise MetadataValidationError(
+                f"{source}: ledger amount {name!r} must be a numeric column"
+                f" field (one of {sorted(_LEDGER_AMOUNT_TYPES)})"
+            )
+    allow_negative = ledger.get("allow_negative", False)
+    if type(allow_negative) is not bool:
+        raise MetadataValidationError(f"{source}: 'ledger.allow_negative' must be true or false")
 
 
 def _validate_fixed_naming(naming: Any, source: str) -> None:
