@@ -159,6 +159,34 @@ def test_ensure_contributions_is_idempotent() -> None:
     assert config_kind_names() == before
 
 
+async def test_register_modules_rejects_duplicate_kind() -> None:
+    """Two modules claiming one kind name fail fast at startup (issue #224)."""
+    from erp_core.modules.manifest import ModuleManifest
+    from erp_core.modules.registration import (
+        Module,
+        ModuleEntry,
+        register_modules,
+    )
+
+    class _Clashing(Module):
+        name = "scratch_clash_mod"
+        config_kinds = (_scratch_kind(name="scratch_clash_kind"),)
+
+    other = _scratch_kind(name="scratch_clash_kind")
+    register_config_kind(other, module="scratch_other")
+    try:
+        entries = {
+            "scratch_clash_mod": ModuleEntry(
+                manifest=ModuleManifest(name="scratch_clash_mod", version="0"),
+                module=_Clashing(),
+            )
+        }
+        with pytest.raises(ModuleRegistrationError, match="scratch_clash_kind"):
+            await register_modules(entries)
+    finally:
+        unregister_config_kind("scratch_clash_kind", module="scratch_other")
+
+
 def test_identify_disambiguates_duplicate_keys() -> None:
     """Two rows sharing the natural key gain a fingerprint suffix (roles kind)."""
     items = [{"name": "Support"}, {"name": "Support"}]
