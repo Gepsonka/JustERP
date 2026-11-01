@@ -27,7 +27,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.filters import FieldType, FilterField, compile_filter
+from erp_core.filters import FieldType, FilterField, compile_filter, tree_scope_for_table
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from fastapi import Depends, status
 from fastapi.routing import APIRouter
@@ -166,10 +166,20 @@ def _check_columns(columns: list[str] | None, document: CompiledEntity) -> list[
 
 def _filter_fields(document: CompiledEntity) -> dict[str, FilterField]:
     """Filterable fields of one entity as ``compile_filter`` specs."""
+    scope = (
+        tree_scope_for_table(
+            document.table,
+            parent=document.tree.parent,
+            max_depth=document.tree.max_depth,
+        )
+        if document.tree is not None
+        else None
+    )
     specs: dict[str, FilterField] = {}
     for field in document.fields:
         if field.type in _NON_FILTERABLE_TYPES:
             continue
+        tree = scope if scope is not None and field.name == scope.parent_column else None
         if field.storage == "custom":
             specs[field.name] = FilterField(name=field.name, column="custom", custom_key=field.name)
         else:
@@ -177,12 +187,13 @@ def _filter_fields(document: CompiledEntity) -> dict[str, FilterField]:
                 name=field.name,
                 column=field.name,
                 fieldtype=_FILTERABLE_FIELDTYPES.get(field.type, "text"),
+                tree=tree,
             )
     return specs
 
 
 def _check_saved_filters(
-    saved: list[SavedFilter], document: CompiledEntity
+    saved: list[SavedFilter], document: CompiledEntity, *, tenant_id: UUID
 ) -> list[dict[str, Any]]:
     if len(saved) > _MAX_SAVED_FILTERS:
         raise errors.ValidationError(
@@ -224,8 +235,10 @@ def _check_saved_filters(
                 ],
             )
         # The real validator: unknown fields, bad operators, and over-deep
-        # trees fail here with a 400 naming the problem.
-        compile_filter(entry.filter, fields=specs)
+        # trees fail here with a 400 naming the problem. Tree walks are
+        # tenant-scoped at execution; validation binds the caller's tenant
+        # so the same leaf compiles (unknown ids only fail at list time).
+        compile_filter(entry.filter, fields=specs, tenant_id=tenant_id)
         cleaned.append({"name": name, "filter": entry.filter})
     return cleaned
 
@@ -316,7 +329,9 @@ async def write_preferences(
     user_id = _caller_user_id(ctx)
     settings: dict[str, Any] = {
         "columns": _check_columns(body.columns, document),
-        "saved_filters": _check_saved_filters(body.saved_filters, document),
+        "saved_filters": _check_saved_filters(
+            body.saved_filters, document, tenant_id=UUID(ctx.tenant_id)
+        ),
         "default_sort": _check_sort(body.default_sort, document),
     }
     raw = json.dumps(settings, sort_keys=True, separators=(",", ":"))

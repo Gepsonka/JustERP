@@ -167,6 +167,22 @@ class TreeScope:
             )
 
 
+def tree_scope_for_table(
+    table: str, *, parent: str, max_depth: int = DEFAULT_TREE_MAX_DEPTH
+) -> TreeScope:
+    """Build the request-time :class:`TreeScope` for a tree entity (issue #263).
+
+    ``table`` is the compiled ``schema.table`` name, ``parent`` the tree's
+    parent link field and ``max_depth`` its depth limit. Metadata
+    validation guarantees the shape; a malformed table here is a
+    programmer error and fails fast instead of wiring a broken CTE.
+    """
+    schema, dot, name = table.partition(".")
+    if not dot or not schema or not name:
+        raise ValueError(f"invalid entity table {table!r}: expected 'schema.table'")
+    return TreeScope(schema=schema, table=name, parent_column=parent, max_depth=max_depth)
+
+
 @dataclass(frozen=True, slots=True)
 class FilterField:
     """One filterable field: public name, physical storage, and value type.
@@ -242,8 +258,10 @@ def compile_filter(
     )
 
 
-def compile_to_sql(fragment: ColumnElement[bool]) -> tuple[str, dict[str, Any]]:
-    """Render a compiled predicate to ``(PostgreSQL SQL, bound parameters)``.
+def compile_to_sql(
+    fragment: ColumnElement[bool] | sa.Select[Any],
+) -> tuple[str, dict[str, Any]]:
+    """Render a compiled predicate (or SELECT) to ``(PostgreSQL SQL, bound parameters)``.
 
     The SQL text holds only placeholders; user values are in the params dict.
     For tests, logging, and non-SQLAlchemy executors.

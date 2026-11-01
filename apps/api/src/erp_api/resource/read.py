@@ -12,7 +12,8 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.filters import FieldType
+from erp_core.filters import FieldType, compile_to_sql, tree_member_select, tree_scope_for_table
+from erp_core.permissions import PermissionBundle
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.attachments import attach_attachment_fields
@@ -28,6 +29,7 @@ from erp_api.resource.common import (
     _row_to_document,
 )
 from erp_api.resource.compiled import (
+    CompiledRequest,
     EngineHandle,
     _bundle_for,
     _ensure_any_grant,
@@ -129,13 +131,20 @@ def _escape_like(value: str) -> str:
 
 
 async def search_documents(
-    engine: EngineHandle, entity_key: str, *, q: str | None, limit: int
+    engine: EngineHandle,
+    entity_key: str,
+    *,
+    q: str | None,
+    limit: int,
+    filters: str | None = None,
 ) -> dict[str, Any]:
     """Autocomplete search over an entity's ``search_fields`` (§12).
 
     Returns only ``id``/``name`` plus the entity's readable ``search_fields``
     and title field, ranked by name. Tenant scope, the soft-delete guard,
-    record rules and permlevels apply exactly as in reads and lists.
+    record rules and permlevels apply exactly as in reads and lists; an
+    optional ``filters`` DSL (including ``descendant_of``) narrows the
+    candidates before matching.
     """
     if not 1 <= limit <= _SEARCH_LIMIT_MAX:
         raise errors.ValidationError(
@@ -208,6 +217,12 @@ async def search_documents(
     ]
     select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
     clauses = ["tenant_id = $1", "deleted_at IS NULL", f"({' OR '.join(matchers)}) "]
+    filter_sql, filter_params = await _compile_list_filter(
+        engine, bundle=bundle, grants=grants, filters=filters
+    )
+    if filter_sql is not None:
+        clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
+        params.extend(filter_params)
     record_clause, record_params = await _record_clause(
         engine, grants, spec, entity_key, "read", offset=len(params)
     )
@@ -475,3 +490,120 @@ async def list_documents(
         else None
     )
     return {"items": items, "next_cursor": next_cursor}
+
+
+async def _require_tree_bundle(
+    engine: EngineHandle, entity_key: str
+) -> tuple[CompiledRequest, PermissionBundle]:
+    """Load the compiled bundle for a tree endpoint (issue #263).
+
+    Unknown entities are 404 (via ``_read_spec``); non-tree entities are
+    a 400 naming the entity; callers without any read grant are 403.
+    Returns the bundle with its read grants for the endpoint to reuse.
+    """
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    if bundle.entity.tree is None:
+        raise errors.ValidationError(
+            f"Unknown tree entity {entity_key!r}: children and ancestors"
+            " are only available on entities declaring 'tree'",
+            field_errors=[{"field": "entity", "message": "entity is not a tree"}],
+        )
+    grants = await _bundle_for(engine, entity_key)
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    return bundle, grants
+
+
+async def _require_visible_document(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    entity_key: str,
+    document_id: UUID,
+) -> None:
+    """404 unless the document is visible to the caller (read path parity).
+
+    Mirrors :func:`read_document`'s gate: the row must exist in the
+    caller's tenant, be live, and pass the record rules (a share opens
+    its document the same way). Missing, deleted, foreign or hidden
+    rows are all 404, never a leak.
+    """
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=3)
+    query = (
+        f"SELECT 1 FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+    )
+    params: list[Any] = [document_id, engine.tenant_id, *extra]
+    if clause is not None:
+        query += f" AND {clause}"
+    row = await engine.tx.connection.fetchrow(query, *params)
+    if row is None:
+        raise errors.NotFound(
+            f"Unknown {entity_key} document {document_id}",
+            code="not_found",
+            params={"entity": entity_key},
+        )
+
+
+async def list_child_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    fields: str | None,
+    order_by: str | None,
+    limit: int,
+    cursor: str | None,
+) -> dict[str, Any]:
+    """List the direct children of one tree document (issue #263, §12).
+
+    Permission-checked like a read (403 without any read grant, 404 when
+    the parent is missing, deleted, foreign or hidden by record rules),
+    then served by the list path, so pagination, field selection and
+    record rules apply exactly as in lists.
+    """
+    bundle, grants = await _require_tree_bundle(engine, entity_key)
+    assert bundle.entity.tree is not None
+    await _require_visible_document(engine, bundle, grants, entity_key, document_id)
+    child_filter = json.dumps(
+        {"field": bundle.entity.tree.parent, "op": "=", "value": str(document_id)}
+    )
+    return await list_documents(
+        engine,
+        entity_key,
+        filters=child_filter,
+        fields=fields,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+
+
+async def list_ancestor_documents(
+    engine: EngineHandle, entity_key: str, document_id: UUID
+) -> dict[str, Any]:
+    """List the path from one tree document to the root (issue #263, §12).
+
+    Permission-checked like a read, then walked with the same
+    tenant-scoped, depth-bounded, cycle-safe CTE the ``ancestor_of``
+    filter uses. Items come back root-first as full reads (one indexed
+    fetch per level, bounded by the entity's ``max_depth``), so field
+    visibility, shares and record rules match ``GET`` exactly.
+    """
+    bundle, grants = await _require_tree_bundle(engine, entity_key)
+    tree = bundle.entity.tree
+    assert tree is not None
+    await _require_visible_document(engine, bundle, grants, entity_key, document_id)
+    scope = tree_scope_for_table(bundle.entity.table, parent=tree.parent, max_depth=tree.max_depth)
+    members = tree_member_select(
+        scope,
+        direction="ancestors",
+        root_id=document_id,
+        include_self=False,
+        tenant_id=engine.tenant_id,
+    )
+    sql, bound = compile_to_sql(members)
+    rows = await engine.tx.connection.fetch(sql, *list(bound.values()))
+    ordered = sorted(rows, key=lambda row: int(row["depth"]), reverse=True)
+    return {
+        "items": [await read_document(engine, entity_key, UUID(str(row["id"]))) for row in ordered]
+    }
