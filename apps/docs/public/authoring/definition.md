@@ -50,19 +50,20 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 (`_normalize_field`). The entity key is always `Module.Entity`
 (`quality.QualityCheck`).
 
-| Field           | Type     | What it does                                                                                                                        |
-| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `entity`        | string   | Document type name (PascalCase by convention)                                                                                       |
-| `module`        | string   | Owning module (must match the manifest)                                                                                             |
-| `table`         | string   | Physical table as `schema.table` (schema ≈ module name)                                                                             |
-| `label`         | string   | Human-readable label                                                                                                                |
-| `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                             |
-| `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                  |
-| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row       |
-| `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation |
-| `title_field`   | string   | Field shown as the document title                                                                                                   |
-| `search_fields` | string[] | Fields the search endpoint matches                                                                                                  |
-| `fields`        | object[] | Field definitions (below)                                                                                                           |
+| Field           | Type     | What it does                                                                                                                                  |
+| --------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `entity`        | string   | Document type name (PascalCase by convention)                                                                                                 |
+| `module`        | string   | Owning module (must match the manifest)                                                                                                       |
+| `table`         | string   | Physical table as `schema.table` (schema ≈ module name)                                                                                       |
+| `label`         | string   | Human-readable label                                                                                                                          |
+| `submittable`   | boolean  | Enables draft → submitted lifecycle (`submit`/`cancel`)                                                                                       |
+| `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                            |
+| `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row                 |
+| `ledger`        | object   | Append-only ledger declaration (see [Ledgers](ledgers.md)): `{dimensions, amounts, allow_negative?}`; the table holds entries, never balances |
+| `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation           |
+| `title_field`   | string   | Field shown as the document title                                                                                                             |
+| `search_fields` | string[] | Fields the search endpoint matches                                                                                                            |
+| `fields`        | object[] | Field definitions (below)                                                                                                                     |
 
 Field flags (`_normalize_field`):
 

@@ -68,6 +68,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `is_submittable` | `boolean` |
 | `key` | `string` |
 | `label` | `string` |
+| `ledger` | `LedgerConfig \| null` |
 | `metadata_version` | `integer` |
 | `module` | `string` |
 | `naming` | `object \| null` |
@@ -388,6 +389,18 @@ Required: `id`, `operation`, `module`, `state`
 ## `JsonValue`
 
 Type: `string | integer | number | boolean | array[JsonValue] | object | null`
+
+## `LedgerConfig`
+
+Type: `object`
+
+Required: `dimensions`, `amounts`
+
+| Property | Type |
+| --- | --- |
+| `allow_negative` | `boolean` |
+| `amounts` | `array[string]` |
+| `dimensions` | `array[string]` |
 
 ## `MatrixCellSave`
 

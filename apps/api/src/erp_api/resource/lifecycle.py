@@ -41,6 +41,7 @@ from erp_api.resource.compiled import (
     _insert_outbox,
     _qualified,
     _record_clause,
+    reject_ledger_write,
 )
 from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
 from erp_api.resource.read import read_document
@@ -113,6 +114,7 @@ async def _load_for_action(
     spec = get_write_spec(str(engine.tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    reject_ledger_write(entity_key, compiled, action=action)
     _require_parent_entity(bundle, entity_key, action)
     clause, extra = await _record_clause(engine, grants, spec, entity_key, "read", offset=2)
     columns = [

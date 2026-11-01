@@ -89,6 +89,7 @@ __all__ = [
     "CompiledEntity",
     "CompiledField",
     "CompiledView",
+    "LedgerConfig",
     "MetadataCompileError",
     "compile_entity_document",
     "compute_etag",
@@ -283,6 +284,25 @@ class CompiledView(BaseModel):
     layout: list[dict[str, JsonValue]]
 
 
+class LedgerConfig(BaseModel):
+    """The compiled ``ledger`` block of an append-only entity (§20, issue #46).
+
+    ``dimensions`` key the generated ``<table>_balance`` cache, ``amounts``
+    are the numeric fields summed into it, and ``allow_negative`` decides
+    whether a posting may drive a cached balance below zero. Compiled
+    from the entity ``definition`` and validated against the final field
+    list, so a module patch or tenant customization that removes a
+    dimension fails here with the entity and layer instead of corrupting
+    postings later.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimensions: list[str] = Field(min_length=1)
+    amounts: list[str] = Field(min_length=1)
+    allow_negative: bool = False
+
+
 class CompiledEntity(BaseModel):
     """The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5)."""
 
@@ -300,6 +320,7 @@ class CompiledEntity(BaseModel):
     search_fields: list[str] = Field(default_factory=list)
     metadata_version: int
     has_attachments: bool = False
+    ledger: LedgerConfig | None = None
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
     workflow: dict[str, JsonValue] | None = None
@@ -937,6 +958,12 @@ def compile_entity_document(
             layer="entity",
         )
     field_names = {field.name for field in compiled_fields}
+    ledger = _compile_ledger(
+        definition.get("ledger") if isinstance(definition, Mapping) else None,
+        compiled_fields,
+        entity,
+        entity_key=entity_key,
+    )
     try:
         naming = (
             _compile_singleton_naming(
@@ -976,6 +1003,7 @@ def compile_entity_document(
         search_fields=[str(item) for item in search_fields],
         metadata_version=version,
         has_attachments=has_attachments,
+        ledger=ledger,
         fields=compiled_fields,
         views=stored_views,
         workflow=compiled_workflow,
@@ -1101,6 +1129,112 @@ def _compile_naming(
     if effective is None:
         return None
     return {"series": effective.series, "gap_free": effective.gap_free}
+
+
+#: Ledger amount field types: the balance cache sums numerics (issue #46).
+_LEDGER_AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
+
+#: Ledger dimensions need a stored column to group and index on.
+_LEDGER_NON_DIMENSION_TYPES: Final = frozenset({"table", "computed"})
+
+
+def _compile_ledger(
+    raw: Any,
+    fields: Sequence[CompiledField],
+    entity: Mapping[str, Any],
+    *,
+    entity_key: str,
+) -> LedgerConfig | None:
+    """Compile the ``ledger`` block from the entity definition (issue #46).
+
+    ``None`` when the entity declares no ledger. Otherwise dimensions and
+    amounts must resolve to final column fields (amounts numeric), no
+    field may serve as both, and a ledger is never submittable, a
+    singleton, or a child table. Row catalogs written by hand (or a patch
+    that drops a dimension) fail here with the entity and layer instead
+    of corrupting postings later.
+    """
+    if raw is None:
+        return None
+    layer = "ledger"
+    if not isinstance(raw, Mapping):
+        raise MetadataCompileError(
+            f"ledger block of {entity_key!r} must be a mapping",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    for lifecycle in ("is_submittable", "is_singleton", "is_child"):
+        if bool(entity.get(lifecycle, False)):
+            raise MetadataCompileError(
+                f"ledger entity {entity_key!r} cannot set {lifecycle}: ledger rows"
+                " are append-only entries written by the posting service",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    by_name = {field.name: field for field in fields}
+    dimensions = raw.get("dimensions")
+    amounts = raw.get("amounts")
+    for key, value in (("dimensions", dimensions), ("amounts", amounts)):
+        if (
+            not isinstance(value, list)
+            or not value
+            or any(not isinstance(name, str) or not name for name in value)
+        ):
+            raise MetadataCompileError(
+                f"ledger.{key} of {entity_key!r} must be a non-empty list of field names",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    assert isinstance(dimensions, list) and isinstance(amounts, list)
+    overlap = sorted(set(dimensions) & set(amounts))
+    if overlap:
+        raise MetadataCompileError(
+            f"ledger field(s) {', '.join(overlap)} of {entity_key!r} cannot be"
+            " both a dimension and an amount",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    for name in dimensions:
+        field = by_name.get(str(name))
+        if field is None:
+            raise MetadataCompileError(
+                f"ledger dimension {name!r} of {entity_key!r} is not a field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if field.type in _LEDGER_NON_DIMENSION_TYPES or field.storage != "column":
+            raise MetadataCompileError(
+                f"ledger dimension {name!r} of {entity_key!r} must be a stored column field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    for name in amounts:
+        field = by_name.get(str(name))
+        if field is None:
+            raise MetadataCompileError(
+                f"ledger amount {name!r} of {entity_key!r} is not a field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if field.type not in _LEDGER_AMOUNT_TYPES or field.storage != "column":
+            raise MetadataCompileError(
+                f"ledger amount {name!r} of {entity_key!r} must be a numeric"
+                f" column field (one of {sorted(_LEDGER_AMOUNT_TYPES)})",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    allow_negative = raw.get("allow_negative", False)
+    if type(allow_negative) is not bool:
+        raise MetadataCompileError(
+            f"ledger.allow_negative of {entity_key!r} must be true or false",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    return LedgerConfig(
+        dimensions=[str(name) for name in dimensions],
+        amounts=[str(name) for name in amounts],
+        allow_negative=allow_negative,
+    )
 
 
 def _compile_workflow(

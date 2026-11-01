@@ -118,6 +118,16 @@
             "title": "Label",
             "type": "string"
           },
+          "ledger": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LedgerConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "metadata_version": {
             "title": "Metadata Version",
             "type": "integer"
@@ -1301,6 +1311,39 @@
             "type": "null"
           }
         ]
+      },
+      "LedgerConfig": {
+        "additionalProperties": false,
+        "description": "The compiled ``ledger`` block of an append-only entity (§20, issue #46).\n\n``dimensions`` key the generated ``<table>_balance`` cache, ``amounts``\nare the numeric fields summed into it, and ``allow_negative`` decides\nwhether a posting may drive a cached balance below zero. Compiled\nfrom the entity ``definition`` and validated against the final field\nlist, so a module patch or tenant customization that removes a\ndimension fails here with the entity and layer instead of corrupting\npostings later.",
+        "properties": {
+          "allow_negative": {
+            "default": false,
+            "title": "Allow Negative",
+            "type": "boolean"
+          },
+          "amounts": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Amounts",
+            "type": "array"
+          },
+          "dimensions": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Dimensions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dimensions",
+          "amounts"
+        ],
+        "title": "LedgerConfig",
+        "type": "object"
       },
       "MatrixCellSave": {
         "additionalProperties": false,
