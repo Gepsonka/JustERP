@@ -150,6 +150,51 @@ record_rules:
 `print`, `share`, `set_user_permissions`; `filter` is a filters-DSL
 expression (see the [API guide](../api/index.md)).
 
+## Workflows (`metadata/workflows/*.yaml`, optional)
+
+An approval flow for one entity, validated by
+`schemas/workflow.schema.json` and compiled into the entity metadata.
+The example below is the reference purchase-order approval (there is no
+purchasing module yet, so run it on a scratch entity in tests):
+
+```yaml
+# metadata/workflows/purchase_order_approval.yaml
+workflow: PurchaseOrderApproval
+entity: purchasing.PurchaseOrder
+states:
+  - { name: Draft, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Pending Approval, docstatus: 0, edit_roles: [], sla_hours: 4 }
+  - { name: Approved, docstatus: 1, style: success }
+  - { name: Rejected, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Cancelled, docstatus: 2, style: danger }
+transitions:
+  - { from: Draft, name: Submit for Approval, to: Pending Approval, roles: [Purchase User] }
+  - from: Pending Approval
+    name: Approve
+    to: Approved
+    roles: [Purchase Manager]
+    condition: "doc.grand_total <= 100000"
+  - from: Pending Approval
+    name: Reject
+    to: Rejected
+    roles: [Purchase Manager, Director]
+    require_comment: true
+  - { from: Approved, name: Cancel, to: Cancelled, roles: [Purchase Manager] }
+```
+
+Rules: state names are unique and every state is reachable from the
+first (new documents start there, as drafts); transitions name a known
+`from`/`to` pair, list non-empty `roles`, and may only move docstatus
+forward the way submit/cancel do (draft to draft, draft to submitted,
+submitted to cancelled). Conditions use the safe expression language
+over `doc`, `user` and `today`. Steps run through
+`POST /api/v1/resource/{entity}/{id}/actions/{name}`: the caller needs
+the `write` grant plus a listed role, and docstatus moves run the normal
+submit/cancel hooks and emit `workflow.{state}` and
+`workflow.transition` events. `workflow_state` never writes through
+create, PATCH or import — only transitions move it — and per-state edit
+rights apply on the write path, not only in the UI.
+
 ## Migrations (`migrations/*.sql`)
 
 Forward-only, numbered (`0001_init.sql`, `0002_*.sql`, …). The platform

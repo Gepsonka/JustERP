@@ -19,6 +19,7 @@ members = [
     "justerp",
     "justerp-module-crm",
     "justerp-module-masterdata",
+    "justerp-module-webhooks",
 ]
 
 [[package]]
@@ -1267,6 +1268,11 @@ source = { editable = "modules/crm" }
 name = "justerp-module-masterdata"
 version = "0.1.0"
 source = { editable = "modules/masterdata" }
+
+[[package]]
+name = "justerp-module-webhooks"
+version = "0.1.0"
+source = { editable = "modules/webhooks" }
 
 [[package]]
 name = "librt"

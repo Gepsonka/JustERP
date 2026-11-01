@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Lead: unqualified business (issue #47). Converts to an Opportunity
+# (optionally plus a Customer and Contact) through
+# `POST /api/v1/m/crm/leads/{id}/convert`; the conversion stamps
+# `status` to Qualified and records the created documents below, and a
+# second conversion is refused with a 409 pointing at them.
+entity: Lead
+module: crm
+table: crm.lead
+label: Lead
+submittable: false
+naming:
+  series: "LEAD-.#####"
+title_field: lead_name
+search_fields: [name, lead_name, company, email]
+fields:
+  - name: lead_name
+    type: data
+    label: Name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: company
+    type: data
+    label: Company
+    in_list_view: true
+    in_filter: true
+
+  - name: email
+    type: data
+    label: Email
+    in_list_view: true
+
+  - name: phone
+    type: data
+    label: Phone
+
+  - name: source
+    type: data
+    label: Source
+    in_filter: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [New, Contacted, Qualified, Lost] }
+    default: New
+    in_list_view: true
+    in_filter: true
+
+  - name: notes
+    type: text
+    label: Notes
+
+  - name: converted_customer
+    type: link
+    target: crm.Customer
+    label: Converted customer
+
+  - name: converted_contact
+    type: link
+    target: crm.Contact
+    label: Converted contact
+
+  - name: converted_opportunity
+    type: link
+    target: crm.Opportunity
+    label: Converted opportunity

@@ -12,7 +12,3 @@ navigation:
     icon: Building2
     entity: core.Company
     section: Core
-  - label: Webhooks
-    icon: Webhook
-    entity: core.WebhookSubscription
-    section: Core

@@ -25,14 +25,3 @@ permissions:
     cancel: false
     export: true
     print: true
-  - entity: core.WebhookSubscription
-    role: Tenant Admin
-    permlevel: 0
-    read: true
-    write: true
-    create: true
-    delete: true
-    submit: false
-    cancel: false
-    export: true
-    print: true

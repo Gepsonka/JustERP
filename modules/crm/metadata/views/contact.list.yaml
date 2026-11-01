@@ -1,0 +1,14 @@
+# Contact list view (ARCHITECTURE.md §7.4).
+view: Contact.list
+entity: crm.Contact
+type: list
+layout:
+  - table:
+      id: tbl_contacts
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_contact_name, field: contact_name }
+      - column: { id: c_customer, field: customer }
+      - column: { id: c_email, field: email }
+      - column: { id: c_is_primary, field: is_primary }

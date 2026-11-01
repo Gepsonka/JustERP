@@ -1,0 +1,62 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP named distribution (distributions/<name>.yaml)",
+  "description": "Named module set for one deployment flavour (ARCHITECTURE.md §9.13). Same module entries as justerp.deploy.yaml minus deployment specifics (no image, remote_modules or defaults).",
+  "type": "object",
+  "properties": {
+    "apiVersion": { "type": "string", "const": "justerp/v1" },
+    "kind": { "type": "string", "const": "Distribution" },
+    "name": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "extends": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+    "platform": { "type": "string", "minLength": 1 },
+    "modules": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+              "source": {
+                "oneOf": [
+                  { "type": "string", "const": "builtin" },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "path": { "type": "string", "minLength": 1 }
+                    },
+                    "required": ["path"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "git": { "type": "string", "minLength": 1 },
+                      "ref": { "type": "string", "minLength": 1 }
+                    },
+                    "required": ["git", "ref"],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "package": { "type": "string", "minLength": 1 },
+                      "index": { "type": "string", "minLength": 1 }
+                    },
+                    "required": ["package"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["name"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  },
+  "required": ["apiVersion", "kind", "name", "modules"],
+  "additionalProperties": false
+}

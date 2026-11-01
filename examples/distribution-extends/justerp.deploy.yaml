@@ -1,0 +1,19 @@
+# Example: extend a named distribution and add an explicit module list.
+# Builds `standard` plus CRM: `erp build --manifest examples/distribution-extends/justerp.deploy.yaml`
+# resolves to the kernel plus CRM, with origins recorded in justerp.lock.
+# yaml-language-server: $schema=../../schemas/justerp.deploy.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: demo-extends
+version: 0.1.0
+platform: ">=0.1,<0.2"
+extends: standard
+modules:
+  - name: crm
+    source: builtin
+defaults:
+  enabled_for_new_tenants: [crm]
+image:
+  registry: local
+  name: demo-extends
+  platforms: [linux/amd64, linux/arm64]

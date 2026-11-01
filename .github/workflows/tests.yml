@@ -38,6 +38,11 @@ on:
           Run the core-only distribution gate (no non-core content)
         type: boolean
         default: false
+      standard:
+        description: >
+          Run the standard distribution gate (only listed modules)
+        type: boolean
+        default: false
       upgrade:
         description: >
           Run the metadata upgrade suite (issue #42): scratch modules
@@ -388,10 +393,27 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
-      - name: build core-only distribution (offline)
-        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/minimal-build
+      - name: build minimal distribution (offline)
+        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
       - name: assert no non-core module content
-        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build
+        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
+
+  standard:
+    if: inputs.standard
+    name: standard distribution gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: build standard distribution (offline)
+        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
+      - name: assert only listed modules present
+        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
 
   licenses:
     if: inputs.licenses

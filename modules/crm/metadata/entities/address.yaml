@@ -1,0 +1,62 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Address: linked to a Customer or a Contact (at least one; migration
+# 0002 enforces it with `ck_address_target`). `country_code` stays a
+# plain ISO code text field: when the optional masterdata module ships
+# a Country entity, a `uses` of `masterdata.country` can upgrade it to
+# a link without touching this entity's columns.
+entity: Address
+module: crm
+table: crm.address
+label: Address
+submittable: false
+naming:
+  series: "ADDR-.#####"
+title_field: address_line1
+search_fields: [name, address_line1, city, postal_code]
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    in_list_view: true
+    in_filter: true
+
+  - name: contact
+    type: link
+    target: crm.Contact
+    label: Contact
+    in_filter: true
+
+  - name: kind
+    type: select
+    label: Kind
+    options: { choices: [Billing, Shipping, Other] }
+    default: Billing
+    in_list_view: true
+    in_filter: true
+
+  - name: address_line1
+    type: data
+    label: Address line 1
+    required: true
+    in_list_view: true
+
+  - name: address_line2
+    type: data
+    label: Address line 2
+
+  - name: city
+    type: data
+    label: City
+    in_list_view: true
+    in_filter: true
+
+  - name: postal_code
+    type: data
+    label: Postal code
+
+  - name: country_code
+    type: data
+    label: Country code
+    in_list_view: true
+    in_filter: true

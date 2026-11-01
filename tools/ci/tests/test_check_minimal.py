@@ -89,3 +89,16 @@ def test_frontend_import_of_other_module_is_reported(tmp_path: Path) -> None:
     )
     failures = check.check_build(build)
     assert any("NotesModule" in failure for failure in failures)
+
+
+def test_webhook_trace_is_reported(tmp_path: Path) -> None:
+    """The optional webhooks module leaves no trace in a core-only build."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/webhooks ./modules/webhooks\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("webhooks" in failure for failure in failures)

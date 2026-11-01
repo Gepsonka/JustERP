@@ -46,10 +46,10 @@ from erp_api.resource.comments import (
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
 from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.lifecycle import (
-    _ACTION_RIGHTS,
     amend_document,
     cancel_document,
     delete_document,
+    run_workflow_transition,
     submit_document,
 )
 from erp_api.resource.read import list_documents, read_document, search_documents
@@ -488,14 +488,15 @@ async def run_lifecycle_action(
     registries: RegistriesContext,
     idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
-    """Run a lifecycle action: ``submit``, ``cancel`` or ``amend`` (§11, §12).
+    """Run a lifecycle action: ``submit``, ``cancel``, ``amend`` (§11) or a
+    workflow transition (§16).
 
+    Workflow transitions match by transition name; they check the caller's
+    roles, the condition, the optimistic lock and ``require_comment``.
     Accepts ``Idempotency-Key`` (issue #104): redelivering a ``submit`` after
     a timeout replays instead of double-submitting.
     """
     del idempotency_key  # documented via OpenAPI; read from headers in claim
-    if action not in _ACTION_RIGHTS:
-        raise errors.NotFound(f"Unknown {entity} action {action!r}")
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
@@ -510,8 +511,10 @@ async def run_lifecycle_action(
         document = await submit_document(engine, entity, wanted, body)
     elif action == "cancel":
         document = await cancel_document(engine, entity, wanted, body)
-    else:
+    elif action == "amend":
         document = await amend_document(engine, entity, wanted, body)
+    else:
+        document = await run_workflow_transition(engine, entity, wanted, action, body)
     if key is not None:
         await complete_for_request(tx, ctx, key, status_code=200, body=document)
     return JSONResponse(content=document)

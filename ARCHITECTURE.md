@@ -1249,7 +1249,7 @@ async def nightly_reorder_check(ctx): ...
 
 ### 13.4 Outbound webhooks
 
-Tenants subscribe to event types in the admin UI. Deliveries are signed (`X-ERP-Signature: HMAC-SHA256`), retried with exponential backoff, and logged in `events.delivery_log`.
+Tenants subscribe to event types in the admin UI. Deliveries are signed (`X-ERP-Signature: HMAC-SHA256`), retried with exponential backoff, and logged in `webhooks.delivery_log` (optional `webhooks` module, §9.11).
 
 ### 13.5 Inbound integrations
 

@@ -51,7 +51,14 @@ const sidebars: SidebarsConfig = {
         "api/access",
         "custom-fields",
         "theme",
+        "workflows",
       ],
+    },
+    {
+      type: "category",
+      label: "Modules",
+      link: { type: "doc", id: "modules/crm" },
+      items: ["modules/crm"],
     },
     {
       type: "category",

@@ -1,0 +1,36 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: WebhookSubscription
+module: webhooks
+table: webhooks.webhook_subscription
+label: Webhook subscription
+submittable: false
+naming:
+  series: "WH-.#####"
+title_field: title
+search_fields: [title, target_url]
+fields:
+  - name: title
+    type: data
+    label: Subscription title
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: target_url
+    type: data
+    label: Target URL
+    required: true
+    in_list_view: true
+
+  - name: event_types
+    type: multi_select
+    label: Event types
+    required: true
+    in_list_view: true
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true
+    in_filter: true

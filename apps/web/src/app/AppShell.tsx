@@ -5,6 +5,7 @@ import {
   Bell,
   ChevronRight,
   CircleHelp,
+  GitBranch,
   House,
   LayoutGrid,
   LogOut,
@@ -425,6 +426,12 @@ export function AppShell(): JSX.Element {
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/theme")}>
                   <Palette className="size-4" aria-hidden="true" />
                   Theme
+                </DropdownMenuItem>
+              ) : null}
+              {isTenantAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate("/app/admin/workflows")}>
+                  <GitBranch className="size-4" aria-hidden="true" />
+                  Workflows
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem onSelect={() => void onSignOut()}>

@@ -77,6 +77,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `table` | `string` |
 | `title_field` | `string \| null` |
 | `views` | `object` |
+| `workflow` | `object \| null` |
 
 ## `CompiledField`
 
@@ -193,6 +194,7 @@ Required: `kind`
 | `property` | `string \| null` |
 | `value` | `object` |
 | `view` | `string \| null` |
+| `workflow` | `object \| null` |
 
 ## `DisableRequest`
 
@@ -1126,3 +1128,30 @@ Required: `operations`
 | Property | Type |
 | --- | --- |
 | `operations` | `array[object]` |
+
+## `WorkflowPutRequest`
+
+Type: `object`
+
+Required: `states`, `transitions`
+
+| Property | Type |
+| --- | --- |
+| `states` | `array[object]` |
+| `transitions` | `array[object]` |
+| `workflow` | `string \| null` |
+
+## `WorkflowResponse`
+
+Type: `object`
+
+Required: `entity`, `workflow`, `base`
+
+| Property | Type |
+| --- | --- |
+| `base` | `object \| null` |
+| `customized` | `boolean` |
+| `entity` | `string` |
+| `orphan_reason` | `string \| null` |
+| `orphaned` | `boolean` |
+| `workflow` | `object \| null` |

@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Opportunity: qualified deal with a Customer (issue #47). `probability`
+# is a 0-100 percent (migration 0002 enforces the range; violations are
+# a 400 through the single write path); `currency_code` stays a plain
+# 3-letter code until the optional masterdata module provides currencies.
+entity: Opportunity
+module: crm
+table: crm.opportunity
+label: Opportunity
+submittable: false
+naming:
+  series: "OPP-.#####"
+title_field: opportunity_name
+search_fields: [name, opportunity_name]
+fields:
+  - name: opportunity_name
+    type: data
+    label: Name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: stage
+    type: select
+    label: Stage
+    options: { choices: [New, Qualified, Proposal, Negotiation, Won, Lost] }
+    default: New
+    in_list_view: true
+    in_filter: true
+
+  - name: expected_value
+    type: decimal
+    label: Expected value
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+
+  - name: expected_close_date
+    type: date
+    label: Expected close date
+    in_list_view: true
+
+  - name: probability
+    type: percent
+    label: Probability
+    in_list_view: true
+
+  - name: notes
+    type: text
+    label: Notes

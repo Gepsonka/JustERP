@@ -1,0 +1,56 @@
+"""Outbound webhooks with signed deliveries (issues #55, #222).
+
+The optional ``webhooks`` module owns the whole outbound-webhook feature:
+the ``webhooks.WebhookSubscription`` entity, the signing secrets and the
+delivery log (all in the ``webhooks`` schema), the SSRF guard, the fan-out
+event handler, the delivery/prune jobs and the admin API routes. The
+kernel only emits outbox events; without this module there is no table,
+route, job, handler, entity, navigation entry or UI for webhooks
+(``ARCHITECTURE.md`` §9.11: strict absence).
+"""
+
+from __future__ import annotations
+
+from erp_core.modules.registration import Module, RegistrationContext
+
+__all__ = ["WebhooksModule", "module"]
+
+
+class WebhooksModule(Module):
+    """Optional outbound-webhook module: registers routes, hooks and jobs."""
+
+    name = "webhooks"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        from erp_webhooks import api as webhook_api
+        from erp_webhooks import delivery as webhook_delivery
+        from erp_webhooks import hooks as webhook_hooks
+
+        ctx.routers.add(webhook_api.router)
+        ctx.jobs.load(webhook_delivery)
+        ctx.hooks.register(
+            "webhooks.WebhookSubscription", "validate", webhook_hooks.validate_subscription
+        )
+        ctx.hooks.register(
+            "webhooks.WebhookSubscription",
+            "before_insert",
+            webhook_hooks.before_subscription_stored,
+        )
+        ctx.hooks.register(
+            "webhooks.WebhookSubscription",
+            "before_update",
+            webhook_hooks.before_subscription_stored,
+        )
+        ctx.hooks.register(
+            "webhooks.WebhookSubscription",
+            "after_insert",
+            webhook_hooks.after_subscription_stored,
+        )
+        ctx.hooks.register(
+            "webhooks.WebhookSubscription",
+            "after_update",
+            webhook_hooks.after_subscription_stored,
+        )
+
+
+module = WebhooksModule()
