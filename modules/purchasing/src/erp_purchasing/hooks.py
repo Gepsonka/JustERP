@@ -544,8 +544,7 @@ async def _refresh_order_status(
     remaining = await remaining_for_order(connection, tenant_id=tenant_id, order_id=order_id)
     adjustments = delta or {}
     still_open = any(
-        to_decimal(line["remaining"]) - to_decimal(adjustments.get(UUID(str(line["id"])), 0))
-        > 0
+        to_decimal(line["remaining"]) - to_decimal(adjustments.get(UUID(str(line["id"])), 0)) > 0
         for line in remaining
     )
     status = "To Receive" if still_open else "Completed"
