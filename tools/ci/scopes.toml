@@ -78,6 +78,30 @@ deps = ["erp-core"]
 src = "tools/erp-cli"
 tests = "tools/erp-cli/tests"
 
+[scopes.i18n]
+kind = "i18n"
+# Kernel language support (issue 254): `erp i18n check` gates catalog
+# completeness per language, pseudo-locale freshness, module-namespace
+# discipline and hard-coded strings in converted frontend files. Runs when
+# catalogs, converted shell files, the check tool, module catalogs or
+# module language declarations change.
+paths = [
+  "packages/erp-core/src/erp_core/i18n/**",
+  "tools/erp-cli/src/erp_cli/i18n.py",
+  "apps/web/src/i18n/**",
+  "apps/web/src/app/**",
+  "apps/web/src/users/ProfilePage.tsx",
+  "packages/engine-web/src/i18n/**",
+  "packages/ui/src/components/error-boundary.tsx",
+  "modules/*/module.yaml",
+  "modules/*/src/*/i18n/**",
+  "modules/*/frontend/src/**",
+  "schemas/module.schema.json",
+  "apps/api/src/erp_api/i18n.py",
+  "apps/api/src/erp_api/languages.py",
+  "apps/api/src/erp_api/tenants.py",
+]
+
 [scopes.bench]
 kind = "python"
 # Scratch-database benchmarks (issue #14); the benchmark run itself is

@@ -4,6 +4,8 @@ title: CRM
 version: 0.3.0
 python_package: erp_crm
 frontend_package: "@justerp/module-crm"
+i18n:
+  languages: [de, ja]
 depends:
   - core >=0.1
 application: true

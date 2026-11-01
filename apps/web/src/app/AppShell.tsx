@@ -305,7 +305,7 @@ export function AppShell(): JSX.Element {
         {/* `overflow-hidden` is the backstop: the current page never
             truncates, so an extreme title clips here instead of scrolling
             the page. Middle crumbs (`max-w-32 truncate`) ellipsis first. */}
-        <nav aria-label="Breadcrumb" className="min-w-0 overflow-hidden">
+        <nav aria-label={t("shell.nav.breadcrumb")} className="min-w-0 overflow-hidden">
           <ol className="flex min-w-0 items-center gap-1 text-sm">
             {crumbs.map((crumb, index) => (
               <li key={`${crumb.label}-${index}`} className="flex min-w-0 items-center gap-1">
@@ -492,7 +492,7 @@ export function AppShell(): JSX.Element {
       <div className="flex flex-1 flex-col md:flex-row">
         {/* Desktop rail: near-black in both themes via the sidebar tokens. */}
         <nav
-          aria-label="Primary"
+          aria-label={t("shell.nav.primary")}
           className="hidden w-60 shrink-0 flex-col bg-sidebar text-sidebar-foreground md:flex"
         >
           {rail}
@@ -531,7 +531,7 @@ export function AppShell(): JSX.Element {
         </SheetContent>
       </Sheet>
       <nav
-        aria-label="Mobile"
+        aria-label={t("shell.nav.mobile")}
         className="sticky bottom-0 flex border-t border-border bg-card md:hidden"
       >
         <Link

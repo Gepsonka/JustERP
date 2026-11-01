@@ -1,7 +1,7 @@
 import type { JSX } from "react";
 import { useMemo, useSyncExternalStore } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
-import { frontendRegistry, type FrontendRoute } from "@justerp/engine";
+import { frontendRegistry, useI18n, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
 import { AuthProvider, RequireAuth } from "./app/auth.js";
 import { AppShell } from "./app/AppShell.js";
@@ -47,6 +47,12 @@ export function useModuleRoutes(): FrontendRoute[] {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
     [version],
   );
+}
+
+/** Shell 404 page for unknown paths (issue 254). */
+function NotFoundPage(): JSX.Element {
+  const { t } = useI18n();
+  return <p role="alert">{t("error.route.not_found")}</p>;
 }
 
 /** Route table without the browser router, so tests can mount it in memory. */
@@ -251,7 +257,7 @@ export function AppRoutes(): JSX.Element {
           />
         ))}
       </Route>
-      <Route path="*" element={<p role="alert">Page not found.</p>} />
+      <Route path="*" element={<RouteBoundary name="route:not-found"><NotFoundPage /></RouteBoundary>} />
     </Routes>
   );
 }

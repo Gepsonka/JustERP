@@ -265,3 +265,29 @@ def test_outputs_include_upgrade_flag() -> None:
     assert out["upgrade"] == "true"
     out = ci.outputs({"api"}, SCOPES)
     assert out["upgrade"] == "false"
+
+
+def test_i18n_scope_selection() -> None:
+    # Kernel catalogs, the check tool, module catalogs and language
+    # declarations, and converted shell files run the i18n gate (issue 254).
+    assert "i18n" in run("packages/erp-core/src/erp_core/i18n/catalogs/de.json")
+    assert "i18n" in run("tools/erp-cli/src/erp_cli/i18n.py")
+    assert "i18n" in run("apps/web/src/app/AppShell.tsx")
+    assert "i18n" in run("packages/engine-web/src/i18n/registry.ts")
+    assert "i18n" in run("packages/ui/src/components/error-boundary.tsx")
+    assert "i18n" in run("modules/crm/src/erp_crm/i18n/de.json")
+    assert "i18n" in run("modules/crm/module.yaml")
+    assert "i18n" in run("modules/crm/frontend/src/ConvertLeadPanel.tsx")
+    assert "i18n" in run("schemas/module.schema.json")
+    assert "i18n" in run("apps/api/src/erp_api/languages.py")
+    # Unrelated backend and frontend files do not.
+    assert "i18n" not in run("apps/api/src/erp_api/main.py")
+    assert "i18n" not in run("packages/engine-web/src/schema.ts")
+    assert "i18n" not in run("apps/docs/internal/contributing/index.md")
+
+
+def test_outputs_include_i18n_flag() -> None:
+    out = ci.outputs({"i18n", "api"}, SCOPES)
+    assert out["i18n"] == "true"
+    out = ci.outputs({"api"}, SCOPES)
+    assert out["i18n"] == "false"

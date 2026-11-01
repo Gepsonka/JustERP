@@ -113,7 +113,10 @@ def extract_keys(root: Path) -> dict[str, KeyUse]:
 
 
 def _read_json(path: Path) -> dict[str, Any]:
-    return json.loads(path.read_text(encoding="utf-8"))
+    parsed: Any = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError(f"{path} must hold a JSON object")
+    return parsed
 
 
 def catalog_namespaces(root: Path) -> dict[str, Path]:
@@ -225,11 +228,17 @@ def pseudo_catalog(language: str, english: dict[str, str]) -> dict[str, Any]:
 
 
 def hardcoded_strings(path: Path) -> list[str]:
-    """Candidate hard-coded user-visible strings in one TS/TSX file."""
+    """Candidate hard-coded user-visible strings in one TS/TSX file.
+
+    JSX-text and attribute checks only apply to ``.tsx`` files: in plain
+    ``.ts`` files ``>…<`` spans are generics and comparisons, never
+    rendered text. Toast calls are checked everywhere.
+    """
     try:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return []
+    is_tsx = path.suffix == ".tsx"
     stripped: list[str] = []
     in_block = False
     for line in text.splitlines():
@@ -251,12 +260,15 @@ def hardcoded_strings(path: Path) -> list[str]:
         stripped.append(line)
     findings: list[str] = []
     for lineno, line in enumerate(stripped, start=1):
-        for match in _JSX_TEXT_RE.finditer(line):
-            snippet = match.group(1).strip()
-            if snippet and not snippet.startswith("{") and _has_letter(snippet):
-                findings.append(f"{lineno}: jsx text {snippet[:60]!r}")
-        for match in _USER_ATTR_RE.finditer(line):
-            findings.append(f"{lineno}: attribute {match.group(0)[:70]!r}")
+        if is_tsx:
+            # Keyboard shortcuts (`<kbd>⌘K</kbd>`) are symbols, not prose.
+            line = re.sub(r"<kbd[^>]*>.*?</kbd>", "", line)
+            for match in _JSX_TEXT_RE.finditer(line):
+                snippet = match.group(1).strip()
+                if snippet and not snippet.startswith("{") and _has_letter(snippet):
+                    findings.append(f"{lineno}: jsx text {snippet[:60]!r}")
+            for match in _USER_ATTR_RE.finditer(line):
+                findings.append(f"{lineno}: attribute {match.group(0)[:70]!r}")
         for match in _TOAST_RE.finditer(line):
             findings.append(f"{lineno}: toast {match.group(1)[:60]!r}")
         for match in _PUSH_TOAST_RE.finditer(line):
@@ -292,12 +304,20 @@ def check_catalogs(root: Path) -> list[str]:
     problems: list[str] = []
     namespaces = catalog_namespaces(root)
     module_names = {name for name in namespaces if name != "kernel"}
-    try:
-        from erp_core.i18n.registry import SUPPORTED_LANGUAGES
+    from erp_core.i18n.registry import SUPPORTED_LANGUAGES
 
-        languages = [entry.code for entry in SUPPORTED_LANGUAGES if not entry.pseudo]
-    except ImportError:
-        languages = ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"]
+    kernel_languages = [entry.code for entry in SUPPORTED_LANGUAGES if not entry.pseudo]
+    try:
+        from erp_core.modules.discovery import load_repo_manifests
+
+        manifests = load_repo_manifests(root / "modules")
+    except Exception:
+        manifests = {}
+    required: dict[str, list[str]] = {"kernel": kernel_languages}
+    for name in module_names:
+        manifest = manifests.get(name)
+        declared = list(manifest.i18n_languages) if manifest is not None else []
+        required[name] = ["en", *[code for code in declared if code != "en"]]
     used = extract_keys(root)
     for namespace, directory in namespaces.items():
         en_path = directory / "en.json"
@@ -324,29 +344,43 @@ def check_catalogs(root: Path) -> list[str]:
                     problems.append(
                         f"{namespace}: key {key!r} is outside the {namespace}. namespace"
                     )
-        # Every other language must match English exactly (no missing, no stale).
-        for language in languages:
+        # Every declared language must match English exactly (no missing,
+        # no stale). Modules declare theirs in module.yaml (English plus
+        # i18n.languages); the kernel covers every wave-1 language.
+        for language in required.get(namespace, ["en"]):
             if language == "en":
                 continue
             path = directory / f"{language}.json"
             if not path.is_file():
-                problems.append(f"{namespace}: missing catalog {language}.json")
+                hint = " (declared in module.yaml i18n.languages)" if namespace != "kernel" else ""
+                problems.append(f"{namespace}: missing catalog {language}.json{hint}")
                 continue
             messages = {k: v for k, v in _read_json(path).items() if k != "_meta"}
             for key in sorted(set(english) - set(messages)):
                 problems.append(f"{namespace}: {language}.json is missing key {key!r}")
             for key in sorted(set(messages) - set(english)):
                 problems.append(f"{namespace}: {language}.json has stale key {key!r}")
+        # No undeclared catalog files: a shipped language must be declared
+        # (module.yaml i18n.languages), so coverage stays intentional.
+        declared_files = {f"{code}.json" for code in required.get(namespace, ["en"])}
+        if namespace == "kernel":
+            declared_files |= {"en-XA.json", "ar-XB.json"}
+        for catalog_path in sorted(directory.glob("*.json")):
+            if catalog_path.name not in declared_files:
+                problems.append(
+                    f"{namespace}: {catalog_path.name} is not a declared language"
+                    " (add it to module.yaml i18n.languages)"
+                )
         # Pseudo-locales must be freshly generated from English.
         for pseudo in ("en-XA", "ar-XB"):
-            path = directory / f"{pseudo}.json" if namespace == "kernel" else None
-            if path is None:
+            if namespace != "kernel":
                 continue
+            pseudo_path = directory / f"{pseudo}.json"
             expected = pseudo_catalog(pseudo, english)
-            if not path.is_file():
+            if not pseudo_path.is_file():
                 problems.append(f"kernel: missing {pseudo}.json (run `erp i18n pseudo --write`)")
                 continue
-            actual = _read_json(path)
+            actual = _read_json(pseudo_path)
             if actual != expected:
                 problems.append(f"kernel: {pseudo}.json is stale (run `erp i18n pseudo --write`)")
     return problems
@@ -358,7 +392,10 @@ def check_hardcoded(root: Path) -> list[str]:
     manifest = root / "apps/web/src/i18n/unconverted.json"
     allowlisted: set[str] = set()
     if manifest.is_file():
-        allowlisted = set(_read_json(manifest))
+        raw: Any = json.loads(manifest.read_text(encoding="utf-8"))
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            return ["i18n: unconverted.json must hold a JSON list of paths"]
+        allowlisted = set(raw)
     stale = [entry for entry in allowlisted if not (root / entry).is_file()]
     for entry in stale:
         problems.append(f"i18n: unconverted.json lists missing file {entry} (remove it)")

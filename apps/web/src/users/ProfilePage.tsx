@@ -167,7 +167,6 @@ export function ProfilePage(): JSX.Element {
                 value={tz}
                 onChange={(event) => setTimeZone(event.target.value)}
                 maxLength={64}
-                placeholder="Europe/Vienna"
               />
             </div>
             {profileError !== null ? (

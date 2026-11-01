@@ -93,6 +93,35 @@ def test_auto_install_trigger_list(tmp_path: Path) -> None:
     assert manifest.auto_install_triggers() == ("sales", "test")
 
 
+def test_i18n_languages_default_empty(tmp_path: Path) -> None:
+    path = write_manifest(tmp_path, "plain", "version: 0.1.0\n")
+
+    assert load_manifest(path).i18n_languages == ()
+
+
+def test_i18n_languages_accept_supported_languages(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path, "crm", "version: 0.1.0\ni18n:\n  languages: [de, ja]\n"
+    )
+
+    assert load_manifest(path).i18n_languages == ("de", "ja")
+
+
+def test_i18n_languages_reject_unknown_and_pseudo(tmp_path: Path) -> None:
+    for name, languages in (("bad", "[xx]"), ("pseudo", "[en-XA]")):
+        path = write_manifest(
+            tmp_path, name, f"version: 0.1.0\ni18n:\n  languages: {languages}\n"
+        )
+        with pytest.raises(ManifestError, match="i18n.languages"):
+            load_manifest(path)
+
+
+def test_crm_manifest_declares_proven_languages() -> None:
+    manifest = load_manifest(repo_root() / "modules" / "crm" / "module.yaml")
+
+    assert manifest.i18n_languages == ("de", "ja")
+
+
 def test_missing_name_fails(tmp_path: Path) -> None:
     path = tmp_path / "module.yaml"
     path.write_text("version: 1.0.0\n", encoding="utf-8")
