@@ -40,6 +40,7 @@ jobs:
       modules: ${{ needs.scope.outputs.modules }}
       db: true
       e2e: true
+      pilot: true
       licenses: true
       docs: true
       minimal: true

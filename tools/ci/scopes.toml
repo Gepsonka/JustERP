@@ -227,16 +227,16 @@ deps = ["web", "api"]
 kind = "pilot"
 # Phase 2 exit criterion (issue #58): the pilot tenant fixture, the
 # pytest flows and the live-stack Playwright project. Runs when the
-# pilot files change, when any pilot business module changes, and when
-# the database or hermetic e2e scopes run (it needs both the live DB
-# and the web build).
+# pilot files change and when the database or hermetic e2e scopes run
+# (it needs both the live DB and the web build; business-module changes
+# arrive through the db scope, so no per-module deps are listed).
 paths = [
   "apps/api/tests/pilot_*.py",
   "apps/api/tests/test_pilot_*.py",
   "apps/web/e2e-live/**",
   "apps/web/playwright.live.config.ts",
 ]
-deps = ["module-sales", "module-purchasing", "module-inventory", "module-crm", "db", "e2e"]
+deps = ["db", "e2e"]
 
 [scopes.licenses]
 kind = "licenses"

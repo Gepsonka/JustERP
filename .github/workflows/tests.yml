@@ -442,10 +442,15 @@ jobs:
             echo "VITE_SUPABASE_ANON_KEY=$ANON_KEY"
             echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
             echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
+            echo "JWT_JWKS_URL=$API_URL/auth/v1/.well-known/jwks.json"
+            echo "JWT_ISS=$API_URL/auth/v1"
+            echo "JWT_AUD=authenticated"
           } >> "$GITHUB_ENV"
           PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
           echo "::add-mask::$PASSWORD"
           echo "PILOT_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      # Same install loop as the db/upgrade jobs (kept inline: no
+      # composite-step pattern exists in this file yet).
       - name: install every module (core first)
         run: |
           uv run erp modules install core
@@ -453,21 +458,16 @@ jobs:
             name="$(basename "$dir")"
             [ "$name" = core ] || uv run erp modules install "$name"
           done
-      - name: pilot pytest flows
-        run: >
-          uv run pytest -m db apps/api/tests/test_pilot_quote_to_delivery.py
-          apps/api/tests/test_pilot_purchase_to_receipt.py
-          apps/api/tests/test_pilot_combined.py -q
-      - run: |
-          pnpm --filter @justerp/web exec playwright install             --with-deps chromium
-      # Stack URLs, keys and the pilot password arrive via $GITHUB_ENV
-      # from the export step above (keys masked, never logged); only the
-      # CI flag and the ticket's own ports are set here.
+      # Pytest pilot flows already run in the db job (all of
+      # apps/api/tests -m db); the pilot job owns only the live e2e.
+      - run: pnpm --filter @justerp/web exec playwright install \
+          --with-deps chromium
+      # Stack URLs, keys, JWT settings and the pilot password arrive via
+      # $GITHUB_ENV from the export step above (keys masked, never logged).
+      # Web/API ports come from playwright.live.config.ts defaults.
       - name: pilot live Playwright (real API, database and UI, no mocks)
         env:
           CI: "true"
-          PLAYWRIGHT_PORT: "5258"
-          PLAYWRIGHT_API_PORT: "5958"
         run: pnpm test:e2e:live
       # v4.6.2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
