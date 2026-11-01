@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+# Purchasing module (issue #49): suppliers, purchase orders with an
+# approval workflow, and purchase receipts that post stock.
+name: purchasing
+title: Purchasing
+version: 0.1.0
+python_package: erp_purchasing
+depends:
+  - inventory >=0.1
+application: true
+category: Purchasing
+summary: Supplier master data, purchase orders with approval, and purchase receipts that post stock
+icon: ShoppingCart
+provides:
+  features: [purchasing.orders]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Round order totals with the currency service when masterdata is enabled, else 2 decimals
+  - feature: printing.render
+    fallback: skip
+    reason: Default print formats are seeded when printing is installed, otherwise skipped
+# Stable top-level prefix (ARCHITECTURE.md §9.11): the module router
+# mounts here in addition to /api/v1/m/purchasing so the paths other
+# modules and the web client use never change.
+api_prefix: /api/v1/purchasing
+navigation:
+  - label: Suppliers
+    icon: Truck
+    entity: purchasing.Supplier
+    section: Purchasing
+  - label: Purchase Orders
+    icon: ShoppingCart
+    entity: purchasing.PurchaseOrder
+    section: Purchasing
+  - label: Purchase Receipts
+    icon: ClipboardCheck
+    entity: purchasing.PurchaseReceipt
+    section: Purchasing

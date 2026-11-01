@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Order Line: one item on a purchase order (issue #49). A
+# child table (`is_child`): rows are written only through the parent
+# order's `lines` field, never directly, and freeze once the order
+# submits (the child lifecycle trigger). `amount` (the rounded pre-tax
+# net, qty x rate) is engine-managed: the module's order hooks
+# recompute it on every order write, overwriting whatever the client
+# sent. Received quantities are not stored here at all — they are the
+# live aggregate over submitted receipts (see migration 0003).
+entity: PurchaseOrderLine
+module: purchasing
+table: purchasing.purchase_order_line
+label: Purchase Order Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: decimal
+    label: Rate
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate (%)
+
+  - name: amount
+    type: decimal
+    label: Amount

@@ -52,7 +52,13 @@ from erp_api.resource.lifecycle import (
     run_workflow_transition,
     submit_document,
 )
-from erp_api.resource.read import list_documents, read_document, search_documents
+from erp_api.resource.read import (
+    list_ancestor_documents,
+    list_child_documents,
+    list_documents,
+    read_document,
+    search_documents,
+)
 from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import (
     create_document,
@@ -208,7 +214,7 @@ async def bulk_resources(
 @router.get(
     "/{entity}/search",
     responses={
-        400: {"description": "Bad q, limit or unknown entity"},
+        400: {"description": "Bad q, filters, limit or unknown entity"},
         404: {"description": "Unknown entity"},
     },
 )
@@ -219,11 +225,12 @@ async def search_resources(
     registries: RegistriesContext,
     q: str = "",
     limit: int = _SEARCH_LIMIT_DEFAULT,
+    filters: str | None = None,
 ) -> JSONResponse:
     """Autocomplete search over an entity's search_fields (§12)."""
     engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
-    result = await search_documents(engine, entity, q=q, limit=limit)
+    result = await search_documents(engine, entity, q=q, limit=limit, filters=filters)
     return JSONResponse(content=result)
 
 
@@ -291,6 +298,64 @@ async def get_resource(
     if is_not_modified(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(content=document, headers={"ETag": etag})
+
+
+@router.get(
+    "/{entity}/{document_id}/children",
+    responses={
+        400: {"description": "Not a tree entity or bad paging"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_resource_children(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    fields: str | None = None,
+    order_by: str | None = None,
+    limit: int = _LIST_LIMIT_DEFAULT,
+    cursor: str | None = None,
+) -> JSONResponse:
+    """List the direct children of one tree document (issue #263, §12)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_child_documents(
+        _engine(ctx, tx, registries),
+        entity,
+        wanted,
+        fields=fields,
+        order_by=order_by,
+        limit=limit,
+        cursor=cursor,
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/{entity}/{document_id}/ancestors",
+    responses={
+        400: {"description": "Not a tree entity"},
+        404: {"description": "Unknown entity or document"},
+    },
+)
+async def list_resource_ancestors(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """List the path from one tree document to the root, root-first (issue #263)."""
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    result = await list_ancestor_documents(_engine(ctx, tx, registries), entity, wanted)
+    return JSONResponse(content=result)
 
 
 @router.get(

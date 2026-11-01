@@ -2081,6 +2081,31 @@ Tags: `users`
 | `204` | Every session revoked. |
 | `401` | Missing or invalid token. |
 
+## `/api/v1/purchasing/orders/{order_id}/make-receipt`
+
+### `POST /api/v1/purchasing/orders/{order_id}/make-receipt`
+
+Draft a receipt for an approved order
+
+Operation ID: `purchasing_order_make_receipt`
+
+Tags: `purchasing`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `order_id` | path | yes | `string (uuid)` |
+
+Request body: `MakeReceiptRequest`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Order not approved, over-receipt, or bad options |
+| `403` | No read grant on orders, or no write grant on this order |
+| `404` | Unknown order in this tenant |
+| `409` | Order already fully received |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`
@@ -2276,11 +2301,12 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `q` | query | no | `string` |
 | `limit` | query | no | `integer` |
+| `filters` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `400` | Bad q, limit or unknown entity |
+| `400` | Bad q, filters, limit or unknown entity |
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
@@ -2375,6 +2401,28 @@ Tags: `resource`
 | `409` | Stale version or name clash on amend |
 | `422` | Idempotency key reused with a different body |
 
+## `/api/v1/resource/{entity}/{document_id}/ancestors`
+
+### `GET /api/v1/resource/{entity}/{document_id}/ancestors`
+
+List Resource Ancestors
+
+Operation ID: `list_resource_ancestors_api_v1_resource__entity___document_id__ancestors_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not a tree entity |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}/{document_id}/attachments`
 
 ### `GET /api/v1/resource/{entity}/{document_id}/attachments`
@@ -2418,6 +2466,32 @@ Tags: `resource`
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Validation failed |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/{document_id}/children`
+
+### `GET /api/v1/resource/{entity}/{document_id}/children`
+
+List Resource Children
+
+Operation ID: `list_resource_children_api_v1_resource__entity___document_id__children_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+| `fields` | query | no | `string \| null` |
+| `order_by` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+| `cursor` | query | no | `string \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not a tree entity or bad paging |
 | `404` | Unknown entity or document |
 | `422` | Validation Error |
 

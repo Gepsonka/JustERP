@@ -177,6 +177,16 @@
             ],
             "title": "Title Field"
           },
+          "tree": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TreeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "views": {
             "additionalProperties": {
               "$ref": "#/components/schemas/CompiledView"
@@ -1594,6 +1604,127 @@
           "amounts"
         ],
         "title": "LedgerConfig",
+        "type": "object"
+      },
+      "MadeRef": {
+        "description": "Pointer to one document read or created by the action.",
+        "properties": {
+          "id": {
+            "description": "Document id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Document name (naming-series value)",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MadeRef",
+        "type": "object"
+      },
+      "MakeReceiptLine": {
+        "additionalProperties": false,
+        "description": "One requested receipt quantity, against one order line.",
+        "properties": {
+          "purchase_order_line": {
+            "description": "Order line id to receive against",
+            "format": "uuid",
+            "title": "Purchase Order Line",
+            "type": "string"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity to receive (over-receipt is refused)",
+            "title": "Qty"
+          }
+        },
+        "required": [
+          "purchase_order_line",
+          "qty"
+        ],
+        "title": "MakeReceiptLine",
+        "type": "object"
+      },
+      "MakeReceiptRequest": {
+        "additionalProperties": false,
+        "description": "Options for ``POST /orders/{id}/make-receipt``.\n\nOmit ``lines`` to receive everything still open; pass explicit lines\nfor a partial receipt. The warehouse is required: orders carry no\nwarehouse, so the call names where the goods land.",
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MakeReceiptLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Partial receipt lines (default: all remaining)",
+            "title": "Lines"
+          },
+          "posting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Receipt date (default today)",
+            "title": "Posting Date"
+          },
+          "warehouse": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target warehouse for the receipt",
+            "title": "Warehouse"
+          }
+        },
+        "title": "MakeReceiptRequest",
+        "type": "object"
+      },
+      "MakeReceiptResponse": {
+        "description": "The drafted receipt plus the order it receives against.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The approved order being received"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The created draft receipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "order"
+        ],
+        "title": "MakeReceiptResponse",
         "type": "object"
       },
       "MatrixCellSave": {
@@ -3639,6 +3770,26 @@
           "etag"
         ],
         "title": "ThemeResponse",
+        "type": "object"
+      },
+      "TreeConfig": {
+        "additionalProperties": false,
+        "description": "The compiled ``tree`` block of a hierarchical entity (§7, issue #263).\n\n``parent`` names the self-link column field that holds the parent;\n``max_depth`` caps the root-to-leaf chain (the root counts as 1).\nCompiled from the entity ``definition`` and validated against the\nfinal field list, so a module patch or tenant customization that\ndrops or retargets the parent fails here with the entity and layer\ninstead of corrupting tree reads later.",
+        "properties": {
+          "max_depth": {
+            "default": 32,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "parent": {
+            "title": "Parent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent"
+        ],
+        "title": "TreeConfig",
         "type": "object"
       },
       "UninstallPreviewOut": {
@@ -10025,6 +10176,77 @@
         ]
       }
     },
+    "/api/v1/purchasing/orders/{order_id}/make-receipt": {
+      "post": {
+        "description": "Draft one receipt for the open quantities of an Approved order.\n\nThe ``read`` grant on orders gates the route; the order itself loads\nthrough the generic read (record rules apply, so another tenant's\norder reads as 404), and the caller's ``write`` grant is judged\nagainst the loaded document — a Purchase User with an owner-only\nwrite grant receives only their own orders (403 otherwise). The\nreceipt is created through the single write path, so the receipt\n``create`` grant, validation, the audit trail and the outbox apply\nunchanged; the remainder is pre-checked here for a clear error, and\nthe submit hook enforces it authoritatively.",
+        "operationId": "purchasing_order_make_receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeReceiptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakeReceiptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not approved, over-receipt, or bad options"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "409": {
+            "description": "Order already fully received"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a receipt for an approved order",
+        "tags": [
+          "purchasing"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}": {
       "get": {
         "description": "List documents with filter DSL and keyset pagination (§12).",
@@ -10673,6 +10895,22 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "filters",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filters"
+            }
           }
         ],
         "responses": {
@@ -10685,7 +10923,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Bad q, limit or unknown entity"
+            "description": "Bad q, filters, limit or unknown entity"
           },
           "404": {
             "description": "Unknown entity"
@@ -11011,6 +11249,67 @@
         ]
       }
     },
+    "/api/v1/resource/{entity}/{document_id}/ancestors": {
+      "get": {
+        "description": "List the path from one tree document to the root, root-first (issue #263).",
+        "operationId": "list_resource_ancestors_api_v1_resource__entity___document_id__ancestors_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not a tree entity"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Resource Ancestors",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}/{document_id}/attachments": {
       "get": {
         "description": "A document's attached files with fresh download URLs (§20).",
@@ -11154,6 +11453,125 @@
           }
         ],
         "summary": "Request Document Attachment Upload",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/children": {
+      "get": {
+        "description": "List the direct children of one tree document (issue #263, §12).",
+        "operationId": "list_resource_children_api_v1_resource__entity___document_id__children_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fields"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order By"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not a tree entity or bad paging"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Resource Children",
         "tags": [
           "resource"
         ]

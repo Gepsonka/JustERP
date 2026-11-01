@@ -5,11 +5,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
+from uuid import UUID
 
 from erp_core import errors
 from erp_core.filters import (
     MAX_CONDITIONS,
     MAX_DEPTH,
+    TREE_OPERATORS,
     FieldType,
     FilterError,
     compile_filter,
@@ -472,7 +474,10 @@ async def _compile_filter_node(
         joiner = " AND " if keyword == "and" else " OR "
         return f"({joiner.join(parts)})", params
     if "field" in node:
-        extra = keys - {"field", "op", "value"}
+        allowed = {"field", "op", "value"}
+        if node.get("op") in TREE_OPERATORS:
+            allowed.add("include_self")
+        extra = keys - allowed
         if extra:
             raise FilterError(
                 f"{path}: unexpected keys {sorted(extra)}; a condition needs only field/op/value",
@@ -504,6 +509,8 @@ async def _compile_filter_leaf(
     field_name = node.get("field")
     if not isinstance(field_name, str) or not field_name:
         raise FilterError(f"{path}.field: must be a non-empty string", path=path)
+    if node.get("op") in TREE_OPERATORS:
+        return await _compile_tree_leaf(engine, bundle=bundle, grants=grants, node=node, path=path)
     if "." in field_name and not field_name.startswith("custom."):
         parts = field_name.split(".")
         if len(parts) not in (2, 3):
@@ -534,10 +541,121 @@ async def _compile_filter_leaf(
     predicate = compile_filter(
         {"field": field_name, "op": node.get("op"), "value": node.get("value")},
         fields=_filter_fields(bundle.spec),
+        tenant_id=engine.tenant_id,
     )
     assert predicate is not None
     sql, bound = compile_to_sql(predicate)
     return sql, list(bound.values())
+
+
+async def _compile_tree_leaf(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    node: Mapping[str, Any],
+    path: str,
+) -> tuple[str, list[Any]]:
+    """Compile ``descendant_of``/``ancestor_of`` to a tenant-scoped CTE (issue #263).
+
+    The value is a document id or a name: ids anchor the walk directly,
+    names resolve to the tenant's live row first. An unknown id or name
+    is an empty result (``FALSE``), never an error that leaks existence
+    in another tenant; an ambiguous name is a 422. The walk itself
+    compiles through :func:`erp_core.filters.compile_filter`, so record
+    rules and permission wrappers apply exactly as for any other leaf.
+    """
+    del grants  # visibility rides on the caller's grants via ``_record_clause``.
+    op = node.get("op")
+    field_name = node.get("field")
+    assert isinstance(op, str) and isinstance(field_name, str)
+    tree = bundle.entity.tree
+    if tree is None or field_name != tree.parent:
+        expected = tree.parent if tree is not None else None
+        raise FilterError(
+            f"{path}.field: {op!r} needs the tree parent field"
+            + (f" {expected!r}" if expected is not None else "")
+            + f" (entity {bundle.entity.key!r}"
+            + (" is not a tree entity" if tree is None else "")
+            + ")",
+            path=path,
+        )
+    include_self = node.get("include_self", False)
+    if type(include_self) is not bool:
+        raise FilterError(
+            f"{path}.include_self: expected true or false, got {include_self!r}",
+            path=path,
+        )
+    value = node.get("value")
+    if not isinstance(value, str) or not value:
+        raise FilterError(
+            f"{path}.value: {op!r} needs a document id or name, got {value!r}",
+            path=path,
+        )
+    root_id = await _resolve_tree_anchor(
+        engine, bundle=bundle, field_name=field_name, value=value, path=path
+    )
+    if root_id is None:
+        return "FALSE", []
+    predicate = compile_filter(
+        {
+            "field": field_name,
+            "op": op,
+            "value": str(root_id),
+            "include_self": include_self,
+        },
+        fields=_filter_fields(bundle.spec),
+        tenant_id=engine.tenant_id,
+    )
+    assert predicate is not None
+    sql, bound = compile_to_sql(predicate)
+    return sql, list(bound.values())
+
+
+async def _resolve_tree_anchor(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    field_name: str,
+    value: str,
+    path: str,
+) -> UUID | None:
+    """Resolve a tree filter value to the anchor row id (issue #263).
+
+    A UUID anchors directly when it names a live row of the caller's
+    tenant; any other string matches the tenant-scoped ``name``. Returns
+    ``None`` when nothing matches (the caller answers an empty result).
+    Several live rows under one name cannot happen (names are unique per
+    tenant) but stay a 422 instead of an arbitrary pick.
+    """
+    schema = _check_identifier("schema", bundle.schema)
+    table = _check_identifier("table", bundle.table)
+    qualified = f'"{schema}"."{table}"'
+    try:
+        candidate = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        candidate = None
+    if candidate is not None:
+        row = await engine.tx.connection.fetchrow(
+            f"SELECT id FROM {qualified} WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
+            engine.tenant_id,
+            candidate,
+        )
+        return UUID(str(row["id"])) if row is not None else None
+    rows = await engine.tx.connection.fetch(
+        f"SELECT id FROM {qualified} WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL",
+        engine.tenant_id,
+        value,
+    )
+    if not rows:
+        return None
+    if len(rows) > 1:
+        raise errors.UnprocessableError(
+            f"Invalid tree filter at {path}: name {value!r} matches"
+            f" several {bundle.entity.key} documents",
+            field_errors=[{"field": field_name, "message": "ambiguous name"}],
+        )
+    return UUID(str(rows[0]["id"]))
 
 
 async def _compile_list_filter(

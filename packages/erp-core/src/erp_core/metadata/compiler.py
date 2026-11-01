@@ -91,6 +91,7 @@ __all__ = [
     "CompiledView",
     "LedgerConfig",
     "MetadataCompileError",
+    "TreeConfig",
     "compile_entity_document",
     "compute_etag",
     "customization_fingerprint",
@@ -303,6 +304,23 @@ class LedgerConfig(BaseModel):
     allow_negative: bool = False
 
 
+class TreeConfig(BaseModel):
+    """The compiled ``tree`` block of a hierarchical entity (§7, issue #263).
+
+    ``parent`` names the self-link column field that holds the parent;
+    ``max_depth`` caps the root-to-leaf chain (the root counts as 1).
+    Compiled from the entity ``definition`` and validated against the
+    final field list, so a module patch or tenant customization that
+    drops or retargets the parent fails here with the entity and layer
+    instead of corrupting tree reads later.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    parent: str
+    max_depth: int = 32
+
+
 class CompiledEntity(BaseModel):
     """The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5)."""
 
@@ -321,6 +339,7 @@ class CompiledEntity(BaseModel):
     metadata_version: int
     has_attachments: bool = False
     ledger: LedgerConfig | None = None
+    tree: TreeConfig | None = None
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
     workflow: dict[str, JsonValue] | None = None
@@ -968,6 +987,12 @@ def compile_entity_document(
         entity,
         entity_key=entity_key,
     )
+    tree = _compile_tree(
+        definition.get("tree") if isinstance(definition, Mapping) else None,
+        compiled_fields,
+        entity,
+        entity_key=entity_key,
+    )
     try:
         naming = (
             _compile_singleton_naming(
@@ -1008,6 +1033,7 @@ def compile_entity_document(
         metadata_version=version,
         has_attachments=has_attachments,
         ledger=ledger,
+        tree=tree,
         fields=compiled_fields,
         views=stored_views,
         workflow=compiled_workflow,
@@ -1239,6 +1265,78 @@ def _compile_ledger(
         amounts=[str(name) for name in amounts],
         allow_negative=allow_negative,
     )
+
+
+def _compile_tree(
+    raw: Any,
+    fields: Sequence[CompiledField],
+    entity: Mapping[str, Any],
+    *,
+    entity_key: str,
+) -> TreeConfig | None:
+    """Compile the ``tree`` block from the entity definition (issue #263).
+
+    ``None`` when the entity declares no tree. Otherwise the parent must
+    resolve to a final ``link`` column field whose target is the entity
+    itself, and the depth must stay in range; a tree is never a child
+    table or a singleton. Row catalogs written by hand (or a patch that
+    drops or retargets the parent) fail here with the entity and layer
+    instead of corrupting tree reads later.
+    """
+    if raw is None:
+        return None
+    layer = "tree"
+    if not isinstance(raw, Mapping):
+        raise MetadataCompileError(
+            f"tree block of {entity_key!r} must be a mapping",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    for lifecycle in ("is_child", "is_singleton"):
+        if bool(entity.get(lifecycle, False)):
+            raise MetadataCompileError(
+                f"tree entity {entity_key!r} cannot set {lifecycle}:"
+                " hierarchical data needs one row per node",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    parent = raw.get("parent")
+    if not isinstance(parent, str) or not parent:
+        raise MetadataCompileError(
+            f"tree.parent of {entity_key!r} must be a non-empty field name",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    by_name = {field.name: field for field in fields}
+    declared = by_name.get(parent)
+    if declared is None:
+        raise MetadataCompileError(
+            f"tree parent {parent!r} of {entity_key!r} is not a field",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    if declared.type != "link" or declared.storage != "column":
+        raise MetadataCompileError(
+            f"tree parent {parent!r} of {entity_key!r} must be a stored"
+            " link (column) field to the entity itself",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    if declared.target != entity_key:
+        raise MetadataCompileError(
+            f"tree parent {parent!r} of {entity_key!r} must link to the"
+            f" entity itself, got {declared.target!r}",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    max_depth = raw.get("max_depth", 32)
+    if isinstance(max_depth, bool) or not isinstance(max_depth, int) or not 1 <= max_depth <= 1000:
+        raise MetadataCompileError(
+            f"tree.max_depth of {entity_key!r} must be an integer 1..1000",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    return TreeConfig(parent=parent, max_depth=max_depth)
 
 
 def _compile_workflow(
