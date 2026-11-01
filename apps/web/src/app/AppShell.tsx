@@ -23,6 +23,7 @@ import {
 import {
   recordTitle,
   Slot,
+  useFeature,
   useIsTenantAdmin,
   useSessionStore,
   useUiStore,
@@ -133,6 +134,28 @@ function initials(email: string | null): string {
   if (email === null || email === "") return "–";
   const local = email.split("@")[0] ?? email;
   return local.slice(0, 2).toUpperCase();
+}
+
+/**
+ * Bottom-bar alerts entry for narrow viewports. When the notifications
+ * feature is available it opens the module inbox page; otherwise it keeps
+ * the neutral toast and makes no inbox request, so a build without the
+ * module shows no bell-driven navigation.
+ */
+function MobileAlertsButton(): JSX.Element {
+  const navigate = useNavigate();
+  const { available } = useFeature("notifications.inbox");
+  return (
+    <button
+      type="button"
+      aria-label="Alerts"
+      onClick={() => (available ? navigate("/app/notifications") : toast("No new notifications."))}
+      className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+    >
+      <Bell className="size-5" aria-hidden="true" />
+      Alerts
+    </button>
+  );
 }
 
 /**
@@ -531,15 +554,7 @@ export function AppShell(): JSX.Element {
           <Search className="size-5" aria-hidden="true" />
           Search
         </button>
-        <button
-          type="button"
-          aria-label="Alerts"
-          onClick={() => toast("No new notifications.")}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
-        >
-          <Bell className="size-5" aria-hidden="true" />
-          Alerts
-        </button>
+        <MobileAlertsButton />
         <button
           type="button"
           onClick={() => setMenuOpen(true)}

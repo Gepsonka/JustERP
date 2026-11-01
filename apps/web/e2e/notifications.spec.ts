@@ -75,22 +75,6 @@ async function installBackend(page: Page): Promise<{
   await page.route("**/api/v1/session/tenants", async (route) =>
     json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
   );
-  await page.route("**/api/v1/meta/navigation", async (route) =>
-    json(route, 200, {
-      navigation: [{ section: "Sales", label: "Customers", path: `/app/${ENTITY}` }],
-      enabled_modules: ["notifications"],
-    }),
-  );
-  await stubFeatureVerdicts(page, [
-    { id: "views.kanban", available: true, provider: "core" },
-    { id: "views.calendar", available: true, provider: "core" },
-    { id: "comments", available: true, provider: "core" },
-    { id: "themes", available: true, provider: "core" },
-    { id: "attachments.upload", available: true, provider: "core" },
-    { id: "notifications.send", available: true, provider: "notifications" },
-    { id: "notifications.inbox", available: true, provider: "notifications" },
-    { id: "notifications.email", available: true, provider: "notifications" },
-  ]);
   await page.route("**/api/v1/meta/theme**", async (route) => {
     if (route.request().method() === "GET") {
       return json(route, 200, { mode: "light" });
@@ -114,6 +98,26 @@ async function installBackend(page: Page): Promise<{
     return json(route, 200, customerMeta);
   });
   await stubEmptyActivity(page);
+  // Specific meta endpoints after the generic catch-all (later
+  // registrations win): navigation for the shell menu and features for
+  // slot/route gating, otherwise the generic metadata shape would answer
+  // them and the shell would hide every gated control.
+  await page.route("**/api/v1/meta/navigation", async (route) =>
+    json(route, 200, {
+      navigation: [{ section: "Sales", label: "Customers", path: `/app/${ENTITY}` }],
+      enabled_modules: ["notifications"],
+    }),
+  );
+  await stubFeatureVerdicts(page, [
+    { id: "views.kanban", available: true, provider: "core" },
+    { id: "views.calendar", available: true, provider: "core" },
+    { id: "comments", available: true, provider: "core" },
+    { id: "themes", available: true, provider: "core" },
+    { id: "attachments.upload", available: true, provider: "core" },
+    { id: "notifications.send", available: true, provider: "notifications" },
+    { id: "notifications.inbox", available: true, provider: "notifications" },
+    { id: "notifications.email", available: true, provider: "notifications" },
+  ]);
   // Predicate, not a glob: the list carries `?limit=`/`cursor` query params
   // that an exact `**/api/v1/notifications` glob would not match.
   await page.route(
@@ -194,6 +198,10 @@ async function runNotificationsFlow(
   });
   const backend = await installBackend(page);
   await signIn(page);
+  // Wait for the feature verdicts so the mobile Alerts entry knows the
+  // inbox is available before it is tapped (otherwise it keeps the
+  // neutral toast and the history heading never appears).
+  await page.waitForResponse(/\/api\/v1\/meta\/features/);
 
   if (width < 768) {
     // Narrow viewports have no header bell; the bottom Alerts tab opens the inbox.
