@@ -36,7 +36,7 @@ def test_modules_list_shows_installed_state(
     assert result.exit_code == 0, result.output
     body = result.output or ""
     assert "installed" in body
-    assert "core" in body and "crm" in body
+    assert "crm" in body and "core" not in body
 
 
 def test_upgrade_rejects_unknown_module(

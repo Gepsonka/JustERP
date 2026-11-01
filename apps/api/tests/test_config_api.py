@@ -46,7 +46,7 @@ SECRET_VAR = "WEBHOOK_SECRET_WH_API"
 
 
 def _config_doc() -> dict[str, Any]:
-    """Minimal valid document: a role, a custom field, and enabled core."""
+    """Minimal valid document: a role, a custom field, and an enabled module."""
     return {
         "format_version": 1,
         "kinds": {
@@ -58,7 +58,7 @@ def _config_doc() -> dict[str, Any]:
                     "payload": {"name": "x_note", "type": "data", "label": "Note"},
                 }
             ],
-            "modules": [{"module": "core"}],
+            "modules": [{"module": "t99"}],
         },
     }
 
@@ -108,6 +108,11 @@ async def _close_engine_pool() -> AsyncIterator[None]:
 async def seed() -> AsyncIterator[dict[str, Any]]:
     admin = await asyncpg.connect(ADMIN_DSN)
     await ensure_widget(admin)
+    await admin.execute(
+        "INSERT INTO meta.installed_module (name, version, state)"
+        " VALUES ('t99', '1.0.0', 'installed')"
+        " ON CONFLICT (name) DO UPDATE SET state = 'installed'"
+    )
     tenant_a = await _make_member(admin, "a", role="Tenant Admin")
     tenant_b = await _make_member(admin, "b", role="Tenant Admin")
     tenant_plain = await _make_member(admin, "c", role="Employee")
@@ -130,6 +135,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 )
                 await delete_widget_rows(admin, tenant["tenant_id"])
                 await disable_modules(admin, tenant["tenant_id"])
+                await admin.execute("DELETE FROM meta.installed_module WHERE name = 't99'")
                 await admin.execute(
                     "DELETE FROM core.role WHERE tenant_id = $1 AND name = 'Support'",
                     tenant["tenant_id"],

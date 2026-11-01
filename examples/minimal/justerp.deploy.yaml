@@ -1,0 +1,12 @@
+# Minimal distribution (issue #218): the kernel only, no modules.
+# yaml-language-server: $schema=../../schemas/justerp.deploy.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: minimal
+version: 0.1.0
+platform: ">=0.1,<0.2"
+modules: []
+image:
+  registry: local
+  name: minimal
+  platforms: [linux/amd64, linux/arm64]

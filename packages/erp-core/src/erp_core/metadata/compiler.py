@@ -1403,18 +1403,17 @@ async def _fetch_child_columns(
     return columns
 
 
-async def _enabled_patch_modules(
-    connection: EngineConnection, *, tenant_id: UUID
-) -> set[str] | None:
-    """Return the modules whose patches apply for one tenant, if scoped.
+async def _enabled_patch_modules(connection: EngineConnection, *, tenant_id: UUID) -> set[str]:
+    """Return the modules whose patches apply for one tenant.
 
-    Explicit ``meta.tenant_module`` ``enabled`` rows win (a tenant with
-    any enabled module gets exactly those); without any, every installed
-    module applies. This mirrors the navigation rule in
-    ``apps/api/src/erp_api/navigation.py`` — one enablement contract for
-    routes and patches — and returns ``None`` when unscoped so callers can
-    fall back to the installed set.
+    Exactly the tenant's ``meta.tenant_module`` ``enabled`` rows, plus the
+    kernel (``core``), which always applies (§9.11). A tenant with no rows
+    gets the kernel only (strict, like navigation and the module routes in
+    ``apps/api/src/erp_api/navigation.py``: one enablement contract for
+    routes, menus and patches; a tenant never gets a module it did not enable).
     """
+    from erp_core.kernel import KERNEL_NAME
+
     enabled = {
         str(row["module"])
         for row in await connection.fetch(
@@ -1422,9 +1421,7 @@ async def _enabled_patch_modules(
             tenant_id,
         )
     }
-    if enabled:
-        return enabled
-    return None
+    return (enabled - {KERNEL_NAME}) | {KERNEL_NAME}
 
 
 async def _fetch_customization_rows(
@@ -1545,13 +1542,6 @@ async def get_compiled_entity(
         )
     ]
     enabled_modules = await _enabled_patch_modules(connection, tenant_id=tenant_id)
-    if enabled_modules is None:
-        enabled_modules = {
-            str(row["name"])
-            for row in await connection.fetch(
-                "select name from meta.installed_module where state = 'installed'"
-            )
-        }
     patch_rows = [row for row in patch_rows if str(row.get("module")) in enabled_modules]
     view_patch_rows = [row for row in view_patch_rows if str(row.get("module")) in enabled_modules]
     order = resolve_patch_order(

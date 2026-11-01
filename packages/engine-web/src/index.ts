@@ -123,6 +123,31 @@ export {
   useI18nOptional,
 } from "./i18n/index.js";
 export type { Catalog, CatalogLoader, I18nContextValue, I18nProviderProps } from "./i18n/index.js";
+export {
+  SHARED_DEPENDENCIES,
+  checkSharedRanges,
+  compareVersions,
+  loadRuntimeModules,
+  orderRuntimeModules,
+  parseFrontendModulesResponse,
+  parseSri,
+  selectRuntimeModules,
+  sha384Sri,
+  verifyBundleSignature,
+  verifySignature,
+  verifySriBytes,
+} from "./runtime-modules.js";
+export type {
+  BundledModuleVersion,
+  FrontendModulesResponse,
+  RuntimeBundleSignature,
+  RuntimeLoaderDeps,
+  RuntimeModuleFailure,
+  RuntimeModuleInfo,
+  RuntimeSelection,
+  RuntimeSigning,
+  SriIntegrity,
+} from "./runtime-modules.js";
 export type { FeatureState, FeaturesResponse } from "./features.js";
 export { IfFeature, parseFeaturesResponse, useFeature, useFeatureStore } from "./features.js";
 export type { SlotEntry } from "./registry.js";
@@ -131,6 +156,7 @@ export {
   FrontendRegistry,
   frontendRegistry,
   isStandardSlotName,
+  templateSlotName,
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
@@ -138,12 +164,12 @@ export {
   accessKeys,
   activityKeys,
   featureKeys,
+  frontendModulesKeys,
   resourceKeys,
   metaKeys,
   moduleKeys,
   navigationKeys,
   settingsKeys,
-  transferKeys,
 } from "./query-keys.js";
 export {
   navigationEntrySchema,
@@ -171,10 +197,7 @@ export type {
   AttachmentListResponse,
   CommentItem,
   CommentListResponse,
-  DownloadedFile,
   EtagResult,
-  ImportPreview,
-  ImportPreviewField,
   LinkSearchItem,
   LinkSearchResult,
   InspectorLayer,
@@ -190,12 +213,8 @@ export type {
   RightsCell,
   RightsMatrix,
   RoleProfile,
-  RunImportOptions,
   TenantMember,
-  RunImportResult,
   SearchLinksOptions,
-  StartExportOptions,
-  StartExportResult,
   TenantTheme,
   UserPermission,
   UserPermissionBulkResult,
@@ -203,7 +222,6 @@ export type {
   TimelineChange,
   TimelineItem,
   TimelineResponse,
-  TransferJob,
 } from "./api-client.js";
 export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

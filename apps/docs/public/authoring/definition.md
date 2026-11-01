@@ -28,7 +28,7 @@ required; everything else unlocks a capability:
 | `license`                  | string                     | SPDX identifier, e.g. `Apache-2.0`                                     |
 | `python_package`           | string                     | Import package of the backend (entry-point target)                     |
 | `frontend_package`         | string                     | npm package name of the frontend in `frontend/`                        |
-| `depends`                  | string[]                   | PEP 440 requirements on other modules, e.g. `core >=0.1`               |
+| `depends`                  | string[]                   | PEP 440 requirements on other modules, e.g. `crm >=0.3`                |
 | `optional_depends`         | string[]                   | Soft dependencies: used when present, not required                     |
 | `application` / `category` | string                     | Grouping in module lists                                               |
 | `summary` / `description`  | string                     | Short / long description                                               |
@@ -98,7 +98,7 @@ including SVG, is refused for `image` fields.
 
 ### Importability
 
-Import (`POST /api/v1/import/{entity}`) accepts any field the write
+Import (`POST /api/v1/import_export/import/{entity}`, issue #223) accepts any field the write
 path accepts, with the file value coerced from text: numbers, `check`,
 dates and times parse from their usual written forms, `select` values
 must be one of the field's `choices`, `link` values look up the target by

@@ -44,7 +44,7 @@ Required: `roles`, `role_profiles`, `module_profiles`
 | `role_profiles` | `array[object]` |
 | `roles` | `array[object]` |
 
-## `Body_preview_import_file_api_v1_import__entity__post`
+## `Body_preview_import_file_api_v1_import_export_import__entity__post`
 
 Type: `object`
 
@@ -271,6 +271,53 @@ Type: `object`
 | Property | Type |
 | --- | --- |
 | `features` | `array[FeatureStateOut]` |
+
+## `FrontendBundleSignatureOut`
+
+Type: `object`
+
+Required: `key_id`, `value`
+
+| Property | Type |
+| --- | --- |
+| `key_id` | `string` |
+| `value` | `string` |
+
+## `FrontendModuleEntryOut`
+
+Type: `object`
+
+Required: `module`, `version`, `entry`, `integrity`
+
+| Property | Type |
+| --- | --- |
+| `depends` | `array[string]` |
+| `entry` | `string` |
+| `files` | `array[object]` |
+| `integrity` | `string` |
+| `module` | `string` |
+| `shared` | `object` |
+| `signature` | `FrontendBundleSignatureOut \| null` |
+| `version` | `string` |
+
+## `FrontendModulesResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `modules` | `array[FrontendModuleEntryOut]` |
+| `signing` | `FrontendSigningOut` |
+
+## `FrontendSigningOut`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `key_id` | `string \| null` |
+| `public_key` | `object \| null` |
+| `required` | `boolean` |
 
 ## `HTTPValidationError`
 

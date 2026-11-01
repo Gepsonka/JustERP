@@ -593,15 +593,36 @@ Tags: `config`
 | `403` | Missing the Tenant Admin role. |
 | `422` | Validation Error |
 
-## `/api/v1/export/{entity}`
+## `/api/v1/frontend-modules/{module}/{version}/{path}`
 
-### `POST /api/v1/export/{entity}`
+### `GET /api/v1/frontend-modules/{module}/{version}/{path}`
+
+Read Frontend Module File
+
+Operation ID: `read_frontend_module_file_api_v1_frontend_modules__module___version___path__get`
+
+Tags: `frontend-modules`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `version` | path | yes | `string` |
+| `path` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/import_export/export/{entity}`
+
+### `POST /api/v1/import_export/export/{entity}`
 
 Start Export Job
 
-Operation ID: `start_export_job_api_v1_export__entity__post`
+Operation ID: `start_export_job_api_v1_import_export_export__entity__post`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -614,15 +635,15 @@ Tags: `transfer`
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
-## `/api/v1/export/{entity}/{job_id}`
+## `/api/v1/import_export/export/{entity}/{job_id}`
 
-### `GET /api/v1/export/{entity}/{job_id}`
+### `GET /api/v1/import_export/export/{entity}/{job_id}`
 
 Export Job Status
 
-Operation ID: `export_job_status_api_v1_export__entity___job_id__get`
+Operation ID: `export_job_status_api_v1_import_export_export__entity___job_id__get`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -635,15 +656,15 @@ Tags: `transfer`
 | `404` | Unknown export |
 | `422` | Validation Error |
 
-## `/api/v1/export/{entity}/{job_id}/download`
+## `/api/v1/import_export/export/{entity}/{job_id}/download`
 
-### `GET /api/v1/export/{entity}/{job_id}/download`
+### `GET /api/v1/import_export/export/{entity}/{job_id}/download`
 
 Export Download
 
-Operation ID: `export_download_api_v1_export__entity___job_id__download_get`
+Operation ID: `export_download_api_v1_import_export_export__entity___job_id__download_get`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -656,15 +677,15 @@ Tags: `transfer`
 | `404` | Unknown export, not finished, or expired |
 | `422` | Validation Error |
 
-## `/api/v1/import/{entity}`
+## `/api/v1/import_export/import/{entity}`
 
-### `POST /api/v1/import/{entity}`
+### `POST /api/v1/import_export/import/{entity}`
 
 Preview Import File
 
-Operation ID: `preview_import_file_api_v1_import__entity__post`
+Operation ID: `preview_import_file_api_v1_import_export_import__entity__post`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -677,15 +698,15 @@ Tags: `transfer`
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
-## `/api/v1/import/{entity}/{job_id}`
+## `/api/v1/import_export/import/{entity}/{job_id}`
 
-### `GET /api/v1/import/{entity}/{job_id}`
+### `GET /api/v1/import_export/import/{entity}/{job_id}`
 
 Import Job Status
 
-Operation ID: `import_job_status_api_v1_import__entity___job_id__get`
+Operation ID: `import_job_status_api_v1_import_export_import__entity___job_id__get`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -698,15 +719,15 @@ Tags: `transfer`
 | `404` | Unknown import |
 | `422` | Validation Error |
 
-## `/api/v1/import/{entity}/{job_id}/errors`
+## `/api/v1/import_export/import/{entity}/{job_id}/errors`
 
-### `GET /api/v1/import/{entity}/{job_id}/errors`
+### `GET /api/v1/import_export/import/{entity}/{job_id}/errors`
 
 Import Error Report
 
-Operation ID: `import_error_report_api_v1_import__entity___job_id__errors_get`
+Operation ID: `import_error_report_api_v1_import_export_import__entity___job_id__errors_get`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -719,15 +740,15 @@ Tags: `transfer`
 | `404` | Unknown import or no error report |
 | `422` | Validation Error |
 
-## `/api/v1/import/{entity}/{job_id}/run`
+## `/api/v1/import_export/import/{entity}/{job_id}/run`
 
-### `POST /api/v1/import/{entity}/{job_id}/run`
+### `POST /api/v1/import_export/import/{entity}/{job_id}/run`
 
 Run Import Job
 
-Operation ID: `run_import_job_api_v1_import__entity___job_id__run_post`
+Operation ID: `run_import_job_api_v1_import_export_import__entity___job_id__run_post`
 
-Tags: `transfer`
+Tags: `import_export`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -893,6 +914,21 @@ Tags: `meta`
 | --- | --- |
 | `200` | Successful Response |
 | `304` | Feature verdicts unchanged (ETag match) |
+
+## `/api/v1/meta/frontend-modules`
+
+### `GET /api/v1/meta/frontend-modules`
+
+Read Frontend Modules
+
+Operation ID: `read_frontend_modules_api_v1_meta_frontend_modules_get`
+
+Tags: `meta`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `304` | Enabled bundles unchanged (ETag match) |
 
 ## `/api/v1/meta/languages`
 

@@ -9,13 +9,6 @@ export const resourceKeys = {
     [...resourceKeys.entity(entity), "aggregate", params] as const,
 };
 
-/** Import/export job cache keys (`/api/v1/import|export/{entity}`, issue #52). */
-export const transferKeys = {
-  all: ["transfer"] as const,
-  job: (kind: "import" | "export", entity: string, jobId: string) =>
-    [...transferKeys.all, kind, entity, jobId] as const,
-};
-
 /** Shell navigation cache key (`GET /api/v1/meta/navigation`). */
 export const navigationKeys = {
   all: ["navigation"] as const,
@@ -80,4 +73,9 @@ export const moduleKeys = {
 /** Feature verdict cache keys (`GET /api/v1/meta/features`, §9.12). */
 export const featureKeys = {
   all: ["features"] as const,
+};
+
+/** Runtime frontend module cache keys (`GET /api/v1/meta/frontend-modules`, §17.5). */
+export const frontendModulesKeys = {
+  all: ["frontend-modules"] as const,
 };

@@ -31,7 +31,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
+from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.features import build_degradation, invalidate_feature_cache
 from erp_core.modules.manifest import ModuleManifest, load_manifest
@@ -155,7 +155,13 @@ def _modules_dir() -> Path | None:
 
 
 def _load_manifests() -> dict[str, ModuleManifest]:
-    """Every manifest in the distribution, keyed by module name."""
+    """Every manifest in the distribution, keyed by module name.
+
+    The kernel (``core``) is never listed (§9.11): a stray ``modules/core``
+    directory is ignored.
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     directory = _modules_dir()
     if directory is None:
         return {}
@@ -165,16 +171,20 @@ def _load_manifests() -> dict[str, ModuleManifest]:
             manifest = load_manifest(candidate)
         except Exception:
             continue
+        if manifest.name == KERNEL_NAME:
+            continue
         manifests[manifest.name] = manifest
     return manifests
 
 
 async def _tenant_enabled(tx: TransactionContext, tenant_id: UUID) -> set[str]:
+    from erp_core.kernel import KERNEL_NAME
+
     rows = await tx.connection.fetch(
         "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
         tenant_id,
     )
-    return {str(row["module"]) for row in rows}
+    return {str(row["module"]) for row in rows} - {KERNEL_NAME}
 
 
 async def _installed(tx: TransactionContext) -> dict[str, str]:
@@ -358,6 +368,13 @@ async def enable_module(
     the ``sales_inventory`` bridge. Only modules installed in the database
     can be enabled; ``preview=true`` returns the ordered plan unchanged.
     """
+    from erp_core.kernel import KERNEL_NAME
+
+    if name == KERNEL_NAME:
+        raise errors.ValidationError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it needs no enablement."
+        )
     _require_admin(ctx, name, "write")
     manifests = _load_manifests()
     if name not in manifests:
@@ -404,9 +421,15 @@ async def disable_module(
 
     Disabling previews every enabled module that would also be disabled
     (dependents plus ``auto_install`` bridges whose triggers break) and
-    needs ``force=true`` to proceed while others are affected; ``core``
-    is always enabled and cannot be disabled.
+    needs ``force=true`` to proceed while others are affected.
     """
+    from erp_core.kernel import KERNEL_NAME
+
+    if name == KERNEL_NAME:
+        raise errors.ValidationError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it cannot be disabled."
+        )
     _require_admin(ctx, name, "write")
     manifests = _load_manifests()
     if name not in manifests:
@@ -427,7 +450,7 @@ async def disable_module(
             applied=False,
         )
     extra = [item for item in plan.to_disable if item != name]
-    if extra and not body.force and name != CORE_MODULE:
+    if extra and not body.force:
         conflict = errors.ConflictError(
             f"refusing to disable {name!r} while {', '.join(extra)} need it;"
             " re-run with force=true to disable them too (data is kept)"

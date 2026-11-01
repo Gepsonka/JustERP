@@ -51,6 +51,7 @@ import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useFeaturesQuery } from "../engine/features.js";
 import { useNavigation } from "../engine/navigation.js";
+import { useRuntimeModules } from "../engine/runtime.js";
 import { useDocument, useEntityMeta } from "../engine/metadata.js";
 import { useModuleDetail } from "../catalog/useModules.js";
 
@@ -215,6 +216,10 @@ export function AppShell(): JSX.Element {
   // Feature verdicts for `useFeature` / `<IfFeature>` gating (§9.12):
   // hidden, not broken, while they load.
   useFeaturesQuery();
+  // Runtime frontend modules for this tenant (ARCHITECTURE.md §17.5
+  // Phase 2): verified bundles register into the shared registry; a
+  // failing bundle disables itself with a visible, logged reason.
+  useRuntimeModules();
   const storeToasts = useUiStore((state) => state.toasts);
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);

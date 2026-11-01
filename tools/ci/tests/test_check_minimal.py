@@ -21,10 +21,7 @@ def _clean_build(tmp_path: Path) -> Path:
     build = tmp_path / "build"
     (build / "frontend-modules").mkdir(parents=True)
     (build / "Dockerfile.backend").write_text(
-        "FROM python:slim AS builder\n"
-        "COPY modules ./modules\n"
-        "FROM python:slim AS runtime\n"
-        "COPY --from=builder /src/modules/core ./modules/core\n",
+        "FROM python:slim AS builder\nCOPY modules ./modules\nFROM python:slim AS runtime\n",
         encoding="utf-8",
     )
     (build / "Dockerfile.web").write_text(
@@ -36,18 +33,15 @@ def _clean_build(tmp_path: Path) -> Path:
     )
     (build / "frontend-modules" / "index.ts").write_text(
         'import type { FrontendModule } from "@justerp/engine";\n'
-        'import CoreModule from "@justerp/module-core";\n'
-        "export const frontendModules: FrontendModule[] = [\n"
-        "  CoreModule,\n"
-        "];\n",
+        "export const frontendModules: FrontendModule[] = [];\n",
         encoding="utf-8",
     )
-    (build / "docker-compose.yml").write_text("# Modules: core.\n", encoding="utf-8")
-    (build / "helm-values.yaml").write_text("modules:\n  - name: core\n", encoding="utf-8")
+    (build / "docker-compose.yml").write_text("# Modules: (none).\n", encoding="utf-8")
+    (build / "helm-values.yaml").write_text("modules: []\n", encoding="utf-8")
     return build
 
 
-def test_clean_core_only_build_passes(tmp_path: Path) -> None:
+def test_clean_minimal_build_passes(tmp_path: Path) -> None:
     assert check.check_build(_clean_build(tmp_path)) == []
 
 
@@ -92,7 +86,7 @@ def test_frontend_import_of_other_module_is_reported(tmp_path: Path) -> None:
 
 
 def test_webhook_trace_is_reported(tmp_path: Path) -> None:
-    """The optional webhooks module leaves no trace in a core-only build."""
+    """The optional webhooks module leaves no trace in a minimal build."""
     build = _clean_build(tmp_path)
     backend = build / "Dockerfile.backend"
     backend.write_text(
@@ -102,3 +96,24 @@ def test_webhook_trace_is_reported(tmp_path: Path) -> None:
     )
     failures = check.check_build(build)
     assert any("webhooks" in failure for failure in failures)
+
+
+def test_import_export_trace_is_reported(tmp_path: Path) -> None:
+    """The optional import_export module leaves no trace in a minimal build."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/import_export ./modules/import_export\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("import" in failure and "minimal" in failure for failure in failures)
+
+
+def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
+    """openpyxl is module-level (issue #223): minimal requirements stay clean."""
+    build = _clean_build(tmp_path)
+    (build / "backend-requirements.txt").write_text("openpyxl==3.1.5\n", encoding="utf-8")
+    failures = check.check_build(build)
+    assert any("openpyxl" in failure for failure in failures)

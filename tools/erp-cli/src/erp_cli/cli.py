@@ -9,6 +9,7 @@ from erp_cli.config import config_app
 from erp_cli.dev import dev
 from erp_cli.distributions import distributions_app
 from erp_cli.i18n import i18n_app
+from erp_cli.kernel import kernel_app
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
 from erp_cli.tenant import tenant_app
@@ -23,6 +24,7 @@ app = typer.Typer(
 app.add_typer(config_app)
 app.add_typer(i18n_app)
 app.add_typer(distributions_app)
+app.add_typer(kernel_app)
 app.add_typer(modules_app)
 app.add_typer(tenant_app)
 app.add_typer(metadata_app)

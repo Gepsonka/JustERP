@@ -49,7 +49,9 @@ packages/
   engine-web/     @justerp/engine: renderer libs, query keys, Zod builder, API client
   ui/             shared shadcn-style components and theme tokens
 modules/
-  core/           first module: manifest, entity YAML, migrations, frontend stub
+  crm/            example business module: manifest, entity YAML, migrations, frontend
+  masterdata/     shared reference data (currencies, UOM, countries)
+  webhooks/       optional outbound webhooks
 schemas/          JSON schemas for module and entity YAML
 supabase/         platform migrations and pgTAP tests
 tools/

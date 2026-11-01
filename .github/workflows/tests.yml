@@ -404,7 +404,7 @@ jobs:
 
   minimal:
     if: inputs.minimal
-    name: minimal distribution (core-only gate)
+    name: minimal distribution (kernel-only gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -415,8 +415,8 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build minimal distribution (offline)
-        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
-      - name: assert no non-core module content
+        run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
+      - name: assert no module content (kernel only)
         run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
 
   standard:
@@ -432,7 +432,7 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build standard distribution (offline)
-        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
+        run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
       - name: assert only listed modules present
         run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
 

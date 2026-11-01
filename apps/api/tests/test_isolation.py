@@ -146,13 +146,6 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_mentionable_cross_tenant_is_404_and_unchanged",
     ),
     "POST /api/v1/resource/{entity}/bulk": ("test_bulk_cross_tenant_is_404_and_unchanged",),
-    "POST /api/v1/import/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
-    "POST /api/v1/import/{entity}/{job_id}/run": ("test_transfer_jobs_are_tenant_scoped",),
-    "GET /api/v1/import/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
-    "GET /api/v1/import/{entity}/{job_id}/errors": ("test_transfer_jobs_are_tenant_scoped",),
-    "POST /api/v1/export/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
-    "GET /api/v1/export/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
-    "GET /api/v1/export/{entity}/{job_id}/download": ("test_transfer_jobs_are_tenant_scoped",),
     "GET /api/v1/meta/{entity}": (
         "test_metadata_custom_field_never_leaks",
         "test_metadata_etag_is_tenant_scoped",
@@ -2034,88 +2027,9 @@ async def test_bulk_cross_tenant_is_404_and_unchanged(seed: dict[str, Any], enti
         await admin.close()
 
 
-@pytest.mark.parametrize("entity", ENTITIES)
-async def test_transfer_jobs_are_tenant_scoped(seed: dict[str, Any], entity: str) -> None:
-    """Import/export jobs never cross tenants: 404 on foreign jobs, own rows only."""
-    app_a = _app_for(seed["tenant_a"])
-    app_b = _app_for(seed["tenant_b"])
-    marker = {COMPANY: "company_name", WIDGET: "widget_name"}[entity]
-
-    async def _upload_and_run(app: FastAPI, tag: str) -> str:
-        body = f"{marker}\nIso {tag}\n"
-        upload = await _request(
-            app,
-            "POST",
-            f"/api/v1/import/{entity}",
-            files={"file": ("w.csv", body.encode(), "text/csv")},
-        )
-        assert upload.status_code == 201, upload.text
-        job_id = upload.json()["job"]["id"]
-        run = await _request(
-            app,
-            "POST",
-            f"/api/v1/import/{entity}/{job_id}/run",
-            json={"column_mapping": {marker: marker}},
-        )
-        assert run.status_code == 200, run.text
-        assert run.json()["summary"]["created"] == 1
-        return str(job_id)
-
-    job_a = await _upload_and_run(app_a, "A")
-    job_b = await _upload_and_run(app_b, "B")
-
-    # Foreign import jobs are invisible: status, error report and run are 404.
-    denied = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_a}")
-    assert denied.status_code == 404, denied.text
-    denied = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_a}/errors")
-    assert denied.status_code == 404, denied.text
-    denied = await _request(
-        app_b,
-        "POST",
-        f"/api/v1/import/{entity}/{job_a}/run",
-        json={"column_mapping": {marker: marker}},
-    )
-    assert denied.status_code == 404, denied.text
-    own_status = await _request(app_b, "GET", f"/api/v1/import/{entity}/{job_b}")
-    assert own_status.status_code == 200
-
-    # Exports read through the list path: each tenant sees only its own row.
-    started_a = await _request(app_a, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
-    assert started_a.status_code == 201, started_a.text
-    export_a = str(started_a.json()["job_id"])
-    started_b = await _request(app_b, "POST", f"/api/v1/export/{entity}", json={"format": "csv"})
-    assert started_b.status_code == 201, started_b.text
-    export_b = str(started_b.json()["job_id"])
-
-    foreign_status = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}")
-    assert foreign_status.status_code == 404
-    foreign_file = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_a}/download")
-    assert foreign_file.status_code == 404
-
-    download_a = await _request(app_a, "GET", f"/api/v1/export/{entity}/{export_a}/download")
-    assert download_a.status_code == 200, download_a.text
-    assert "Iso A" in download_a.text
-    assert "Iso B" not in download_a.text
-    download_b = await _request(app_b, "GET", f"/api/v1/export/{entity}/{export_b}/download")
-    assert download_b.status_code == 200, download_b.text
-    assert "Iso B" in download_b.text
-    assert "Iso A" not in download_b.text
-
-    admin = await _admin()
-    try:
-        assert await _tenant_row_count(admin, entity, seed["tenant_a"]["tenant_id"]) == 1
-        assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 1
-    finally:
-        await admin.execute(
-            "DELETE FROM core.transfer_job WHERE tenant_id = ANY($1::uuid[])",
-            [seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]],
-        )
-        await admin.close()
-
-
 @pytest_asyncio.fixture
 async def catalog_members() -> AsyncIterator[dict[str, Any]]:
-    """Two Tenant-Admin members with only the ``core`` flag; no business tables.
+    """Two Tenant-Admin members with only a real module flag; no business tables.
 
     The module catalog tests need tenants plus ``meta`` flags, not the
     ``t99.Widget`` table, so they skip ``ensure_widget`` and stay immune
@@ -2127,7 +2041,7 @@ async def catalog_members() -> AsyncIterator[dict[str, Any]]:
     for tenant in (tenant_a, tenant_b):
         await admin.execute(
             "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, 'core', 'enabled')",
+            " VALUES ($1, 'crm', 'enabled')",
             tenant["tenant_id"],
         )
     try:
@@ -2162,9 +2076,9 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     """
     admin = await _admin()
     try:
-        # Tenant B drops its core flag; tenant A keeps it.
+        # Tenant B drops its crm flag; tenant A keeps it.
         await admin.execute(
-            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
+            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'crm'",
             catalog_members["tenant_b"]["tenant_id"],
         )
     finally:
@@ -2176,13 +2090,15 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
     assert catalog_a.status_code == 200, catalog_a.text
     assert catalog_b.status_code == 200, catalog_b.text
-    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
-    assert core_a["enabled"] is True
-    assert core_b["enabled"] is False
+    assert all(m["name"] != "core" for m in catalog_a.json())
+    assert all(m["name"] != "core" for m in catalog_b.json())
+    crm_a = next(m for m in catalog_a.json() if m["name"] == "crm")
+    crm_b = next(m for m in catalog_b.json() if m["name"] == "crm")
+    assert crm_a["enabled"] is True
+    assert crm_b["enabled"] is False
 
-    detail_a = await _request(app_a, "GET", "/api/v1/modules/core")
-    detail_b = await _request(app_b, "GET", "/api/v1/modules/core")
+    detail_a = await _request(app_a, "GET", "/api/v1/modules/crm")
+    detail_b = await _request(app_b, "GET", "/api/v1/modules/crm")
     assert detail_a.status_code == 200, detail_a.text
     assert detail_b.status_code == 200, detail_b.text
     assert detail_a.json()["enabled"] is True
@@ -2201,7 +2117,7 @@ async def test_module_enable_disable_are_tenant_scoped(
     try:
         for tenant in (catalog_members["tenant_a"], catalog_members["tenant_b"]):
             await admin.execute(
-                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'crm'",
                 tenant["tenant_id"],
             )
     finally:
@@ -2209,23 +2125,24 @@ async def test_module_enable_disable_are_tenant_scoped(
     app_a = _app_for(catalog_members["tenant_a"])
     app_b = _app_for(catalog_members["tenant_b"])
 
-    enabled = await _request(app_a, "POST", "/api/v1/modules/core/enable", json={})
+    enabled = await _request(app_a, "POST", "/api/v1/modules/crm/enable", json={})
     assert enabled.status_code == 200, enabled.text
-    assert enabled.json()["to_enable"] == ["core"]
+    assert enabled.json()["to_enable"] == ["crm"]
     assert enabled.json()["applied"] is True
 
     catalog_a = await _request(app_a, "GET", "/api/v1/modules")
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
-    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
-    assert core_a["enabled"] is True
-    assert core_b["enabled"] is False
+    crm_a = next(m for m in catalog_a.json() if m["name"] == "crm")
+    crm_b = next(m for m in catalog_b.json() if m["name"] == "crm")
+    assert crm_a["enabled"] is True
+    assert crm_b["enabled"] is False
 
-    # Core cannot be disabled; the refusal changes nothing for either tenant.
-    refused = await _request(app_a, "POST", "/api/v1/modules/core/disable", json={})
-    assert refused.status_code == 400, refused.text
-    reread_a = await _request(app_a, "GET", "/api/v1/modules/core")
-    reread_b = await _request(app_b, "GET", "/api/v1/modules/core")
+    # The kernel cannot be enabled or disabled; the refusal changes nothing.
+    for path in ("/api/v1/modules/core/enable", "/api/v1/modules/core/disable"):
+        refused = await _request(app_a, "POST", path, json={})
+        assert refused.status_code in (400, 404), refused.text
+    reread_a = await _request(app_a, "GET", "/api/v1/modules/crm")
+    reread_b = await _request(app_b, "GET", "/api/v1/modules/crm")
     assert reread_a.json()["enabled"] is True
     assert reread_b.json()["enabled"] is False
 
@@ -2245,7 +2162,8 @@ async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:
             f"/app/{WIDGET}",
         }
         assert all(entry["section"] and entry["label"] for entry in body["navigation"])
-        assert set(body["enabled_modules"]) >= {"core", "t99"}
+        assert set(body["enabled_modules"]) >= {"t99"}
+        assert "core" not in body["enabled_modules"]
         dumped = json.dumps(body)
         assert str(seed["tenant_a"]["tenant_id"]) not in dumped
         assert str(seed["tenant_b"]["tenant_id"]) not in dumped

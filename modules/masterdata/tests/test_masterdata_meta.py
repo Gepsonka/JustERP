@@ -42,7 +42,7 @@ def test_masterdata_manifest() -> None:
     manifest = load_manifest(MANIFEST)
     assert manifest.name == "masterdata"
     assert manifest.python_package == "erp_masterdata"
-    assert [req.name for req in manifest.requirements] == ["core"]
+    assert manifest.requirements == ()  # the kernel is always there, never a dependency
     assert manifest.application is False
     assert manifest.provides_entities == (
         "Currency",

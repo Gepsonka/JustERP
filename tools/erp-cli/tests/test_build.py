@@ -105,7 +105,6 @@ def test_load_valid_manifest(tmp_path: Path) -> None:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "notes", "source": {"path": "modules/notes"}},
             {"name": "shop", "source": {"git": "https://example.com/shop.git", "ref": "v1.2.0"}},
             {
@@ -114,14 +113,14 @@ def test_load_valid_manifest(tmp_path: Path) -> None:
             },
         ],
         remote_modules=[{"url": "https://example.com/remote.yaml"}],
-        defaults={"enabled_for_new_tenants": ["core"]},
+        defaults={"enabled_for_new_tenants": []},
         image={"registry": "example.com/erp", "name": "demo", "platforms": ["linux/amd64"]},
     )
     dist = load_distribution(manifest, schema_path=REAL_DEPLOY_SCHEMA)
-    assert [s.name for s in dist.modules] == ["core", "notes", "shop", "pay"]
-    assert [s.kind for s in dist.modules] == ["builtin", "path", "git", "package"]
+    assert [s.name for s in dist.modules] == ["notes", "shop", "pay"]
+    assert [s.kind for s in dist.modules] == ["path", "git", "package"]
     assert dist.remote_modules == ("https://example.com/remote.yaml",)
-    assert dist.enabled_for_new_tenants == ("core",)
+    assert dist.enabled_for_new_tenants == ()
     assert dist.registry == "example.com/erp"
     assert dist.platforms == ("linux/amd64",)
 
@@ -131,7 +130,6 @@ def test_load_valid_manifest(tmp_path: Path) -> None:
     [
         lambda m: m.update({"apiVersion": "other/v9"}),
         lambda m: m.update({"kind": "Deployment"}),
-        lambda m: m.update({"modules": []}),
         lambda m: m.update({"modules": [{"name": "a", "source": {}}]}),
         lambda m: m.update(
             {"modules": [{"name": "a", "source": {"path": "x", "git": "y", "ref": "z"}}]}
@@ -391,7 +389,7 @@ def test_example_distribution(tmp_path: Path) -> None:
     index = written["frontend_index"].read_text(encoding="utf-8")
     assert 'from "@justerp/module-notes"' in index
     lock = load_lock(tmp_path / "justerp.lock")
-    assert lock is not None and set(lock["modules"]) == {"core", "crm", "notes"}
+    assert lock is not None and set(lock["modules"]) == {"crm", "notes"}
 
 
 def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> dict[str, Path]:
@@ -896,8 +894,7 @@ def test_package_source_download_and_lock_reuse(
 
 def make_selection_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo-sel"
-    write_module(repo / "modules", "core")
-    write_module(repo / "modules", "alpha", depends=("core >=0.1",))
+    write_module(repo / "modules", "alpha")
     write_module(repo / "modules", "beta", depends=("alpha >=0.1",))
     (repo / "schemas").mkdir(parents=True, exist_ok=True)
     shutil.copy2(REAL_DEPLOY_SCHEMA, repo / "schemas" / "justerp.deploy.schema.json")
@@ -906,7 +903,7 @@ def make_selection_repo(tmp_path: Path) -> Path:
 
 
 def fetch_selection(
-    tmp_path: Path, repo: Path, names: tuple[str, ...] = ("core", "alpha", "beta")
+    tmp_path: Path, repo: Path, names: tuple[str, ...] = ("alpha", "beta")
 ) -> tuple[Distribution, dict[str, FetchedModule]]:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
@@ -926,18 +923,18 @@ def fetch_selection(
 
 def test_parse_module_csv() -> None:
     assert build_module.parse_module_csv("") == []
-    assert build_module.parse_module_csv("core, crm ,, notes") == ["core", "crm", "notes"]
+    assert build_module.parse_module_csv("crm ,, notes") == ["crm", "notes"]
 
 
-def test_selection_core_always_included(tmp_path: Path) -> None:
+def test_selection_kernel_never_listed(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     dist, fetched = fetch_selection(tmp_path, repo)
     filtered, order, filtered_fetched = build_module.apply_module_selection(
         dist, fetched, modules=["alpha"], without=None
     )
-    assert set(filtered_fetched) == {"core", "alpha"}
-    assert order == ["core", "alpha"]
-    assert set(filtered.modules and [s.name for s in filtered.modules]) == {"core", "alpha"}
+    assert set(filtered_fetched) == {"alpha"}
+    assert order == ["alpha"]
+    assert set(filtered.modules and [s.name for s in filtered.modules]) == {"alpha"}
 
 
 def test_selection_unknown_module_fails(tmp_path: Path) -> None:
@@ -947,27 +944,27 @@ def test_selection_unknown_module_fails(tmp_path: Path) -> None:
         build_module.apply_module_selection(dist, fetched, modules=["nope"], without=None)
 
 
-def test_selection_cannot_exclude_core(tmp_path: Path) -> None:
+def test_selection_naming_core_is_rejected(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     dist, fetched = fetch_selection(tmp_path, repo)
-    with pytest.raises(BuildError, match="cannot exclude 'core'"):
+    with pytest.raises(BuildError, match="core is the kernel"):
         build_module.apply_module_selection(dist, fetched, modules=None, without=["core"])
+    with pytest.raises(BuildError, match="core is the kernel"):
+        build_module.apply_module_selection(dist, fetched, modules=["core"], without=None)
 
 
 def test_selection_excluding_needed_dep_fails_with_chain(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     dist, fetched = fetch_selection(tmp_path, repo)
     with pytest.raises(BuildError, match="cannot exclude"):
-        build_module.apply_module_selection(
-            dist, fetched, modules=["core", "beta"], without=["alpha"]
-        )
+        build_module.apply_module_selection(dist, fetched, modules=["beta"], without=["alpha"])
 
 
 def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": name, "source": "builtin"} for name in ("core", "alpha", "beta")],
+        [{"name": name, "source": "builtin"} for name in ("alpha", "beta")],
     )
     written = run_build(
         manifest=manifest,
@@ -988,8 +985,9 @@ def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:
     web_builder, _, web_runtime = web.partition("AS runtime")
     assert "COPY modules ./modules" in web_builder
     assert "COPY modules ./modules" not in web_runtime
-    for name in ("core", "alpha", "beta"):
+    for name in ("alpha", "beta"):
         assert f"COPY --from=builder /src/modules/{name} ./modules/{name}" in runtime
+    assert "modules/core" not in runtime
     index = (written["frontend_index"]).read_text(encoding="utf-8")
     assert "crm" not in index
     compose = (written["compose"]).read_text(encoding="utf-8")
@@ -1000,7 +998,7 @@ def test_selection_without_filters_generated_files(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": name, "source": "builtin"} for name in ("core", "alpha", "beta")],
+        [{"name": name, "source": "builtin"} for name in ("alpha", "beta")],
     )
     written = run_build(
         manifest=manifest,
@@ -1016,7 +1014,7 @@ def test_selection_without_filters_generated_files(tmp_path: Path) -> None:
     backend = (written["backend_dockerfile"]).read_text(encoding="utf-8")
     _, _, runtime = backend.partition("AS runtime")
     assert "modules/beta" not in runtime
-    assert "COPY --from=builder /src/modules/core ./modules/core" in runtime
+    assert "modules/core" not in runtime
     assert "COPY --from=builder /src/modules/alpha ./modules/alpha" in runtime
 
 
@@ -1024,7 +1022,7 @@ def test_build_cli_modules_wiring(tmp_path: Path) -> None:
     repo = make_selection_repo(tmp_path)
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": name, "source": "builtin"} for name in ("core", "alpha")],
+        [{"name": name, "source": "builtin"} for name in ("alpha",)],
     )
     runner = CliRunner()
     result = runner.invoke(
@@ -1045,7 +1043,7 @@ def test_build_cli_modules_wiring(tmp_path: Path) -> None:
     )
     assert result.exit_code == 0, result.output
     backend = (tmp_path / "build-cli" / "Dockerfile.backend").read_text(encoding="utf-8")
-    assert "COPY --from=builder /src/modules/core ./modules/core" in backend
+    assert "modules/core" not in backend
     assert "COPY --from=builder /src/modules/alpha ./modules/alpha" in backend
     bad = runner.invoke(
         app,
@@ -1067,18 +1065,18 @@ def test_build_cli_modules_wiring(tmp_path: Path) -> None:
     assert "unknown module" in bad.output
 
 
-def test_core_only_example_build_has_no_other_module(tmp_path: Path) -> None:
-    """Issue #177 core-only proof: examples/core-only builds without any crm trace."""
-    manifest = repo_root() / "examples" / "core-only" / "justerp.deploy.yaml"
+def test_minimal_example_build_has_no_other_module(tmp_path: Path) -> None:
+    """Issue #218 minimal proof: examples/minimal builds without any module trace."""
+    manifest = repo_root() / "examples" / "minimal" / "justerp.deploy.yaml"
     assert manifest.is_file()
     written = run_build(
         manifest=manifest,
-        out=tmp_path / "core-only-build",
-        lock_path=tmp_path / "core-only.lock",
+        out=tmp_path / "minimal-build",
+        lock_path=tmp_path / "minimal.lock",
         frozen=False,
         push=False,
         repo_root=repo_root(),
-        cache_dir=tmp_path / "cache-core-only",
+        cache_dir=tmp_path / "cache-minimal",
     )
     backend = written["backend_dockerfile"].read_text(encoding="utf-8")
     web = written["web_dockerfile"].read_text(encoding="utf-8")
@@ -1087,23 +1085,22 @@ def test_core_only_example_build_has_no_other_module(tmp_path: Path) -> None:
     builder, _, runtime = backend.partition("AS runtime")
     assert "COPY modules ./modules" in builder
     assert "COPY modules ./modules" not in runtime
-    assert "COPY --from=builder /src/modules/core ./modules/core" in runtime
+    assert "modules/core" not in runtime
     for text in (backend, web, index, compose):
         assert "crm" not in text.lower()
-    assert "CoreModule" in index
+    assert "CoreModule" not in index
     assert "NotesModule" not in index
-    assert "# Modules: core." in compose
+    # Minimal allows the empty set: no modules comment or "(none)".
     requirements = written.get("backend_requirements")
     if requirements is not None:
         assert "crm" not in requirements.read_text(encoding="utf-8").lower()
 
 
-def test_core_only_adding_crm_back_changes_build(tmp_path: Path) -> None:
-    """Adding crm back to a core-only manifest changes the generated files accordingly."""
+def test_minimal_adding_crm_back_changes_build(tmp_path: Path) -> None:
+    """Adding crm to a minimal manifest changes the generated files accordingly."""
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "crm", "source": "builtin"},
         ],
     )
@@ -1118,15 +1115,12 @@ def test_core_only_adding_crm_back_changes_build(tmp_path: Path) -> None:
     )
     backend = written["backend_dockerfile"].read_text(encoding="utf-8")
     assert "COPY --from=builder /src/modules/crm ./modules/crm" in backend
-    assert "CoreModule" in written["frontend_index"].read_text(encoding="utf-8")
+    assert "CrmModule" in written["frontend_index"].read_text(encoding="utf-8")
 
 
 def _feature_repo(tmp_path: Path) -> Path:
     """Repo with a scratch provider (courier) and a user (shop), never CRM."""
     repo = tmp_path / "featrepo"
-    core = repo / "modules" / "core"
-    core.mkdir(parents=True)
-    (core / "module.yaml").write_text("name: core\nversion: 0.1.0\n", encoding="utf-8")
     courier = repo / "modules" / "courier"
     courier.mkdir(parents=True)
     (courier / "module.yaml").write_text(
@@ -1153,7 +1147,6 @@ def test_build_reports_unmet_features_without_failing(
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "courier", "source": "builtin"},
             {"name": "shop", "source": "builtin"},
         ],
@@ -1180,7 +1173,6 @@ def test_build_strict_features_fails_on_unmet_uses(tmp_path: Path) -> None:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "courier", "source": "builtin"},
             {"name": "shop", "source": "builtin"},
         ],
@@ -1206,7 +1198,6 @@ def test_build_met_features_report_all_met(
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "courier", "source": "builtin"},
             {"name": "shop", "source": "builtin"},
         ],
@@ -1235,7 +1226,6 @@ def test_build_duplicate_feature_providers_fail(tmp_path: Path) -> None:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "courier", "source": "builtin"},
             {"name": "pigeon", "source": "builtin"},
         ],

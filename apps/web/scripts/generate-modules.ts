@@ -21,6 +21,8 @@ const INDEX_PATH = join(WEB_PKG, "src", "modules", "index.ts");
 export interface DiscoveredFrontendModule {
   /** Module name from `module.yaml` (e.g. `core`). */
   moduleName: string;
+  /** Module version from `module.yaml` (e.g. `0.3.0`). */
+  version: string;
   /** Frontend package name from `frontend/package.json`. */
   packageName: string;
   /** Names of modules this module depends on (frontend or not). */
@@ -43,6 +45,13 @@ export function parseDepends(manifest: string): string[] {
 function parseName(manifest: string, fallback: string): string {
   const match = manifest.match(/^name:\s*(.+)$/m);
   if (!match) return fallback;
+  return (match[1] as string).trim().replace(/^["']|["']$/g, "");
+}
+
+/** Module version from `module.yaml`; `""` when absent (unknown to the loader). */
+function parseVersion(manifest: string): string {
+  const match = manifest.match(/^version:\s*(.+)$/m);
+  if (!match) return "";
   return (match[1] as string).trim().replace(/^["']|["']$/g, "");
 }
 
@@ -74,6 +83,7 @@ export function discoverFrontendModules(repoRoot: string = REPO_ROOT): Discovere
     }
     found.push({
       moduleName: parseName(manifest, dir.name),
+      version: parseVersion(manifest),
       packageName,
       depends: parseDepends(manifest),
     });
@@ -164,6 +174,11 @@ export function renderModulesIndex(modules: readonly DiscoveredFrontendModule[])
     "export const frontendModules: FrontendModule[] = [",
     ...identifiers.map((id) => `  ${id},`),
     "];",
+    "",
+    "/** Build-time module versions by name (the runtime loader's baseline). */",
+    "export const frontendModuleVersions: Record<string, string> = {",
+    ...modules.map((mod) => `  ${JSON.stringify(mod.moduleName)}: ${JSON.stringify(mod.version)},`),
+    "};",
     "",
   ];
   return `${header.join("\n")}\n`;

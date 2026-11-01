@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -250,6 +251,10 @@ def load_manifest(path: str | Path, *, schema_path: str | Path | None = None) ->
             raise ManifestError(f"Schema {schema_file} must be a JSON object.")
         validate_against_schema(data, schema)
     manifest = _manifest_from_dict(data, manifest_path)
+    # The kernel (§9.11) is implicit: legacy ``depends: [core]`` entries
+    # still load, with a deprecation warning, until every first-party
+    # manifest drops them.
+    _warn_legacy_kernel_dependency(manifest, manifest_path)
     # Fail fast: an unparsable version or requirement is a packaging bug,
     # not something resolution should trip over later.
     try:
@@ -464,6 +469,29 @@ def _string_tuple(data: dict[str, object], field_name: str, source: Path) -> tup
     if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
         raise ManifestError(f"Manifest {source}: '{field_name}' must be a list of strings.")
     return tuple(value)
+
+
+def _warn_legacy_kernel_dependency(manifest: ModuleManifest, source: Path) -> None:
+    """Deprecation warning for legacy ``depends: [core]`` entries (§9.11).
+
+    The kernel is implicit since #218: manifests keep loading, resolution
+    ignores the edge, but authors should drop the entry.
+    """
+    from erp_core.kernel import KERNEL_NAME
+
+    legacy = [
+        dep
+        for dep in (*manifest.depends, *manifest.optional_depends)
+        if dep == KERNEL_NAME or dep.split()[0] == KERNEL_NAME
+    ]
+    if legacy:
+        warnings.warn(
+            f"Manifest {source}: 'depends on core' is deprecated: the kernel is"
+            f" always present (§9.11, issue #218); remove the 'core' entry from"
+            f" modules/{manifest.name}/module.yaml.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
 
 def _boolean(data: dict[str, object], field_name: str, source: Path) -> bool:

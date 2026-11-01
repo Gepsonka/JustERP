@@ -75,10 +75,9 @@ def write_named(
 
 def make_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
-    write_module(repo / "modules", "core")
-    write_module(repo / "modules", "alpha", depends=("core >=0.1",))
+    write_module(repo / "modules", "alpha")
     write_module(repo / "modules", "beta", depends=("alpha >=0.1",))
-    write_module(repo / "modules", "crm", depends=("core >=0.1",))
+    write_module(repo / "modules", "crm")
     (repo / "schemas").mkdir(parents=True, exist_ok=True)
     import shutil
 
@@ -113,7 +112,7 @@ def test_minimal_is_kernel_only() -> None:
 def test_crm_extends_standard() -> None:
     sources, origins, chain = resolve_named_chain("crm", repo_root())
     assert chain == ["standard", "crm"]
-    assert [s.name for s in sources] == ["masterdata", "webhooks", "crm"]
+    assert [s.name for s in sources] == ["masterdata", "webhooks", "import_export", "crm"]
     assert origins["crm"] == "named distribution 'crm'"
 
 
@@ -163,18 +162,18 @@ def test_resolution_order_named_deploy_flags(tmp_path: Path) -> None:
     combined, origins = collect_explicit_sources(
         dist, named_sources, named_origins, modules_flags=["crm"], repo_root=repo
     )
-    assert [s.name for s in combined] == ["alpha", "beta", "crm", "core"]
+    assert [s.name for s in combined] == ["alpha", "beta", "crm"]
     assert origins["alpha"] == "named distribution 'base'"
     assert origins["beta"] == "deploy manifest"
     assert origins["crm"] == "--modules flag"
-    assert origins["core"] == "kernel (always included)"
+    assert "core" not in origins
 
 
 def test_exclude_then_include_is_error(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": "core", "source": "builtin"}, {"name": "alpha", "source": "builtin"}],
+        [{"name": "alpha", "source": "builtin"}],
     )
     with pytest.raises(BuildError, match=r"both included.*excluded"):
         run_build(
@@ -195,7 +194,6 @@ def test_excluding_needed_dep_names_both(tmp_path: Path) -> None:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
         [
-            {"name": "core", "source": "builtin"},
             {"name": "alpha", "source": "builtin"},
             {"name": "beta", "source": "builtin"},
         ],
@@ -237,7 +235,7 @@ def test_distribution_flag_conflicts_with_extends(tmp_path: Path) -> None:
     write_named(repo, "two", modules=[])
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": "core", "source": "builtin"}],
+        [{"name": "alpha", "source": "builtin"}],
         extends="one",
     )
     with pytest.raises(BuildError, match="conflicts with deploy manifest"):
@@ -257,7 +255,7 @@ def test_without_absent_is_noop(tmp_path: Path) -> None:
     repo = make_repo(tmp_path)
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": "core", "source": "builtin"}, {"name": "alpha", "source": "builtin"}],
+        [{"name": "alpha", "source": "builtin"}],
     )
     run_build(
         manifest=manifest,
@@ -301,14 +299,11 @@ def test_lock_records_origins_and_locks_differ(tmp_path: Path) -> None:
     )
     min_lock = json.loads((tmp_path / "min.lock").read_text())
     std_lock = json.loads((tmp_path / "std.lock").read_text())
-    assert set(min_lock["modules"]) == {"core"}
-    assert set(std_lock["modules"]) == {"core", "crm", "alpha"} or set(std_lock["modules"]) >= {
-        "core",
-        "crm",
-    }
+    assert set(min_lock["modules"]) == set()
+    assert set(std_lock["modules"]) >= {"crm"}
     assert min_lock != std_lock
     assert std_lock["origins"]["crm"] == "--modules flag"
-    assert "core" in std_lock["origins"]
+    assert "core" not in std_lock["origins"]
 
 
 def test_cli_repeatable_flags_and_distributions(tmp_path: Path) -> None:
@@ -316,7 +311,7 @@ def test_cli_repeatable_flags_and_distributions(tmp_path: Path) -> None:
     write_named(repo, "minimal", modules=[])
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
-        [{"name": "core", "source": "builtin"}, {"name": "alpha", "source": "builtin"}],
+        [{"name": "alpha", "source": "builtin"}],
     )
     runner = CliRunner()
     result = runner.invoke(

@@ -23,6 +23,8 @@ from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
+from erp_api.frontend_modules import meta_router as frontend_modules_meta_router
+from erp_api.frontend_modules import router as frontend_modules_router
 from erp_api.i18n import (
     localize_detail,
     localize_field_errors,
@@ -54,7 +56,6 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.tenants import router as tenants_router
 from erp_api.theme import router as theme_router
-from erp_api.transfer import router as transfer_router
 from erp_api.users import invitation_router as users_invitation_router
 from erp_api.users import router as users_router
 
@@ -186,6 +187,8 @@ def create_app(
     app.include_router(languages_router)
     app.include_router(tenants_router)
     app.include_router(features_router)
+    app.include_router(frontend_modules_meta_router)
+    app.include_router(frontend_modules_router)
     app.include_router(config_router)
     app.include_router(customization_router)
     app.include_router(access_router)
@@ -198,13 +201,12 @@ def create_app(
     app.include_router(openapi_router)
     app.include_router(docs_router)
     app.include_router(resource_router)
-    app.include_router(transfer_router)
     app.include_router(session_router)
     app.include_router(users_router)
     app.include_router(users_invitation_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
-    # Optional modules (webhooks, CRM, ...) mount below: a module that
+    # Optional modules (webhooks, import_export, CRM, ...) mount below: a module that
     # declares `api_prefix` additionally serves its stable paths (issue
     # #222, ARCHITECTURE.md §9.11). The kernel owns no module routes.
     if module_routers is None:

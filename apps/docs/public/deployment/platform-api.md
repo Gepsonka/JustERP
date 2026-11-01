@@ -90,8 +90,21 @@ curl -X POST -H "Authorization: Bearer $PLATFORM_TOKEN" \
 ```
 
 Uninstalling while installed dependents remain answers `409` (uninstall
-dependents first), and `core` can never be uninstalled. Invalid module
+dependents first), and the kernel is never a module operation (`core` is rejected). Invalid module
 names are rejected before they reach the filesystem or SQL.
+
+When the module ships a frontend bundle (`frontend/dist/bundle.json`,
+built with `pnpm --filter <pkg> build:bundle`), the install/upgrade
+job validates it — manifest, platform range, every file hash, then
+the Ed25519 signature — publishes it into the bundle store
+(`$JUSTERP_FRONTEND_BUNDLES_DIR`) and records it in
+`meta.frontend_bundle`; a bad bundle fails the job. Tenants that
+enable the module then load its UI at runtime with no rebuild; the
+bundle's `navigation` entries merge into
+`GET /api/v1/meta/navigation`, and uninstall removes the files and
+the record. Only installed modules are ever served, as immutable
+long-cache static files under
+`/api/v1/frontend-modules/{module}/{version}/{path}`.
 
 ## Health
 
