@@ -3,7 +3,6 @@
   "apps/web/src/app/RuntimeModuleBoundary.tsx",
   "apps/web/src/app/auth.tsx",
   "apps/web/src/catalog/AppDetailPage.tsx",
-  "apps/web/src/catalog/AppsPage.tsx",
   "apps/web/src/catalog/ModuleActionDialog.tsx",
   "apps/web/src/customization/CustomFieldForm.tsx",
   "apps/web/src/customization/CustomizeDialog.tsx",
