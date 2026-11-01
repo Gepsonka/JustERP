@@ -53,6 +53,7 @@ from erp_api.resource.compiled import (
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 from erp_core import errors
+
 from erp_reporting.query_reports import _jsonable
 
 __all__ = [
