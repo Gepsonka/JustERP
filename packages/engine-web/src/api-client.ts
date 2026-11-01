@@ -34,6 +34,8 @@ import type {
   ViewPatch,
   ViewPatchCreate,
   ViewPatchUpdate,
+  WorkflowDefinition,
+  WorkflowResponse,
 } from "./types.js";
 
 /**
@@ -1049,6 +1051,46 @@ export function createApiClient(opts: ApiClientOptions) {
       request<T>(`/api/v1/resource/${entity}/${id}`, {
         method: "PATCH",
         body: JSON.stringify(values),
+      }),
+
+    /**
+     * Run a lifecycle or workflow action (`POST .../actions/{action}`,
+     * issues #23 and #44). Carries the optimistic-lock `version` and,
+     * for transitions with `require_comment`, a `comment`.
+     */
+    runTransition: <T = Document>(
+      entity: string,
+      id: string,
+      action: string,
+      payload: { version: number; comment?: string },
+    ): Promise<T> => {
+      const encodedAction = encodeURIComponent(action);
+      return request<T>(`/api/v1/resource/${entity}/${id}/actions/${encodedAction}`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /** Read the effective workflow for one entity (issue #44). */
+    getWorkflow: (entity: string): Promise<WorkflowResponse> =>
+      request<WorkflowResponse>(`/api/v1/meta/${entity}/workflow`),
+
+    /** Replace the tenant's workflow for one entity (Tenant Admin, #44). */
+    putWorkflow: (
+      entity: string,
+      payload: Pick<WorkflowDefinition, "states" | "transitions"> & {
+        workflow?: string;
+      },
+    ): Promise<WorkflowResponse> =>
+      request<WorkflowResponse>(`/api/v1/meta/${entity}/workflow`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Reset the workflow to the module default (Tenant Admin, #44). */
+    deleteWorkflow: (entity: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/workflow`, {
+        method: "DELETE",
       }),
 
     /**

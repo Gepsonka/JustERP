@@ -17,17 +17,18 @@ silently ignored):
 3. **Tenant customizations**: ``meta.customization`` rows for this tenant
    and target in creation order — ``custom_field`` rows first (they add
    ``storage: custom`` fields that also join stored layouts), then
-   ``property_override`` rows (tightening-only, applied through the same
-   patch engine), then ``view_patch`` rows (layout operations). A bad row
+   ``property_override`` rows (tightening-only), then ``workflow`` rows
+   (the tenant's replacement workflow, ceiling-checked), then
+   ``view_patch`` rows (layout operations). A bad row
    raises :class:`MetadataCompileError` naming the entity and the layer.
 
 The result is one JSON document per entity: properties, ordered fields,
-the form and list views, and the naming rule. Permissions are *not* part
+the form and list views, the naming rule, and the effective workflow
+(module ``meta.workflow`` row plus the tenant's ``workflow``
+customization, §16). Permissions are *not* part
 of the document: the effective grants stay resolved per request by
 ``PermissionStore.for_entity`` (module rows plus the tenant's
-``permission_rule``/``record_rule`` customizations, tighten-only), and
-there is no workflow metadata table today — the compiled document only
-carries ``is_submittable`` plus the ``workflow_state`` field. Derived
+``permission_rule``/``record_rule`` customizations, tighten-only). Derived
 artifacts all read the compiled document and nothing else: the Pydantic
 write model (``apps/api/src/erp_api/models.py``), the SQL column map
 (:func:`sql_column_map`), and the Zod-ready schema description the web
@@ -115,6 +116,7 @@ _VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 #: into the document.
 _PERMISSION_RULE_KIND: Final = "permission_rule"
 _RECORD_RULE_KIND: Final = "record_rule"
+_WORKFLOW_KIND: Final = "workflow"
 
 #: Patch kind read from ``meta.patch`` for the entity layer (§10.1).
 _ENTITY_PATCH_KIND: Final = "entity_patch"
@@ -300,6 +302,7 @@ class CompiledEntity(BaseModel):
     has_attachments: bool = False
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
+    workflow: dict[str, JsonValue] | None = None
 
 
 def _coerce_json(value: Any) -> Any:
@@ -703,6 +706,7 @@ def compile_entity_document(
     view_patches: Sequence[Mapping[str, Any]] | None = None,
     module_order: Sequence[str] | None = None,
     skip_customization_ids: Sequence[Any] | None = None,
+    workflow: Mapping[str, Any] | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -954,6 +958,9 @@ def compile_entity_document(
     has_attachments = (
         bool(definition.get("attachments", False)) if isinstance(definition, Mapping) else False
     )
+    compiled_workflow = _compile_workflow(
+        workflow, customizations, entity_key=entity_key, field_names=field_names
+    )
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
@@ -971,6 +978,7 @@ def compile_entity_document(
         has_attachments=has_attachments,
         fields=compiled_fields,
         views=stored_views,
+        workflow=compiled_workflow,
     )
 
 
@@ -1093,6 +1101,84 @@ def _compile_naming(
     if effective is None:
         return None
     return {"series": effective.series, "gap_free": effective.gap_free}
+
+
+def _compile_workflow(
+    module_workflow: Mapping[str, Any] | None,
+    customizations: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+    field_names: set[str],
+) -> dict[str, Any] | None:
+    """Resolve the effective workflow: module definition plus tenant override.
+
+    The module row (``meta.workflow``) is validated like any module YAML;
+    the tenant's latest ``workflow`` customization replaces it outright
+    (validated with the same rules plus the permission ceiling, §8). A
+    ``read_only`` entry naming an unknown field fails the compile with
+    the field name, so a module upgrade that drops a field surfaces
+    instead of silently unlocking it.
+    """
+    from erp_core.metadata.workflows import (
+        check_workflow_ceiling,
+        normalize_workflow,
+    )
+
+    base: dict[str, Any] | None = None
+    if module_workflow is not None:
+        raw_definition = _coerce_json(module_workflow.get("definition"))
+        if isinstance(raw_definition, Mapping) and raw_definition:
+            try:
+                base = normalize_workflow(
+                    {**dict(raw_definition), "entity": entity_key},
+                    source=f"module:{module_workflow.get('module', '?')} workflow",
+                )
+            except errors.ValidationError as exc:
+                raise MetadataCompileError(
+                    str(exc), entity_key=entity_key, layer="workflow"
+                ) from exc
+    override: dict[str, Any] | None = None
+    override_id: Any = None
+    for customization in customizations:
+        if customization.get("kind") != _WORKFLOW_KIND:
+            continue
+        override_id = customization.get("id", "?")
+        source = f"tenant customization {override_id} (workflow)"
+        try:
+            payload = validate_customization_payload(
+                _WORKFLOW_KIND,
+                _coerce_json(customization.get("payload")) or {},
+                source=source,
+            )
+            assert isinstance(payload, dict)
+            override = normalize_workflow({**dict(payload), "entity": entity_key}, source=source)
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer="customization:workflow"
+            ) from exc
+    effective = override if override is not None else base
+    if effective is None:
+        return None
+    if override is not None and base is not None:
+        try:
+            check_workflow_ceiling(
+                base, override, source=f"tenant customization {override_id} (workflow)"
+            )
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer="customization:workflow"
+            ) from exc
+    for state in effective.get("states", []):
+        assert isinstance(state, dict)
+        for field_name in state.get("read_only", []) or []:
+            if field_name not in field_names:
+                raise MetadataCompileError(
+                    f"workflow state {state.get('name')!r} locks unknown field"
+                    f" {field_name!r} on {entity_key!r}",
+                    entity_key=entity_key,
+                    layer="customization:workflow" if override is not None else "workflow",
+                )
+    return dict(effective)
 
 
 def _row_dict(row: asyncpg.Record) -> dict[str, Any]:
@@ -1352,6 +1438,14 @@ async def get_compiled_entity(
         entity_patches=patch_rows,
         customizations=customization_rows,
     )
+    try:
+        workflow_row = await connection.fetchrow(
+            "select entity_key, module, name, definition, is_active from meta.workflow"
+            " where entity_key = $1 and is_active",
+            entity_key,
+        )
+    except asyncpg.UndefinedTableError:
+        workflow_row = None
     document = compile_entity_document(
         entity=_row_dict(entity_row),
         fields=field_rows,
@@ -1362,6 +1456,7 @@ async def get_compiled_entity(
         version=version,
         child_columns=child_columns,
         module_order=order,
+        workflow=_row_dict(workflow_row) if workflow_row is not None else None,
     )
     etag = compute_etag(version=version, fingerprint=fingerprint)
     with _cache_lock:

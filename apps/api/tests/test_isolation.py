@@ -173,6 +173,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/meta/{entity}/custom-fields/{field_name}": (
         "test_custom_field_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
     "GET /api/v1/meta/{entity}/customizations": ("test_layout_routes_are_tenant_scoped",),
     "POST /api/v1/meta/{entity}/view-patches": ("test_layout_routes_are_tenant_scoped",),
     "PATCH /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
@@ -1179,6 +1182,68 @@ async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         assert (
             await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}")
         ).status_code == 204
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_workflow_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B can neither see nor touch tenant A's workflow row (issue #44)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    payload = {
+        "workflow": "Widget Approval",
+        "states": [
+            {"name": "Draft", "docstatus": 0},
+            {"name": "Approved", "docstatus": 1},
+        ],
+        "transitions": [
+            {
+                "name": "Approve",
+                "from": "Draft",
+                "to": "Approved",
+                "roles": ["Tenant Admin"],
+            }
+        ],
+    }
+    try:
+        saved = await _request(app_a, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["customized"] is True
+
+        # B sees the module default (no tenant row of its own).
+        other = await _request(app_b, "GET", f"/api/v1/meta/{WIDGET}/workflow")
+        assert other.status_code == 200, other.text
+        assert other.json()["customized"] is False
+
+        # B's own PUT lands in B's scope; A's row is unchanged.
+        other_put = await _request(app_b, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload)
+        assert other_put.status_code == 200, other_put.text
+        reread_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")
+        assert reread_a.status_code == 200, reread_a.text
+        assert reread_a.json()["customized"] is True
+
+        # B's DELETE removes B's row only: B resets, A stays customized.
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 204
+        assert (await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")).json()[
+            "customized"
+        ] is True
+
+        # A resets; deleting again is 404 (nothing of A's left to remove).
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 204
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 404
     finally:
         for tenant in (seed["tenant_a"], seed["tenant_b"]):
             await admin.execute(

@@ -139,7 +139,7 @@ def _customization_identifier(data: Mapping[str, Any]) -> str:
     Database ids and timestamps never appear: re-exporting the same state
     yields the same identifiers, which is what makes re-applying
     idempotent. Kinds without a natural key (``record_rule`` and the
-    not-yet-consumed ``workflow``/``print_format``/``report``/``automation``)
+    not-yet-consumed ``print_format``/``report``/``automation``)
     use a fingerprint suffix: editing one plans as delete + create, which
     is honest for keyless rule sets.
     """

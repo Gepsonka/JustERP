@@ -15,6 +15,7 @@ const sidebars: SidebarsConfig = {
         "administration/custom-fields",
         "administration/themes",
         "administration/customizing-forms",
+        "administration/workflows",
         "administration/permissions",
         "administration/users-and-invitations",
         "administration/modules",
