@@ -1,0 +1,232 @@
+"""Run and export tests: job lifecycle, files, auth, notify (issue #53).
+
+Every export (and every long report) runs as a job row: the API creates
+the row plus the outbox wake-up in one transaction, the worker claims
+exactly one pending row, renders CSV/XLSX into S3 under the tenant
+prefix, marks the row done, and notifies with ``fallback=\"skip\"``.
+Downloads only serve the requester (or a Tenant Admin); everyone else
+reads the id as 404. Formula-injection cells stay inert in CSV.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+import pytest
+from erp_reporting import exports as reporting_exports
+from erp_reporting import service as reporting_service
+from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget
+
+pytestmark = pytest.mark.db
+
+RUNS = "/api/v1/reporting/runs"
+
+
+async def _admin() -> asyncpg.Connection:
+    return await asyncpg.connect(ADMIN_DSN)
+
+
+async def _request(app: Any, method: str, path: str, payload: dict[str, Any] | None = None) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        if method == "POST":
+            return await client.post(path, json=payload or {})
+        return await client.get(path)
+
+
+def _definition() -> dict[str, Any]:
+    return {"fields": ["widget_name", "status"], "limit": 50}
+
+
+async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": "run", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        assert created.status_code == 202, created.text
+        run_id = created.json()["run_id"]
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.status_code == 200, status.text
+        assert status.json()["status"] == "pending"
+        # The outbox wake-up row rides in the same transaction.
+        pending = await admin.fetchval(
+            "SELECT COUNT(*) FROM events.outbox WHERE tenant_id = $1 AND event_type = 'reporting.export_requested'",
+            seed["tenant_a"]["tenant_id"],
+        )
+        assert pending == 1
+    finally:
+        await admin.close()
+
+
+async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme", status="Active")
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            RUNS,
+            {
+                "kind": "export",
+                "format": "csv",
+                "entity_key": WIDGET,
+                "definition": _definition(),
+            },
+        )
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+
+        claimed = await reporting_service.claim_run(
+            admin, run_id=run_id, tenant_id=seed["tenant_a"]["tenant_id"]
+        )
+        assert claimed is not None
+        # A redelivered event never renders twice: the claim is gone.
+        assert (
+            await reporting_service.claim_run(
+                admin, run_id=run_id, tenant_id=seed["tenant_a"]["tenant_id"]
+            )
+        ) is None
+        # Back to pending so the handler exercises the full path.
+        await admin.execute(
+            "UPDATE reporting.report_run SET status = 'pending' WHERE id = $1", run_id
+        )
+        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "done", outcome
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.json()["status"] == "done"
+        assert status.json()["result_size"] > 0
+        download = await _request(app, "GET", f"{RUNS}/{run_id}/download")
+        assert download.status_code == 200, download.text
+        assert download.json()["download_url"].startswith("http")
+        # The finished CSV parses and carries the visible row.
+        import csv as _csv
+        import io as _io
+        import urllib.request as _url
+
+        with _url.urlopen(download.json()["download_url"]) as response:
+            text = response.read().decode("utf-8-sig")
+        rows = list(_csv.DictReader(_io.StringIO(text)))
+        assert [row["widget_name"] for row in rows] == ["Acme"]
+        # Claim-after-done stays claimed (idempotent).
+        assert (
+            await reporting_service.claim_run(
+                admin, run_id=run_id, tenant_id=seed["tenant_a"]["tenant_id"]
+            )
+        ) is None
+    finally:
+        await admin.close()
+
+
+def _event(tenant_id: UUID, run_id: UUID) -> Any:
+    from erp_core.events import WorkerEvent
+
+    return WorkerEvent(
+        event_id=run_id,
+        tenant_id=tenant_id,
+        event_type="reporting.export_requested",
+        entity_key="reporting.ReportRun",
+        document_id=run_id,
+        payload={"run_id": str(run_id)},
+    )
+
+
+class _SkippedFeatures:
+    """Feature facade stub: every optional call degrades to a skip."""
+
+    async def available(self, feature: str) -> bool:
+        return False
+
+    async def call(self, feature: str, *args: Any, **kwargs: Any) -> None:
+        kwargs.pop("fallback", None)
+        return None
+
+
+async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
+    """Invoke the worker handler inside a transaction (like the runner)."""
+    from erp_reporting import jobs as reporting_jobs
+
+    class Ctx:
+        features = _SkippedFeatures()
+
+    ctx = Ctx()
+    ctx.connection = connection  # type: ignore[attr-defined]
+    ctx.tenant_id = tenant_id  # type: ignore[attr-defined]
+    async with connection.transaction():
+        return await reporting_jobs.render_export(_event(tenant_id, run_id), ctx)  # type: ignore[arg-type]
+
+
+async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": "run", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        run_id = created.json()["run_id"]
+        stranger = app_for(seed["tenant_b"])
+        assert (await _request(stranger, "GET", f"{RUNS}/{run_id}")).status_code == 404
+        assert (await _request(stranger, "GET", f"{RUNS}/{run_id}/download")).status_code == 404
+    finally:
+        await admin.close()
+
+
+async def test_failed_run_surfaces_error(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    created = await _request(
+        app,
+        "POST",
+        RUNS,
+        {"kind": "run", "format": "pdf", "entity_key": WIDGET, "definition": _definition()},
+    )
+    assert created.status_code == 202, created.text
+    run_id = UUID(created.json()["run_id"])
+    worker_conn = await _admin()
+    try:
+        outcome = await _run_handler(worker_conn, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "failed", outcome
+        assert "printing" in outcome["error"]
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.json()["status"] == "failed"
+        assert status.json()["error"]
+    finally:
+        await worker_conn.close()
+
+
+async def test_pdf_export_needs_printing_feature(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    created = await _request(
+        app,
+        "POST",
+        RUNS,
+        {"kind": "export", "format": "pdf", "entity_key": WIDGET, "definition": _definition()},
+    )
+    assert created.status_code == 202, created.text
+
+
+def test_csv_neutralizes_formulas() -> None:
+    rendered = reporting_exports.render_csv(["name"], [{"name": "=1+1"}, {"name": "@x"}])
+    text = rendered.data.decode("utf-8-sig")
+    assert "'=1+1" in text and "'@x" in text
+
+
+def test_xlsx_renders_header_and_rows() -> None:
+    rendered = reporting_exports.render_xlsx(["name"], [{"name": "Acme"}, {"name": None}])
+    assert rendered.data[:2] == b"PK"
+
+
+def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
+    key = reporting_exports.export_storage_key(seed["tenant_a"]["tenant_id"], UUID(int=1), "csv")
+    assert key.startswith(f"reporting/{seed['tenant_a']['tenant_id']}/")

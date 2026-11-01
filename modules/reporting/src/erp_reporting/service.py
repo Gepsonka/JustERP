@@ -179,21 +179,27 @@ async def create_run(
         )
     if definition is not None:
         _builder.validate_builder_definition(definition)
-        entity_key = ""
+        if not entity_key:
+            raise errors.ValidationError(
+                "Ad-hoc runs need an 'entity_key'",
+                field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
+            )
     if query_name is not None:
         _queries.load_query_report(query_name)
     if report_id is not None:
         saved = await resolve_saved_report(engine, report_id)
         entity_key = str(saved.get("entity_key", ""))
     import json as _json
+    import uuid as _uuid
 
     row = await engine.tx.connection.fetchrow(
         "INSERT INTO reporting.report_run"
-        " (tenant_id, kind, format, report_id, query_name, entity_key,"
+        " (tenant_id, name, kind, format, report_id, query_name, entity_key,"
         "  status, requested_by, roles, params, definition)"
-        " VALUES ($1, $2, $3, $4, $5, $6, 'pending', $7, $8::jsonb, $9::jsonb, $10::jsonb)"
+        " VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9::jsonb, $10::jsonb, $11::jsonb)"
         " RETURNING *",
         engine.tenant_id,
+        f"RPTR-{_uuid.uuid4().hex[:8].upper()}",
         kind,
         format,
         report_id,
@@ -233,7 +239,7 @@ async def create_run(
 async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunState | None:
     """Claim a ``pending`` run row (``pending`` -> ``running``, atomic)."""
     row = await connection.fetchrow(
-        "UPDATE reporting.report_run SET status = 'running', updated_at = now()"
+        "UPDATE reporting.report_run SET status = 'running', modified_at = now()"
         " WHERE id = $1 AND tenant_id = $2 AND status = 'pending'"
         " RETURNING *",
         run_id,
@@ -257,7 +263,7 @@ async def finish_run(
     await connection.execute(
         "UPDATE reporting.report_run"
         " SET status = 'done', result_key = $3, result_size = $4,"
-        " total_rows = $5, finished_at = now(), updated_at = now()"
+        " total_rows = $5, finished_at = now(), modified_at = now()"
         " WHERE id = $1 AND tenant_id = $2",
         run_id,
         tenant_id,
@@ -271,7 +277,7 @@ async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str
     """Mark a run ``failed`` with the cause (the status poll surfaces it)."""
     await connection.execute(
         "UPDATE reporting.report_run"
-        " SET status = 'failed', error = $3, finished_at = now(), updated_at = now()"
+        " SET status = 'failed', error = $3, finished_at = now(), modified_at = now()"
         " WHERE id = $1 AND tenant_id = $2",
         run_id,
         tenant_id,
