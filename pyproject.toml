@@ -14,6 +14,7 @@ members = [
   "apps/mcp",
   "apps/worker",
   "modules/crm",
+  "modules/masterdata",
   "packages/erp-core",
   "packages/erp-remote-sdk",
   "tools/bench",

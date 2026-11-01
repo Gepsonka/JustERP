@@ -1,0 +1,654 @@
+"""Workflow definitions: validation, ceiling, and transition helpers (§16).
+
+Module YAML under ``modules/<name>/metadata/workflows/*.yaml`` (schema:
+``schemas/workflow.schema.json``) declares one approval flow per file:
+states (name, docstatus, style, edit roles, read-only fields, optional
+SLA) and transitions (name, from, to, allowed roles, an optional condition
+in the safe expression language over ``doc``/``user``/``today``,
+``require_comment``, optional ``on_success`` event name).
+
+Validation runs at sync time (unknown states, duplicate names,
+unreachable states, and docstatus moves that submit/cancel semantics
+forbid) and again for tenant ``workflow`` customizations. The compiled
+entity carries the effective workflow so the API and the UI read it from
+one place; transitions run through ``POST .../actions/{action}``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from datetime import date
+from typing import Any, Final
+
+from erp_core import errors
+
+__all__ = [
+    "ALLOWED_DOCSTATUS_MOVES",
+    "RESERVED_EVENT_NAMES",
+    "check_workflow_ceiling",
+    "evaluate_transition_condition",
+    "find_available_transitions",
+    "normalize_workflow",
+    "validate_workflow",
+]
+
+#: System event kinds a tenant ``on_success`` name may never reuse: faking
+#: one would forge engine events for webhook and automation consumers.
+RESERVED_EVENT_NAMES: Final = frozenset({"created", "updated", "submitted", "cancelled", "deleted"})
+
+#: Docstatus moves a workflow transition may make. Submit is 0 -> 1 and
+#: cancel is 1 -> 2; anything else (0 -> 2, backwards, out of cancelled)
+#: would bypass the submit/cancel code path the hooks rely on.
+ALLOWED_DOCSTATUS_MOVES: Final = frozenset({(0, 0), (0, 1), (1, 1), (1, 2)})
+
+_STYLE_TOKENS: Final = frozenset({"neutral", "info", "success", "warning", "danger"})
+
+
+def _fail(source: str, detail: str, *, field_name: str = "workflow") -> errors.ValidationError:
+    return errors.ValidationError(
+        f"{source}: {detail}",
+        field_errors=[{"field": field_name, "message": detail}],
+    )
+
+
+def _ensure_list_of_str(
+    value: Any, *, source: str, field_name: str, allow_empty: bool
+) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise _fail(source, f"{field_name!r} must be a list of strings", field_name=field_name)
+    if not allow_empty and not value:
+        raise _fail(source, f"{field_name!r} must not be empty", field_name=field_name)
+    seen: set[str] = set()
+    for item in value:
+        assert isinstance(item, str)
+        if not item.strip():
+            raise _fail(
+                source, f"{field_name!r} must not contain blank strings", field_name=field_name
+            )
+        if item in seen:
+            raise _fail(
+                source, f"{field_name!r} must not list {item!r} twice", field_name=field_name
+            )
+        seen.add(item)
+    return list(value)
+
+
+def normalize_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, Any]:
+    """Validate one workflow mapping and return its normalized form.
+
+    Raises :class:`ValidationError` naming the offending property, so
+    sync and the customization endpoints fail fast instead of at
+    compile time.
+    """
+    if not isinstance(payload, Mapping):
+        raise _fail(source, "workflow must be a mapping")
+    data = dict(payload)
+    name = data.get("workflow", data.get("name"))
+    if not isinstance(name, str) or not name.strip():
+        raise _fail(source, "workflow needs a non-empty 'workflow' name")
+    entity = data.get("entity")
+    if entity is not None and (not isinstance(entity, str) or not entity.strip()):
+        raise _fail(source, "workflow 'entity' must be a non-empty string", field_name="entity")
+    state_field = data.get("state_field", "workflow_state")
+    if not isinstance(state_field, str) or not state_field.strip():
+        raise _fail(
+            source, "workflow 'state_field' must be a non-empty string", field_name="state_field"
+        )
+    if state_field != "workflow_state":
+        raise _fail(
+            source,
+            "workflow 'state_field' must be 'workflow_state' in v0",
+            field_name="state_field",
+        )
+    raw_states = data.get("states")
+    if not isinstance(raw_states, list) or not raw_states:
+        raise _fail(source, "workflow needs a non-empty 'states' list", field_name="states")
+    states: list[dict[str, Any]] = []
+    seen_states: set[str] = set()
+    for index, raw in enumerate(raw_states):
+        if not isinstance(raw, Mapping):
+            raise _fail(source, f"states[{index}] must be a mapping", field_name="states")
+        state_name = raw.get("name")
+        if not isinstance(state_name, str) or not state_name.strip():
+            raise _fail(source, f"states[{index}] needs a non-empty 'name'", field_name="states")
+        if state_name in seen_states:
+            raise _fail(source, f"duplicate state {state_name!r}", field_name="states")
+        seen_states.add(state_name)
+        docstatus = raw.get("docstatus", 0)
+        if (
+            isinstance(docstatus, bool)
+            or not isinstance(docstatus, int)
+            or docstatus not in (0, 1, 2)
+        ):
+            raise _fail(
+                source, f"state {state_name!r} 'docstatus' must be 0, 1 or 2", field_name="states"
+            )
+        style = raw.get("style", "neutral")
+        if not isinstance(style, str) or style not in _STYLE_TOKENS:
+            raise _fail(
+                source,
+                f"state {state_name!r} 'style' must be one of {sorted(_STYLE_TOKENS)}",
+                field_name="states",
+            )
+        edit_roles: list[str] | None = None
+        if "edit_roles" in raw:
+            if raw["edit_roles"] is None:
+                edit_roles = None
+            else:
+                edit_roles = _ensure_list_of_str(
+                    raw["edit_roles"], source=source, field_name="states", allow_empty=True
+                )
+        read_only: list[str] = []
+        if "read_only" in raw and raw["read_only"] is not None:
+            read_only = _ensure_list_of_str(
+                raw["read_only"], source=source, field_name="states", allow_empty=True
+            )
+        sla_hours: float | None = None
+        raw_sla = raw.get("sla_hours", raw.get("sla"))
+        if raw_sla is not None:
+            if (
+                isinstance(raw_sla, bool)
+                or not isinstance(raw_sla, (int, float))
+                or float(raw_sla) <= 0
+            ):
+                raise _fail(
+                    source,
+                    f"state {state_name!r} 'sla_hours' must be a positive number",
+                    field_name="states",
+                )
+            sla_hours = float(raw_sla)
+        notify_roles: list[str] = []
+        if "notify_roles" in raw and raw["notify_roles"] is not None:
+            if "notify" in raw:
+                raise _fail(
+                    source,
+                    f"state {state_name!r} uses 'notify_roles', not 'notify'",
+                    field_name="states",
+                )
+            notify_roles = _ensure_list_of_str(
+                raw["notify_roles"], source=source, field_name="states", allow_empty=True
+            )
+        elif "notify" in raw and raw["notify"] is not None:
+            notify_roles = _ensure_list_of_str(
+                raw["notify"], source=source, field_name="states", allow_empty=True
+            )
+        states.append(
+            {
+                "name": state_name,
+                "docstatus": docstatus,
+                "style": style,
+                "edit_roles": edit_roles,
+                "read_only": read_only,
+                "sla_hours": sla_hours,
+                "notify_roles": notify_roles,
+            }
+        )
+    if states[0]["docstatus"] != 0:
+        raise _fail(
+            source,
+            f"initial state {states[0]['name']!r} must be a draft (docstatus 0): "
+            "new documents start there",
+            field_name="states",
+        )
+    raw_transitions = data.get("transitions")
+    if not isinstance(raw_transitions, list) or not raw_transitions:
+        raise _fail(
+            source, "workflow needs a non-empty 'transitions' list", field_name="transitions"
+        )
+    by_name = {state["name"] for state in states}
+    by_docstatus = {state["name"]: state["docstatus"] for state in states}
+    transitions: list[dict[str, Any]] = []
+    seen_from_name: set[tuple[str, str]] = set()
+    for index, raw in enumerate(raw_transitions):
+        if not isinstance(raw, Mapping):
+            raise _fail(source, f"transitions[{index}] must be a mapping", field_name="transitions")
+        action = raw.get("name", raw.get("action"))
+        if not isinstance(action, str) or not action.strip():
+            raise _fail(
+                source, f"transitions[{index}] needs a non-empty 'name'", field_name="transitions"
+            )
+        from_state = raw.get("from")
+        to_state = raw.get("to")
+        if not isinstance(from_state, str) or from_state not in by_name:
+            raise _fail(
+                source,
+                f"transition {action!r} has unknown 'from' state {from_state!r}",
+                field_name="transitions",
+            )
+        if not isinstance(to_state, str) or to_state not in by_name:
+            raise _fail(
+                source,
+                f"transition {action!r} has unknown 'to' state {to_state!r}",
+                field_name="transitions",
+            )
+        key = (from_state, action)
+        if key in seen_from_name:
+            raise _fail(
+                source,
+                f"duplicate transition {action!r} from {from_state!r}",
+                field_name="transitions",
+            )
+        seen_from_name.add(key)
+        roles = raw.get("roles")
+        if (
+            not isinstance(roles, list)
+            or not roles
+            or not all(isinstance(item, str) and item.strip() for item in roles)
+        ):
+            raise _fail(
+                source,
+                f"transition {action!r} needs a non-empty 'roles' list",
+                field_name="transitions",
+            )
+        move = (by_docstatus[from_state], by_docstatus[to_state])
+        if move not in ALLOWED_DOCSTATUS_MOVES:
+            raise _fail(
+                source,
+                f"transition {action!r} moves docstatus {move[0]} -> {move[1]}, "
+                "which submit/cancel semantics forbid "
+                "(allowed: draft-to-draft, draft-to-submitted, submitted-to-cancelled)",
+                field_name="transitions",
+            )
+        condition = raw.get("condition")
+        if condition is not None:
+            if not isinstance(condition, str) or not condition.strip():
+                raise _fail(
+                    source,
+                    f"transition {action!r} 'condition' must be a non-empty string",
+                    field_name="transitions",
+                )
+            _check_condition(condition, source=source, action=action)
+        require_comment = bool(raw.get("require_comment", False))
+        if "require_comment" in raw and not isinstance(raw["require_comment"], bool):
+            raise _fail(
+                source,
+                f"transition {action!r} 'require_comment' must be true or false",
+                field_name="transitions",
+            )
+        on_success = raw.get("on_success")
+        if on_success is not None:
+            if not isinstance(on_success, str) or not on_success.strip():
+                raise _fail(
+                    source,
+                    f"transition {action!r} 'on_success' must be a non-empty string",
+                    field_name="transitions",
+                )
+            _check_on_success(on_success.strip(), source=source, action=action)
+        transitions.append(
+            {
+                "name": action,
+                "from": from_state,
+                "to": to_state,
+                "roles": list(roles),
+                "condition": condition,
+                "require_comment": require_comment,
+                "on_success": on_success,
+            }
+        )
+    reachable: set[str] = {states[0]["name"]}
+    frontier = [states[0]["name"]]
+    edges: dict[str, list[str]] = {}
+    for transition in transitions:
+        edges.setdefault(transition["from"], []).append(transition["to"])
+    while frontier:
+        current = frontier.pop()
+        for target in edges.get(current, []):
+            if target not in reachable:
+                reachable.add(target)
+                frontier.append(target)
+    unreachable = sorted(by_name - reachable)
+    if unreachable:
+        raise _fail(
+            source,
+            f"unreachable state(s): {', '.join(unreachable)} "
+            f"(no transition path from initial state {states[0]['name']!r})",
+            field_name="states",
+        )
+    normalized: dict[str, Any] = {
+        "workflow": name,
+        "entity": entity,
+        "state_field": "workflow_state",
+        "states": states,
+        "transitions": transitions,
+        "initial_state": states[0]["name"],
+    }
+    return normalized
+
+
+def validate_workflow(payload: Mapping[str, Any], *, source: str) -> dict[str, Any]:
+    """Alias of :func:`normalize_workflow` for call-site readability."""
+    return normalize_workflow(payload, source=source)
+
+
+def _check_on_success(name: str, *, source: str, action: str) -> None:
+    """Validate a transition's ``on_success`` event name (issue #44).
+
+    The name is emitted as ``{entity}.{name}`` through the outbox, where
+    webhooks and automation listen — so it must be a lowercase dotted
+    path (max 64 chars) and must never collide with the engine's own
+    event kinds (``created``, ``updated``, ``submitted``, ``cancelled``,
+    ``deleted``, anything under ``workflow.``): a tenant event must not
+    be able to fake a system event.
+    """
+    if len(name) > 64 or re.fullmatch(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*", name) is None:
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must be a lowercase dotted name"
+            " (a-z, 0-9, _, dots; max 64 chars)",
+            field_name="transitions",
+        )
+    if name in RESERVED_EVENT_NAMES:
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must not reuse the system event {name!r}",
+            field_name="transitions",
+        )
+    if name == "workflow" or name.startswith("workflow."):
+        raise _fail(
+            source,
+            f"transition {action!r} 'on_success' must not live under 'workflow.'"
+            " (the engine owns that namespace)",
+            field_name="transitions",
+        )
+
+
+def _check_condition(expression: str, *, source: str, action: str) -> None:
+    """Parse-check a transition condition in the safe expression language."""
+    from erp_core.expressions import ExpressionSyntaxError, parse
+
+    if len(expression) > 2000:
+        raise _fail(
+            source,
+            f"transition {action!r} 'condition' is too long (max 2000 chars)",
+            field_name="transitions",
+        )
+    try:
+        parse(expression)
+    except ExpressionSyntaxError as exc:
+        raise _fail(
+            source,
+            f"transition {action!r} has an invalid condition: {exc}",
+            field_name="transitions",
+        ) from exc
+
+
+def evaluate_transition_condition(
+    condition: str | None,
+    *,
+    doc: Mapping[str, Any],
+    user: Mapping[str, Any] | None = None,
+    today: date | str | None = None,
+) -> bool:
+    """Evaluate a transition condition; ``None`` means no condition."""
+    if condition is None:
+        return True
+    from erp_core.expressions import evaluate, is_truthy
+
+    context: dict[str, Any] = {"doc": dict(doc), "user": dict(user or {})}
+    context["today"] = (
+        today.isoformat() if isinstance(today, date) else (today or date.today().isoformat())
+    )
+    try:
+        return bool(is_truthy(evaluate(condition, context)))
+    except Exception:
+        return False
+
+
+def find_available_transitions(
+    workflow: Mapping[str, Any],
+    current_state: str | None,
+    *,
+    doc: Mapping[str, Any],
+    roles: Sequence[str],
+    user: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """List the transitions the caller may take from ``current_state`` now."""
+    transitions = workflow.get("transitions")
+    if not isinstance(transitions, list):
+        return []
+    role_set = set(roles)
+    available: list[dict[str, Any]] = []
+    for transition in transitions:
+        if not isinstance(transition, Mapping):
+            continue
+        if transition.get("from") != current_state:
+            continue
+        allowed = transition.get("roles") or []
+        if role_set.isdisjoint(set(allowed)):
+            continue
+        condition = transition.get("condition")
+        if (
+            isinstance(condition, str)
+            and condition.strip()
+            and not evaluate_transition_condition(condition, doc=doc, user=user)
+        ):
+            continue
+        available.append(dict(transition))
+    return available
+
+
+def check_workflow_ceiling(
+    base: Mapping[str, Any], tenant: Mapping[str, Any], *, source: str
+) -> None:
+    """Enforce the tenant permission ceiling over a module workflow (§8).
+
+    Customizations tighten, never loosen: a tenant may narrow a module
+    transition's roles (never add a role), add ``require_comment`` (never
+    drop it), and add a condition where the module has none or tighten an
+    existing one by AND-ing an extra clause (``(<module>) and (<extra>)``
+    textually — never replace it). New transitions between two module
+    states are rejected (a new path bypasses the module's approvals). A
+    tenant may add a state only as a SIDE STATE of exactly one module
+    state ``S``: every transition into it comes from ``S`` (or from
+    another side state of ``S``), every transition out of it goes to
+    ``S`` or to another side state of ``S``, and its ``docstatus`` equals
+    ``S``'s. Removing a module state or transition, or changing a
+    module state's docstatus, is rejected.
+    """
+    base_transitions = base.get("transitions")
+    tenant_transitions = tenant.get("transitions")
+    assert isinstance(base_transitions, list) and isinstance(tenant_transitions, list)
+    base_states = {
+        state["name"]: state for state in base.get("states", []) if isinstance(state, Mapping)
+    }
+    tenant_states = {
+        state["name"]: state for state in tenant.get("states", []) if isinstance(state, Mapping)
+    }
+    for missing in sorted(set(base_states) - set(tenant_states)):
+        raise _fail(source, f"tenant workflow may not remove module state {missing!r}")
+    for state_name, base_state in base_states.items():
+        tenant_state = tenant_states[state_name]
+        assert isinstance(base_state, Mapping) and isinstance(tenant_state, Mapping)
+        if tenant_state.get("docstatus", 0) != base_state.get("docstatus", 0):
+            raise _fail(
+                source,
+                f"tenant workflow may not change docstatus of module state {state_name!r}",
+            )
+    base_by_key = {
+        (item["from"], item["name"]): item for item in base_transitions if isinstance(item, Mapping)
+    }
+    tenant_by_key = {
+        (item["from"], item["name"]): item
+        for item in tenant_transitions
+        if isinstance(item, Mapping)
+    }
+    for key, base_item in sorted(base_by_key.items()):
+        assert isinstance(base_item, Mapping)
+        tenant_item = tenant_by_key.get(key)
+        if tenant_item is None:
+            action_name = base_item["name"]
+            from_name = base_item["from"]
+            raise _fail(
+                source,
+                f"tenant workflow may not remove module transition {action_name!r} "
+                f"from {from_name!r}",
+            )
+        assert isinstance(tenant_item, Mapping)
+        if tenant_item.get("to") != base_item.get("to"):
+            action_name = base_item["name"]
+            raise _fail(
+                source,
+                f"tenant workflow may not retarget module transition {action_name!r}",
+            )
+        base_roles = set(base_item.get("roles") or [])
+        tenant_roles = set(tenant_item.get("roles") or [])
+        if not tenant_roles:
+            action_name = base_item["name"]
+            raise _fail(
+                source,
+                f"tenant workflow may not leave module transition {action_name!r} "
+                "with no roles (narrow, never empty)",
+            )
+        if not tenant_roles.issubset(base_roles):
+            action_name = base_item["name"]
+            added = sorted(tenant_roles - base_roles)
+            raise _fail(
+                source,
+                f"tenant workflow may not add {added!r} to module transition"
+                f" {action_name!r} (roles may only narrow, never widen)",
+            )
+        if base_item.get("require_comment") and not tenant_item.get("require_comment"):
+            action_name = base_item["name"]
+            raise _fail(
+                source,
+                f"tenant workflow may not drop require_comment of transition {action_name!r}",
+            )
+        _check_condition_ceiling(base_item, tenant_item, source=source)
+    _check_side_states(base, tenant, base_by_key, tenant_by_key, source=source)
+
+
+def _check_condition_ceiling(
+    base_item: Mapping[str, Any], tenant_item: Mapping[str, Any], *, source: str
+) -> None:
+    """Enforce the condition rule: add where none, AND-tighten where one.
+
+    The tenant condition must equal the module condition, or equal
+    ``(<module condition>) and (<extra>)`` textually with a non-empty,
+    parseable extra clause. Replacing the module condition (for example
+    ``doc.total > 100000`` with ``doc.total > 1``) is a loosening and is
+    rejected, as is dropping it.
+    """
+    from erp_core.expressions import ExpressionSyntaxError, parse
+
+    action_name = base_item["name"]
+    base_condition = base_item.get("condition")
+    tenant_condition = tenant_item.get("condition")
+    if not base_condition:
+        return
+    if not isinstance(tenant_condition, str) or not tenant_condition.strip():
+        raise _fail(
+            source,
+            f"tenant workflow may not remove the condition of transition {action_name!r}",
+        )
+    base_text = str(base_condition).strip()
+    tenant_text = tenant_condition.strip()
+    if tenant_text == base_text:
+        return
+    prefix = f"({base_text}) and ("
+    if tenant_text.startswith(prefix) and tenant_text.endswith(")"):
+        extra = tenant_text[len(prefix) : -1].strip()
+        if extra:
+            try:
+                parse(extra)
+            except ExpressionSyntaxError as exc:
+                raise _fail(
+                    source,
+                    f"tenant workflow adds an invalid condition clause to transition"
+                    f" {action_name!r}: {exc}",
+                ) from exc
+            return
+    raise _fail(
+        source,
+        f"tenant workflow may not replace the condition of transition {action_name!r}:"
+        " keep it or tighten it as '(<module condition>) and (<extra>)'",
+    )
+
+
+def _check_side_states(
+    base: Mapping[str, Any],
+    tenant: Mapping[str, Any],
+    base_by_key: dict[tuple[str, str], Any],
+    tenant_by_key: dict[tuple[str, str], Any],
+    *,
+    source: str,
+) -> None:
+    """Enforce the side-state rule for tenant-added states and transitions.
+
+    A new transition between two module states is a shortcut around the
+    module's approvals and is rejected. A tenant-added state must attach
+    to exactly one module state ``S``: every transition touching it must
+    run between it and ``S`` or between two side states of ``S``, and its
+    ``docstatus`` must equal ``S``'s — so ``Pending Approval`` → ``On Hold`` →
+    ``Pending Approval`` is accepted, while ``Draft`` → ``Approved`` and
+    ``Pending Approval`` → ``On Hold`` → ``Approved`` are rejected.
+    """
+    module_states = {
+        str(state["name"]): state for state in base.get("states", []) if isinstance(state, Mapping)
+    }
+    tenant_states = {
+        str(state["name"]): state
+        for state in tenant.get("states", [])
+        if isinstance(state, Mapping)
+    }
+    added = set(tenant_states) - set(module_states)
+    parent: dict[str, str] = {}
+
+    def find(name: str) -> str:
+        root = name
+        while parent.get(root, root) != root:
+            root = parent[root]
+        while parent.get(name, name) != name:
+            parent[name], name = root, parent[name]
+        return root
+
+    def union(left: str, right: str) -> None:
+        parent[find(left)] = find(right)
+
+    for (from_name, _), item in tenant_by_key.items():
+        assert isinstance(item, Mapping)
+        if (from_name, item["name"]) in base_by_key:
+            continue
+        to_name = item["to"]
+        from_module = from_name in module_states
+        to_module = to_name in module_states
+        if from_module and to_module:
+            raise _fail(
+                source,
+                f"tenant workflow may not add transition {item['name']!r} from"
+                f" {from_name!r} to {to_name!r}: new paths between module states"
+                " bypass the module's approvals (add a side state instead)",
+            )
+        if not from_module and not to_module:
+            union(from_name, to_name)
+    components: dict[str, set[str]] = {}
+    for name in added:
+        components.setdefault(find(name), set()).add(name)
+    for _root, members in components.items():
+        incident: set[str] = set()
+        for (from_name, _), item in tenant_by_key.items():
+            assert isinstance(item, Mapping)
+            if (from_name, item["name"]) in base_by_key:
+                continue
+            to_name = item["to"]
+            if from_name in members and to_name in module_states:
+                incident.add(to_name)
+            if to_name in members and from_name in module_states:
+                incident.add(from_name)
+        if len(incident) != 1:
+            names = sorted(members)
+            raise _fail(
+                source,
+                f"tenant state(s) {names!r} must attach to exactly one module state"
+                f" (touches {sorted(incident) or 'none'}): side states may only loop"
+                " through their own module state",
+            )
+        host = next(iter(incident))
+        host_docstatus = module_states[host].get("docstatus", 0)
+        for name in sorted(members):
+            if tenant_states[name].get("docstatus", 0) != host_docstatus:
+                raise _fail(
+                    source,
+                    f"tenant state {name!r} must share the docstatus of its module"
+                    f" state {host!r} ({host_docstatus})",
+                )

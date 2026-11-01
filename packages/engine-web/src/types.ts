@@ -146,6 +146,12 @@ export interface EntityMeta {
    * `attachment`/`image` field. Absent on older backends (falsy).
    */
   has_attachments?: boolean;
+  /**
+   * Effective workflow (`ARCHITECTURE.md` §16, issue #44): module
+   * definition plus the tenant's `workflow` customization, or absent
+   * when the entity has no approval flow.
+   */
+  workflow?: WorkflowDefinition | null;
 }
 
 /** A stored document: standard columns plus metadata fields, all flattened. */
@@ -295,12 +301,200 @@ export interface PropertyOverridePreview {
   compiled_field: Record<string, unknown>;
 }
 
-export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview;
+export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview | WorkflowPreview;
 
-/** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */
-export interface TenantMembership {
+/** One workflow state (issue #44, `ARCHITECTURE.md` §16). */
+export interface WorkflowState {
+  name: string;
+  docstatus: 0 | 1 | 2;
+  style?: "neutral" | "info" | "success" | "warning" | "danger";
+  /** Roles that may edit in this state; omitted means no workflow
+   * restriction, an empty list locks the state to transitions only. */
+  edit_roles?: string[] | null;
+  /** Fields locked read-only while in this state. */
+  read_only?: string[];
+  /** Hours before `workflow.sla_breached` fires for a stuck document. */
+  sla_hours?: number | null;
+  /** Roles notified on entry (consumed by the notifications module). */
+  notify_roles?: string[];
+}
+
+/** One workflow transition: `POST .../actions/{name}` (issue #44). */
+export interface WorkflowTransition {
+  name: string;
+  from: string;
+  to: string;
+  roles: string[];
+  condition?: string | null;
+  require_comment?: boolean;
+  on_success?: string | null;
+}
+
+/** Effective workflow compiled into entity metadata (issue #44). */
+export interface WorkflowDefinition {
+  workflow: string;
+  entity?: string | null;
+  state_field: "workflow_state";
+  states: WorkflowState[];
+  transitions: WorkflowTransition[];
+  initial_state: string;
+}
+
+/** Tenant workflow response (`GET/PUT /api/v1/meta/{entity}/workflow`). */
+export interface WorkflowResponse {
+  entity: string;
+  workflow: WorkflowDefinition | null;
+  base: WorkflowDefinition | null;
+  customized: boolean;
+  orphaned: boolean;
+  orphan_reason: string | null;
+}
+
+/** Preview of a tenant workflow (`POST .../customizations/preview`). */
+export interface WorkflowPreview {
+  kind: "workflow";
+  workflow: WorkflowDefinition;
+  base: WorkflowDefinition | null;
+  ceiling: string;
+}
+
+/** One tenant membership from `GET /api/v1/session/tenants` (§15.1). */ export interface TenantMembership {
   id: string;
   name: string;
   slug: string;
   current: boolean;
+}
+
+/** One tenant member from `GET /api/v1/users` (issue 215). */
+export interface TenantUser {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+  is_active: boolean;
+  user_type: string;
+  roles: string[];
+  role_ids: string[];
+  role_profiles: string[];
+  role_profile_ids: string[];
+  module_profiles: string[];
+  module_profile_ids: string[];
+  last_sign_in_at: string | null;
+  member_since: string | null;
+  deactivated_at: string | null;
+}
+
+/** Paginated member directory. */
+export interface UserList {
+  users: TenantUser[];
+  total: number;
+}
+
+/** Filters for the member directory. */
+export interface UserListOptions {
+  search?: string;
+  status?: "active" | "inactive" | "all";
+  user_type?: "system" | "portal";
+  limit?: number;
+  offset?: number;
+  signal?: AbortSignal;
+}
+
+/** Assignable roles and profiles for the invite dialog and editor. */
+export interface UserAssignables {
+  roles: { id: string; name: string }[];
+  role_profiles: { id: string; name: string }[];
+  module_profiles: { id: string; name: string }[];
+}
+
+/** Tenant Admin edit of a member (all fields optional). */
+export interface UpdateUserInput {
+  display_name?: string | null;
+  user_type?: string;
+  role_ids?: string[];
+  role_profile_ids?: string[];
+  module_profile_ids?: string[];
+}
+
+/** Invite a colleague (at least one role or a role profile). */
+export interface InviteUserInput {
+  email: string;
+  role_ids?: string[];
+  role_profile_id?: string | null;
+  module_profile_id?: string | null;
+  user_type?: string;
+}
+
+/** One invitation (tokens are never stored, so none is ever exposed). */
+export interface Invitation {
+  id: string;
+  email: string;
+  status: string;
+  role_ids: string[];
+  role_names: string[];
+  role_profile_id: string | null;
+  role_profile_name: string | null;
+  module_profile_id: string | null;
+  module_profile_name: string | null;
+  user_type: string;
+  email_sent: boolean;
+  expires_at: string | null;
+  created_at: string | null;
+  accepted_at: string | null;
+}
+
+/** Tenant invitation list. */
+export interface InvitationList {
+  invitations: Invitation[];
+  total: number;
+}
+
+/** One invitation awaiting the caller's own address. */
+export interface PendingInvitation {
+  invitation_id: string;
+  tenant_id: string;
+  tenant_name: string;
+  tenant_slug: string;
+  roles: string[];
+  role_profile_name: string | null;
+  user_type: string;
+  expires_at: string | null;
+  created_at: string | null;
+}
+
+/** One active session (device facts the Admin API cannot provide). */
+export interface UserSession {
+  session_id: string;
+  created_at: string | null;
+  refreshed_at: string | null;
+  not_after: string | null;
+  ip: string | null;
+  user_agent: string | null;
+}
+
+/** A member's sessions plus last sign-in. */
+export interface UserSessions {
+  user_id: string;
+  last_sign_in_at: string | null;
+  sessions: UserSession[];
+}
+
+/** The caller's own profile and per-user settings. */
+export interface UserProfile {
+  id: string;
+  email: string | null;
+  display_name: string | null;
+  user_type: string;
+  roles: string[];
+  language: string | null;
+  time_zone: string | null;
+  default_company_id: string | null;
+  last_sign_in_at: string | null;
+}
+
+/** Self-service profile edit. */
+export interface UpdateProfileInput {
+  display_name?: string | null;
+  language?: string | null;
+  time_zone?: string | null;
+  default_company_id?: string | null;
 }

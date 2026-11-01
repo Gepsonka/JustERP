@@ -47,6 +47,8 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.theme import router as theme_router
 from erp_api.transfer import router as transfer_router
+from erp_api.users import invitation_router as users_invitation_router
+from erp_api.users import router as users_router
 from erp_api.webhooks import router as webhooks_router
 
 logger = logging.getLogger(__name__)
@@ -188,6 +190,8 @@ def create_app(
     app.include_router(resource_router)
     app.include_router(transfer_router)
     app.include_router(session_router)
+    app.include_router(users_router)
+    app.include_router(users_invitation_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
     # Outbound webhooks (issue #55): Tenant Admin endpoints for the
@@ -257,6 +261,12 @@ def create_app(
             retry_after=wait,
             headers=headers,
         )
+
+    @app.exception_handler(errors.InvitationsUnsafeError)
+    async def invitations_unsafe_handler(
+        _req: Request, exc: errors.InvitationsUnsafeError
+    ) -> JSONResponse:
+        return problem_response(409, "invitations_unsafe_auth_configuration", str(exc))
 
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:

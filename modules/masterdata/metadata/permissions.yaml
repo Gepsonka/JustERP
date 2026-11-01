@@ -1,0 +1,164 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the masterdata module (ARCHITECTURE.md §15.2).
+# Master data is read by every business flow, so every system user reads
+# it; only the admin roles write it. Tenants may only tighten these
+# grants via `permission_rule` customizations (§8). (There is no
+# roles.yaml: roles are tenant data in `core.role`, so grants for roles a
+# tenant has not created yet — `All`, `Administrator`, `System Manager` —
+# stay inert until they exist.)
+permissions:
+  - entity: masterdata.Currency
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Currency
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Currency
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Currency
+    role: All
+    permlevel: 0
+    read: true
+  - entity: masterdata.CurrencyRate
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.CurrencyRate
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.CurrencyRate
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.CurrencyRate
+    role: All
+    permlevel: 0
+    read: true
+  - entity: masterdata.Uom
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Uom
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Uom
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Uom
+    role: All
+    permlevel: 0
+    read: true
+  - entity: masterdata.UomConversion
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.UomConversion
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.UomConversion
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.UomConversion
+    role: All
+    permlevel: 0
+    read: true
+  - entity: masterdata.Country
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Country
+    role: Administrator
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Country
+    role: System Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: masterdata.Country
+    role: All
+    permlevel: 0
+    read: true

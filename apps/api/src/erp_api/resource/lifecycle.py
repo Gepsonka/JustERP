@@ -10,6 +10,11 @@ import asyncpg
 from erp_core import errors
 from erp_core.hooks import HookEvent
 from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.workflows import (
+    evaluate_transition_condition,
+    find_available_transitions,
+)
+from erp_core.outbox import workflow_event_type
 
 from erp_api.models import READABLE_STANDARD_FIELDS, get_write_spec
 from erp_api.resource.children import (
@@ -33,6 +38,7 @@ from erp_api.resource.compiled import (
     _bundle_for,
     _ensure_any_grant,
     _flush_hook_side_effects,
+    _insert_outbox,
     _qualified,
     _record_clause,
 )
@@ -521,3 +527,234 @@ async def delete_document(
     stamped_doc["deleted_at"] = stamped["deleted_at"].isoformat()
     stamped_doc["version"] = int(stamped["version"])
     return stamped_doc
+
+
+# ---------------------------------------------------------------------------
+# Workflow transitions (§16)
+# ---------------------------------------------------------------------------
+
+#: Rights a workflow transition needs on top of its listed roles: the
+#: caller must hold ``write`` (owner-blind) like a PATCH, and the row
+#: must stay visible under ``read`` (foreign rows read as 404).
+_WORKFLOW_RIGHTS: tuple[str, ...] = ("write", "read")
+
+
+def _workflow_of(bundle: CompiledRequest, *, entity_key: str) -> dict[str, Any]:
+    """Return the entity's effective workflow or raise 404 for no workflow."""
+    workflow = bundle.entity.workflow
+    if not isinstance(workflow, dict) or not workflow:
+        raise errors.NotFound(f"{entity_key} has no workflow in v0")
+    return dict(workflow)
+
+
+def _workflow_state(
+    workflow: dict[str, Any], state_name: str | None, *, entity_key: str
+) -> dict[str, Any]:
+    """Find one state definition by name (400 when the row names none)."""
+    for state in workflow.get("states", []):
+        if isinstance(state, dict) and state.get("name") == state_name:
+            return dict(state)
+    raise errors.ValidationError(
+        f"{entity_key} has no workflow state {state_name!r}",
+        field_errors=[{"field": "workflow_state", "message": "unknown workflow state"}],
+    )
+
+
+def available_workflow_transitions(
+    bundle: CompiledRequest,
+    current: dict[str, Any],
+    *,
+    roles: tuple[str, ...] | list[str],
+    user_id: UUID,
+) -> list[dict[str, Any]]:
+    """Transitions the caller may take now (role + condition filtered)."""
+    workflow = _workflow_of(bundle, entity_key=bundle.entity.key)
+    current_state = current.get("workflow_state") or workflow.get("initial_state")
+    return find_available_transitions(
+        workflow,
+        current_state,
+        doc=current,
+        roles=tuple(roles),
+        user={"id": str(user_id), "roles": list(roles)},
+    )
+
+
+async def run_workflow_transition(
+    engine: EngineHandle, entity_key: str, document_id: UUID, action: str, body: dict[str, Any]
+) -> dict[str, Any]:
+    """Run one workflow transition (``POST .../actions/{action}``, §16).
+
+    Checks the caller's roles, the transition condition, the optimistic
+    lock, and ``require_comment`` (the comment is stored through the
+    comments); docstatus changes run the same submit/cancel hooks as
+    :func:`submit_document`/:func:`cancel_document` and every transition
+    emits ``{entity}.workflow.{state}`` plus ``{entity}.workflow.transition``
+    through the outbox.
+    """
+    bundle, current = await _load_for_action(
+        engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
+    )
+    workflow = _workflow_of(bundle, entity_key=entity_key)
+    transition: dict[str, Any] | None = None
+    for candidate in workflow.get("transitions", []):
+        if isinstance(candidate, dict) and candidate.get("name") == action:
+            transition = dict(candidate)
+            break
+    if transition is None:
+        raise errors.NotFound(f"Unknown {entity_key} action {action!r}")
+    current_state = current.get("workflow_state") or workflow.get("initial_state")
+    if transition.get("from") != current_state:
+        raise errors.ValidationError(
+            f"{entity_key} {current['name']} is in state {current_state!r}:"
+            f" transition {action!r} needs {transition.get('from')!r}",
+            field_errors=[
+                {"field": "action", "message": f"transition needs state {transition.get('from')!r}"}
+            ],
+        )
+    allowed_roles = set(transition.get("roles") or [])
+    if allowed_roles.isdisjoint(set(engine.roles)):
+        raise errors.PermissionDenied(f"Requires one of {sorted(allowed_roles)} on {entity_key}")
+    expected = _require_action_version(body, entity_key=entity_key, action=action)
+    if int(current["version"]) != expected:
+        conflict = errors.ConflictError(
+            f"{entity_key} {current['name']} was modified concurrently"
+            f" (current version: {current['version']})"
+        )
+        conflict.details["current_version"] = int(current["version"])
+        raise conflict
+    condition = transition.get("condition")
+    if isinstance(condition, str) and condition.strip():
+        satisfied = evaluate_transition_condition(
+            condition,
+            doc=current,
+            user={"id": str(engine.user_id), "roles": list(engine.roles)},
+        )
+        if not satisfied:
+            raise errors.ValidationError(
+                f"{entity_key} {current['name']} does not meet the condition for {action!r}",
+                field_errors=[{"field": "action", "message": "condition not met"}],
+            )
+    comment = body.get("comment")
+    if transition.get("require_comment") and (not isinstance(comment, str) or not comment.strip()):
+        raise errors.ValidationError(
+            f"{entity_key} transition {action!r} needs a comment",
+            field_errors=[{"field": "comment", "message": "this transition needs a comment"}],
+        )
+    target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
+    new_docstatus = int(target.get("docstatus", 0))
+    old_docstatus = int(current["docstatus"])
+    hook_events: tuple[HookEvent, HookEvent] | None = None
+    if old_docstatus == 0 and new_docstatus == 1:
+        hook_events = ("before_submit", "on_submit")
+    elif old_docstatus == 1 and new_docstatus == 2:
+        hook_events = ("before_cancel", "on_cancel")
+    doc = {"docstatus": new_docstatus, "workflow_state": transition.get("to")}
+    ctx = RequestHookContext(
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        engine=engine,
+        document_id=document_id,
+    )
+    controller = _build_controller(engine.registries, entity_key, doc)
+    hooks = engine.registries.hooks
+    if hook_events is not None:
+        await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
+        await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
+    field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    try:
+        updated = await engine.tx.connection.fetchrow(
+            f"UPDATE {_qualified(bundle)}"
+            " SET docstatus = $1, workflow_state = $2, modified_by = $3, modified_at = now(),"
+            ' "version" = "version" + 1'
+            " WHERE id = $4 AND tenant_id = $5 AND version = $6 AND deleted_at IS NULL"
+            " RETURNING version",
+            new_docstatus,
+            transition.get("to"),
+            engine.user_id,
+            document_id,
+            engine.tenant_id,
+            expected,
+        )
+    except asyncpg.PostgresError as exc:
+        reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
+    if updated is None:
+        reread = await engine.tx.connection.fetchrow(
+            f"SELECT version FROM {_qualified(bundle)}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            engine.tenant_id,
+        )
+        if reread is None:
+            raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+        conflict = errors.ConflictError(
+            f"{entity_key} {current['name']} was modified concurrently"
+            f" (current version: {reread['version']})"
+        )
+        conflict.details["current_version"] = int(reread["version"])
+        raise conflict
+    if isinstance(comment, str) and comment.strip():
+        from erp_api.resource.comments import create_comment as _create_comment
+
+        await _create_comment(engine, entity_key, document_id, {"body": comment.strip()})
+    if ctx.document_id is None:
+        ctx.document_id = document_id
+    await _flush_hook_side_effects(
+        engine,
+        ctx,
+        entity_key=entity_key,
+        document_id=document_id,
+        action="workflow.transition",
+        changed={"workflow_state": transition.get("to")},
+        docstatus=new_docstatus,
+        extra={
+            "from_state": current_state,
+            "to_state": transition.get("to"),
+            "transition": action,
+        },
+    )
+    await _insert_outbox(
+        engine.tx,
+        tenant_id=engine.tenant_id,
+        event_type=workflow_event_type(entity_key, str(transition.get("to"))),
+        entity_key=entity_key,
+        document_id=document_id,
+        payload={
+            "values": {"workflow_state": transition.get("to")},
+            "docstatus": new_docstatus,
+            "actor": str(engine.user_id),
+            "from_state": current_state,
+            "transition": action,
+        },
+    )
+    if old_docstatus != new_docstatus:
+        kind = "submitted" if new_docstatus == 1 else "cancelled"
+        await _insert_outbox(
+            engine.tx,
+            tenant_id=engine.tenant_id,
+            event_type=f"{entity_key}.{kind}",
+            entity_key=entity_key,
+            document_id=document_id,
+            payload={
+                "values": {"docstatus": new_docstatus},
+                "docstatus": new_docstatus,
+                "actor": str(engine.user_id),
+                "transition": action,
+            },
+        )
+    on_success = transition.get("on_success")
+    if isinstance(on_success, str) and on_success.strip():
+        await _insert_outbox(
+            engine.tx,
+            tenant_id=engine.tenant_id,
+            event_type=f"{entity_key}.{on_success.strip()}",
+            entity_key=entity_key,
+            document_id=document_id,
+            payload={
+                "values": {"workflow_state": transition.get("to")},
+                "docstatus": new_docstatus,
+                "actor": str(engine.user_id),
+                "transition": action,
+            },
+        )
+    return await read_document(engine, entity_key, document_id)

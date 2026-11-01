@@ -235,7 +235,7 @@ jobs:
         # dedicated `upgrade` job below on its own fresh database.
         run: >
           uv run pytest -m db packages/erp-core/tests apps/api/tests
-          apps/worker/tests tools/erp-cli/tests modules/crm/tests -q
+          apps/worker/tests tools/erp-cli/tests modules/*/tests -q
           --ignore=packages/erp-core/tests/test_module_upgrade.py
 
   upgrade:
