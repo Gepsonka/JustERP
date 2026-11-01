@@ -957,9 +957,7 @@ def test_selection_excluding_needed_dep_fails_with_chain(tmp_path: Path) -> None
     repo = make_selection_repo(tmp_path)
     dist, fetched = fetch_selection(tmp_path, repo)
     with pytest.raises(BuildError, match="cannot exclude"):
-        build_module.apply_module_selection(
-            dist, fetched, modules=["beta"], without=["alpha"]
-        )
+        build_module.apply_module_selection(dist, fetched, modules=["beta"], without=["alpha"])
 
 
 def test_selection_auto_includes_deps_and_filters_files(tmp_path: Path) -> None:

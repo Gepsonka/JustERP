@@ -454,7 +454,11 @@ def _warn_legacy_kernel_dependency(manifest: ModuleManifest, source: Path) -> No
     """
     from erp_core.kernel import KERNEL_NAME
 
-    legacy = [dep for dep in (*manifest.depends, *manifest.optional_depends) if dep == KERNEL_NAME or dep.split()[0] == KERNEL_NAME]
+    legacy = [
+        dep
+        for dep in (*manifest.depends, *manifest.optional_depends)
+        if dep == KERNEL_NAME or dep.split()[0] == KERNEL_NAME
+    ]
     if legacy:
         warnings.warn(
             f"Manifest {source}: 'depends on core' is deprecated: the kernel is"

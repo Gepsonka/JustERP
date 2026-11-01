@@ -37,7 +37,7 @@ def test_empty_entry_point_group_discovers_nothing() -> None:
 
 def test_pairing_joins_instances_with_manifests() -> None:
     instance = Module()
-    instance.name = "sales"
+    instance.name = "sales"  # type: ignore[misc]
     manifests = {"sales": ModuleManifest(name="sales", version="0.1.0")}
 
     entries = pair_modules({"sales": instance}, manifests)
@@ -55,7 +55,7 @@ def test_manifest_without_installed_code_is_ignored() -> None:
 
 def test_installed_code_without_manifest_fails() -> None:
     instance = Module()
-    instance.name = "lonely"
+    instance.name = "lonely"  # type: ignore[misc]
     with pytest.raises(ModuleDiscoveryError, match="has no manifest"):
         pair_modules({"lonely": instance}, {})
 

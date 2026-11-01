@@ -24,6 +24,7 @@ def test_list_modules_excludes_kernel() -> None:
 
 def test_get_module_manifest_core_is_rejected() -> None:
     import pytest as _pytest
+
     with _pytest.raises(ValueError, match="kernel"):
         md.get_module_manifest(REPO_ROOT, "core")
 

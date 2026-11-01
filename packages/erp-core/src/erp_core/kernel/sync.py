@@ -80,8 +80,8 @@ def load_kernel_metadata(
     root = _repo_root_for_schemas(repo_root)
     schema = _entity_schema(root)
     entities_dir = kernel_dir / "entities"
-    entities: list = []
-    fields: list = []
+    entities: list = []  # type: ignore[type-arg]
+    fields: list = []  # type: ignore[type-arg]
     if entities_dir.is_dir():
         for path in sorted(entities_dir.glob("*.yaml")):
             data = _read_yaml(path)
@@ -93,7 +93,7 @@ def load_kernel_metadata(
             for item in raw_fields:
                 assert isinstance(item, dict)
                 fields.append(_normalize_field(entity.key, KERNEL_NAME, item))
-    views: list = []
+    views: list = []  # type: ignore[type-arg]
     views_dir = kernel_dir / "views"
     if views_dir.is_dir():
         for path in sorted(views_dir.glob("*.yaml")):
@@ -101,17 +101,13 @@ def load_kernel_metadata(
     entity_keys = {entity.key for entity in entities}
     for view in views:
         if view.entity_key not in entity_keys:
-            raise MetadataValidationError(
-                f"view {view.key!r}: unknown entity {view.entity_key!r}"
-            )
-    workflows: list = []
+            raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    workflows: list = []  # type: ignore[type-arg]
     workflows_dir = kernel_dir / "workflows"
     if workflows_dir.is_dir():
         for path in sorted(workflows_dir.glob("*.yaml")):
             workflows.append(
-                _normalize_workflow(
-                    KERNEL_NAME, _read_yaml(path), str(path), entity_keys, root
-                )
+                _normalize_workflow(KERNEL_NAME, _read_yaml(path), str(path), entity_keys, root)
             )
     # The kernel keeps ``permissions.yaml`` directly under its metadata
     # dir; point the module loader at the kernel dir's parent so its

@@ -38,6 +38,7 @@ def sync(
     """Sync kernel metadata into meta.* (idempotent, never touches installed_module)."""
     from erp_core.kernel.sync import sync_kernel_metadata
     from erp_core.metadata.sync import MetadataError
+
     from erp_cli.common import resolve_database_url
 
     url = resolve_database_url(database_url)

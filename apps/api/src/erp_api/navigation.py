@@ -210,9 +210,23 @@ async def build_navigation(
             if not readable(entry.entity):
                 continue
             listed.add(entry.entity)
-            staged.append((KERNEL_NAME, entity_entry(section=section, label=entry.label, entity_key=entry.entity, icon=entry.icon)))
+            staged.append(
+                (
+                    KERNEL_NAME,
+                    entity_entry(
+                        section=section, label=entry.label, entity_key=entry.entity, icon=entry.icon
+                    ),
+                )
+            )
         elif entry.path is not None:
-            staged.append((KERNEL_NAME, NavigationEntryOut(section=section, label=entry.label, path=entry.path, icon=entry.icon)))
+            staged.append(
+                (
+                    KERNEL_NAME,
+                    NavigationEntryOut(
+                        section=section, label=entry.label, path=entry.path, icon=entry.icon
+                    ),
+                )
+            )
     kernel_auto = sorted(
         (key for key, row in by_key.items() if str(row["module"]) == KERNEL_NAME),
         key=lambda key: str(by_key[key]["label"]),
@@ -220,15 +234,17 @@ async def build_navigation(
     for key in kernel_auto:
         if key in listed or not readable(key):
             continue
-        entry = kernel_by_entity.get(key)
+        kernel_entry = kernel_by_entity.get(key)
         staged.append(
             (
                 KERNEL_NAME,
                 entity_entry(
-                    section=(entry.section if entry and entry.section else "Core"),
-                    label=(entry.label if entry else str(by_key[key]["label"])),
+                    section=(
+                        kernel_entry.section if kernel_entry and kernel_entry.section else "Core"
+                    ),
+                    label=(kernel_entry.label if kernel_entry else str(by_key[key]["label"])),
                     entity_key=key,
-                    icon=(entry.icon if entry else None),
+                    icon=(kernel_entry.icon if kernel_entry else None),
                 ),
             )
         )

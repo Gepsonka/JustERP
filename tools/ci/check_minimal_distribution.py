@@ -180,7 +180,9 @@ def check_build(
         if distribution == "minimal":
             match = FORBIDDEN_RE.search(text)
             if match:
-                failures.append(f"{label} mentions a module ({match.group(0)!r}) in a minimal build")
+                failures.append(
+                    f"{label} mentions a module ({match.group(0)!r}) in a minimal build"
+                )
             webhook = WEBHOOK_RE.search(text)
             if webhook:
                 failures.append(

@@ -75,18 +75,10 @@ async def kernel_tenant() -> AsyncIterator[dict[str, UUID]]:
         yield member
     finally:
         try:
-            await admin.execute(
-                "DELETE FROM core.comment WHERE tenant_id = $1", tenant_id
-            )
-            await admin.execute(
-                "DELETE FROM core.company WHERE tenant_id = $1", tenant_id
-            )
-            await admin.execute(
-                "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id
-            )
-            await admin.execute(
-                "DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM core.comment WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.company WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
@@ -149,13 +141,10 @@ async def test_kernel_only_boot_serves_company_and_comments(
     )
     assert comment.status_code == 201, comment.text
 
-    timeline = await _request(
-        app, "GET", f"/api/v1/resource/{COMPANY}/{document_id}/comments"
-    )
+    timeline = await _request(app, "GET", f"/api/v1/resource/{COMPANY}/{document_id}/comments")
     assert timeline.status_code == 200, timeline.text
     assert any(
-        item.get("body") == "kernel boot proves comments"
-        for item in timeline.json()["items"]
+        item.get("body") == "kernel boot proves comments" for item in timeline.json()["items"]
     )
 
     navigation = await _request(app, "GET", "/api/v1/meta/navigation")

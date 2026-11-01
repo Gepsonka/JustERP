@@ -655,7 +655,8 @@ def build_degradation(
     provided = resolve_feature_providers(selected)
     # The kernel is always present (§9.11): its features never degrade.
     try:
-        from erp_core.kernel import KERNEL_FEATURES, KERNEL_NAME as _KERNEL
+        from erp_core.kernel import KERNEL_FEATURES
+        from erp_core.kernel import KERNEL_NAME as _KERNEL
 
         for feature in KERNEL_FEATURES:
             provided.setdefault(feature, _KERNEL)
