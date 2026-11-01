@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "已切换租户",
   "shell.nav.tenant_switch_failed": "无法切换租户。",
   "shell.nav.tenant_none": "无租户",
+  "shell.nav.tenant_active": "当前租户",
+  "shell.nav.header_menu": "页眉菜单",
   "shell.palette.new_entry": "{section} / 新建{name}",
   "shell.palette.admin": "管理",
   "shell.palette.admin_apps_catalog": "应用目录",

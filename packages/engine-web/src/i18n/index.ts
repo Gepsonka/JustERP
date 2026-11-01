@@ -1,5 +1,5 @@
 /**
- * Kernel i18n for frontend modules (issue #254): the language registry,
+ * Kernel i18n for frontend modules (issue 254): the language registry,
  * message formatting, catalog loading and the React provider. Module
  * frontends import from `@justerp/engine` (never from app paths) and
  * register their catalogs through `defineFrontendModule({ i18n })`.
@@ -32,10 +32,11 @@ export {
 } from "./format.js";
 export type { Catalog, CatalogLoader } from "./catalog.js";
 export {
+  englishCatalog,
   loadMessages,
   registerModuleCatalogs,
   registeredModules,
   resetModuleCatalogs,
 } from "./catalog.js";
-export { I18nProvider, resetI18nWarnings, useI18n } from "./provider.js";
+export { I18nProvider, resetI18nWarnings, useI18n, useI18nOptional } from "./provider.js";
 export type { I18nContextValue, I18nProviderProps } from "./provider.js";

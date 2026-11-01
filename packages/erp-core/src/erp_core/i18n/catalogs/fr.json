@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "Tenant changé",
   "shell.nav.tenant_switch_failed": "Impossible de changer de tenant.",
   "shell.nav.tenant_none": "Aucun tenant",
+  "shell.nav.tenant_active": "Tenant actif",
+  "shell.nav.header_menu": "Menu d’en-tête",
   "shell.palette.new_entry": "{section} / Nouveau {name}",
   "shell.palette.admin": "Administration",
   "shell.palette.admin_apps_catalog": "Catalogue d’applications",

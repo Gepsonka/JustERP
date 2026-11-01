@@ -6,9 +6,9 @@ import typer
 
 from erp_cli.build import build as build_command
 from erp_cli.config import config_app
-from erp_cli.i18n import i18n_app
 from erp_cli.dev import dev
 from erp_cli.distributions import distributions_app
+from erp_cli.i18n import i18n_app
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
 from erp_cli.tenant import tenant_app

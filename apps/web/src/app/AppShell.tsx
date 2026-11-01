@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   recordTitle,
+  useI18n,
   useIsTenantAdmin,
   useSessionStore,
   useUiStore,
@@ -143,6 +144,7 @@ function initials(email: string | null): string {
 function useCrumbs(): { label: string; path: string | null }[] {
   const location = useLocation();
   const navigation = useNavigation();
+  const { t } = useI18n();
   const entries = navigation.data?.entries ?? [];
   const match = entries
     .filter(
@@ -167,29 +169,34 @@ function useCrumbs(): { label: string; path: string | null }[] {
   // navigation response entry, so it gets its own crumbs.
   if (location.pathname === "/apps") {
     return [
-      { label: "Home", path: "/" },
-      { label: "Apps catalog", path: null },
+      { label: t("shell.nav.home"), path: "/" },
+      { label: t("shell.nav.apps_catalog"), path: null },
     ];
   }
   if (appName !== undefined) {
     return [
-      { label: "Home", path: "/" },
-      { label: "Apps catalog", path: "/apps" },
+      { label: t("shell.nav.home"), path: "/" },
+      { label: t("shell.nav.apps_catalog"), path: "/apps" },
       { label: moduleQuery.data?.title ?? appName, path: null },
     ];
   }
-  if (match === undefined) return [{ label: "Home", path: location.pathname === "/" ? null : "/" }];
+  if (match === undefined)
+    return [
+      { label: t("shell.nav.home"), path: location.pathname === "/" ? null : "/" },
+    ];
   const crumbs = [
-    { label: "Home", path: "/" },
+    { label: t("shell.nav.home"), path: "/" },
     { label: match.section, path: null as string | null },
     { label: match.label, path: location.pathname === match.path ? null : match.path },
   ];
-  if (rest === "/new") crumbs.push({ label: "New", path: null });
+  if (rest === "/new") crumbs.push({ label: t("shell.nav.new"), path: null });
   else if (docId !== null) {
     const meta = metaQuery.data?.data;
     const doc = docQuery.data;
     const title =
-      meta !== undefined && doc !== undefined ? (recordTitle(meta, doc) ?? "Record") : "Record";
+      meta !== undefined && doc !== undefined
+        ? (recordTitle(meta, doc) ?? t("shell.nav.record"))
+        : t("shell.nav.record");
     crumbs.push({ label: title, path: null });
   }
   return crumbs;
@@ -203,6 +210,7 @@ function useCrumbs(): { label: string; path: string | null }[] {
  */
 export function AppShell(): JSX.Element {
   const { email, signOut } = useAuth();
+  const { t, direction } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
   const navigation = useNavigation();
@@ -334,12 +342,12 @@ export function AppShell(): JSX.Element {
         </nav>
         <button
           type="button"
-          aria-label="Open command palette"
+          aria-label={t("shell.nav.command_title")}
           onClick={() => setPaletteOpen(true)}
           className="flex h-9 w-full max-w-[520px] items-center gap-2 rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
           <Search className="size-4 shrink-0" aria-hidden="true" />
-          <span className="flex-1 truncate text-left">Search or jump to…</span>
+          <span className="flex-1 truncate text-start">{t("shell.nav.search_placeholder")}</span>
           <kbd className="rounded-sm border border-border bg-background px-1.5 text-xs">⌘K</kbd>
         </button>
         <div className="flex shrink-0 items-center gap-1">
@@ -347,31 +355,33 @@ export function AppShell(): JSX.Element {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label="Notifications"
+                aria-label={t("shell.nav.notifications")}
                 className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <Bell className="size-4" aria-hidden="true" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+              <DropdownMenuLabel>{t("shell.nav.notifications")}</DropdownMenuLabel>
               <DropdownMenuSeparator />
-              <DropdownMenuItem disabled>No new notifications</DropdownMenuItem>
+              <DropdownMenuItem disabled>{t("shell.nav.no_notifications")}</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <button
             type="button"
-            aria-label="Help"
-            title="Help"
-            onClick={() => toast("Help is not available in this build.")}
+            aria-label={t("shell.nav.help")}
+            title={t("shell.nav.help")}
+            onClick={() => toast(t("shell.nav.help_unavailable"))}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             <CircleHelp className="size-4" aria-hidden="true" />
           </button>
           <button
             type="button"
-            aria-label={`Toggle theme (current: ${mode})`}
-            title="Toggle light / dark theme"
+            aria-label={t("shell.nav.theme_toggle_current", {
+              mode: t(`shell.nav.theme_mode_${mode}`),
+            })}
+            title={t("shell.nav.theme_toggle_title")}
             onClick={cycle}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
@@ -385,8 +395,10 @@ export function AppShell(): JSX.Element {
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                aria-label={email !== null ? `User menu (${email})` : "User menu"}
-                className="ml-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                aria-label={
+                  email !== null ? t("shell.nav.user_menu_email", { email }) : t("shell.nav.user_menu")
+                }
+                className="ms-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <span
                   aria-hidden="true"
@@ -404,39 +416,39 @@ export function AppShell(): JSX.Element {
                 </>
               )}
               <DropdownMenuItem onSelect={() => setTenantOpen(true)}>
-                Switch tenant
+                {t("shell.nav.switch_tenant")}
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => navigate("/app/profile")}>
                 <User className="size-4" aria-hidden="true" />
-                Profile
+                {t("shell.nav.profile")}
               </DropdownMenuItem>
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/users")}>
                   <Users className="size-4" aria-hidden="true" />
-                  Users
+                  {t("shell.nav.users")}
                 </DropdownMenuItem>
               ) : null}
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/access")}>
                   <ShieldCheck className="size-4" aria-hidden="true" />
-                  Access control
+                  {t("shell.nav.access")}
                 </DropdownMenuItem>
               ) : null}
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/theme")}>
                   <Palette className="size-4" aria-hidden="true" />
-                  Theme
+                  {t("shell.nav.theme")}
                 </DropdownMenuItem>
               ) : null}
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/workflows")}>
                   <GitBranch className="size-4" aria-hidden="true" />
-                  Workflows
+                  {t("shell.nav.workflows")}
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem onSelect={() => void onSignOut()}>
                 <LogOut className="size-4" aria-hidden="true" />
-                Sign out
+                {t("shell.nav.sign_out")}
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -447,7 +459,7 @@ export function AppShell(): JSX.Element {
       <header className="flex h-14 items-center gap-1 border-b border-border bg-card px-2 md:hidden">
         <button
           type="button"
-          aria-label="Open header menu"
+          aria-label={t("shell.nav.open_menu")}
           onClick={() => setMenuOpen(true)}
           className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
@@ -458,7 +470,7 @@ export function AppShell(): JSX.Element {
         </span>
         <button
           type="button"
-          aria-label="Search"
+          aria-label={t("shell.nav.search")}
           onClick={() => setPaletteOpen(true)}
           className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
@@ -467,7 +479,9 @@ export function AppShell(): JSX.Element {
         {listEntity !== null && (
           <Link
             to={`/app/${listEntity}/new`}
-            aria-label={`New ${listEntity.split(".").at(-1) ?? listEntity}`}
+            aria-label={t("shell.nav.new_record", {
+              entity: listEntity.split(".").at(-1) ?? listEntity,
+            })}
             className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md bg-primary text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
             <Plus className="size-5" aria-hidden="true" />
@@ -491,16 +505,16 @@ export function AppShell(): JSX.Element {
       {/* Mobile rail sheet + bottom tab bar. */}
       <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
         <SheetContent
-          side="left"
-          aria-label="Header menu"
+          side={direction === "rtl" ? "right" : "left"}
+          aria-label={t("shell.nav.header_menu")}
           className="w-[322px] bg-sidebar text-sidebar-foreground"
         >
           <SheetHeader>
-            <SheetTitle className="sr-only">Header menu</SheetTitle>
+            <SheetTitle className="sr-only">{t("shell.nav.header_menu")}</SheetTitle>
           </SheetHeader>
           <button
             type="button"
-            aria-label="Open command palette"
+            aria-label={t("shell.nav.command_title")}
             onClick={() => {
               setMenuOpen(false);
               setPaletteOpen(true);
@@ -508,7 +522,9 @@ export function AppShell(): JSX.Element {
             className="mb-2 flex min-h-[44px] w-full items-center gap-2 rounded-md bg-sidebar-accent px-3 text-sm text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
-            <span className="flex-1 truncate text-left">Search or jump to…</span>
+            <span className="flex-1 truncate text-start">
+              {t("shell.nav.search_placeholder")}
+            </span>
             <kbd className="rounded-md border border-sidebar-border px-1 text-xs">⌘K</kbd>
           </button>
           {rail}
@@ -523,7 +539,7 @@ export function AppShell(): JSX.Element {
           className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <House className="size-5" aria-hidden="true" />
-          Home
+          {t("shell.nav.mobile_home")}
         </Link>
         <button
           type="button"
@@ -531,7 +547,7 @@ export function AppShell(): JSX.Element {
           className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <LayoutGrid className="size-5" aria-hidden="true" />
-          Apps
+          {t("shell.nav.mobile_apps")}
         </button>
         <button
           type="button"
@@ -539,16 +555,16 @@ export function AppShell(): JSX.Element {
           className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <Search className="size-5" aria-hidden="true" />
-          Search
+          {t("shell.nav.mobile_search")}
         </button>
         <button
           type="button"
-          aria-label="Alerts"
-          onClick={() => toast("No new notifications.")}
+          aria-label={t("shell.nav.mobile_alerts")}
+          onClick={() => toast(t("shell.nav.no_notifications"))}
           className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <Bell className="size-5" aria-hidden="true" />
-          Alerts
+          {t("shell.nav.mobile_alerts")}
         </button>
         <button
           type="button"
@@ -561,7 +577,7 @@ export function AppShell(): JSX.Element {
           >
             {initials(email)}
           </span>
-          Me
+          {t("shell.nav.mobile_me")}
         </button>
       </nav>
 
@@ -619,12 +635,12 @@ function RailSectionGroup({
         <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
         <span className="flex-1 truncate">{section.name}</span>
         <ChevronRight
-          className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : ""}`}
+          className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-90" : "rtl:rotate-180"}`}
           aria-hidden="true"
         />
       </NavLink>
       {expanded && (
-        <ul className="mb-1 ml-5 mt-1 flex flex-col gap-0.5 border-l border-sidebar-border pl-2">
+        <ul className="mb-1 ms-5 mt-1 flex flex-col gap-0.5 border-s border-sidebar-border ps-2">
           {section.items.map((item) => (
             <li key={item.path}>
               <NavLink
@@ -662,12 +678,13 @@ function RailBody({
   header,
   footer,
 }: RailBodyProps): JSX.Element {
+  const { t } = useI18n();
   if (status === "loading") {
     return (
       <div className="flex flex-1 flex-col p-3">
         {header}
         <p role="status" className="p-3 text-sm text-sidebar-foreground">
-          Loading navigation…
+          {t("shell.nav.loading")}
         </p>
         <div className="mt-auto">{footer}</div>
       </div>
@@ -681,7 +698,7 @@ function RailBody({
       <div className="flex flex-1 flex-col p-3">
         {header}
         <div role="alert" className="p-3 text-sm text-sidebar-foreground">
-          <p>Could not load navigation.</p>
+          <p>{t("shell.nav.load_failed")}</p>
           {error !== null && <p>{error}</p>}
           <Button
             type="button"
@@ -690,7 +707,7 @@ function RailBody({
             onClick={onRetry}
             className="mt-2 border-sidebar-border text-sidebar-foreground"
           >
-            Retry
+            {t("shell.nav.retry")}
           </Button>
         </div>
         <div className="mt-auto">{footer}</div>
@@ -702,7 +719,7 @@ function RailBody({
       <div className="flex flex-1 flex-col p-3">
         {header}
         <p role="status" className="p-3 text-sm text-sidebar-foreground">
-          No navigation entries — enable a module for this tenant.
+          {t("shell.nav.empty")}
         </p>
         <div className="mt-auto">{footer}</div>
       </div>
@@ -734,7 +751,7 @@ function RailBody({
         }
       >
         <House className="size-4 shrink-0" aria-hidden="true" />
-        Home
+        {t("shell.nav.home")}
       </NavLink>
       {showAppsCatalog && (
         <NavLink
@@ -749,14 +766,14 @@ function RailBody({
           }
         >
           <Store className="size-4 shrink-0" aria-hidden="true" />
-          Apps catalog
+          {t("shell.nav.apps_catalog")}
         </NavLink>
       )}
       {/* NB: `text-sidebar-foreground/70` generates nothing: Tailwind 3 drops
           opacity modifiers on var-based token colors, so the `opacity-70`
           utility carries the dimming instead. */}
       <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground opacity-70">
-        Apps
+        {t("shell.nav.apps")}
       </p>
       <ul className="flex min-h-0 flex-col gap-1 overflow-y-auto">
         {sections.map((section) => (
@@ -771,7 +788,7 @@ function RailBody({
       {settingsSections.length > 0 && (
         <>
           <p className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wide text-sidebar-foreground opacity-70">
-            Settings
+            {t("shell.nav.settings")}
           </p>
           <ul className="flex flex-col gap-1">
             {settingsSections.map((section) => (
@@ -807,6 +824,7 @@ function RailFooter({
   onSwitchTenant,
 }: RailFooterProps): JSX.Element {
   void onSwitchTenant;
+  const { t } = useI18n();
   return (
     <>
       <NavLink
@@ -814,7 +832,7 @@ function RailFooter({
         className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
       >
         <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
-        Apps
+        {t("shell.nav.apps")}
       </NavLink>
       <NavLink
         to="/app/profile"
@@ -822,7 +840,7 @@ function RailFooter({
         className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
       >
         <User className="size-4 shrink-0" aria-hidden="true" />
-        Profile
+        {t("shell.nav.profile")}
       </NavLink>
       {isTenantAdmin ? (
         <NavLink
@@ -831,7 +849,7 @@ function RailFooter({
           className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
         >
           <Users className="size-4 shrink-0" aria-hidden="true" />
-          Users
+          {t("shell.nav.users")}
         </NavLink>
       ) : null}
       <div aria-hidden="true" className="my-1 border-t border-sidebar-border" />
@@ -848,7 +866,7 @@ function RailFooter({
           </span>
         ) : (
           <span className="min-w-0 flex-1 truncate text-sm text-sidebar-foreground">
-            Signed out
+            {t("shell.nav.signed_out")}
           </span>
         )}
         <Button
@@ -856,8 +874,8 @@ function RailFooter({
           variant="ghost"
           size="sm"
           onClick={onSignOut}
-          aria-label="Sign out"
-          title="Sign out"
+          aria-label={t("shell.nav.sign_out")}
+          title={t("shell.nav.sign_out")}
           className="shrink-0 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
         >
           <LogOut className="size-4" aria-hidden="true" />

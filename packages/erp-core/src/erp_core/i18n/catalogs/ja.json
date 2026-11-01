@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "テナントを切り替えました",
   "shell.nav.tenant_switch_failed": "テナントを切り替えられませんでした。",
   "shell.nav.tenant_none": "テナントなし",
+  "shell.nav.tenant_active": "アクティブなテナント",
+  "shell.nav.header_menu": "ヘッダーメニュー",
   "shell.palette.new_entry": "{section} / 新規{name}",
   "shell.palette.admin": "管理",
   "shell.palette.admin_apps_catalog": "アプリカタログ",

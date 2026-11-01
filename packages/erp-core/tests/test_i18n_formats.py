@@ -7,7 +7,7 @@ weekday) plus locales whose CLDR spellings drift between revisions.
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from erp_core.i18n.formats import (
     RenderContext,
@@ -52,9 +52,7 @@ def test_stable_english_dates() -> None:
 
 
 def test_format_datetime_applies_time_zone() -> None:
-    rendered = format_datetime(
-        "2025-01-12T12:30:00Z", locale="en", time_zone="Europe/Vienna"
-    )
+    rendered = format_datetime("2025-01-12T12:30:00Z", locale="en", time_zone="Europe/Vienna")
     assert "Jan 12, 2025" in rendered
     assert "1:30" in rendered
 
@@ -65,13 +63,13 @@ def test_format_list_joins_names() -> None:
 
 
 def test_format_relative_time_picks_largest_unit() -> None:
-    now = datetime(2025, 6, 1, 12, tzinfo=timezone.utc)
+    now = datetime(2025, 6, 1, 12, tzinfo=UTC)
     assert (
-        format_relative_time(datetime(2025, 6, 1, 11, tzinfo=timezone.utc), locale="en", now=now)
+        format_relative_time(datetime(2025, 6, 1, 11, tzinfo=UTC), locale="en", now=now)
         == "1 hour ago"
     )
     assert (
-        format_relative_time(datetime(2025, 5, 30, 12, tzinfo=timezone.utc), locale="en", now=now)
+        format_relative_time(datetime(2025, 5, 30, 12, tzinfo=UTC), locale="en", now=now)
         == "2 days ago"
     )
 

@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "Mandant gewechselt",
   "shell.nav.tenant_switch_failed": "Mandant konnte nicht gewechselt werden.",
   "shell.nav.tenant_none": "Kein Mandant",
+  "shell.nav.tenant_active": "Aktiver Mandant",
+  "shell.nav.header_menu": "Kopfmenü",
   "shell.palette.new_entry": "{section} / {name} neu",
   "shell.palette.admin": "Verwaltung",
   "shell.palette.admin_apps_catalog": "App-Katalog",

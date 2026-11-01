@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "Organización cambiada",
   "shell.nav.tenant_switch_failed": "No se pudo cambiar de organización.",
   "shell.nav.tenant_none": "Sin organización",
+  "shell.nav.tenant_active": "Organización activa",
+  "shell.nav.header_menu": "Menú del encabezado",
   "shell.palette.new_entry": "{section} / Nuevo {name}",
   "shell.palette.admin": "Administración",
   "shell.palette.admin_apps_catalog": "Catálogo de aplicaciones",

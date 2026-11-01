@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
 import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
+import { preloadTestMessages } from "./render.js";
 
 expect.extend(axeMatchers);
 
@@ -37,8 +38,11 @@ if (typeof Element !== "undefined" && !Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }
 
-beforeAll(() => {
+beforeAll(async () => {
   server.listen({ onUnhandledRequest: "error" });
+  // English kernel catalog for the test i18n provider (issue 254):
+  // preloaded once so translated assertions run deterministically.
+  await preloadTestMessages();
 });
 
 afterEach(() => {

@@ -60,6 +60,8 @@
   "shell.nav.tenant_switched": "⟦T́êñān̅t̆ ṡẅỉt̊c̋ȟȅd̽~~~~~⟧",
   "shell.nav.tenant_switch_failed": "⟦Ćôũl̄d̅ n̆ȯẗ s̉ẘi̋ťc̏h̽ t́êñān̅t̆.~~~~~~~~⟧",
   "shell.nav.tenant_none": "⟦Ńô t̃ēn̅ăṅẗ~~~⟧",
+  "shell.nav.tenant_active": "⟦Áĉt̃īv̅ĕ ṫën̉ån̋ť~~~~⟧",
+  "shell.nav.header_menu": "⟦H́êãd̄e̅r̆ ṁën̉ů~~~⟧",
   "shell.palette.new_entry": "⟦{section} / Ńêw̃ ~~{name}⟧",
   "shell.palette.admin": "⟦Ád̂m̃īn̅ĭṡẗr̉åt̋ǐȍn̽~~~~⟧",
   "shell.palette.admin_apps_catalog": "⟦Áp̂p̃s̄ c̅ăṫäl̉o̊g̋~~~~⟧",

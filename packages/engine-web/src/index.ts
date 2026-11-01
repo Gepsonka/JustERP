@@ -20,12 +20,17 @@ export type {
   Invitation,
   InvitationList,
   InviteUserInput,
+  LanguageInfo,
+  LanguageList,
   PendingInvitation,
   PropertyOverrideCreate,
   PropertyOverridePreview,
+  TenantLanguageSettings,
   TenantMembership,
+  TenantStrings,
   TenantUser,
   UpdateProfileInput,
+  UpdateTenantLanguageInput,
   UpdateUserInput,
   UserAssignables,
   UserList,
@@ -107,6 +112,7 @@ export {
   loadMessages,
   negotiateLanguage,
   parseAcceptLanguage,
+  englishCatalog,
   registerModuleCatalogs,
   registeredModules,
   resetI18nWarnings,
@@ -114,6 +120,7 @@ export {
   resolveLanguage,
   SUPPORTED_LANGUAGES,
   useI18n,
+  useI18nOptional,
 } from "./i18n/index.js";
 export type { Catalog, CatalogLoader, I18nContextValue, I18nProviderProps } from "./i18n/index.js";
 export type { FeatureState, FeaturesResponse } from "./features.js";

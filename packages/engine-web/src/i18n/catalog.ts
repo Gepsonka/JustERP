@@ -1,5 +1,5 @@
 /**
- * Catalog loading and lookup (issue #254 §2): one ICU MessageFormat JSON
+ * Catalog loading and lookup (issue 254 §2): one ICU MessageFormat JSON
  * per language, lazy-loaded per language so the initial bundle stays
  * small. Kernel catalogs ship with `@justerp/engine` (same files the
  * Python side reads as package data); module catalogs register through
@@ -9,10 +9,15 @@
  * `provider.tsx`); this module owns loading and merging.
  */
 
+import englishSource from "../../../erp-core/src/erp_core/i18n/catalogs/en.json";
 import { fallbackChain } from "./registry.js";
 
 export type Catalog = Record<string, string>;
 export type CatalogLoader = () => Promise<{ default: Catalog } | Catalog>;
+
+/** Static English source catalog (fallback when no provider is mounted). */
+const { _meta: _ignored, ...englishMessages } = englishSource as Record<string, unknown>;
+export const englishCatalog: Catalog = englishMessages as Catalog;
 
 /** Kernel catalog loaders, one chunk per language (code-split by Vite). */
 const kernelLoaders: Record<string, CatalogLoader> = import.meta.glob(

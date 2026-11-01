@@ -1,5 +1,5 @@
 /**
- * Language registry mirror (issue #254 §1): the kernel's supported
+ * Language registry mirror (issue 254 §1): the kernel's supported
  * languages, shared with the Python registry
  * (`packages/erp-core/src/erp_core/i18n/registry.py`). The backend stays
  * authoritative for negotiation; this mirror lets the shell render the

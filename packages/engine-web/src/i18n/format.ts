@@ -1,5 +1,5 @@
 /**
- * ICU message formatting plus locale-aware value formatting (issue #254).
+ * ICU message formatting plus locale-aware value formatting (issue 254).
  *
  * Messages use the reference implementation (`intl-messageformat`,
  * BSD-3-Clause): the Python twin
@@ -208,7 +208,10 @@ export function formatRelativeTime(value: Date, locale: string, now: Date = new 
 /** First day of the week (0 = Monday … 6 = Sunday, like the Python helper). */
 export function firstWeekday(locale: string): number {
   try {
-    const info = new Intl.Locale(locale).getWeekInfo?.();
+    const withWeek = new Intl.Locale(locale) as unknown as {
+      getWeekInfo?: () => { firstDay?: number } | undefined;
+    };
+    const info = withWeek.getWeekInfo?.();
     return ((info?.firstDay ?? 1) + 6) % 7;
   } catch {
     return 0;

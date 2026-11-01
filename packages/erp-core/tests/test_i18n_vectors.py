@@ -39,6 +39,4 @@ def test_shared_vectors_format_identically(vector: dict[str, Any]) -> None:
 @pytest.mark.parametrize("vector", _VECTORS["errors"], ids=lambda v: v["id"])
 def test_shared_error_vectors_raise(vector: dict[str, Any]) -> None:
     with pytest.raises(MessageFormatError):
-        format_message(
-            vector["pattern"], vector.get("locale", "en"), dict(vector.get("args", {}))
-        )
+        format_message(vector["pattern"], vector.get("locale", "en"), dict(vector.get("args", {})))

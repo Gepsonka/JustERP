@@ -8,6 +8,7 @@ import { AppShell } from "./app/AppShell.js";
 import { HomePage } from "./app/HomePage.js";
 import { LoginPage } from "./app/LoginPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
+import { I18nSetup } from "./i18n/I18nSetup.js";
 import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
 import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
@@ -272,9 +273,11 @@ export function App(): JSX.Element {
       onError={(error) => reportError(error, { boundary: "app" })}
     >
       <AuthProvider>
-        <BrowserRouter>
-          <AppRoutes />
-        </BrowserRouter>
+        <I18nSetup>
+          <BrowserRouter>
+            <AppRoutes />
+          </BrowserRouter>
+        </I18nSetup>
       </AuthProvider>
     </ErrorBoundary>
   );

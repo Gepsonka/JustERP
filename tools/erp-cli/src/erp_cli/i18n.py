@@ -37,7 +37,9 @@ _PY_KEY_RES = (
     re.compile(r"""\bmodule_translate\s*\(\s*"[^"]+"\s*,\s*"([^"]+)" """),
 )
 
-_JSX_TEXT_RE = re.compile(r">([^<>{}][^<>{}]*[\w\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff][^<>{}]*)<")
+_JSX_TEXT_RE = re.compile(
+    r">([^<>{}][^<>{}]*[\w\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff][^<>{}]*)<"
+)
 _USER_ATTR_RE = re.compile(
     r"""(?:aria-label|title|placeholder|alt)=["']([^"']*[\w\u00c0-\u024f\u0370-\u03ff\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff][^"']*)["']"""
 )
@@ -346,9 +348,7 @@ def check_catalogs(root: Path) -> list[str]:
                 continue
             actual = _read_json(path)
             if actual != expected:
-                problems.append(
-                    f"kernel: {pseudo}.json is stale (run `erp i18n pseudo --write`)"
-                )
+                problems.append(f"kernel: {pseudo}.json is stale (run `erp i18n pseudo --write`)")
     return problems
 
 
@@ -424,8 +424,7 @@ def stats_command() -> None:
             missing = len(english - messages)
             stale = len(messages - english)
             typer.echo(
-                f"[{namespace}] {path.stem}: {len(messages)} keys,"
-                f" missing {missing}, stale {stale}"
+                f"[{namespace}] {path.stem}: {len(messages)} keys, missing {missing}, stale {stale}"
             )
 
 

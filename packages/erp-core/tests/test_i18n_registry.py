@@ -82,9 +82,7 @@ def test_negotiation_prefers_first_allowed_with_base_fallback() -> None:
 def test_negotiation_defers_the_english_tail() -> None:
     # A tenant default must not be shadowed by an earlier preference's
     # English fallback: ja is not allowed, so fr (the default) wins.
-    assert (
-        negotiate_language(["ja", "fr"], allowed=["fr", "en"]) == "fr"
-    )
+    assert negotiate_language(["ja", "fr"], allowed=["fr", "en"]) == "fr"
     # But an explicit English preference still resolves to English.
     assert negotiate_language(["en", "fr"], allowed=["fr", "en"]) == "en"
 
@@ -110,9 +108,7 @@ def test_allowed_custom_list_keeps_english_for_per_key_fallback() -> None:
 
 def test_resolve_language_follows_the_documented_order() -> None:
     # User language wins when allowed.
-    assert (
-        resolve_language(user_language="de", tenant_default="fr", accept_language="ja") == "de"
-    )
+    assert resolve_language(user_language="de", tenant_default="fr", accept_language="ja") == "de"
     # A disallowed user language falls through to the tenant default.
     assert (
         resolve_language(
