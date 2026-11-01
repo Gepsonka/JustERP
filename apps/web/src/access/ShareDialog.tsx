@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
+import { formatList, useI18n } from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -34,6 +35,7 @@ export function ShareDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
+  const { t, language } = useI18n();
   const sharesQuery = useShares(entity, documentId);
   const createShare = useCreateShare(entity, documentId);
   const deleteShare = useDeleteShare(entity, documentId);
@@ -63,7 +65,11 @@ export function ShareDialog({
       setCanSubmit(false);
       setCanShare(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Sharing failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("access.share.save_failed"),
+      );
     }
   }
 
@@ -71,32 +77,28 @@ export function ShareDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label="Share document">
+      <DialogContent aria-label={t("access.share.dialog_label")}>
         <DialogHeader>
-          <DialogTitle>Share this document</DialogTitle>
-          <DialogDescription>
-            Shared members read it without any role on {entity}. Sharing needs the{" "}
-            <code className="font-mono">share</code> right; you can only grant rights you hold
-            yourself unless you are a System Manager.
-          </DialogDescription>
+          <DialogTitle>{t("access.share.title")}</DialogTitle>
+          <DialogDescription>{t("access.share.hint", { entity })}</DialogDescription>
         </DialogHeader>
         <div className="flex max-h-56 flex-col gap-1 overflow-y-auto" aria-live="polite">
-          <h2 className="text-sm font-medium">Current shares</h2>
+          <h2 className="text-sm font-medium">{t("access.share.current")}</h2>
           {sharesQuery.isPending && (
             <p role="status" className="text-sm text-muted-foreground">
-              Loading shares…
+              {t("access.share.loading")}
             </p>
           )}
           {sharesQuery.isError && (
             <p role="alert" className="text-sm text-destructive">
-              Could not load shares.{" "}
+              {t("access.share.load_failed")}{" "}
               <Button variant="outline" size="sm" onClick={() => void sharesQuery.refetch()}>
-                Retry
+                {t("access.common.retry")}
               </Button>
             </p>
           )}
           {sharesQuery.data !== undefined && sharesQuery.data.length === 0 && (
-            <p className="text-sm text-muted-foreground">Not shared with anyone yet.</p>
+            <p className="text-sm text-muted-foreground">{t("access.share.empty")}</p>
           )}
           {(sharesQuery.data ?? []).map((share) => (
             <div
@@ -105,21 +107,30 @@ export function ShareDialog({
             >
               <span className="min-w-0 flex-1 truncate">
                 {share.shared_with_user_id === null
-                  ? "Everyone in the tenant"
-                  : `Member ${share.shared_with_user_id.slice(0, 8)}…`}
+                  ? t("access.share.everyone")
+                  : t("access.share.member_short", {
+                      shortId: share.shared_with_user_id.slice(0, 8),
+                    })}
                 <span className="text-muted-foreground">
                   {" "}
-                  — read
-                  {share.can_write ? ", write" : ""}
-                  {share.can_submit ? ", submit" : ""}
-                  {share.can_share ? ", re-share" : ""}
+                  {t("access.share.rights_summary", {
+                    rights: formatList(
+                      [
+                        t("access.share.right_read"),
+                        ...(share.can_write ? [t("access.share.right_write")] : []),
+                        ...(share.can_submit ? [t("access.share.right_submit")] : []),
+                        ...(share.can_share ? [t("access.share.right_reshare")] : []),
+                      ],
+                      language,
+                    ),
+                  })}
                 </span>
               </span>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label="Revoke this share"
+                aria-label={t("access.share.revoke_label")}
                 disabled={deleteShare.isPending}
                 onClick={() => setConfirmRevoke(share.id)}
               >
@@ -138,12 +149,12 @@ export function ShareDialog({
               checked={everyone}
               onCheckedChange={(checked) => setEveryone(checked === true)}
             />
-            Share with everyone in the tenant
+            {t("access.share.everyone_label")}
           </label>
           {!everyone && (
             <UserPicker
               id="share-user"
-              label="Member to share with"
+              label={t("access.share.member_label")}
               onPick={(member) => {
                 setUserId(member.id);
                 setUserLabel(member.label);
@@ -151,15 +162,17 @@ export function ShareDialog({
             />
           )}
           {!everyone && userLabel !== "" && (
-            <p className="text-xs text-muted-foreground">Sharing with {userLabel}.</p>
+            <p className="text-xs text-muted-foreground">
+              {t("access.share.sharing_with", { label: userLabel })}
+            </p>
           )}
           <fieldset className="flex flex-col gap-1">
-            <legend className="text-sm font-medium">Rights (read is always included)</legend>
+            <legend className="text-sm font-medium">{t("access.share.rights_legend")}</legend>
             {(
               [
-                ["share-write", "Write", canWrite, setCanWrite],
-                ["share-submit", "Submit", canSubmit, setCanSubmit],
-                ["share-reshare", "Re-share", canShare, setCanShare],
+                ["share-write", t("access.share.right_write"), canWrite, setCanWrite],
+                ["share-submit", t("access.share.right_submit"), canSubmit, setCanSubmit],
+                ["share-reshare", t("access.share.right_reshare"), canShare, setCanShare],
               ] as const
             ).map(([id, label, value, set]) => (
               <label
@@ -183,11 +196,11 @@ export function ShareDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Close
+              {t("access.common.close")}
             </Button>
             <Button type="submit" disabled={!canSave}>
               <Share2 className="size-4" aria-hidden="true" />
-              {createShare.isPending ? "Sharing…" : "Share"}
+              {createShare.isPending ? t("access.share.sharing") : t("access.share.submit")}
             </Button>
           </DialogFooter>
         </form>
@@ -196,9 +209,9 @@ export function ShareDialog({
           onOpenChange={(isOpen) => {
             if (!isOpen) setConfirmRevoke(null);
           }}
-          title="Revoke this share?"
-          description="The recipient loses access outside their roles immediately."
-          confirmLabel="Revoke share"
+          title={t("access.share.revoke_title")}
+          description={t("access.share.revoke_description")}
+          confirmLabel={t("access.share.revoke_confirm")}
           onConfirm={() => {
             if (confirmRevoke !== null) deleteShare.mutate(confirmRevoke);
           }}

@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ApiError, type CustomField } from "@justerp/engine";
+import { ApiError, useI18n, type CustomField } from "@justerp/engine";
 import {
   Button,
   Input,
@@ -32,26 +32,15 @@ export type CustomFieldType = (typeof CUSTOM_FIELD_TYPES)[number];
 
 const NAME_PATTERN = /^[a-z][a-z0-9_]{1,40}$/;
 
-const formSchema = z.object({
-  label: z
-    .string()
-    .trim()
-    .min(1, "Enter a label.")
-    .max(120, "Keep the label under 120 characters."),
-  name: z
-    .string()
-    .trim()
-    .min(2, "Use at least 2 characters.")
-    .max(41, "Keep the name under 41 characters.")
-    .regex(NAME_PATTERN, "Lowercase letters, digits, and underscores; must start with a letter."),
-  type: z.enum(CUSTOM_FIELD_TYPES),
-  optionsText: z.string(),
-  required: z.boolean(),
-  inListView: z.boolean(),
-  helpText: z.string().max(500, "Keep help text under 500 characters."),
-});
-
-type FormValues = z.infer<typeof formSchema>;
+type FormValues = {
+  label: string;
+  name: string;
+  type: CustomFieldType;
+  optionsText: string;
+  required: boolean;
+  inListView: boolean;
+  helpText: string;
+};
 
 export interface CustomFieldSubmit {
   label: string;
@@ -86,7 +75,7 @@ export interface CustomFieldFormProps {
   /** Field being edited, or null when adding. Type and name are immutable. */
   editing: CustomField | null;
   pending: boolean;
-  onSubmit: (values: CustomFieldSubmit) => void | Promise<unknown>;
+  onSubmit(values: CustomFieldSubmit): void | Promise<unknown>;
 }
 
 /**
@@ -95,6 +84,25 @@ export interface CustomFieldFormProps {
  * control through `setError` in the parent via the returned form handle.
  */
 export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormProps): JSX.Element {
+  const { t } = useI18n();
+  const formSchema = z.object({
+    label: z
+      .string()
+      .trim()
+      .min(1, t("custom.fields.label_required"))
+      .max(120, t("custom.fields.label_max")),
+    name: z
+      .string()
+      .trim()
+      .min(2, t("custom.fields.name_min"))
+      .max(41, t("custom.fields.name_max"))
+      .regex(NAME_PATTERN, t("custom.fields.name_pattern")),
+    type: z.enum(CUSTOM_FIELD_TYPES),
+    optionsText: z.string(),
+    required: z.boolean(),
+    inListView: z.boolean(),
+    helpText: z.string().max(500, t("custom.fields.help_max")),
+  });
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
     defaultValues: {
@@ -160,7 +168,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
     event.preventDefault();
     void handleSubmit(submit)().catch((caught: unknown) => {
       if (!(caught instanceof ApiError)) {
-        setServerError(caught instanceof Error ? caught.message : "Save failed.");
+        setServerError(
+          caught instanceof Error && caught.message !== ""
+            ? caught.message
+            : t("custom.fields.save_failed"),
+        );
         return;
       }
       let mapped = false;
@@ -181,7 +193,7 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
 
   return (
     <form
-      aria-label={editing === null ? "Add field" : "Edit field"}
+      aria-label={editing === null ? t("custom.fields.add_label") : t("custom.fields.edit_label")}
       onSubmit={submitWithServerErrors}
     >
       <div className="grid gap-4">
@@ -191,11 +203,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           </p>
         )}
         <div className="grid gap-1.5">
-          <Label htmlFor="custom-label">Label</Label>
+          <Label htmlFor="custom-label">{t("custom.fields.label")}</Label>
           <Input
             id="custom-label"
             autoComplete="off"
-            placeholder="Loyalty tier"
+            placeholder={t("custom.fields.label_placeholder")}
             {...register("label")}
             aria-invalid={errors.label !== undefined}
           />
@@ -206,11 +218,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           )}
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="custom-name">Field name</Label>
+          <Label htmlFor="custom-name">{t("custom.fields.name")}</Label>
           <Input
             id="custom-name"
             autoComplete="off"
-            placeholder="loyalty_tier"
+            placeholder={t("custom.fields.name_placeholder")}
             disabled={editing !== null}
             {...register("name")}
             aria-invalid={errors.name !== undefined}
@@ -218,8 +230,8 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           />
           <p id="custom-name-hint" className="text-xs text-muted-foreground">
             {editing === null
-              ? "Lowercase letters, digits, and underscores. Never changes after creation."
-              : "The name is immutable once created."}
+              ? t("custom.fields.name_hint_add")
+              : t("custom.fields.name_hint_edit")}
           </p>
           {errors.name !== undefined && (
             <p role="alert" className="text-sm text-destructive">
@@ -228,14 +240,14 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           )}
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="custom-type">Type</Label>
+          <Label htmlFor="custom-type">{t("custom.fields.type")}</Label>
           <Select
             value={type}
             disabled={editing !== null}
             onValueChange={(value: CustomFieldType) => setValue("type", value)}
           >
             <SelectTrigger id="custom-type">
-              <SelectValue placeholder="Choose a type" />
+              <SelectValue placeholder={t("custom.fields.type_placeholder")} />
             </SelectTrigger>
             <SelectContent>
               {CUSTOM_FIELD_TYPES.map((option) => (
@@ -253,11 +265,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
         </div>
         {type === "select" && (
           <div className="grid gap-1.5">
-            <Label htmlFor="custom-options">Options (one per line)</Label>
+            <Label htmlFor="custom-options">{t("custom.fields.options")}</Label>
             <Textarea
               id="custom-options"
               rows={4}
-              placeholder={"Bronze\nSilver\nGold"}
+              placeholder={t("custom.fields.options_placeholder")}
               {...register("optionsText")}
               aria-invalid={errors.optionsText !== undefined}
             />
@@ -269,7 +281,7 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           </div>
         )}
         <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="custom-required">Required</Label>
+          <Label htmlFor="custom-required">{t("custom.fields.required")}</Label>
           <Switch
             id="custom-required"
             checked={watch("required")}
@@ -277,7 +289,7 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           />
         </div>
         <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="custom-list">Show in list</Label>
+          <Label htmlFor="custom-list">{t("custom.fields.in_list")}</Label>
           <Switch
             id="custom-list"
             checked={watch("inListView")}
@@ -285,11 +297,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
           />
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="custom-help">Help text (optional)</Label>
+          <Label htmlFor="custom-help">{t("custom.fields.help")}</Label>
           <Textarea
             id="custom-help"
             rows={2}
-            placeholder="Shown under the field on the form."
+            placeholder={t("custom.fields.help_placeholder")}
             {...register("helpText")}
             aria-invalid={errors.helpText !== undefined}
           />
@@ -301,7 +313,11 @@ export function CustomFieldForm({ editing, pending, onSubmit }: CustomFieldFormP
         </div>
         <div className="flex justify-end gap-2">
           <Button type="submit" disabled={pending}>
-            {pending ? "Saving…" : editing === null ? "Add field" : "Save changes"}
+            {pending
+              ? t("access.common.saving")
+              : editing === null
+                ? t("custom.fields.add")
+                : t("custom.fields.save")}
           </Button>
         </div>
       </div>

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
-import { ApiError, type AccessRole, type RoleProfile } from "@justerp/engine";
+import { ApiError, useI18n, type AccessRole, type RoleProfile } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -44,6 +44,7 @@ function ProfileDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const createProfile = useCreateRoleProfile();
   const updateProfile = useUpdateRoleProfile();
   const [name, setName] = useState(profile?.name ?? "");
@@ -78,42 +79,56 @@ function ProfileDialog({
       }
       onOpenChange(false);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Saving failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("access.role_profiles.save_failed"),
+      );
     }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label={profile === null ? "Create role profile" : "Edit role profile"}>
+      <DialogContent
+        aria-label={
+          profile === null
+            ? t("access.role_profiles.dialog_create_label")
+            : t("access.role_profiles.dialog_edit_label")
+        }
+      >
         <DialogHeader>
           <DialogTitle>
-            {profile === null ? "Create role profile" : `Edit ${profile.name}`}
+            {profile === null
+              ? t("access.role_profiles.dialog_create_title")
+              : t("access.role_profiles.dialog_edit_title", { name: profile.name })}
           </DialogTitle>
-          <DialogDescription>
-            Assigning this profile keeps every member&apos;s roles in sync when the bundle changes.
-          </DialogDescription>
+          <DialogDescription>{t("access.role_profiles.dialog_hint")}</DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="profile-name">Name</Label>
+            <Label htmlFor="profile-name">{t("access.role_profiles.field_name")}</Label>
             <Input
               id="profile-name"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Warehouse Staff"
+              placeholder={t("access.role_profiles.field_name_placeholder")}
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="profile-description">Description</Label>
+            <Label htmlFor="profile-description">
+              {t("access.role_profiles.field_description")}
+            </Label>
             <Input
               id="profile-description"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="What this bundle is for"
+              placeholder={t("access.role_profiles.field_description_placeholder")}
             />
           </div>
           <fieldset className="flex flex-col gap-1">
-            <legend className="text-sm font-medium">Roles in this bundle</legend>
+            <legend className="text-sm font-medium">
+              {t("access.role_profiles.roles_legend")}
+            </legend>
             {roles.map((role) => (
               <label
                 key={role.id}
@@ -127,8 +142,8 @@ function ProfileDialog({
                 />
                 {role.name}
                 {role.standard && (
-                  <Badge variant="secondary" className="ml-1">
-                    Standard
+                  <Badge variant="secondary" className="ms-1">
+                    {t("access.roles.standard_badge")}
                   </Badge>
                 )}
               </label>
@@ -141,10 +156,14 @@ function ProfileDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
+              {t("access.common.cancel")}
             </Button>
             <Button type="submit" disabled={pending || name.trim() === ""}>
-              {pending ? "Saving…" : profile === null ? "Create profile" : "Save profile"}
+              {pending
+                ? t("access.common.saving")
+                : profile === null
+                  ? t("access.role_profiles.create_profile")
+                  : t("access.role_profiles.save_profile")}
             </Button>
           </DialogFooter>
         </form>
@@ -154,6 +173,7 @@ function ProfileDialog({
 }
 
 function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
+  const { t } = useI18n();
   const detailQuery = useRoleProfile(profileId);
   const assign = useAssignRoleProfile(profileId);
   const unassign = useUnassignRoleProfile(profileId);
@@ -161,16 +181,16 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
   if (detailQuery.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading profile…
+        {t("access.role_profiles.detail_loading")}
       </p>
     );
   }
   if (detailQuery.isError || detailQuery.data === undefined) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        Could not load the profile.{" "}
+        {t("access.role_profiles.detail_load_failed")}{" "}
         <Button variant="outline" size="sm" onClick={() => void detailQuery.refetch()}>
-          Retry
+          {t("access.common.retry")}
         </Button>
       </p>
     );
@@ -179,9 +199,14 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
   const memberIds = (profile.members ?? []).map((member) => member.id);
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap gap-1.5" aria-label={`Roles in ${profile.name}`}>
+      <div
+        className="flex flex-wrap gap-1.5"
+        aria-label={t("access.role_profiles.roles_label", { name: profile.name })}
+      >
         {profile.roles.length === 0 && (
-          <span className="text-sm text-muted-foreground">No roles in this bundle yet.</span>
+          <span className="text-sm text-muted-foreground">
+            {t("access.role_profiles.empty_roles")}
+          </span>
         )}
         {profile.roles.map((role) => (
           <Badge key={role} variant="secondary">
@@ -189,11 +214,13 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
           </Badge>
         ))}
       </div>
-      <h3 className="text-sm font-medium">Assigned members ({profile.member_count})</h3>
+      <h3 className="text-sm font-medium">
+        {t("access.role_profiles.assigned_members", { count: profile.member_count })}
+      </h3>
       {(profile.members ?? []).length === 0 ? (
-        <p className="text-sm text-muted-foreground">Nobody is assigned yet.</p>
+        <p className="text-sm text-muted-foreground">{t("access.role_profiles.empty_members")}</p>
       ) : (
-        <ul className="flex flex-col gap-1" aria-label="Assigned members">
+        <ul className="flex flex-col gap-1" aria-label={t("access.role_profiles.members_label")}>
           {(profile.members ?? []).map((member) => (
             <li
               key={member.id}
@@ -204,12 +231,12 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
                 type="button"
                 variant="ghost"
                 size="sm"
-                aria-label={`Unassign ${member.label}`}
+                aria-label={t("access.role_profiles.unassign_label", { label: member.label })}
                 disabled={unassign.isPending}
                 onClick={() => unassign.mutate(member.id)}
               >
                 <UserMinus className="size-4" aria-hidden="true" />
-                Unassign
+                {t("access.common.unassign")}
               </Button>
             </li>
           ))}
@@ -218,11 +245,11 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
       <div className="flex flex-col gap-1.5 rounded-md border p-3">
         <p className="flex items-center gap-1.5 text-sm font-medium">
           <UserPlus className="size-4" aria-hidden="true" />
-          Assign a member
+          {t("access.role_profiles.assign_heading")}
         </p>
         <UserPicker
           id={`assign-${profileId}`}
-          label="Member to assign"
+          label={t("access.role_profiles.assign_label")}
           excludeIds={memberIds}
           disabled={assign.isPending}
           onPick={(member) => assign.mutate(member.id)}
@@ -238,6 +265,7 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
  * member's roles through the profile trigger.
  */
 export function RoleProfilesPage(): JSX.Element {
+  const { t } = useI18n();
   const profilesQuery = useRoleProfiles();
   const rolesQuery = useAccessRoles();
   const deleteProfile = useDeleteRoleProfile();
@@ -251,7 +279,7 @@ export function RoleProfilesPage(): JSX.Element {
   if (profilesQuery.isPending || rolesQuery.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading role profiles…
+        {t("access.role_profiles.loading")}
       </p>
     );
   }
@@ -261,9 +289,11 @@ export function RoleProfilesPage(): JSX.Element {
       (rolesQuery.error instanceof ApiError && rolesQuery.error.isForbidden());
     return (
       <p role="alert" className="text-sm text-destructive">
-        {forbidden ? "Role profiles need an admin role." : "Could not load role profiles."}{" "}
+        {forbidden
+          ? t("access.role_profiles.load_forbidden")
+          : t("access.role_profiles.load_failed")}{" "}
         <Button variant="outline" size="sm" onClick={() => void profilesQuery.refetch()}>
-          Retry
+          {t("access.common.retry")}
         </Button>
       </p>
     );
@@ -273,37 +303,37 @@ export function RoleProfilesPage(): JSX.Element {
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div>
-          <CardTitle>Role profiles</CardTitle>
+          <CardTitle>{t("access.role_profiles.title")}</CardTitle>
           <CardDescription>
-            {profilesQuery.data.length} profiles. Changing a bundle updates every assigned
-            member&apos;s roles.
+            {t("access.role_profiles.description", { count: profilesQuery.data.length })}
           </CardDescription>
         </div>
         <Button
           size="sm"
           onClick={() => setDialog({ profile: null, open: true })}
-          aria-label="Create role profile"
+          aria-label={t("access.role_profiles.create_label")}
         >
           <Plus className="size-4" aria-hidden="true" />
-          New profile
+          {t("access.role_profiles.new_profile")}
         </Button>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         {profilesQuery.data.length === 0 && (
-          <p className="text-sm text-muted-foreground">
-            No profiles yet — bundle the roles one team needs, then assign its members.
-          </p>
+          <p className="text-sm text-muted-foreground">{t("access.role_profiles.empty")}</p>
         )}
         {profilesQuery.data.map((profile) => (
           <section
             key={profile.id}
-            aria-label={`Role profile ${profile.name}`}
+            aria-label={t("access.role_profiles.section_label", { name: profile.name })}
             className="flex flex-col gap-2 rounded-lg border p-3"
           >
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="min-w-0 flex-1 text-sm font-semibold">{profile.name}</h2>
-              <Badge variant="outline" aria-label={`${profile.member_count} assigned members`}>
-                {profile.member_count} members
+              <Badge
+                variant="outline"
+                aria-label={t("access.role_profiles.count_label", { count: profile.member_count })}
+              >
+                {t("access.role_profiles.count_badge", { count: profile.member_count })}
               </Badge>
               <Button
                 type="button"
@@ -314,13 +344,13 @@ export function RoleProfilesPage(): JSX.Element {
                   setExpanded((current) => (current === profile.id ? null : profile.id))
                 }
               >
-                {expanded === profile.id ? "Hide" : "Manage"}
+                {expanded === profile.id ? t("access.common.hide") : t("access.common.manage")}
               </Button>
               <Button
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={`Edit ${profile.name}`}
+                aria-label={t("access.roles.edit_label", { name: profile.name })}
                 onClick={() => setDialog({ profile, open: true })}
               >
                 <Pencil className="size-4" aria-hidden="true" />
@@ -329,7 +359,7 @@ export function RoleProfilesPage(): JSX.Element {
                 type="button"
                 variant="ghost"
                 size="icon"
-                aria-label={`Delete ${profile.name}`}
+                aria-label={t("access.roles.delete_label", { name: profile.name })}
                 onClick={() => setConfirmDelete(profile)}
               >
                 <Trash2 className="size-4" aria-hidden="true" />
@@ -354,9 +384,11 @@ export function RoleProfilesPage(): JSX.Element {
         onOpenChange={(open) => {
           if (!open) setConfirmDelete(null);
         }}
-        title={`Delete ${confirmDelete?.name ?? "profile"}?`}
-        description="Synced role grants go with it; direct grants stay. This cannot be undone."
-        confirmLabel="Delete profile"
+        title={t("access.role_profiles.delete_title", {
+          name: confirmDelete?.name ?? t("access.role_profiles.fallback_name"),
+        })}
+        description={t("access.role_profiles.delete_description")}
+        confirmLabel={t("access.role_profiles.delete_confirm")}
         onConfirm={() => {
           if (confirmDelete !== null) deleteProfile.mutate(confirmDelete.id);
         }}

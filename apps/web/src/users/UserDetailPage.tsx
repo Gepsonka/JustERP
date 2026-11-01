@@ -2,7 +2,14 @@ import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { ApiError, useIsTenantAdmin, type TenantUser } from "@justerp/engine";
+import {
+  ApiError,
+  formatDateTime,
+  formatList,
+  useI18n,
+  useIsTenantAdmin,
+  type TenantUser,
+} from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -39,12 +46,16 @@ import {
 import { ArrowLeft, KeyRound, LogOut, MonitorSmartphone, UserMinus, UserX } from "lucide-react";
 import { getApi } from "../app/api.js";
 
-function errorMessage(caught: unknown): string {
-  return caught instanceof ApiError ? caught.message : "Request failed.";
+function useErrorMessage(): (caught: unknown) => string {
+  const { t } = useI18n();
+  return (caught: unknown): string =>
+    caught instanceof ApiError ? caught.message : t("users.detail.request_failed");
 }
 
 /** Tenant Admin detail for one member: roles, sessions, lifecycle actions. */
 export function UserDetailPage(): JSX.Element {
+  const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const isTenantAdmin = useIsTenantAdmin();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -64,7 +75,7 @@ export function UserDetailPage(): JSX.Element {
   if (!isTenantAdmin) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        User management needs the Tenant Admin role.
+        {t("users.list.needs_admin")}
       </p>
     );
   }
@@ -102,7 +113,7 @@ export function UserDetailPage(): JSX.Element {
           onClick={() => navigate("/app/admin/users")}
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
-          Users
+          {t("users.detail.back")}
         </Button>
         <div>
           <h1 className="text-xl font-semibold text-foreground">
@@ -110,11 +121,11 @@ export function UserDetailPage(): JSX.Element {
           </h1>
           <p className="text-sm text-muted-foreground">{user.email ?? ""}</p>
         </div>
-        <span className="ml-auto">
+        <span className="ms-auto">
           {user.is_active ? (
-            <Badge variant="default">Active</Badge>
+            <Badge variant="default">{t("users.list.active")}</Badge>
           ) : (
-            <Badge variant="destructive">Inactive</Badge>
+            <Badge variant="destructive">{t("users.list.inactive")}</Badge>
           )}
         </span>
       </div>
@@ -127,6 +138,8 @@ export function UserDetailPage(): JSX.Element {
 }
 
 function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => void }): JSX.Element {
+  const { t, language } = useI18n();
+  const errorMessage = useErrorMessage();
   const assignablesQuery = useQuery({
     queryKey: ["assignables"],
     queryFn: () => getApi().listAssignables(),
@@ -144,7 +157,7 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
         role_ids: roleIds,
       }),
     onSuccess: () => {
-      toast.success("Member updated.");
+      toast.success(t("users.detail.updated"));
       onSaved();
     },
     onError: (caught) => setError(errorMessage(caught)),
@@ -160,16 +173,13 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Roles and profile</CardTitle>
-        <CardDescription>
-          Direct roles, user type and display name. Profile assignments stay untouched unless
-          changed below.
-        </CardDescription>
+        <CardTitle>{t("users.detail.roles_title")}</CardTitle>
+        <CardDescription>{t("users.detail.roles_hint")}</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={onSubmit} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1">
-            <Label htmlFor="member-name">Display name</Label>
+            <Label htmlFor="member-name">{t("users.detail.name_label")}</Label>
             <Input
               id="member-name"
               value={displayName}
@@ -178,19 +188,21 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
             />
           </div>
           <div className="flex flex-col gap-1">
-            <Label htmlFor="member-type">User type</Label>
+            <Label htmlFor="member-type">{t("users.detail.type_label")}</Label>
             <Select value={userType} onValueChange={setUserType}>
               <SelectTrigger id="member-type" className="min-h-[44px] max-w-64">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="system">System user</SelectItem>
-                <SelectItem value="portal">Portal user</SelectItem>
+                <SelectItem value="system">{t("users.list.type_system")}</SelectItem>
+                <SelectItem value="portal">{t("users.list.type_portal")}</SelectItem>
               </SelectContent>
             </Select>
           </div>
           <fieldset className="flex flex-col gap-2">
-            <legend className="text-sm font-medium text-foreground">Direct roles</legend>
+            <legend className="text-sm font-medium text-foreground">
+              {t("users.detail.direct_roles")}
+            </legend>
             {roles.map((role) => (
               <label key={role.id} className="flex min-h-[44px] items-center gap-2 text-sm">
                 <Checkbox
@@ -209,13 +221,18 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
             ))}
           </fieldset>
           <p className="text-sm text-muted-foreground">
-            {`Effective roles: ${user.roles.join(", ") || "none"} · Profiles: ${
-              [...user.role_profiles, ...user.module_profiles].join(", ") || "none"
-            } · Last sign-in: ${
-              user.last_sign_in_at !== null
-                ? new Date(user.last_sign_in_at).toLocaleString()
-                : "never"
-            }`}
+            {t("users.detail.effective", {
+              roles:
+                user.roles.length > 0 ? formatList(user.roles, language) : t("users.detail.none"),
+              profiles:
+                [...user.role_profiles, ...user.module_profiles].length > 0
+                  ? formatList([...user.role_profiles, ...user.module_profiles], language)
+                  : t("users.detail.none"),
+              when:
+                user.last_sign_in_at !== null
+                  ? formatDateTime(user.last_sign_in_at, language)
+                  : t("users.detail.never"),
+            })}
           </p>
           {error !== null ? (
             <p role="alert" className="text-sm text-destructive">
@@ -224,7 +241,7 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
           ) : null}
           <div>
             <Button type="submit" disabled={save.isPending} className="min-h-[44px]">
-              Save changes
+              {t("users.detail.save")}
             </Button>
           </div>
         </form>
@@ -240,6 +257,8 @@ function SessionsCard({
   user: TenantUser;
   onChanged: () => void;
 }): JSX.Element {
+  const { t, language } = useI18n();
+  const errorMessage = useErrorMessage();
   const sessionsQuery = useQuery({
     queryKey: ["user-sessions", user.id],
     queryFn: () => getApi().listUserSessions(user.id),
@@ -247,14 +266,14 @@ function SessionsCard({
   const signOut = useMutation({
     mutationFn: () => getApi().signOutUser(user.id),
     onSuccess: (result) => {
-      toast.success(`Signed out everywhere (${result.revoked} sessions revoked).`);
+      toast.success(t("users.detail.signed_out", { count: result.revoked }));
       onChanged();
     },
     onError: (caught) => toast.error(errorMessage(caught)),
   });
   const forceReset = useMutation({
     mutationFn: () => getApi().forcePasswordReset(user.id),
-    onSuccess: () => toast.success("Password-recovery email sent."),
+    onSuccess: () => toast.success(t("users.detail.recovery_sent")),
     onError: (caught) => toast.error(errorMessage(caught)),
   });
 
@@ -262,24 +281,21 @@ function SessionsCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Sessions</CardTitle>
-        <CardDescription>
-          Active sessions with device facts. Per-session sign-out is not possible in this Supabase
-          version — sign out everywhere instead.
-        </CardDescription>
+        <CardTitle>{t("users.detail.sessions_title")}</CardTitle>
+        <CardDescription>{t("users.detail.sessions_hint")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
         {sessionsQuery.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
-            Loading sessions…
+            {t("users.detail.loading_sessions")}
           </p>
         ) : (
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Device</TableHead>
-                <TableHead>IP</TableHead>
-                <TableHead>Last active</TableHead>
+                <TableHead>{t("users.detail.col_device")}</TableHead>
+                <TableHead>{t("users.detail.col_ip")}</TableHead>
+                <TableHead>{t("users.detail.col_last_active")}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -288,21 +304,21 @@ function SessionsCard({
                   <TableCell>
                     <span className="flex items-center gap-2">
                       <MonitorSmartphone className="size-4" aria-hidden="true" />
-                      {session.user_agent ?? "Unknown device"}
+                      {session.user_agent ?? t("users.detail.unknown_device")}
                     </span>
                   </TableCell>
                   <TableCell>{session.ip ?? "—"}</TableCell>
                   <TableCell>
                     {session.refreshed_at !== null
-                      ? new Date(session.refreshed_at).toLocaleString()
-                      : "—"}
+                      ? formatDateTime(session.refreshed_at, language)
+                      : t("users.detail.dash")}
                   </TableCell>
                 </TableRow>
               ))}
               {sessions.length === 0 ? (
                 <TableRow>
                   <TableCell colSpan={3} className="text-sm text-muted-foreground">
-                    No active sessions.
+                    {t("users.detail.no_sessions")}
                   </TableCell>
                 </TableRow>
               ) : null}
@@ -318,7 +334,7 @@ function SessionsCard({
             onClick={() => signOut.mutate()}
           >
             <LogOut className="size-4" aria-hidden="true" />
-            Sign out everywhere
+            {t("users.detail.sign_out_everywhere")}
           </Button>
           <Button
             type="button"
@@ -328,7 +344,7 @@ function SessionsCard({
             onClick={() => forceReset.mutate()}
           >
             <KeyRound className="size-4" aria-hidden="true" />
-            Force password reset
+            {t("users.detail.force_reset")}
           </Button>
         </div>
       </CardContent>
@@ -343,11 +359,13 @@ function DangerZoneCard({
   user: TenantUser;
   onChanged: () => void;
 }): JSX.Element {
+  const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const deactivate = useMutation({
     mutationFn: () => getApi().deactivateUser(user.id),
     onSuccess: () => {
-      toast.success("Member deactivated — access stops immediately.");
+      toast.success(t("users.detail.deactivated"));
       onChanged();
     },
     onError: (caught) => toast.error(errorMessage(caught)),
@@ -355,7 +373,7 @@ function DangerZoneCard({
   const reactivate = useMutation({
     mutationFn: () => getApi().reactivateUser(user.id),
     onSuccess: () => {
-      toast.success("Member reactivated.");
+      toast.success(t("users.detail.reactivated"));
       onChanged();
     },
     onError: (caught) => toast.error(errorMessage(caught)),
@@ -363,7 +381,7 @@ function DangerZoneCard({
   const remove = useMutation({
     mutationFn: () => getApi().removeUser(user.id),
     onSuccess: () => {
-      toast.success("Membership removed (history kept).");
+      toast.success(t("users.detail.removed"));
       navigate("/app/admin/users");
     },
     onError: (caught) => toast.error(errorMessage(caught)),
@@ -372,11 +390,8 @@ function DangerZoneCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Access</CardTitle>
-        <CardDescription>
-          Deactivation stops the token on the next request and revokes sessions; it keeps history
-          and is reversible. The last administrator cannot be deactivated or removed.
-        </CardDescription>
+        <CardTitle>{t("users.detail.access_title")}</CardTitle>
+        <CardDescription>{t("users.detail.access_hint")}</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-wrap gap-2">
         {user.is_active ? (
@@ -387,18 +402,17 @@ function DangerZoneCard({
                 Deactivate
               </Button>
             </AlertDialogTrigger>
-            <AlertDialogContent aria-label="Confirm deactivation">
+            <AlertDialogContent aria-label={t("users.detail.deactivate_label")}>
               <AlertDialogHeader>
-                <AlertDialogTitle>Deactivate this member?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Their token stops working on the next request and every session is revoked.
-                  History is kept.
-                </AlertDialogDescription>
+                <AlertDialogTitle>{t("users.detail.deactivate_title")}</AlertDialogTitle>
+                <AlertDialogDescription>{t("users.detail.deactivate_hint")}</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-[44px]">Cancel</AlertDialogCancel>
+                <AlertDialogCancel className="min-h-[44px]">
+                  {t("access.common.cancel")}
+                </AlertDialogCancel>
                 <AlertDialogAction className="min-h-[44px]" onClick={() => deactivate.mutate()}>
-                  Deactivate
+                  {t("users.detail.deactivate")}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
@@ -421,16 +435,15 @@ function DangerZoneCard({
               Remove membership
             </Button>
           </AlertDialogTrigger>
-          <AlertDialogContent aria-label="Confirm removal">
+          <AlertDialogContent aria-label={t("users.detail.remove_label")}>
             <AlertDialogHeader>
-              <AlertDialogTitle>Remove this membership?</AlertDialogTitle>
-              <AlertDialogDescription>
-                Roles and profile assignments are deleted and sessions are revoked; the membership
-                row stays as history.
-              </AlertDialogDescription>
+              <AlertDialogTitle>{t("users.detail.remove_title")}</AlertDialogTitle>
+              <AlertDialogDescription>{t("users.detail.remove_hint")}</AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter>
-              <AlertDialogCancel className="min-h-[44px]">Cancel</AlertDialogCancel>
+              <AlertDialogCancel className="min-h-[44px]">
+                {t("access.common.cancel")}
+              </AlertDialogCancel>
               <AlertDialogAction className="min-h-[44px]" onClick={() => remove.mutate()}>
                 Remove
               </AlertDialogAction>
