@@ -39,21 +39,25 @@ fields:
     type: data
     label: Address line 1
     required: true
+    personal_data: true
     in_list_view: true
 
   - name: address_line2
     type: data
     label: Address line 2
+    personal_data: true
 
   - name: city
     type: data
     label: City
+    personal_data: true
     in_list_view: true
     in_filter: true
 
   - name: postal_code
     type: data
     label: Postal code
+    personal_data: true
 
   - name: country_code
     type: data
