@@ -86,6 +86,11 @@ permissions:
     read: true
     create: true
     submit: true
+  - entity: inventory.StockEntry
+    role: Stock User
+    permlevel: 0
+    write: true
+    if_owner: true
   - entity: inventory.StockEntryLine
     role: Tenant Admin
     permlevel: 0
@@ -112,8 +117,12 @@ permissions:
     role: Stock User
     permlevel: 0
     read: true
-    write: true
     create: true
+  - entity: inventory.StockEntryLine
+    role: Stock User
+    permlevel: 0
+    write: true
+    if_owner: true
   - entity: inventory.Bin
     role: Tenant Admin
     permlevel: 0

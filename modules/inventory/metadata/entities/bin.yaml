@@ -11,7 +11,6 @@ module: inventory
 table: inventory.stock_ledger_entry_balance
 label: Bin
 submittable: false
-search_fields: []
 fields:
   - name: warehouse
     type: link
