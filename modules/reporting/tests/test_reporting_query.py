@@ -544,6 +544,102 @@ def test_allowlisted_functions_validate(repo: Any) -> None:
     assert report.key == "t99.widgets_by_status"
 
 
+@pytest.mark.parametrize(
+    ("function", "call"),
+    [
+        ("count", "count(*)"),
+        ("sum", "sum(1)"),
+        ("avg", "avg(1)"),
+        ("min", "min(1)"),
+        ("max", "max(1)"),
+        ("coalesce", "coalesce(status, 'x')"),
+        ("nullif", "nullif(status, 'x')"),
+        ("greatest", "greatest(1, 2)"),
+        ("least", "least(1, 2)"),
+        ("upper", "upper(widget_name)"),
+        ("lower", "lower(widget_name)"),
+        ("trim", "trim(widget_name)"),
+        ("btrim", "btrim(widget_name)"),
+        ("ltrim", "ltrim(widget_name)"),
+        ("rtrim", "rtrim(widget_name)"),
+        ("length", "length(widget_name)"),
+        ("char_length", "char_length(widget_name)"),
+        ("character_length", "character_length(widget_name)"),
+        ("substring", "substring(widget_name, 1, 2)"),
+        ("substr", "substr(widget_name, 1)"),
+        ("position", "position('x' in widget_name)"),
+        ("strpos", "strpos(widget_name, 'x')"),
+        ("replace", "replace(widget_name, 'x', 'y')"),
+        ("concat", "concat(widget_name, status)"),
+        ("concat_ws", "concat_ws(',', widget_name, status)"),
+        ("split_part", "split_part(widget_name, ',', 1)"),
+        ("date_trunc", "date_trunc('day', created_at)"),
+        ("date_part", "date_part('year', created_at)"),
+        ("extract", "extract(year from created_at)"),
+        ("now", "now()"),
+        ("current_date", "current_date"),
+        ("current_time", "current_time"),
+        ("current_timestamp", "current_timestamp"),
+        ("to_char", "to_char(created_at, 'YYYY')"),
+        ("to_date", "to_date(widget_name, 'YYYY')"),
+        ("to_timestamp", "to_timestamp(widget_name, 'YYYY')"),
+        ("round", "round(1.5)"),
+        ("ceil", "ceil(1.5)"),
+        ("ceiling", "ceiling(1.5)"),
+        ("floor", "floor(1.5)"),
+        ("abs", "abs(-1)"),
+        ("sign", "sign(-1)"),
+        ("timezone", "timezone('UTC', created_at)"),
+        ("age", "age(created_at)"),
+        ("justify_days", "justify_days(created_at - created_at)"),
+        ("justify_hours", "justify_hours(created_at - created_at)"),
+        ("make_date", "make_date(2024, 1, 1)"),
+        ("make_timestamp", "make_timestamp(2024, 1, 1, 0, 0, 0)"),
+        ("overlay", "overlay(widget_name placing 'x' from 1)"),
+        ("repeat", "repeat(widget_name, 2)"),
+        ("reverse", "reverse(widget_name)"),
+        ("left", "left(widget_name, 2)"),
+        ("right", "right(widget_name, 2)"),
+        ("initcap", "initcap(widget_name)"),
+        ("md5", "md5(widget_name)"),
+        ("row_number", "row_number() over ()"),
+        ("rank", "rank() over ()"),
+        ("dense_rank", "dense_rank() over ()"),
+        ("lag", "lag(id) over ()"),
+        ("lead", "lead(id) over ()"),
+        ("first_value", "first_value(id) over ()"),
+        ("last_value", "last_value(id) over ()"),
+        ("nth_value", "nth_value(id, 2) over ()"),
+        ("percentile_cont", "percentile_cont(0.5) within group (order by id)"),
+        ("percentile_disc", "percentile_disc(0.5) within group (order by id)"),
+        ("string_agg", "string_agg(widget_name, ',')"),
+        ("array_agg", "array_agg(id)"),
+        ("json_agg", "json_agg(widget_name)"),
+        ("jsonb_agg", "jsonb_agg(widget_name)"),
+        ("json_build_object", "json_build_object('a', 1)"),
+        ("jsonb_build_object", "jsonb_build_object('a', 1)"),
+    ],
+)
+def test_every_allowlisted_function_validates(
+    function: str, call: str, repo: Any
+) -> None:
+    """Every allowlisted name validates with a realistic call.
+
+    sqlglot parses several of these to its own canonical node names;
+    this test pins the mapping, so a sqlglot upgrade that renames a
+    node fails here instead of silently rejecting reports.
+    """
+    from erp_reporting.query_reports import _ALLOWED_FUNCTIONS
+
+    assert function in _ALLOWED_FUNCTIONS
+    report = _validate(
+        columns=["id", "v"],
+        record_id_column="id",
+        sql=f"SELECT id, {call} AS v FROM t99.widget WHERE tenant_id = :tenant_id",
+    )
+    assert report.key == "t99.widgets_by_status"
+
+
 def test_discovery_finds_shipped_reports_without_monkeypatch() -> None:
     """The shipped ``reporting.runs_by_status`` report loads from the real repo."""
     from erp_reporting.query_reports import discover_query_reports

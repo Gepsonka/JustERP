@@ -46,8 +46,11 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import sqlglot
 import yaml
 from erp_api.resource.common import _check_identifier
+from sqlglot import exp as _exp
+from sqlglot.errors import SqlglotError
 from erp_api.resource.compiled import (
     EngineHandle,
     _bundle_for,
@@ -97,9 +100,12 @@ _FORBIDDEN_SCHEMAS: frozenset[str] = frozenset(
     {"meta", "core", "audit", "auth", "information_schema", "pg_catalog", "pg_toast"}
 )
 
-#: Functions a report may call (lowercase ``name(`` matches). Everything
-#: else — ``pg_sleep``, ``set_config``, ``dblink``, ``generate_series``,
-#: custom functions — is rejected at registration.
+#: Postgres functions a report may call (lowercase). Everything else —
+#: ``pg_sleep``, ``set_config``, ``dblink``, ``generate_series``, custom
+#: functions — is rejected at registration. sqlglot parses several of
+#: these to its own canonical node names (``string_agg`` arrives as
+#: ``GROUP_CONCAT``); ``_AST_FUNC_ALIASES`` maps those back before the
+#: membership check, so this set names Postgres functions only.
 _ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
     {
         "count",
@@ -166,11 +172,8 @@ _ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "first_value",
         "last_value",
         "nth_value",
-        "count_if",
         "percentile_cont",
         "percentile_disc",
-        "group_concat",
-        "timestamp_trunc",
         "string_agg",
         "array_agg",
         "json_agg",
@@ -179,6 +182,20 @@ _ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "jsonb_build_object",
     }
 )
+
+#: sqlglot AST names that are not the Postgres spelling: mapped back to
+#: the Postgres function before the allowlist check. Each value names a
+#: real Postgres function from ``_ALLOWED_FUNCTIONS``.
+_AST_FUNC_ALIASES: dict[str, str] = {
+    "group_concat": "string_agg",
+    "timestamp_trunc": "date_trunc",
+    "time_to_str": "to_char",
+    "str_to_date": "to_date",
+    "str_to_time": "to_timestamp",
+    "str_position": "position",
+    "timestamp_from_parts": "make_timestamp",
+    "j_s_o_n_array_agg": "json_agg",
+}
 
 #: Keywords that look like ``name(`` to the function scanner (``AND (``, ``IN (``,
 #: ``CASE (``) but are SQL syntax, never calls.
@@ -593,8 +610,6 @@ def _resolve_entity_tables(
 
 def _func_call_name(node: Any) -> str:
     """Final identifier of a function call (lowercase, quotes folded)."""
-    from sqlglot import exp as _exp
-
     this = node.this
     if isinstance(this, str):
         return this.lower()
@@ -625,13 +640,10 @@ def _validate_sql(
     A statement sqlglot cannot parse is REJECTED, never accepted.
     Returns the ``:name`` placeholders the AST carries.
     """
-    import sqlglot as _sqlglot
-    from sqlglot import exp as _exp
-
     _lex_sql(sql, source=source)
     try:
-        statements = _sqlglot.parse(sql, read="postgres")
-    except Exception as exc:
+        statements = sqlglot.parse(sql, read="postgres")
+    except SqlglotError as exc:
         raise _fail(f"{source}: sql could not be parsed ({exc})") from exc
     statements = [item for item in statements if item is not None]
     if len(statements) != 1:
@@ -680,8 +692,9 @@ def _validate_sql(
             node, (_exp.Unnest, _exp.ExplodingGenerateSeries, _exp.Lateral, _exp.TableFromRows)
         ):
             raise _fail(f"{source}: sql must not call table functions")
-        # NOTE: boolean connectors (AND/OR/NOT), CASE/IF, EXISTS and
-        # casts are syntax, not calls — their operands still walk.
+        # NOTE: boolean connectors (AND/OR/NOT), CASE/IF, EXISTS, casts
+        # and the ``->``/``->>`` extraction operators are syntax, not
+        # calls — their operands still walk.
         if isinstance(node, _exp.Func) and not isinstance(
             node,
             (
@@ -692,9 +705,16 @@ def _validate_sql(
                 _exp.If,
                 _exp.Connector,
                 _exp.Not,
+                _exp.JSONExtract,
+                _exp.JSONExtractScalar,
             ),
         ):
-            name = _func_call_name(node) or node.sql_name().lower()
+            if isinstance(node, _exp.Anonymous):
+                name = _func_call_name(node)
+            else:
+                name = _AST_FUNC_ALIASES.get(
+                    node.sql_name().lower(), node.sql_name().lower()
+                )
             if name not in _ALLOWED_FUNCTIONS:
                 raise _fail(f"{source}: sql calls forbidden function {name!r}")
         if isinstance(node, _exp.Table):

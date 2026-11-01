@@ -9,7 +9,7 @@ requires-python = ">=3.12"
 # license-policy.toml (import_export ships it).
 # Query-report SQL is validated through its AST (issue #53): sqlglot is
 # MIT, pure Python, Postgres-dialect only, and module-level like openpyxl.
-dependencies = ["openpyxl>=3.1.5", "sqlglot>=30.27"]
+dependencies = ["openpyxl>=3.1.5", "sqlglot~=30.27"]
 
 [project.entry-points."erp.modules"]
 reporting = "erp_reporting:module"
