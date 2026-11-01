@@ -1,0 +1,15 @@
+# Quotation list view (ARCHITECTURE.md §7.4). Column elements carry
+# stable ids; new columns append new ids, never rename.
+view: Quotation.list
+entity: sales.Quotation
+type: list
+layout:
+  - table:
+      id: tbl_quotations
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_customer, field: customer }
+      - column: { id: c_valid_until, field: valid_until }
+      - column: { id: c_status, field: status }
+      - column: { id: c_grand_total, field: grand_total }

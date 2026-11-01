@@ -40,6 +40,7 @@ ignore_packages = [
   "justerp-module-inventory",
   "justerp-module-masterdata",
   "justerp-module-printing",
+  "justerp-module-sales",
   "justerp-module-webhooks",
   "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]

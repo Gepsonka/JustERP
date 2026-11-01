@@ -1,0 +1,372 @@
+"""Sales write helpers: totals, rate defaulting and delivery tracking.
+
+The engine hands controllers only the parent columns on create and
+update (``erp_api.resource.write``), while the lines land in the child
+table after ``before_insert`` — so the line math cannot run in
+``validate``. These helpers run from the module's ``after_insert`` /
+``after_update`` hooks instead: they read the stored lines in the same
+transaction, fill empty rates from ``sales.pricing``, price every line
+through the owner controller's :meth:`compute_totals`, and persist the
+line amounts plus the header totals. Raising rolls the whole write back,
+so a refused document leaves no trace.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any, Final, Mapping, Sequence
+from uuid import UUID
+
+import asyncpg
+from erp_core import errors
+
+from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
+from erp_sales.totals import (
+    DEFAULT_DECIMAL_PLACES,
+    DEFAULT_ROUNDING,
+    Totals,
+    compute_totals,
+    price_line,
+)
+
+__all__ = [
+    "DELIVERY_NOTE",
+    "DELIVERY_NOTE_LINE",
+    "DOCUMENT_KINDS",
+    "ITEM_PRICE",
+    "QUOTATION",
+    "QUOTATION_LINE",
+    "SALES_ORDER",
+    "SALES_ORDER_LINE",
+    "DocumentKind",
+    "currency_rounding",
+    "delivered_per_order_line",
+    "recalculate_totals",
+    "undelivered_lines",
+]
+
+#: Entity keys owned by this module.
+QUOTATION: Final = "sales.Quotation"
+QUOTATION_LINE: Final = "sales.QuotationLine"
+SALES_ORDER: Final = "sales.SalesOrder"
+SALES_ORDER_LINE: Final = "sales.SalesOrderLine"
+DELIVERY_NOTE: Final = "sales.DeliveryNote"
+DELIVERY_NOTE_LINE: Final = "sales.DeliveryNoteLine"
+ITEM_PRICE: Final = "sales.ItemPrice"
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentKind:
+    """How one priced parent maps to its tables and date field."""
+
+    entity: str
+    parent_table: str
+    line_table: str
+    date_field: str | None
+
+
+#: The three priced documents and where their rows live.
+DOCUMENT_KINDS: Final = {
+    QUOTATION: DocumentKind(
+        entity=QUOTATION,
+        parent_table="sales.quotation",
+        line_table="sales.quotation_line",
+        date_field=None,
+    ),
+    SALES_ORDER: DocumentKind(
+        entity=SALES_ORDER,
+        parent_table="sales.sales_order",
+        line_table="sales.sales_order_line",
+        date_field="order_date",
+    ),
+    DELIVERY_NOTE: DocumentKind(
+        entity=DELIVERY_NOTE,
+        parent_table="sales.delivery_note",
+        line_table="sales.delivery_note_line",
+        date_field="posting_date",
+    ),
+}
+
+
+async def currency_rounding(
+    connection: asyncpg.Connection,
+    tenant_id: UUID,
+    features: Any,
+    currency_code: str | None,
+) -> tuple[int, str]:
+    """Rounding rule for ``currency_code`` (feature-gated, §9.12).
+
+    With ``masterdata.currency`` available the currency's own
+    ``decimal_places`` and ``rounding`` apply (a missing table reads as
+    skip, like the inventory UOM check); otherwise plain 2-decimal
+    half-up rounding. Never raises for an unknown code — unknown money
+    still rounds deterministically.
+    """
+    if features is not None and await features.available("masterdata.currency"):
+        try:
+            row = await connection.fetchrow(
+                "SELECT decimal_places, rounding FROM masterdata.currency"
+                " WHERE tenant_id = $1 AND upper(code) = upper($2)"
+                " AND active AND deleted_at IS NULL",
+                tenant_id,
+                (currency_code or "USD"),
+            )
+        except asyncpg.UndefinedTableError:
+            return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+        if row is not None:
+            try:
+                return (int(row["decimal_places"]), str(row["rounding"]))
+            except (TypeError, ValueError):
+                return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+    return (DEFAULT_DECIMAL_PLACES, DEFAULT_ROUNDING)
+
+
+async def _pricing_service(services: Any) -> Any:
+    """The ``sales.pricing`` implementation, defaulting to the built-in.
+
+    The module provides the service at startup, so the registry normally
+    has it; constructing the default directly keeps unit tests and
+    registry-less contexts on the same code path instead of failing.
+    """
+    if services is not None:
+        provided = services.optional(PRICING_SERVICE)
+        if provided is not None:
+            return provided
+    return DefaultPricingService()
+
+
+async def recalculate_totals(
+    connection: asyncpg.Connection,
+    tenant_id: UUID,
+    kind: DocumentKind,
+    document_id: UUID,
+    *,
+    services: Any = None,
+    features: Any = None,
+    on_date: date | None = None,
+) -> Totals:
+    """Recompute one document's line amounts and header totals (same transaction).
+
+    Reads the stored lines in ``idx`` order, fills empty rates from
+    ``sales.pricing`` (a missing price refuses the line with a 400),
+    prices every line and persists the amounts plus the header totals.
+    Documents without lines are refused: a priced document with nothing
+    on it is never valid.
+    """
+    parent = await connection.fetchrow(
+        f"SELECT id, customer, currency_code"
+        + (f", {kind.date_field}" if kind.date_field else "")
+        + f" FROM {kind.parent_table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        document_id,
+        tenant_id,
+    )
+    if parent is None:
+        raise errors.NotFound(f"Unknown {kind.entity} document {document_id}")
+    rows = await connection.fetch(
+        f"SELECT id, item, qty, rate, discount_percent, tax_rate"
+        f" FROM {kind.line_table}"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
+        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
+        tenant_id,
+        document_id,
+    )
+    if not rows:
+        raise errors.ValidationError(
+            f"Invalid {kind.entity} document: at least one line is required",
+            field_errors=[{"field": "lines", "message": "at least one line is required"}],
+        )
+    currency_code = parent["currency_code"] or "USD"
+    decimal_places, rounding = await currency_rounding(
+        connection, tenant_id, features, currency_code
+    )
+    pricing = await _pricing_service(services)
+    customer = parent["customer"]
+    if kind.date_field:
+        priced_on = parent[kind.date_field]
+        pricing_date = (
+            priced_on
+            if isinstance(priced_on, date)
+            else (on_date or date.today())
+        )
+    else:
+        pricing_date = on_date or date.today()
+    if customer is not None:
+        try:
+            customer_id = customer if isinstance(customer, UUID) else UUID(str(customer))
+        except (ValueError, TypeError, AttributeError):
+            customer_id = None
+    else:
+        customer_id = None
+    priced_lines: list[dict[str, Any]] = []
+    for index, row in enumerate(rows):
+        where = f"lines[{index}]"
+        try:
+            item_id = UUID(str(row["item"]))
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: {where}.item is not a valid id",
+                field_errors=[{"field": f"{where}.item", "message": "item is not a valid id"}],
+            ) from exc
+        rate_raw = row["rate"]
+        if rate_raw is None:
+            if customer_id is None:
+                raise errors.ValidationError(
+                    f"Invalid {kind.entity} document: {where}.rate needs a price",
+                    field_errors=[
+                        {
+                            "field": f"{where}.rate",
+                            "message": "no rate and the document has no customer to price",
+                        }
+                    ],
+                )
+            resolved = await pricing.price_for(
+                connection,
+                tenant_id,
+                item_id,
+                customer_id,
+                Decimal(str(row["qty"])),
+                pricing_date,
+                currency=currency_code,
+            )
+            if resolved is None:
+                raise errors.ValidationError(
+                    f"Invalid {kind.entity} document: {where}.rate needs a price",
+                    field_errors=[
+                        {
+                            "field": f"{where}.rate",
+                            "message": f"no {currency_code} price for this item on {pricing_date.isoformat()}",
+                        }
+                    ],
+                )
+            rate_raw = resolved
+            await connection.execute(
+                f"UPDATE {kind.line_table} SET rate = $1 WHERE id = $2 AND tenant_id = $3",
+                Decimal(str(resolved)),
+                row["id"],
+                tenant_id,
+            )
+        line = {
+            "qty": row["qty"],
+            "rate": rate_raw,
+            "discount_percent": row["discount_percent"] or 0,
+            "tax_rate": row["tax_rate"] or 0,
+        }
+        try:
+            priced = price_line(
+                line, where=where, decimal_places=decimal_places, rounding=rounding
+            )
+        except ValueError as exc:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: {exc}",
+                field_errors=[{"field": where, "message": str(exc)}],
+            ) from exc
+        priced_lines.append(line)
+        await connection.execute(
+            f"UPDATE {kind.line_table} SET amount = $1 WHERE id = $2 AND tenant_id = $3",
+            priced.amount,
+            row["id"],
+            tenant_id,
+        )
+    totals = compute_totals(
+        priced_lines, decimal_places=decimal_places, rounding=rounding
+    )
+    await connection.execute(
+        f"UPDATE {kind.parent_table}"
+        " SET subtotal = $1, discount_total = $2, tax_total = $3, grand_total = $4,"
+        " modified_at = now() WHERE id = $5 AND tenant_id = $6",
+        totals.subtotal,
+        totals.discount_total,
+        totals.tax_total,
+        totals.grand_total,
+        document_id,
+        tenant_id,
+    )
+    return totals
+
+
+async def delivered_per_order_line(
+    connection: asyncpg.Connection,
+    tenant_id: UUID,
+    order_id: UUID,
+    *,
+    submitted_only: bool = False,
+    exclude_note_id: UUID | None = None,
+) -> dict[UUID, Decimal]:
+    """Delivered quantity per sales order line from linked delivery lines.
+
+    Sums non-cancelled delivery note lines by ``sales_order_line`` (every
+    draft and submitted note by default; only submitted ones when
+    ``submitted_only`` — drafts allocate, submissions deliver). Manual
+    lines without a link never count. ``exclude_note_id`` leaves one note
+    out, so the submit guard does not count the submitting note twice.
+    """
+    status_filter = " AND n.docstatus = 1" if submitted_only else " AND n.docstatus != 2"
+    params: list[Any] = [tenant_id, order_id]
+    exclusion = ""
+    if exclude_note_id is not None:
+        params.append(exclude_note_id)
+        exclusion = f" AND n.id != ${len(params)}"
+    rows = await connection.fetch(
+        "SELECT l.sales_order_line AS order_line, COALESCE(SUM(l.qty), 0) AS qty"
+        " FROM sales.delivery_note_line l"
+        " JOIN sales.delivery_note n ON n.id = l.parent_id AND n.tenant_id = l.tenant_id"
+        " WHERE l.tenant_id = $1 AND n.sales_order = $2 AND l.sales_order_line IS NOT NULL"
+        " AND l.parent_field = 'lines' AND l.deleted_at IS NULL AND n.deleted_at IS NULL"
+        + status_filter
+        + exclusion
+        + " GROUP BY l.sales_order_line",
+        *params,
+    )
+    return {UUID(str(row["order_line"])): Decimal(str(row["qty"])) for row in rows}
+
+
+async def undelivered_lines(
+    connection: asyncpg.Connection,
+    tenant_id: UUID,
+    order_id: UUID,
+) -> list[dict[str, Any]]:
+    """Order lines with remaining quantity (non-cancelled notes allocate).
+
+    Returns ``order_line`` id, ``item``, ``rate`` and the remaining
+    ``qty`` for every line that still has something to deliver, in line
+    order. Fully delivered orders return an empty list.
+    """
+    lines = await connection.fetch(
+        "SELECT id, item, qty, rate FROM sales.sales_order_line"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
+        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
+        tenant_id,
+        order_id,
+    )
+    delivered = await delivered_per_order_line(connection, tenant_id, order_id)
+    remaining: list[dict[str, Any]] = []
+    for line in lines:
+        line_id = UUID(str(line["id"]))
+        left = Decimal(str(line["qty"])) - delivered.get(line_id, Decimal(0))
+        if left > 0:
+            remaining.append(
+                {
+                    "order_line": line_id,
+                    "item": UUID(str(line["item"])),
+                    "rate": line["rate"],
+                    "qty": left,
+                }
+            )
+    return remaining
+
+
+def order_fully_delivered(
+    order_lines: Sequence[Mapping[str, Any]], delivered: Mapping[UUID, Decimal]
+) -> bool:
+    """Whether submitted deliveries cover every order line (per-line, no averaging)."""
+    for line in order_lines:
+        try:
+            line_id = UUID(str(line["id"]))
+            ordered = Decimal(str(line["qty"]))
+        except (ValueError, TypeError, ArithmeticError):
+            return False
+        if delivered.get(line_id, Decimal(0)) < ordered:
+            return False
+    return True

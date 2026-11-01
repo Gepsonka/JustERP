@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Delivery Note Line: one shipped item on a delivery note (issue #48).
+# `sales_order_line` names the order line this shipment delivers (set by
+# `make-delivery`; may be left empty on manual lines, which then skip
+# the over-delivery guard but still move stock). It is plain data, not a
+# link: the engine refuses links at child rows, so the delivery guards
+# validate the UUID against the note's order instead. `rate` is
+# informational (copied from the order by `make-delivery`) and `amount`
+# is recomputed after every parent write.
+entity: DeliveryNoteLine
+module: sales
+table: sales.delivery_note_line
+label: Delivery Note Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: currency
+    label: Rate
+
+  - name: sales_order_line
+    type: data
+    label: Sales order line
+    description: UUID of the sales order line this shipment delivers
+
+  - name: discount_percent
+    type: percent
+    label: Discount %
+    default: 0
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate %
+    default: 0
+
+  - name: amount
+    type: currency
+    label: Amount

@@ -1,0 +1,275 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the sales module (ARCHITECTURE.md §15.2, issue
+# #48). Tenant Admin holds everything. Sales Manager holds the full
+# sales set; Sales User reads and creates every sales document but
+# writes only rows they own (`if_owner`), and submits (never cancels or
+# deletes) the submittable ones. Stock User reads everything and
+# creates, submits and edits-own Delivery Notes (the warehouse flow),
+# mirroring its Stock Entry grants in the inventory module. Tenants may
+# only tighten these grants via `permission_rule` customizations (§8).
+# (There is no roles.yaml: roles are tenant data in `core.role`, so only
+# permissions ship here.) Child lines carry the same grants as their
+# parent: rows are written only through the parent's `lines` field, and
+# the write path judges each row against the child entity's grants.
+permissions:
+  - entity: sales.Quotation
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.Quotation
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: sales.Quotation
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.Quotation
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.Quotation
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: sales.QuotationLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.QuotationLine
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: sales.QuotationLine
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.QuotationLine
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.QuotationLine
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: sales.SalesOrder
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.SalesOrder
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.SalesOrder
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: sales.SalesOrder
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.SalesOrder
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: sales.SalesOrderLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.SalesOrderLine
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.SalesOrderLine
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.SalesOrderLine
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.SalesOrderLine
+    role: Stock User
+    permlevel: 0
+    read: true
+  - entity: sales.DeliveryNote
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.DeliveryNote
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.DeliveryNote
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: sales.DeliveryNote
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.DeliveryNote
+    role: Stock User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: sales.DeliveryNote
+    role: Stock User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.DeliveryNoteLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.DeliveryNoteLine
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.DeliveryNoteLine
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.DeliveryNoteLine
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.DeliveryNoteLine
+    role: Stock User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.DeliveryNoteLine
+    role: Stock User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.ItemPrice
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: sales.ItemPrice
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: sales.ItemPrice
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: sales.ItemPrice
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: sales.ItemPrice
+    role: Stock User
+    permlevel: 0
+    read: true

@@ -1,0 +1,43 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: sales
+title: Sales
+version: 0.1.0
+python_package: erp_sales
+depends:
+  - crm >=0.1
+  - inventory >=0.1
+application: true
+category: Sales
+summary: Quote-to-delivery flow with server-side totals, an overridable pricing service and stock-posting deliveries
+icon: ShoppingCart
+provides:
+  features: [sales.pricing]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Round document totals with the currency's own decimal places and rounding rule when master data is enabled (plain 2-decimal half-up rounding otherwise)
+  - feature: printing.render
+    fallback: skip
+    reason: Default print formats ship as module data and render through the printing preview only where printing is enabled
+# Stable top-level prefix for the flow actions (ARCHITECTURE.md
+# §9.11): the module router mounts here in addition to
+# /api/v1/m/sales so the paths other modules and the web client use
+# never change.
+api_prefix: /api/v1/sales
+navigation:
+  - label: Quotations
+    icon: FileText
+    entity: sales.Quotation
+    section: Sales
+  - label: Sales Orders
+    icon: ShoppingCart
+    entity: sales.SalesOrder
+    section: Sales
+  - label: Delivery Notes
+    icon: Truck
+    entity: sales.DeliveryNote
+    section: Sales
+  - label: Item Prices
+    icon: Tag
+    entity: sales.ItemPrice
+    section: Sales
