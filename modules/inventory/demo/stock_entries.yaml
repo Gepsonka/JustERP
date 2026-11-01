@@ -1,0 +1,9 @@
+# Demo stock receipt loaded by `erp tenant create --with-sample-data`.
+# A draft example (format: see `items.yaml`): the loader inserts parent
+# rows only, so lines are added in the app — open the entry, add lines
+# against the demo items and warehouses, and submit to post stock.
+entity: inventory.StockEntry
+rows:
+  - entry_type: Receipt
+    posting_date: 2026-01-15
+    remarks: Demo opening receipt — add lines, then submit to post stock.

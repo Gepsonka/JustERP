@@ -173,7 +173,9 @@ async def test_job_rebuilds_cache_and_reports_drift(
         )
     result = await _run_job(engine_pool, tenant)
     assert result["fixed"] == 1
-    assert result["entities"] == [
+    # Scoped to the scratch ledger: a build with a real ledger module reports that ledger too.
+    scratch = [item for item in result["entities"] if item["entity"].startswith("t99.")]
+    assert scratch == [
         {"entity": "t99.Flow", "checked": 1, "inserted": 0, "updated": 1, "deleted": 0, "fixed": 1}
     ]
     # A second run converges: the cache already matches the entries.

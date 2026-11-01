@@ -1,0 +1,17 @@
+# Item list view (ARCHITECTURE.md §7.4). Column elements carry stable
+# ids; new columns append new ids, never rename.
+view: Item.list
+entity: inventory.Item
+type: list
+layout:
+  - table:
+      id: tbl_items
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_item_code, field: item_code }
+      - column: { id: c_item_name, field: item_name }
+      - column: { id: c_uom, field: uom }
+      - column: { id: c_is_stock_item, field: is_stock_item }
+      - column: { id: c_reorder_level, field: reorder_level }
+      - column: { id: c_disabled, field: disabled }

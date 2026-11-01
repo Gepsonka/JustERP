@@ -37,6 +37,7 @@ forbidden = ["AGPL-1.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL
 ignore_packages = [
   "justerp", "erp-api", "erp-bench", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
   "justerp-module-crm",
+  "justerp-module-inventory",
   "justerp-module-masterdata",
   "justerp-module-printing",
   "justerp-module-webhooks",

@@ -1,0 +1,6 @@
+# Demo warehouse loaded by `erp tenant create --with-sample-data`.
+# `on_install` already seeds the default `Main` warehouse per tenant, so
+# the demo adds a second one. Format: see `items.yaml`.
+entity: inventory.Warehouse
+rows:
+  - warehouse_name: Finished Goods

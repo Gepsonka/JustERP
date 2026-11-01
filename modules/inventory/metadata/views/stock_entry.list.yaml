@@ -1,0 +1,12 @@
+# Stock Entry list view (ARCHITECTURE.md §7.4).
+view: StockEntry.list
+entity: inventory.StockEntry
+type: list
+layout:
+  - table:
+      id: tbl_stock_entries
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_entry_type, field: entry_type }
+      - column: { id: c_posting_date, field: posting_date }

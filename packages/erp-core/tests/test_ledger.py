@@ -655,7 +655,11 @@ async def test_rebuild_reproduces_cache_exactly(
     async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
         report = await rebuild_balances(tx.connection, tenant_id=tenant_a)
     assert report.fixed == 0
-    assert [item.entity for item in report.entities] == [FLOW, FLOW_OPEN]
+    # Scoped to the scratch entities: a build with a real ledger module reports that ledger too.
+    assert [item.entity for item in report.entities if item.entity.startswith("t99.")] == [
+        FLOW,
+        FLOW_OPEN,
+    ]
     assert await _snapshot(engine_pool, tenant_a) == before
 
 

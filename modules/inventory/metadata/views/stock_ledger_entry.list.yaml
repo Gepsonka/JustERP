@@ -1,0 +1,15 @@
+# Stock Ledger Entry list view (ARCHITECTURE.md §7.4): the append-only
+# ledger for auditors. No form view — entries are posted by submitting
+# a Stock Entry and reversed by cancelling it, never edited.
+view: StockLedgerEntry.list
+entity: inventory.StockLedgerEntry
+type: list
+layout:
+  - table:
+      id: tbl_stock_ledger
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_warehouse, field: warehouse }
+      - column: { id: c_item, field: item }
+      - column: { id: c_qty, field: qty }

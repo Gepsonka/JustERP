@@ -1,0 +1,33 @@
+# Demo items loaded by `erp tenant create --with-sample-data`.
+# Format: `entity` is the metadata key; `name` is allocated from the
+# entity naming series by the loader, so rows must not carry an explicit
+# `name`. UOM codes are plain text (masterdata-grade symbols); submitting
+# a Stock Entry validates them only when masterdata is enabled.
+entity: inventory.Item
+rows:
+  - item_code: WIDGET-001
+    item_name: Standard widget
+    description: General-purpose widget for demo stock movements.
+    uom: PCS
+    is_stock_item: true
+    reorder_level: 10
+    reorder_qty: 50
+  - item_code: WIDGET-002
+    item_name: Heavy widget
+    description: Heavier variant, tracked per piece.
+    uom: PCS
+    is_stock_item: true
+    reorder_level: 5
+    reorder_qty: 20
+  - item_code: OIL-001
+    item_name: Machine oil
+    description: Consumable measured in litres.
+    uom: L
+    is_stock_item: true
+    reorder_level: 20
+    reorder_qty: 100
+  - item_code: SRV-001
+    item_name: Installation service
+    description: Non-stock service item — never posts to the ledger.
+    uom: HRS
+    is_stock_item: false
