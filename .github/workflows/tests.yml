@@ -327,24 +327,38 @@ jobs:
         with:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
-      - name: snapshot freshness (live document matches the committed one)
+      - name: snapshot freshness (live documents match the committed ones)
         run: uv run python apps/api/scripts/dump_openapi.py --check
       - name: diff-tool unit tests
         run: uv run pytest tools/ci/tests/test_openapi_diff.py -q -m "not db"
-      - name: breaking-change gate (base snapshot vs head, version bump required)
+      - name: breaking-change gate (base snapshots vs head, version bump required per target)
         if: inputs.base != ''
         env:
           BASE: ${{ inputs.base }}
         run: |
-          if git cat-file -e "$BASE:apps/api/openapi/openapi.v1.json" 2>/dev/null; then
-            git show "$BASE:apps/api/openapi/openapi.v1.json" > /tmp/openapi-base.json
-            python3 tools/ci/openapi_diff.py \
-              --base /tmp/openapi-base.json \
-              --head apps/api/openapi/openapi.v1.json \
-              --require-version-bump-on-breaking
-          else
-            echo "no base snapshot at $BASE; skipping the version-bump gate"
-          fi
+          gate_one() {
+            target="$1"; base_file="$2"; head_file="$3"
+            if [ ! -f "$head_file" ]; then
+              echo "no head snapshot for $target; skipping"
+              return 0
+            fi
+            if git cat-file -e "$BASE:$base_file" 2>/dev/null; then
+              git show "$BASE:$base_file" > "/tmp/openapi-base-$(echo "$target" | tr ':,' '__').json"
+              python3 tools/ci/openapi_diff.py \
+                --base "/tmp/openapi-base-$(echo "$target" | tr ':,' '__').json" \
+                --head "$head_file" \
+                --target "$target" \
+                --require-version-bump-on-breaking
+            else
+              echo "no base snapshot for $target at $BASE; skipping the version-bump gate"
+            fi
+          }
+          gate_one kernel apps/api/openapi/kernel.v1.json apps/api/openapi/kernel.v1.json
+          gate_one merged apps/api/openapi/openapi.v1.json apps/api/openapi/openapi.v1.json
+          for head_file in apps/api/openapi/modules/*.json; do
+            name="$(basename "$head_file" .json)"
+            gate_one "module:$name" "apps/api/openapi/modules/$name.json" "$head_file"
+          done
 
   e2e:
     if: inputs.e2e

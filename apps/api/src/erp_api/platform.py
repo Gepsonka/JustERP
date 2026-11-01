@@ -385,6 +385,25 @@ def _check_module_name(name: str) -> None:
         )
 
 
+def _refuse_colliding_prefixes(manifests: dict[str, ModuleManifest], names: list[str]) -> None:
+    """Refuse modules whose ``api_prefix`` would collide once installed (409).
+
+    Checked before any job row is created or plan applied, so the refusal
+    changes nothing (issue #221, ``ARCHITECTURE.md`` §9.11). Modules
+    without a stable prefix always pass.
+    """
+    from erp_core.modules.api_prefixes import ApiPrefixCollisionError, check_module_prefix
+
+    from erp_api.module_routers import kernel_app_route_paths
+
+    kernel_paths = kernel_app_route_paths()
+    for name in names:
+        try:
+            check_module_prefix(name, manifests, kernel_paths)
+        except ApiPrefixCollisionError as exc:
+            raise errors.ConflictError(str(exc)) from exc
+
+
 def _load_module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for lifecycle hooks (tests override)."""
     try:
@@ -539,6 +558,7 @@ async def platform_create_tenant(
             plan = enable_plan_for(list(body.modules), manifests, installed)
         except PlatformTenantError as exc:
             raise errors.ValidationError(str(exc)) from exc
+        _refuse_colliding_prefixes(manifests, plan)
     finally:
         await conn.close()
 
@@ -674,6 +694,7 @@ async def platform_enable_tenant_module(
             plan = enable_plan_for([module], manifests, installed, already_enabled=enabled)
         except PlatformTenantError as exc:
             raise errors.ValidationError(str(exc)) from exc
+        _refuse_colliding_prefixes(manifests, plan)
         already = [module] if module in enabled else []
         if not body.preview and plan:
             from erp_core.modules.activation import EnablePlan
@@ -839,6 +860,7 @@ async def platform_install_module(
         ordered = ordered_closure([name], manifests)
     except PlatformModuleError as exc:
         raise errors.ValidationError(str(exc)) from exc
+    _refuse_colliding_prefixes(manifests, ordered)
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
@@ -904,6 +926,7 @@ async def platform_upgrade_module(
         ordered = ordered_closure([name], manifests)
     except PlatformModuleError as exc:
         raise errors.ValidationError(str(exc)) from exc
+    _refuse_colliding_prefixes(manifests, ordered)
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")

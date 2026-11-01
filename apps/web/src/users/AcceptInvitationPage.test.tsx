@@ -4,6 +4,8 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { I18nProvider } from "@justerp/engine";
+import { testI18nMessages } from "../test/render.js";
 import { server } from "../test/msw/server.js";
 import { AcceptInvitationPage } from "./AcceptInvitationPage.js";
 
@@ -48,9 +50,11 @@ function renderPage(): ReturnType<typeof render> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <AcceptInvitationPage />
-      </MemoryRouter>
+      <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+        <MemoryRouter>
+          <AcceptInvitationPage />
+        </MemoryRouter>
+      </I18nProvider>
     </QueryClientProvider>,
   );
 }

@@ -12,16 +12,22 @@ const FORMAT = {
   template: "<h1>{{ doc.customer_name }}</h1>",
   header_html: "",
   footer_html: "",
+  header_first_page_html: "",
+  footer_first_page_html: "",
   paper_size: "A4",
   orientation: "portrait",
   margin_top_mm: 15,
   margin_bottom_mm: 15,
   margin_left_mm: 15,
   margin_right_mm: 15,
+  custom_width_mm: null,
+  custom_height_mm: null,
+  show_page_numbers: true,
+  show_watermark: true,
   is_default: true,
   disabled: false,
   is_system: true,
-  template_version: 1,
+  template_version: 2,
 };
 
 function installFetch(): {
@@ -47,6 +53,24 @@ function installFetch(): {
       }
       if (url === "/api/v1/m/printing/formats/fmt-1/preview") {
         return json({ html: "<h1>Acme</h1>", content_security_policy: "default-src 'none'" });
+      }
+      if (url === "/api/v1/m/printing/formats/fmt-1/versions") {
+        return json([
+          {
+            version: 2,
+            title: "Standard Customer",
+            template: "<h1>v2</h1>",
+            paper_size: "A4",
+            orientation: "portrait",
+          },
+          {
+            version: 1,
+            title: "Standard Customer",
+            template: "<h1>v1</h1>",
+            paper_size: "A4",
+            orientation: "portrait",
+          },
+        ]);
       }
       if (url === "/api/v1/m/printing/formats/fmt-1") return json(FORMAT);
       return json({ title: "not found" }, 404);

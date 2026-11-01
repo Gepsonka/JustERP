@@ -22,10 +22,17 @@ by family in later slices; per-module catalogs land per module.
   English is the key authority; `_meta` records language, source,
   provenance and completeness.
 - **Tooling**: `erp i18n extract | check | stats | pseudo`. `check`
-  gates CI: code-used keys exist in English, every declared language is
-  complete, pseudo-locales are fresh, kernel catalogs carry no module
-  strings, and converted frontend files carry no hard-coded strings
-  (allowlist `apps/web/src/i18n/unconverted.json` only shrinks).
+  gates CI: code-used keys exist in English, every _complete_
+  declared language matches English per key, pseudo-locales are fresh,
+  kernel catalogs carry no module strings, and converted frontend files
+  carry no hard-coded strings (allowlist
+  `apps/web/src/i18n/unconverted.json` only shrinks). A catalog whose
+  `_meta.completeness` is not `"complete"` may be missing keys while
+  the English keys settle: those fall back per key to English at runtime
+  and surface as `WARN … falls back to English for N keys (bulk
+translation pass pending)`, never as `FAIL`. Wave-1 translations are
+  filled by a bulk pass after the English keys settle; marking a catalog
+  `"complete"` re-enables the strict per-key match.
 - **Backend**: `Accept-Language` in, `Content-Language` out.
   Problem+json keeps `type` codes and field names, localizes `title`
   always and `detail`/per-field messages when the error carries a

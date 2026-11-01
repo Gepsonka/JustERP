@@ -16,13 +16,23 @@ filters DSL, bulk and aggregate stay in the [API guide](index.md).
 - The public API is versioned in the path: `/api/v1/...`. A backwards-
   incompatible change ships as a new major version (`/api/v2/...`), never
   by changing `v1` semantics under clients.
-- The served OpenAPI document advertises its version in `info.version`
-  (currently `1.0`). The committed snapshot
-  (`apps/api/openapi/openapi.v1.json`) plus its
+- The contract is split per kernel and per module. The kernel document
+  (`apps/api/openapi/kernel.v1.json`, versioned by the API itself,
+  currently `1.0`) covers the kernel routes only; each module with
+  routes has its own snapshot (`apps/api/openapi/modules/<name>.json`)
+  versioned by the manifest `version` (`x-module-version`). The
   [changelog](https://github.com/JustERP/JustERP/blob/master/apps/api/openapi/CHANGELOG.md)
-  is the contract: CI diffs it on every PR and fails a breaking change
-  that does not bump the version (see the contributor page
+  records kernel versions, `modules/CHANGELOG.md` the module versions.
+  CI diffs every target on each PR and fails a breaking change that
+  does not bump that target's version — a module break never bumps the
+  kernel version, and excluding a module changes neither the kernel
+  snapshot nor the kernel version (see the contributor page
   _OpenAPI contract_ in the internal docs).
+- Module routes mount under `/api/v1/m/{module}/` by default; a module
+  may declare a stable top-level `api_prefix` (for example
+  `/api/v1/webhooks`). A prefix that collides with a kernel route or
+  another module's prefix fails the build and is refused at enable
+  time, so stable paths never shadow each other.
 - One major version at a time: while `v2` is in development, `v1` keeps
   serving unchanged.
 - Browse the document at `/docs` (self-hosted ReDoc, no sign-in) and the

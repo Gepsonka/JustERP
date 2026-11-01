@@ -69,6 +69,7 @@ MAX_DATA_URI_BYTES: Final[int] = 2_000_000
 
 #: Paper width/height in millimetres (ISO 216 plus US sizes).
 DEFAULT_PAPER_SIZES_MM: Final[dict[str, tuple[float, float]]] = {
+    "A3": (297.0, 420.0),
     "A4": (210.0, 297.0),
     "A5": (148.0, 210.0),
     "Letter": (215.9, 279.4),
@@ -86,19 +87,31 @@ class PageOptions:
     margin_bottom_mm: int = 15
     margin_left_mm: int = 15
     margin_right_mm: int = 15
+    custom_width_mm: int | None = None
+    custom_height_mm: int | None = None
+    show_page_numbers: bool = True
 
     @property
     def page_css(self) -> str:
         """The ``@page`` rule the HTML wrapper embeds for the backend."""
-        width, height = DEFAULT_PAPER_SIZES_MM.get(self.paper_size, (210.0, 297.0))
+        if self.paper_size == "Custom" and self.custom_width_mm and self.custom_height_mm:
+            width, height = float(self.custom_width_mm), float(self.custom_height_mm)
+        else:
+            width, height = DEFAULT_PAPER_SIZES_MM.get(self.paper_size, (210.0, 297.0))
         size = f"{width:g}mm {height:g}mm"
         if self.orientation == "landscape":
             size = f"{height:g}mm {width:g}mm"
-        return (
+        css = (
             f"@page {{ size: {size}; margin: {self.margin_top_mm}mm"
             f" {self.margin_right_mm}mm {self.margin_bottom_mm}mm"
             f" {self.margin_left_mm}mm; }}"
         )
+        if self.show_page_numbers:
+            css += (
+                '\n@page { @bottom-right { content: "Page " counter(page) " of "'
+                " counter(pages); font-size: 8pt; color: #555; } }"
+            )
+        return css
 
 
 class PdfRenderer(Protocol):

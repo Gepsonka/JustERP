@@ -30,6 +30,14 @@ Usage::
     python3 tools/ci/openapi_diff.py --base base.json --head head.json \\
         --require-version-bump-on-breaking
     python3 tools/ci/openapi_diff.py --base base.json --head head.json --format json
+    python3 tools/ci/openapi_diff.py --base kernel-base.json --head kernel.json \
+        --target kernel --require-version-bump-on-breaking
+
+``--target`` (issue #221) labels which contract the gate compares
+(``kernel``, ``module:<name>`` or ``merged``); the classifier itself is
+target-agnostic. CI runs the gate once per target, so a breaking change
+in a module bumps that module's version (and changelog section), never
+the kernel's.
 
 Exit codes: ``0`` when there is nothing breaking, or when breaking changes
 ride with a version increase under ``--require-version-bump-on-breaking``;
@@ -423,6 +431,12 @@ def main(argv: list[str] | None = None) -> int:
         help="exit 1 when breaking changes ride without an info.version increase",
     )
     parser.add_argument("--format", choices=("text", "json"), default="text")
+    parser.add_argument(
+        "--target",
+        default="merged",
+        help="contract under comparison: 'kernel', 'module:<name>' or 'merged'"
+        " (default). Labels the report; the classifier is unchanged.",
+    )
     args = parser.parse_args(argv)
     for label, path in (("base", args.base), ("head", args.head)):
         if not path.is_file():
@@ -442,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             json.dumps(
                 {
+                    "target": args.target,
                     "base_version": result.base_version,
                     "head_version": result.head_version,
                     "version_increased": result.version_increased,
@@ -455,11 +470,16 @@ def main(argv: list[str] | None = None) -> int:
             )
         )
     else:
+        print(f"target: {args.target}")
         print(format_text(result))
     if args.require_version_bump_on_breaking and result.breaking and not result.version_increased:
+        if args.target in ("merged", "kernel"):
+            changelog = "apps/api/openapi/CHANGELOG.md"
+        else:
+            changelog = "apps/api/openapi/modules/CHANGELOG.md"
         print(
-            "error: breaking API changes require an info.version bump"
-            " (see apps/api/openapi/CHANGELOG.md)",
+            f"error: breaking API changes in {args.target} require an info.version bump"
+            f" (see {changelog})",
             file=sys.stderr,
         )
         return 1

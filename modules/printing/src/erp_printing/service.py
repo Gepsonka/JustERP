@@ -46,7 +46,9 @@ __all__ = [
     "render_job_html",
     "snapshot_size_ok",
     "upload_pdf_bytes",
+    "watermark_for_snapshot",
     "wrap_document_html",
+    "wrap_list_html",
 ]
 
 #: Custom outbox event that wakes the worker for a queued print job.
@@ -75,11 +77,35 @@ class PrintJobState:
     requested_by: UUID | None
 
 
+def watermark_for_snapshot(snapshot: Mapping[str, Any], *, show: bool = True) -> str:
+    """Draft/cancelled watermark from ``docstatus`` (slice 1, §5).
+
+    ``docstatus`` 0 (draft) renders ``DRAFT``, 2 (cancelled) renders
+    ``CANCELLED``; submitted (1) or missing renders nothing. Disabled per
+    format via ``show_watermark``. The text is allowlisted here, never
+    from the template, so it cannot carry markup.
+    """
+    if not show:
+        return ""
+    try:
+        status = int(snapshot.get("docstatus"))  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return ""
+    if status == 0:
+        return "DRAFT"
+    if status == 2:
+        return "CANCELLED"
+    return ""
+
+
 def wrap_document_html(
     body_html: str,
     *,
     header_html: str = "",
     footer_html: str = "",
+    header_first_html: str = "",
+    footer_first_html: str = "",
+    watermark: str = "",
     options: PageOptions | None = None,
     title: str = "",
 ) -> str:
@@ -88,10 +114,28 @@ def wrap_document_html(
     ``header_html`` / ``footer_html`` become CSS running elements
     (``position: running(header)``), so WeasyPrint repeats them per page
     while the test double (which has no layout engine) keeps them inline
-    at the top and bottom.
+    at the top and bottom. First-page variants (``header_first_html`` /
+    ``footer_first_html``) override via ``@page :first``; empty falls back
+    to the running header/footer. ``watermark`` (``DRAFT``/``CANCELLED``
+    from :func:`watermark_for_snapshot`) renders as a fixed translucent
+    overlay. Table headers repeat (``thead``) and rows stay together
+    (``break-inside: avoid``) via CSS paged media.
     """
     page = options or PageOptions()
     safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    first_css = ""
+    if header_first_html or footer_first_html:
+        first_css = (
+            "@page :first {"
+            + (" @top-center { content: element(header-first); }" if header_first_html else "")
+            + (" @bottom-center { content: element(footer-first); }" if footer_first_html else "")
+            + " }"
+            + ".print-header-first { position: running(header-first); }"
+            + ".print-footer-first { position: running(footer-first); }"
+        )
+    watermark_html = ""
+    if watermark in ("DRAFT", "CANCELLED"):
+        watermark_html = f'<div class="print-watermark" aria-hidden="true">{watermark}</div>'
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         f"<title>{safe_title}</title>"
@@ -102,15 +146,65 @@ def wrap_document_html(
         " @bottom-center { content: element(footer); } } }"
         ".print-header { position: running(header); }"
         ".print-footer { position: running(footer); }"
+        f"{first_css}"
         "body { font-family: sans-serif; font-size: 11pt; color: #111; }"
         "table { border-collapse: collapse; width: 100%; }"
-        "th, td { border: 1px solid #999; padding: 4px 6px; text-align: left; }"
+        "thead { display: table-header-group; }"
+        "tfoot { display: table-footer-group; }"
+        "tr { break-inside: avoid; }"
+        ".print-watermark { position: fixed; top: 42%; left: 50%;"
+        " transform: translate(-50%, -50%) rotate(-30deg);"
+        " font-size: 72pt; font-weight: bold; color: rgba(180, 0, 0, 0.12);"
+        " letter-spacing: 8pt; z-index: 999; pointer-events: none; }"
         "</style></head><body>"
         f'<div class="print-header">{header_html}</div>'
-        f'<main class="print-body">{body_html}</main>'
+        + (
+            f'<div class="print-header-first">{header_first_html}</div>'
+            if header_first_html
+            else ""
+        )
+        + (
+            f'<div class="print-footer-first">{footer_first_html}</div>'
+            if footer_first_html
+            else ""
+        )
+        + watermark_html
+        + f'<main class="print-body">{body_html}</main>'
         f'<div class="print-footer">{footer_html}</div>'
         "</body></html>"
     )
+
+
+def wrap_list_html(
+    rows: list[Mapping[str, Any]],
+    columns: list[str],
+    *,
+    title: str = "",
+    options: PageOptions | None = None,
+) -> str:
+    """Built-in list format: rows as a repeating-header table (slice 1).
+
+    ``columns`` are visible field names (already permission-filtered by
+    the list read path); values render as escaped text, never HTML, so a
+    hostile value cannot break the table. Headers repeat via ``thead``
+    and rows stay together via the wrapper CSS.
+    """
+    import html as _html
+
+    safe_title = _html.escape(title or "List", quote=True)
+    head = "".join(f"<th>{_html.escape(col, quote=True)}</th>" for col in columns)
+    body_rows: list[str] = []
+    for row in rows:
+        cells = "".join(
+            f"<td>{_html.escape(str(row.get(col, '')), quote=True)}</td>" for col in columns
+        )
+        body_rows.append(f"<tr>{cells}</tr>")
+    table = (
+        f"<h1>{safe_title}</h1><p>{len(rows)} row(s)</p>"
+        f"<table><thead><tr>{head}</tr></thead>"
+        f"<tbody>{''.join(body_rows)}</tbody></table>"
+    )
+    return wrap_document_html(table, options=options, title=title)
 
 
 def build_template_context(
@@ -152,8 +246,11 @@ async def load_format_for_render(
     """
     row = await connection.fetchrow(
         "SELECT id, name, entity_key, title, template, header_html, footer_html,"
+        " header_first_page_html, footer_first_page_html,"
         " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
-        " margin_left_mm, margin_right_mm, is_default, disabled, is_system,"
+        " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
+        " show_page_numbers, show_watermark,"
+        " is_default, disabled, is_system,"
         " template_version, version"
         " FROM printing.print_format WHERE id = $1 AND deleted_at IS NULL",
         format_id,
@@ -165,6 +262,8 @@ async def load_format_for_render(
 
 def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
     """Page geometry from a format row (validated by check constraints)."""
+    custom_width = format_row.get("custom_width_mm")
+    custom_height = format_row.get("custom_height_mm")
     return PageOptions(
         paper_size=str(format_row.get("paper_size") or "A4"),
         orientation=str(format_row.get("orientation") or "portrait"),
@@ -172,6 +271,9 @@ def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
         margin_bottom_mm=int(format_row.get("margin_bottom_mm") or 15),
         margin_left_mm=int(format_row.get("margin_left_mm") or 15),
         margin_right_mm=int(format_row.get("margin_right_mm") or 15),
+        custom_width_mm=int(custom_width) if custom_width is not None else None,
+        custom_height_mm=int(custom_height) if custom_height is not None else None,
+        show_page_numbers=bool(format_row.get("show_page_numbers", True)),
     )
 
 
@@ -204,12 +306,28 @@ async def render_job_html(
     body = await render_html_async(str(format_row.get("template") or ""), context, **kwargs)
     header_source = str(format_row.get("header_html") or "")
     footer_source = str(format_row.get("footer_html") or "")
+    header_first_source = str(format_row.get("header_first_page_html") or "")
+    footer_first_source = str(format_row.get("footer_first_page_html") or "")
     header = await render_html_async(header_source, context, **kwargs) if header_source else ""
     footer = await render_html_async(footer_source, context, **kwargs) if footer_source else ""
+    header_first = (
+        await render_html_async(header_first_source, context, **kwargs)
+        if header_first_source
+        else ""
+    )
+    footer_first = (
+        await render_html_async(footer_first_source, context, **kwargs)
+        if footer_first_source
+        else ""
+    )
+    watermark = watermark_for_snapshot(snapshot, show=bool(format_row.get("show_watermark", True)))
     return wrap_document_html(
         body,
         header_html=header,
         footer_html=footer,
+        header_first_html=header_first,
+        footer_first_html=footer_first,
+        watermark=watermark,
         options=page_options_from_format(format_row),
         title=str(format_row.get("title") or ""),
     )
