@@ -3,13 +3,22 @@
 Templates are tenant-editable, so they are treated as hostile: every
 server-side template injection payload must be rejected (a
 :class:`PrintTemplateError`) or bounded (capped range, capped output,
-timed-out render). Pure tests: no database needed.
+killed child process). Rendering always runs in the killable child
+process — no test below may leave a child behind (``_ACTIVE_CHILDREN``
+is asserted empty after every bomb). Pure tests: no database needed.
 """
 
 from __future__ import annotations
 
+import ast
+import asyncio
+import os
+import time
+from pathlib import Path
+
 import pytest
 from erp_printing.sandbox import (
+    _ACTIVE_CHILDREN,
     MAX_RANGE_ITERATIONS,
     PrintTemplateError,
     TemplateRenderError,
@@ -21,6 +30,8 @@ from erp_printing.sandbox import (
     format_number,
     render_html,
     render_html_async,
+    validate_templates,
+    validate_templates_async,
 )
 
 
@@ -178,3 +189,152 @@ def test_environment_allowlists_are_exact() -> None:
 def test_security_errors_are_typed() -> None:
     with pytest.raises(TemplateSecurityError):
         render_html("{{ ''.__class__ }}", {"doc": {}})
+
+
+# ---------------------------------------------------------------------------
+# Allocation bombs: rejected BEFORE allocating, fast, with no child left.
+# ---------------------------------------------------------------------------
+
+
+def _assert_no_children_remain() -> None:
+    assert not _ACTIVE_CHILDREN, f"orphaned render children: {sorted(_ACTIVE_CHILDREN)}"
+
+
+def test_memory_string_bomb_rejected_before_allocating() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="exceeds"):
+        render_html("{{ 'x' * (3 * 10**8) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_format_width_bomb_refused() -> None:
+    start = time.monotonic()
+    with pytest.raises(PrintTemplateError, match="format"):
+        render_html("{{ '{:>300000000}'.format('') }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_percent_width_bombs_rejected() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="width"):
+        render_html("{{ '%0300000000d' % 1 }}", {"doc": {}})
+    with pytest.raises(TemplateRenderError, match="width"):
+        render_html("{{ '%*d' % (10**9, 1) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_padding_method_bombs_rejected() -> None:
+    start = time.monotonic()
+    for payload in (
+        "{{ 'x'.center(10**9) }}",
+        "{{ 'x'.ljust(10**9) }}",
+        "{{ 'x'.rjust(10**9) }}",
+        "{{ 'x'.zfill(10**9) }}",
+        "{{ 'x'.expandtabs(10**9) }}",
+    ):
+        with pytest.raises(TemplateRenderError, match="not allowed"):
+            render_html(payload, {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_power_bomb_rejected_without_evaluating() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="exponent"):
+        render_html("{{ 9**(9**9) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_format_map_refused() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ '{a}'.format_map(doc) }}", {"doc": {"a": "x"}})
+    _assert_no_children_remain()
+
+
+async def test_triple_nested_loops_killed_with_no_orphans() -> None:
+    nested = (
+        "{% for i in range(1000) %}{% for j in range(1000) %}"
+        "{% for k in range(1000) %}.{% endfor %}{% endfor %}{% endfor %}"
+    )
+    start = time.monotonic()
+    task = asyncio.create_task(render_html_async(nested, {"doc": {}}, timeout=3))
+    await asyncio.sleep(0.5)
+    live = set(_ACTIVE_CHILDREN)
+    assert live, "expected a live render child mid-flight"
+    with pytest.raises(TemplateRenderError, match="killed"):
+        await task
+    assert time.monotonic() - start < 3 + 12
+    _assert_no_children_remain()
+    for pid in live:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+def test_output_just_under_and_over_the_cap() -> None:
+    assert render_html("{{ 'y' * 999 }}", {"doc": {}}, max_output=1000) == "y" * 999
+    with pytest.raises(TemplateRenderError, match="at most"):
+        render_html("{{ 'y' * 1001 }}", {"doc": {}}, max_output=1000)
+    _assert_no_children_remain()
+
+
+def test_legitimate_invoice_template_renders() -> None:
+    lines = [
+        {"sku": f"SKU-{index:04d}", "qty": index % 7 + 1, "price": 19.99 + index}
+        for index in range(200)
+    ]
+    template = (
+        "<h1>Invoice {{ doc.name }}</h1>"
+        "<p>Date {{ doc.posting_date|format_date }} — total {{ doc.total|format_currency(doc.currency) }}</p>"
+        "<table>{% for line in doc.lines %}"
+        "<tr><td>{{ line.sku }}</td><td>{{ line.qty|format_number(0) }}</td>"
+        "<td>{{ (line.qty * line.price)|format_currency(doc.currency, 2) }}</td></tr>"
+        "{% endfor %}</table>"
+    )
+    context = {
+        "doc": {
+            "name": "INV-1",
+            "posting_date": "2026-03-04",
+            "currency": "EUR",
+            "total": 1234.5,
+            "lines": lines,
+        }
+    }
+    out = render_html(template, context)
+    assert "Invoice INV-1" in out
+    assert "2026-03-04" in out
+    assert "€1,234.50" in out
+    assert out.count("<tr>") == 200
+    _assert_no_children_remain()
+
+
+def test_validate_templates_ok_and_bad() -> None:
+    validate_templates("Hello {{ doc.name }}", "{% if x %}y{% endif %}")
+    with pytest.raises(TemplateSyntaxError):
+        validate_templates("Hello {{ doc.name ")
+    with pytest.raises(TemplateSyntaxError):
+        validate_templates("ok", "{{ broken ")
+    _assert_no_children_remain()
+
+
+async def test_validate_templates_async_ok_and_bad() -> None:
+    await validate_templates_async("Hello {{ doc.name }}")
+    with pytest.raises(TemplateSyntaxError):
+        await validate_templates_async("Hello {{ doc.name ")
+    _assert_no_children_remain()
+
+
+def test_sandbox_module_has_no_relative_or_package_imports() -> None:
+    """The child loads ``sandbox.py`` by path: any relative or ``erp_*``\n    import would silently re-enter the package (API, engine, settings)."""
+    source = Path(__file__).resolve().parents[1] / "src" / "erp_printing" / "sandbox.py"
+    tree = ast.parse(source.read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"relative import in sandbox.py: {ast.dump(node)}"
+            assert not (node.module or "").startswith("erp_"), f"package import: {node.module}"
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("erp_"), f"package import: {alias.name}"
