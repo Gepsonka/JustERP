@@ -365,6 +365,45 @@ export interface WorkflowPreview {
   current: boolean;
 }
 
+/** One supported language from `GET /api/v1/meta/languages` (issue 254). */
+export interface LanguageInfo {
+  code: string;
+  name: string;
+  english_name: string;
+  direction: "ltr" | "rtl";
+  beta: boolean;
+  pseudo: boolean;
+}
+
+/** Language registry plus tenant settings and resolution (issue 254). */
+export interface LanguageList {
+  languages: LanguageInfo[];
+  default_language: string | null;
+  allowed_languages: string[];
+  current: string;
+}
+
+/** Tenant string overrides for one language (`GET /api/v1/meta/strings`). */
+export interface TenantStrings {
+  language: string;
+  strings: Record<string, string>;
+}
+
+/** The tenant's language settings (`GET /api/v1/tenants/current`). */
+export interface TenantLanguageSettings {
+  id: string;
+  name: string;
+  slug: string;
+  default_language: string | null;
+  allowed_languages: string[] | null;
+}
+
+/** Tenant language settings edit (tenant admin only). */
+export interface UpdateTenantLanguageInput {
+  default_language?: string | null;
+  allowed_languages?: string[] | null;
+}
+
 /** One tenant member from `GET /api/v1/users` (issue 215). */
 export interface TenantUser {
   id: string;

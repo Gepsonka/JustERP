@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "language": "ja",
+    "source": "en",
+    "provenance": "machine-assisted, not reviewed by a native speaker",
+    "completeness": "complete",
+    "namespace": "crm",
+    "cldr": "47"
+  },
+  "crm.Customer.label": "顧客",
+  "crm.Customer.fields.customer_name.label": "顧客名",
+  "crm.Customer.fields.kind.label": "種別",
+  "crm.Customer.fields.kind.options.Company": "会社",
+  "crm.Customer.fields.kind.options.Person": "個人",
+  "crm.Customer.fields.email.label": "メールアドレス",
+  "crm.Customer.fields.phone.label": "電話番号",
+  "crm.Customer.fields.tax_id.label": "税番号",
+  "crm.Customer.fields.website.label": "ウェブサイト",
+  "crm.Customer.fields.industry.label": "業種",
+  "crm.Customer.fields.status.label": "ステータス",
+  "crm.Customer.fields.status.options.Lead": "リード",
+  "crm.Customer.fields.status.options.Active": "有効",
+  "crm.Customer.fields.status.options.Inactive": "無効",
+  "crm.Customer.fields.tags.label": "タグ",
+  "crm.Customer.fields.notes.label": "メモ",
+  "crm.lead.convert_title": "リードのコンバート",
+  "crm.lead.convert_action": "商談にコンバート",
+  "crm.lead.converted": "このリードは既に商談{name}にコンバートされています。",
+  "crm.lead.converted_simple": "このリードは既にコンバートされています。",
+  "crm.lead.status": "リードステータス: {status}",
+  "crm.lead.convert_failed": "コンバートに失敗しました。"
+}

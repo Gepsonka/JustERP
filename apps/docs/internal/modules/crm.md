@@ -12,7 +12,7 @@ changes must keep.
 
 - `module.yaml` — manifest: version, `frontend_package`
   (`@justerp/module-crm`), `provides.features: [crm.lead_conversion]`,
-  navigation for the four record types. No `depends` beyond `core`, no
+  navigation for the four record types. No `depends` at all (the kernel is implicit), no
   `uses`: the country code stays a plain text field until the optional
   masterdata module exists.
 - `metadata/entities/` — `Customer`, `Contact`, `Address`, `Lead`,

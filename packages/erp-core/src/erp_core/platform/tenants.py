@@ -50,15 +50,22 @@ def enable_plan_for(
 ) -> list[str]:
     """Dependency-ordered enable list for a new or existing tenant.
 
-    Always includes ``core`` (via :func:`plan_enable`), resolves missing
-    dependencies first, then auto-install bridges. Raises
+    Resolves missing dependencies first, then auto-install bridges. Raises
     :class:`PlatformTenantError` for malformed/unknown names, missing
     dependencies, or modules that are not installed in the database —
-    before anything is written.
+    before anything is written. The kernel is never listed: naming
+    ``core`` is an error.
     """
+    from erp_core.kernel import KERNEL_NAME
+
     for name in requested:
         if not is_valid_module_name(name):
             raise PlatformTenantError(f"invalid module name: {name!r}")
+        if name == KERNEL_NAME:
+            raise PlatformTenantError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from the module list."
+            )
         if name not in manifests:
             raise PlatformTenantError(f"unknown module: {name!r}")
     try:

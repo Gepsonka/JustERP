@@ -278,6 +278,8 @@ async def build_tenant_openapi(
 
         module_routers = get_module_router_registrations()
     enabled = await enabled_modules_for(tx, tenant_id)
+    from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
+
     entity_rows = await tx.connection.fetch(
         "SELECT key FROM meta.entity WHERE is_active AND NOT is_child"
     )
@@ -295,7 +297,7 @@ async def build_tenant_openapi(
         if "read" not in rights:
             continue
         compiled, etag = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
-        if compiled.module not in enabled:
+        if compiled.module != _KERNEL_NAME and compiled.module not in enabled:
             continue
         if compiled.module in blocked:
             continue

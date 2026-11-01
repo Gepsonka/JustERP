@@ -26,6 +26,8 @@ Kind coverage (11 kinds):
 - ``print_format`` / ``report`` / ``automation``: stored mappings with no
   compiler consumer (entity-scoped, never applied).
 - ``theme``: user preference mapping (stored, entity-scoped).
+- ``string_override`` (issue 254): per-language entity label
+  (``<entity>.label``), resolved at the metadata edge, never compiled.
 """
 
 from __future__ import annotations
@@ -126,6 +128,10 @@ def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title"
         # the theme engine (issue 109) — a radius-only change passes every
         # grammar and contrast rule.
         return {"extends": "justerp", "radius": {"radius-md": "12px"}}
+    if kind == "string_override":
+        # Per-language entity label (issue 254): edge-resolved, so the
+        # compiled document never carries it.
+        return {"language": "de", "value": "Mandanten-Widget"}
     raise AssertionError(f"unknown customization kind {kind!r}")
 
 
@@ -168,6 +174,11 @@ def upgrade_customizations_for(
             validated = dict(validated)
             validated["name"] = custom_field_name
             rows.append((kind, entity_key, validated))
+            continue
+        if kind == "string_override":
+            # The entity label path (never the bare entity key) so
+            # orphan detection sees it as metadata-bound.
+            rows.append((kind, f"{entity_key}.label", dict(validated)))
             continue
         if kind == "property_override":
             rows.append((kind, entity_key, dict(validated)))

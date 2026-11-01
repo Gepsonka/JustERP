@@ -20,6 +20,30 @@ from erp_cli.build import flatten_module_args, resolve_named_chain
 from erp_cli.common import manifests_or_error, ordered_for, repo_root
 
 
+def _ensure_kernel_for_dev() -> None:
+    """Best-effort kernel sync before starting services (§9.11).
+
+    ``erp dev`` boots the API/worker against the local database; a fresh
+    checkout needs the kernel entities present. Failures warn instead of
+    aborting (the services surface the real error)."""
+    import os as _os
+
+    url = _os.environ.get("DATABASE_URL", "")
+    if not url:
+        return
+    try:
+        from erp_core.kernel.sync import sync_kernel_metadata
+
+        result = asyncio.run(sync_kernel_metadata(database_url=url, repo_root=repo_root()))
+        if result.changed:
+            typer.echo(
+                f"kernel: synced ({result.entities} entities,"
+                f" {result.fields} fields, version {result.version})"
+            )
+    except Exception as exc:
+        typer.echo(f"warning: kernel sync skipped ({exc})")
+
+
 async def _pump(stream: asyncio.StreamReader, prefix: str) -> None:
     while True:
         line = await stream.readline()
@@ -96,7 +120,12 @@ def _resolve_dev_selection(
         base = {s.name for s in sources}
         # Named files warn-and-skip missing builtins; keep only what exists.
         base = {name for name in base if name in manifests}
-        base.add("core")
+    for name in (*wanted, *excluded):
+        if name == "core":
+            raise typer.BadParameter(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from '--modules'/'--without'."
+            )
     overlap = set(wanted) & set(excluded)
     if overlap:
         name = sorted(overlap)[0]
@@ -116,12 +145,10 @@ def _resolve_dev_selection(
             continue
         filtered_excluded.append(name)
     excluded = filtered_excluded
-    if "core" in excluded:
-        raise typer.BadParameter("cannot exclude 'core': it is always included (ARCH 9.11)")
     if distribution is not None:
         selected = set(base) | set(wanted)
     else:
-        selected = set(wanted) | {"core"} if wanted else set(known)
+        selected = set(wanted) if wanted else set(known)
     selected -= set(excluded)
     # Closure is validated here; missing/chain errors surface as BadParameter.
     try:
@@ -207,7 +234,8 @@ def dev(
 
     Resolution order: named distribution (``--distribution``), then ``--modules``,
     then ``--without``; dependencies and auto-install bridges are added last.
-    ``core`` (the kernel) is always included and never listed. The resolved set
+    The kernel is never listed: naming ``core`` anywhere is an error (§9.11).
+    The resolved set
     is exported as ``JUSTERP_DEV_MODULES`` for the API/worker children (ARCH 9.13).
     """
     root = repo_root()
@@ -215,6 +243,7 @@ def dev(
     if dev_modules is not None:
         os.environ["JUSTERP_DEV_MODULES"] = ",".join(dev_modules)
         typer.echo(f"dev modules: {', '.join(dev_modules)}")
+    _ensure_kernel_for_dev()
     services: list[tuple[str, list[str], Path]] = []
     if api:
         services.append(

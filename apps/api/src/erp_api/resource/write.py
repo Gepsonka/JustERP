@@ -174,7 +174,11 @@ class RequestHookContext:
         try:
             wanted = UUID(str(document_id))
         except ValueError as exc:
-            raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+            raise errors.NotFound(
+                f"Unknown {entity} document {document_id!r}",
+                code="not_found",
+                params={"entity": entity},
+            ) from exc
         return await read_document(self.engine, entity, wanted)
 
     async def insert(self, entity: str, values: Mapping[str, Any]) -> Any:
@@ -563,13 +567,17 @@ async def patch_document(
     if "version" not in body:
         raise errors.ValidationError(
             f"PATCH {entity_key} requires the current 'version'",
-            field_errors=[{"field": "version", "message": "this field is required"}],
+            field_errors=[
+                {"field": "version", "code": "required", "message": "this field is required"}
+            ],
+            code="required",
         )
     expected = body["version"]
     if isinstance(expected, bool) or not isinstance(expected, int):
         raise errors.ValidationError(
             f"PATCH {entity_key} needs an integer 'version'",
-            field_errors=[{"field": "version", "message": "must be an integer"}],
+            field_errors=[{"field": "version", "code": "invalid", "message": "must be an integer"}],
+            code="invalid",
         )
     _check_entity_key(entity_key)
     _reject_workflow_state_write(entity_key, body)
@@ -615,7 +623,8 @@ async def patch_document(
     if int(current["version"]) != expected:
         conflict = errors.ConflictError(
             f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {current['version']})"
+            f" (current version: {current['version']})",
+            code="stale_version",
         )
         conflict.details["current_version"] = int(current["version"])
         raise conflict
@@ -654,7 +663,14 @@ async def patch_document(
     if not validated and not prepared_children and not cleared_attachments:
         raise errors.ValidationError(
             f"PATCH {entity_key} carries no changes",
-            field_errors=[{"field": "body", "message": "at least one writable field is required"}],
+            field_errors=[
+                {
+                    "field": "body",
+                    "code": "required",
+                    "message": "at least one writable field is required",
+                }
+            ],
+            code="required",
         )
     attachment_claims: dict[str, list[str]] = {}
     if spec.attachment_fields:

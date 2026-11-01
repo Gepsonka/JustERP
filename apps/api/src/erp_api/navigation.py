@@ -118,18 +118,20 @@ def _manifest_for(name: str) -> ModuleManifest | None:
 
 
 async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[str]:
-    """Modules enabled for the tenant; all installed when none are flagged."""
+    """Modules enabled for the tenant: exactly its ``enabled`` rows, nothing else.
+
+    No row means no optional module (strict: a tenant never gets a module it
+    did not enable, so a fresh tenant sees only the kernel). The kernel
+    (``core``) is never listed (§9.11): legacy ``core`` rows are filtered
+    out. Kernel entities render regardless (see :func:`build_navigation`).
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     rows = await tx.connection.fetch(
         "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
         tenant_id,
     )
-    enabled = sorted({str(row["module"]) for row in rows})
-    if enabled:
-        return enabled
-    installed = await tx.connection.fetch(
-        "SELECT name FROM meta.installed_module WHERE state = 'installed'"
-    )
-    return sorted({str(row["name"]) for row in installed})
+    return sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
 
 
 async def build_navigation(
@@ -140,6 +142,9 @@ async def build_navigation(
     user_id: UUID,
 ) -> NavigationResponse:
     """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
+    from erp_core.kernel import KERNEL_NAME
+    from erp_core.kernel.navigation import KERNEL_NAVIGATION
+
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
         "SELECT key, module, label, is_singleton FROM meta.entity WHERE is_active AND NOT is_child"
@@ -186,6 +191,59 @@ async def build_navigation(
 
     staged: list[tuple[str, NavigationEntryOut]] = []
     listed: set[str] = set()
+
+    # The kernel first (§9.11): curated entries, then automatic rows for
+    # kernel entities without a curated entry. Kernel entities need no
+    # enablement; they render for every tenant with a read grant.
+    kernel_by_entity = {entry.entity: entry for entry in KERNEL_NAVIGATION if entry.entity}
+    for entry in KERNEL_NAVIGATION:
+        section = entry.section or "Core"
+        if entry.entity is not None:
+            row = by_key.get(entry.entity)
+            if row is None or str(row["module"]) != KERNEL_NAME:
+                continue
+            if not readable(entry.entity):
+                continue
+            listed.add(entry.entity)
+            staged.append(
+                (
+                    KERNEL_NAME,
+                    entity_entry(
+                        section=section, label=entry.label, entity_key=entry.entity, icon=entry.icon
+                    ),
+                )
+            )
+        elif entry.path is not None:
+            staged.append(
+                (
+                    KERNEL_NAME,
+                    NavigationEntryOut(
+                        section=section, label=entry.label, path=entry.path, icon=entry.icon
+                    ),
+                )
+            )
+    kernel_auto = sorted(
+        (key for key, row in by_key.items() if str(row["module"]) == KERNEL_NAME),
+        key=lambda key: str(by_key[key]["label"]),
+    )
+    for key in kernel_auto:
+        if key in listed or not readable(key):
+            continue
+        kernel_entry = kernel_by_entity.get(key)
+        staged.append(
+            (
+                KERNEL_NAME,
+                entity_entry(
+                    section=(
+                        kernel_entry.section if kernel_entry and kernel_entry.section else "Core"
+                    ),
+                    label=(kernel_entry.label if kernel_entry else str(by_key[key]["label"])),
+                    entity_key=key,
+                    icon=(kernel_entry.icon if kernel_entry else None),
+                ),
+            )
+        )
+        listed.add(key)
 
     for module in enabled:
         manifest = _manifest_for(module)
@@ -243,11 +301,60 @@ async def build_navigation(
                 )
             )
 
+    # Runtime frontend bundles (issue #67, §17.5 Phase 2): path entries a
+    # runtime module declares in its `bundle.json` navigation. Only for
+    # modules enabled for the tenant and installed in the database; like
+    # manifest path entries they carry no entity permission of their own.
+    bundle_rows = await tx.connection.fetch(
+        "select b.module, b.navigation from meta.frontend_bundle b "
+        "join meta.installed_module i on i.name = b.module and i.state = 'installed' "
+        "where b.module = any($1)",
+        enabled,
+    )
+    for row in bundle_rows:
+        module = str(row["module"])
+        raw_navigation = row["navigation"]
+        navigation_value: object = raw_navigation
+        if isinstance(raw_navigation, str):
+            try:
+                navigation_value = json.loads(raw_navigation)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(navigation_value, list):
+            continue
+        for item in navigation_value:
+            if not isinstance(item, dict):
+                continue
+            nav_section = item.get("section")
+            nav_label = item.get("label")
+            nav_path = item.get("path")
+            if not all(
+                isinstance(value, str) and value for value in (nav_section, nav_label, nav_path)
+            ):
+                continue
+            if not str(nav_path).startswith("/"):
+                continue
+            nav_icon = item.get("icon")
+            staged.append(
+                (
+                    module,
+                    NavigationEntryOut(
+                        section=str(nav_section),
+                        label=str(nav_label),
+                        path=str(nav_path),
+                        icon=nav_icon if isinstance(nav_icon, str) else None,
+                    ),
+                )
+            )
+
     # Only modules with at least one visible item appear above, and
-    # enabled_modules reports exactly those modules: callers with no grant
-    # anywhere (or a tenant with nothing visible) see an empty list.
+    # enabled_modules reports exactly those modules (the kernel excluded:
+    # it needs no enablement and has no frontend module). Callers with no
+    # grant anywhere (or a tenant with nothing visible) see an empty list.
+    from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
+
     items = [entry for _, entry in staged]
-    visible_modules = sorted({module for module, _ in staged})
+    visible_modules = sorted({module for module, _ in staged} - {_KERNEL_NAME})
     return NavigationResponse(navigation=items, enabled_modules=visible_modules)
 
 

@@ -162,12 +162,9 @@ async def test_register_modules_wires_manifest_and_code_features() -> None:
 
 
 async def test_kernel_registers_its_own_features() -> None:
-    from erp_core.modules.core import CoreModule
-    from erp_core.modules.manifest import ModuleManifest as Manifest
-
-    result = await register_modules(
-        {"core": ModuleEntry(manifest=Manifest(name="core", version="0"), module=CoreModule())}
-    )
+    # The kernel is not a module (§9.11): its features register on every
+    # boot, even with no modules at all.
+    result = await register_modules({})
 
     assert result.features.provider_module("views.kanban") == "core"
     assert result.features.provider_module("views.calendar") == "core"

@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import type { JSX, ReactNode } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
+import { I18nProvider, navigationKeys, useSessionStore, useUiStore } from "@justerp/engine";
+import { testI18nMessages } from "../test/render.js";
 import { CommandPalette, catalogPaletteItems, paletteItems } from "./CommandPalette.js";
 
 const ENTRIES = [
@@ -53,12 +54,14 @@ function renderPalette(): void {
   function Wrapper({ children }: { children: ReactNode }): JSX.Element {
     return (
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter initialEntries={["/app/test.Customer"]}>
-          <Routes>
-            <Route path="*" element={<LocationProbe />} />
-          </Routes>
-          {children}
-        </MemoryRouter>
+        <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+          <MemoryRouter initialEntries={["/app/test.Customer"]}>
+            <Routes>
+              <Route path="*" element={<LocationProbe />} />
+            </Routes>
+            {children}
+          </MemoryRouter>
+        </I18nProvider>
       </QueryClientProvider>
     );
   }
@@ -78,6 +81,8 @@ describe("paletteItems", () => {
       {
         key: "/app/test.Customer/new",
         label: "Sales / New Customer",
+        labelKey: "shell.palette.new_entry",
+        labelArgs: { section: "Sales", name: "Customer" },
         hint: "/app/test.Customer/new",
         path: "/app/test.Customer/new",
         icon: "Users",
@@ -91,6 +96,8 @@ describe("paletteItems", () => {
       {
         key: "/app/sales.Order/new",
         label: "Sales / New Order",
+        labelKey: "shell.palette.new_entry",
+        labelArgs: { section: "Sales", name: "Order" },
         hint: "/app/sales.Order/new",
         path: "/app/sales.Order/new",
       },
@@ -127,7 +134,7 @@ describe("catalogPaletteItems", () => {
     expect(catalogPaletteItems(true)).toEqual([
       {
         key: "/apps",
-        label: "Administration / Apps catalog",
+        pageKey: "shell.palette.admin_apps_catalog",
         hint: "/apps",
         path: "/apps",
       },

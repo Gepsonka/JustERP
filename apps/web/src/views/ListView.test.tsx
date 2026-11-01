@@ -2,6 +2,8 @@ import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { FrontendRegistry } from "@justerp/engine";
+import importExportModule from "@justerp/module-import-export";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { customerListView, customerMeta, customerRecords } from "../test/fixtures.js";
@@ -178,5 +180,30 @@ describe("<ListView>", () => {
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+});
+
+describe("<ListView> list toolbar slot (issue #223)", () => {
+  it("shows no Import or Export without a contributing module", async () => {
+    useBackend();
+    const registry = new FrontendRegistry();
+    renderWithProviders(<ListView entity={ENTITY} registry={registry} />);
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+    // The toolbar itself is intact: tenant actions still render.
+    expect(screen.getByRole("button", { name: "New" })).toBeInTheDocument();
+  });
+
+  it("shows Import and Export with the import_export module enabled", async () => {
+    useBackend();
+    const registry = new FrontendRegistry();
+    registry.registerModule(importExportModule);
+    renderWithProviders(<ListView entity={ENTITY} registry={registry} />);
+
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Export" })).toBeInTheDocument();
   });
 });

@@ -32,25 +32,24 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-MODULES = ("core", "shop", "stock", "shop_stock")
+MODULES = ("shop", "stock", "shop_stock")
 
 _MANIFESTS = {
-    "core": ("name: core\ntitle: Core\nversion: 1.0.0\napplication: false\nicon: Building2\n",),
     "shop": (
         "name: shop\ntitle: Shop\nversion: 1.0.0\napplication: true\ncategory: Shop\n"
-        "summary: Quotes and orders\nicon: ShoppingCart\ndepends: [core]\n"
+        "summary: Quotes and orders\nicon: ShoppingCart\n"
         "provides:\n  entities: [shop.Order]\n  roles: [Shop User]\n",
     ),
     "stock": (
         "name: stock\ntitle: Stock\nversion: 1.0.0\napplication: true\n"
-        "category: Inventory\nsummary: Stock on hand\nicon: Boxes\ndepends: [core]\n",
+        "category: Inventory\nsummary: Stock on hand\nicon: Boxes\n",
     ),
     "shop_stock": (
         "name: shop_stock\ntitle: Shop Stock Bridge\nversion: 1.0.0\n"
         "application: false\ndepends: [shop, stock]\nauto_install: true\n",
     ),
     "spare": (
-        "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\ndepends: [core]\n"
+        "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\n"
         "provides:\n  entities: [spare.Part]\n  roles: [Spare Keeper]\n",
     ),
 }
@@ -97,8 +96,8 @@ async def shop(
         role_id,
     )
     for name in MODULES:
-        if name == "core":
-            continue  # the distribution's core row is real; never touch it
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
+    for name in MODULES:
         await admin.execute(
             "INSERT INTO meta.installed_module (name, version, state)"
             " VALUES ($1, '1.0.0', 'installed')",
@@ -110,8 +109,6 @@ async def shop(
         try:
             await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             for name in MODULES:
-                if name == "core":
-                    continue
                 await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
             await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
@@ -154,7 +151,7 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
 async def test_catalog_lists_manifest_fields_and_states(shop: dict[str, Any]) -> None:
     body = (await _request(_app_for(shop, ("Tenant Admin",)), "GET", "/api/v1/modules")).json()
     by_name = {row["name"]: row for row in body}
-    assert set(by_name) == {"core", "shop", "stock", "shop_stock", "spare"}
+    assert set(by_name) == {"shop", "stock", "shop_stock", "spare"}
     sales = by_name["shop"]
     assert sales["title"] == "Shop"
     assert sales["application"] is True
@@ -164,7 +161,6 @@ async def test_catalog_lists_manifest_fields_and_states(shop: dict[str, Any]) ->
     assert sales["installed"] is True
     assert sales["enabled"] is False
     assert sales["dependents"] == []
-    assert by_name["core"]["application"] is False
     # ``spare`` ships a manifest but was never installed: visible, not enabling.
     assert by_name["spare"]["installed"] is False
 
@@ -189,10 +185,10 @@ async def test_enable_resolves_dependencies_first(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
     body = (await _request(app, "POST", "/api/v1/modules/shop/enable", json={})).json()
     assert body["applied"] is True
-    assert body["to_enable"] == ["core", "shop"]
+    assert body["to_enable"] == ["shop"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert {"core", "shop"} <= enabled
+    assert {"shop"} <= enabled
 
 
 async def test_sequential_enable_auto_enables_bridge(shop: dict[str, Any]) -> None:
@@ -206,12 +202,12 @@ async def test_sequential_enable_auto_enables_bridge(shop: dict[str, Any]) -> No
     assert preview["to_enable"] == ["stock", "shop_stock"]
     # Preview changed nothing.
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
-    assert {row["name"] for row in catalog if row["enabled"]} == {"core", "shop"}
+    assert {row["name"] for row in catalog if row["enabled"]} == {"shop"}
     applied = (await _request(app, "POST", "/api/v1/modules/stock/enable", json={})).json()
     assert applied["to_enable"] == ["stock", "shop_stock"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert enabled == {"core", "shop", "stock", "shop_stock"}
+    assert enabled == {"shop", "stock", "shop_stock"}
 
 
 async def test_enable_not_installed_is_refused(shop: dict[str, Any]) -> None:
@@ -231,11 +227,10 @@ async def test_disable_preview_conflict_and_force(shop: dict[str, Any]) -> None:
     ).json()
     assert preview["applied"] is False
     assert preview["to_disable"] == ["stock", "shop_stock"]
-    assert preview["unaffected"] == ["core", "shop"]
+    assert preview["unaffected"] == ["shop"]
     # Preview changed nothing.
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     assert {row["name"] for row in catalog if row["enabled"]} == {
-        "core",
         "shop",
         "stock",
         "shop_stock",
@@ -252,14 +247,16 @@ async def test_disable_preview_conflict_and_force(shop: dict[str, Any]) -> None:
     assert forced["to_disable"] == ["stock", "shop_stock"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert enabled == {"core", "shop"}
+    assert enabled == {"shop"}
 
 
-async def test_disable_core_is_refused(shop: dict[str, Any]) -> None:
+async def test_disable_core_is_rejected_as_kernel(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
     await _request(app, "POST", "/api/v1/modules/shop/enable", json={})
-    response = await _request(app, "POST", "/api/v1/modules/core/disable", json={})
-    assert response.status_code == 400
+    for path in ("/api/v1/modules/core/disable", "/api/v1/modules/core/enable"):
+        response = await _request(app, "POST", path, json={})
+        assert response.status_code in (400, 404)
+        assert "kernel" in response.text.lower() or "core" in response.text.lower()
 
 
 async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any]) -> None:

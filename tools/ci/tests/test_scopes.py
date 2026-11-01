@@ -77,10 +77,10 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 def test_migrations_and_modules_run_db() -> None:
     # Platform migrations also reselect the upgrade suite (issue #42).
     assert run("supabase/migrations/0004_x.sql") == {"db", "upgrade"}
-    selected = run("modules/core/migrations/0003_x.sql")
-    assert {"module-core", "db", "upgrade"} <= selected
+    selected = run("modules/crm/migrations/0003_x.sql")
+    assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
-    assert "mcp" in run("modules/core/metadata/entities/company.yaml")
+    assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
 
 
 def test_ci_changes_run_everything() -> None:
@@ -195,12 +195,12 @@ def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
 
 
 def test_outputs_are_matrices() -> None:
-    out = ci.outputs({"api", "ui", "db", "module-core"}, SCOPES)
+    out = ci.outputs({"api", "ui", "db", "module-crm"}, SCOPES)
     assert json.loads(out["python"]) == [
         {"name": "api", "src": "apps/api", "tests": "apps/api/tests"}
     ]
     assert json.loads(out["node"])[0]["package"] == "@justerp/ui"
-    assert json.loads(out["modules"])[0]["path"] == "modules/core"
+    assert json.loads(out["modules"])[0]["path"] == "modules/crm"
     assert (out["db"], out["e2e"], out["licenses"]) == ("true", "false", "false")
 
 
@@ -215,7 +215,7 @@ def test_business_module_change_skips_platform_scopes() -> None:
 
 
 def test_minimal_scope_selection() -> None:
-    assert run("examples/core-only/justerp.deploy.yaml") == {"minimal"}
+    assert run("examples/minimal/justerp.deploy.yaml") == {"minimal"}
     selected = run("tools/erp-cli/src/erp_cli/build.py")
     assert {"erp-cli", "minimal", "standard"} <= selected
     # A pure business-module change never triggers the core-only gate.
@@ -265,3 +265,29 @@ def test_outputs_include_upgrade_flag() -> None:
     assert out["upgrade"] == "true"
     out = ci.outputs({"api"}, SCOPES)
     assert out["upgrade"] == "false"
+
+
+def test_i18n_scope_selection() -> None:
+    # Kernel catalogs, the check tool, module catalogs and language
+    # declarations, and converted shell files run the i18n gate (issue 254).
+    assert "i18n" in run("packages/erp-core/src/erp_core/i18n/catalogs/de.json")
+    assert "i18n" in run("tools/erp-cli/src/erp_cli/i18n.py")
+    assert "i18n" in run("apps/web/src/app/AppShell.tsx")
+    assert "i18n" in run("packages/engine-web/src/i18n/registry.ts")
+    assert "i18n" in run("packages/ui/src/components/error-boundary.tsx")
+    assert "i18n" in run("modules/crm/src/erp_crm/i18n/de.json")
+    assert "i18n" in run("modules/crm/module.yaml")
+    assert "i18n" in run("modules/crm/frontend/src/ConvertLeadPanel.tsx")
+    assert "i18n" in run("schemas/module.schema.json")
+    assert "i18n" in run("apps/api/src/erp_api/languages.py")
+    # Unrelated backend and frontend files do not.
+    assert "i18n" not in run("apps/api/src/erp_api/main.py")
+    assert "i18n" not in run("packages/engine-web/src/schema.ts")
+    assert "i18n" not in run("apps/docs/internal/contributing/index.md")
+
+
+def test_outputs_include_i18n_flag() -> None:
+    out = ci.outputs({"i18n", "api"}, SCOPES)
+    assert out["i18n"] == "true"
+    out = ci.outputs({"api"}, SCOPES)
+    assert out["i18n"] == "false"

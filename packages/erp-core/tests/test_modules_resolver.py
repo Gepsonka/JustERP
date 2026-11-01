@@ -31,43 +31,52 @@ def manifest(
 def test_linear_chain_orders_dependencies_first() -> None:
     manifests = {
         "sales": manifest("sales", depends=("partners",)),
-        "partners": manifest("partners", depends=("core",)),
-        "core": manifest("core"),
+        "partners": manifest("partners"),
     }
 
-    assert resolve(manifests).order == ("core", "partners", "sales")
+    assert resolve(manifests).order == ("partners", "sales")
 
 
 def test_diamond_orders_shared_dependency_first() -> None:
     manifests = {
         "bridge": manifest("bridge", depends=("sales", "inventory")),
-        "sales": manifest("sales", depends=("core",)),
-        "inventory": manifest("inventory", depends=("core",)),
-        "core": manifest("core"),
+        "sales": manifest("sales"),
+        "inventory": manifest("inventory"),
     }
 
     resolved = resolve(manifests)
 
-    assert resolved.order[0] == "core"
     assert resolved.order[-1] == "bridge"
-    assert set(resolved.order[1:3]) == {"sales", "inventory"}
+    assert set(resolved.order[:2]) == {"sales", "inventory"}
 
 
 def test_independent_modules_order_alphabetically() -> None:
-    manifests = {"test": manifest("test"), "hr": manifest("hr"), "core": manifest("core")}
+    manifests = {"test": manifest("test"), "hr": manifest("hr")}
 
-    assert resolve(manifests).order == ("core", "hr", "test")
+    assert resolve(manifests).order == ("hr", "test")
+
+
+def test_legacy_core_dependency_is_implicit() -> None:
+    """Legacy ``depends: [core]`` needs no core manifest and adds no edge."""
+    manifests = {
+        "sales": manifest("sales", depends=("core",)),
+    }
+
+    resolved = resolve(manifests)
+
+    assert resolved.order == ("sales",)
+    assert resolved.dependencies == {"sales": ()}
 
 
 def test_dependencies_map_lists_only_declared_modules() -> None:
     manifests = {
-        "sales": manifest("sales", depends=("core",)),
-        "core": manifest("core"),
+        "sales": manifest("sales", depends=("partners",)),
+        "partners": manifest("partners"),
     }
 
     resolved = resolve(manifests)
 
-    assert resolved.dependencies == {"core": (), "sales": ("core",)}
+    assert resolved.dependencies == {"partners": (), "sales": ("partners",)}
 
 
 def test_missing_required_dependency_fails_fast() -> None:

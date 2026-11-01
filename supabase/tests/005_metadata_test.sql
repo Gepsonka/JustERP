@@ -91,8 +91,8 @@ insert into meta.customization (tenant_id, target, kind, payload) values
   ('b2b2b2b2-2222-2222-2222-222222222222', 'core.Company', 'property_override',
    '{"label": "Societe"}');
 insert into meta.tenant_module (tenant_id, module, state) values
-  ('a1a1a1a1-1111-1111-1111-111111111111', 'core', 'enabled'),
-  ('b2b2b2b2-2222-2222-2222-222222222222', 'core', 'disabled');
+  ('a1a1a1a1-1111-1111-1111-111111111111', 'crm', 'enabled'),
+  ('b2b2b2b2-2222-2222-2222-222222222222', 'crm', 'disabled');
 
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
@@ -108,7 +108,7 @@ select throws_ok(
   '42501'::char(5), null::text, 'tenant A cannot write tenant B customizations');
 select throws_ok(
   $$insert into meta.tenant_module (tenant_id, module, state) values
-    ('b2b2b2b2-2222-2222-2222-222222222222', 'core', 'enabled')$$,
+    ('b2b2b2b2-2222-2222-2222-222222222222', 'crm', 'enabled')$$,
   '42501'::char(5), null::text, 'tenant A cannot enable modules for tenant B');
 
 -- Global catalog stays readable without any tenant context.

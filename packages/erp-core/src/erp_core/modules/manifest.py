@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import re
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -141,6 +142,10 @@ class ModuleManifest:
     available_when: tuple[AvailableWhen, ...] = ()
     trust: Trust | None = None
     navigation: tuple[NavigationEntry, ...] = ()
+    #: Languages with complete module catalogs beyond English (issue 254).
+    #: ``erp i18n check`` requires ``i18n/<lang>.json`` for exactly these;
+    #: translating the next module language is one catalog plus one entry.
+    i18n_languages: tuple[str, ...] = ()
 
     @property
     def requirements(self) -> tuple[Requirement, ...]:
@@ -246,6 +251,10 @@ def load_manifest(path: str | Path, *, schema_path: str | Path | None = None) ->
             raise ManifestError(f"Schema {schema_file} must be a JSON object.")
         validate_against_schema(data, schema)
     manifest = _manifest_from_dict(data, manifest_path)
+    # The kernel (§9.11) is implicit: legacy ``depends: [core]`` entries
+    # still load, with a deprecation warning, until every first-party
+    # manifest drops them.
+    _warn_legacy_kernel_dependency(manifest, manifest_path)
     # Fail fast: an unparsable version or requirement is a packaging bug,
     # not something resolution should trip over later.
     try:
@@ -294,6 +303,7 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         trust=_trust(data.get("trust"), source),
         navigation=_navigation(data.get("navigation"), source),
         api_prefix=_api_prefix(data.get("api_prefix"), source),
+        i18n_languages=_i18n_languages(data.get("i18n"), source),
     )
 
 
@@ -362,6 +372,26 @@ def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
             raise ManifestError(f"{where} '{kind}' must be a non-empty string.")
         checks.append(AvailableWhen(kind=kind, name=name))
     return tuple(checks)
+
+
+def _i18n_languages(value: object, source: Path) -> tuple[str, ...]:
+    """Parse the optional ``i18n: {languages:}`` catalog list (issue 254)."""
+    from erp_core.i18n.registry import find_language
+
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise ManifestError(f"Manifest {source}: 'i18n' must be a mapping.")
+    languages = value.get("languages", [])
+    if not isinstance(languages, list) or not all(isinstance(item, str) for item in languages):
+        raise ManifestError(f"Manifest {source}: 'i18n.languages' must be a list of strings.")
+    for code in languages:
+        entry = find_language(str(code))
+        if entry is None or entry.pseudo:
+            raise ManifestError(
+                f"Manifest {source}: 'i18n.languages' has unsupported language {code!r}."
+            )
+    return tuple(dict.fromkeys(languages))
 
 
 def _navigation(value: object, source: Path) -> tuple[NavigationEntry, ...]:
@@ -439,6 +469,29 @@ def _string_tuple(data: dict[str, object], field_name: str, source: Path) -> tup
     if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
         raise ManifestError(f"Manifest {source}: '{field_name}' must be a list of strings.")
     return tuple(value)
+
+
+def _warn_legacy_kernel_dependency(manifest: ModuleManifest, source: Path) -> None:
+    """Deprecation warning for legacy ``depends: [core]`` entries (§9.11).
+
+    The kernel is implicit since #218: manifests keep loading, resolution
+    ignores the edge, but authors should drop the entry.
+    """
+    from erp_core.kernel import KERNEL_NAME
+
+    legacy = [
+        dep
+        for dep in (*manifest.depends, *manifest.optional_depends)
+        if dep == KERNEL_NAME or dep.split()[0] == KERNEL_NAME
+    ]
+    if legacy:
+        warnings.warn(
+            f"Manifest {source}: 'depends on core' is deprecated: the kernel is"
+            f" always present (§9.11, issue #218); remove the 'core' entry from"
+            f" modules/{manifest.name}/module.yaml.",
+            DeprecationWarning,
+            stacklevel=3,
+        )
 
 
 def _boolean(data: dict[str, object], field_name: str, source: Path) -> bool:

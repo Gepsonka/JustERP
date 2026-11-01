@@ -312,7 +312,6 @@ def test_module_registers_named_services() -> None:
     import asyncio
     from pathlib import Path
 
-    from erp_core.modules.core import CoreModule
     from erp_core.modules.manifest import load_manifest
     from erp_core.modules.registration import ModuleEntry, register_modules
     from erp_masterdata import module
@@ -320,11 +319,10 @@ def test_module_registers_named_services() -> None:
     async def _run() -> None:
         root = Path(__file__).resolve().parents[3] / "modules"
         entries = {
-            "core": ModuleEntry(load_manifest(root / "core" / "module.yaml"), CoreModule()),
             "masterdata": ModuleEntry(load_manifest(root / "masterdata" / "module.yaml"), module),
         }
         result = await register_modules(entries)
-        assert result.order == ("core", "masterdata")
+        assert result.order == ("masterdata",)
         assert isinstance(result.services.get(CURRENCY_SERVICE), CurrencyService)
         assert isinstance(result.services.get(UOM_SERVICE), UomService)
 

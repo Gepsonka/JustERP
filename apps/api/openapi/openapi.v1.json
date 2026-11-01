@@ -70,7 +70,7 @@
         "title": "AssignablesOut",
         "type": "object"
       },
-      "Body_preview_import_file_api_v1_import__entity__post": {
+      "Body_preview_import_file_api_v1_import_export_import__entity__post": {
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
@@ -81,7 +81,7 @@
         "required": [
           "file"
         ],
-        "title": "Body_preview_import_file_api_v1_import__entity__post",
+        "title": "Body_preview_import_file_api_v1_import_export_import__entity__post",
         "type": "object"
       },
       "CompiledEntity": {
@@ -912,6 +912,144 @@
         "title": "FeaturesResponse",
         "type": "object"
       },
+      "FrontendBundleSignatureOut": {
+        "description": "Ed25519 signature over the raw entry bytes (``bundle.json``).",
+        "properties": {
+          "key_id": {
+            "minLength": 1,
+            "title": "Key Id",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "value"
+        ],
+        "title": "FrontendBundleSignatureOut",
+        "type": "object"
+      },
+      "FrontendModuleEntryOut": {
+        "description": "One enabled runtime module: where to load it and what to check.",
+        "properties": {
+          "depends": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends",
+            "type": "array"
+          },
+          "entry": {
+            "minLength": 1,
+            "title": "Entry",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "integrity": {
+            "minLength": 1,
+            "title": "Integrity",
+            "type": "string"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "shared": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Shared",
+            "type": "object"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrontendBundleSignatureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "version",
+          "entry",
+          "integrity"
+        ],
+        "title": "FrontendModuleEntryOut",
+        "type": "object"
+      },
+      "FrontendModulesResponse": {
+        "description": "Enabled runtime modules for the caller's tenant plus trust config.",
+        "properties": {
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/FrontendModuleEntryOut"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "signing": {
+            "$ref": "#/components/schemas/FrontendSigningOut"
+          }
+        },
+        "title": "FrontendModulesResponse",
+        "type": "object"
+      },
+      "FrontendSigningOut": {
+        "description": "Bundle trust on this deployment (§9.15).\n\nSelf-hosted defaults to trusting installed bundles (``required`` is\nfalse, signatures optional); the hosted service sets\n``JUSTERP_FRONTEND_SIGNING_REQUIRED=1`` so the loader refuses\nunsigned bundles. ``publicKey`` is the JWK the loader verifies\nagainst; ``None`` while no key is configured.",
+        "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "public_key": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Key"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "title": "FrontendSigningOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1341,6 +1479,89 @@
             "type": "null"
           }
         ]
+      },
+      "LanguageListOut": {
+        "additionalProperties": false,
+        "description": "Supported languages plus the tenant's settings and the resolution.",
+        "properties": {
+          "allowed_languages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Languages",
+            "type": "array"
+          },
+          "current": {
+            "title": "Current",
+            "type": "string"
+          },
+          "default_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Language"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/LanguageOut"
+            },
+            "title": "Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "languages",
+          "default_language",
+          "allowed_languages",
+          "current"
+        ],
+        "title": "LanguageListOut",
+        "type": "object"
+      },
+      "LanguageOut": {
+        "additionalProperties": false,
+        "description": "One supported language (issue #254 §1).",
+        "properties": {
+          "beta": {
+            "default": false,
+            "title": "Beta",
+            "type": "boolean"
+          },
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "direction": {
+            "title": "Direction",
+            "type": "string"
+          },
+          "english_name": {
+            "title": "English Name",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "pseudo": {
+            "default": false,
+            "title": "Pseudo",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "code",
+          "name",
+          "english_name",
+          "direction"
+        ],
+        "title": "LanguageOut",
+        "type": "object"
       },
       "LedgerConfig": {
         "additionalProperties": false,
@@ -2885,6 +3106,85 @@
         "title": "StockBalanceResponse",
         "type": "object"
       },
+      "StringOverrideCreate": {
+        "additionalProperties": false,
+        "description": "One per-language label/string override (issue #254 §4).",
+        "properties": {
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target",
+          "language",
+          "value"
+        ],
+        "title": "StringOverrideCreate",
+        "type": "object"
+      },
+      "StringOverrideResponse": {
+        "additionalProperties": false,
+        "description": "A stored per-language label/string override.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          },
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "language",
+          "value"
+        ],
+        "title": "StringOverrideResponse",
+        "type": "object"
+      },
+      "StringsOut": {
+        "additionalProperties": false,
+        "description": "Tenant string overrides for one language (issue #254 §4).",
+        "properties": {
+          "language": {
+            "title": "Language",
+            "type": "string"
+          },
+          "strings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Strings",
+            "type": "object"
+          }
+        },
+        "required": [
+          "language",
+          "strings"
+        ],
+        "title": "StringsOut",
+        "type": "object"
+      },
       "SubscriptionCreate": {
         "additionalProperties": false,
         "description": "Create a subscription; the secret comes back once in the response.",
@@ -3055,6 +3355,59 @@
           "status"
         ],
         "title": "TenantDetailOut",
+        "type": "object"
+      },
+      "TenantLanguageOut": {
+        "additionalProperties": false,
+        "description": "The tenant's language settings (issue #254 §1).",
+        "properties": {
+          "allowed_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages"
+          },
+          "default_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Language"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug",
+          "default_language",
+          "allowed_languages"
+        ],
+        "title": "TenantLanguageOut",
         "type": "object"
       },
       "TenantMembership": {
@@ -3415,6 +3768,39 @@
           }
         },
         "title": "UpdateProfileIn",
+        "type": "object"
+      },
+      "UpdateTenantLanguageIn": {
+        "additionalProperties": false,
+        "description": "New default language and/or allowed-language restriction.",
+        "properties": {
+          "allowed_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Languages"
+          },
+          "default_language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Language"
+          }
+        },
+        "title": "UpdateTenantLanguageIn",
         "type": "object"
       },
       "UpdateUserIn": {
@@ -5448,7 +5834,7 @@
         ],
         "summary": "Apply a config document to the caller's tenant (transactional per kind)",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },
@@ -5476,7 +5862,7 @@
         ],
         "summary": "Export the caller's tenant configuration as one JSON document",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },
@@ -5543,14 +5929,73 @@
         ],
         "summary": "Dry-run a config document against the caller's tenant (change plan)",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },
-    "/api/v1/export/{entity}": {
+    "/api/v1/frontend-modules/{module}/{version}/{path}": {
+      "get": {
+        "description": "Serve one validated bundle file (public, immutable, installed only).",
+        "operationId": "read_frontend_module_file_api_v1_frontend_modules__module___version___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Frontend Module File",
+        "tags": [
+          "frontend-modules"
+        ]
+      }
+    },
+    "/api/v1/import_export/export/{entity}": {
       "post": {
         "description": "Export the list's current view as a finished-file job (§18).",
-        "operationId": "start_export_job_api_v1_export__entity__post",
+        "operationId": "start_export_job_api_v1_import_export_export__entity__post",
         "parameters": [
           {
             "in": "path",
@@ -5595,14 +6040,14 @@
         ],
         "summary": "Start Export Job",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/export/{entity}/{job_id}": {
+    "/api/v1/import_export/export/{entity}/{job_id}": {
       "get": {
         "description": "Poll one export job (done carries the row count and truncation flag).",
-        "operationId": "export_job_status_api_v1_export__entity___job_id__get",
+        "operationId": "export_job_status_api_v1_import_export_export__entity___job_id__get",
         "parameters": [
           {
             "in": "path",
@@ -5654,14 +6099,14 @@
         ],
         "summary": "Export Job Status",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/export/{entity}/{job_id}/download": {
+    "/api/v1/import_export/export/{entity}/{job_id}/download": {
       "get": {
         "description": "Download a finished export (the requester or a Tenant Admin only).",
-        "operationId": "export_download_api_v1_export__entity___job_id__download_get",
+        "operationId": "export_download_api_v1_import_export_export__entity___job_id__download_get",
         "parameters": [
           {
             "in": "path",
@@ -5713,14 +6158,14 @@
         ],
         "summary": "Export Download",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/import/{entity}": {
+    "/api/v1/import_export/import/{entity}": {
       "post": {
         "description": "Store one CSV/XLSX upload and return its validation preview (§20).",
-        "operationId": "preview_import_file_api_v1_import__entity__post",
+        "operationId": "preview_import_file_api_v1_import_export_import__entity__post",
         "parameters": [
           {
             "in": "path",
@@ -5736,7 +6181,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_preview_import_file_api_v1_import__entity__post"
+                "$ref": "#/components/schemas/Body_preview_import_file_api_v1_import_export_import__entity__post"
               }
             }
           },
@@ -5775,14 +6220,14 @@
         ],
         "summary": "Preview Import File",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/import/{entity}/{job_id}": {
+    "/api/v1/import_export/import/{entity}/{job_id}": {
       "get": {
         "description": "Poll one import job (progress rows while running, summary when done).",
-        "operationId": "import_job_status_api_v1_import__entity___job_id__get",
+        "operationId": "import_job_status_api_v1_import_export_import__entity___job_id__get",
         "parameters": [
           {
             "in": "path",
@@ -5834,14 +6279,14 @@
         ],
         "summary": "Import Job Status",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/import/{entity}/{job_id}/errors": {
+    "/api/v1/import_export/import/{entity}/{job_id}/errors": {
       "get": {
         "description": "Download the failed-rows CSV (original values plus row/field/message).",
-        "operationId": "import_error_report_api_v1_import__entity___job_id__errors_get",
+        "operationId": "import_error_report_api_v1_import_export_import__entity___job_id__errors_get",
         "parameters": [
           {
             "in": "path",
@@ -5893,14 +6338,14 @@
         ],
         "summary": "Import Error Report",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
-    "/api/v1/import/{entity}/{job_id}/run": {
+    "/api/v1/import_export/import/{entity}/{job_id}/run": {
       "post": {
         "description": "Run the confirmed import through the single write path (§20).",
-        "operationId": "run_import_job_api_v1_import__entity___job_id__run_post",
+        "operationId": "run_import_job_api_v1_import_export_import__entity___job_id__run_post",
         "parameters": [
           {
             "in": "path",
@@ -5958,7 +6403,7 @@
         ],
         "summary": "Run Import Job",
         "tags": [
-          "transfer"
+          "import_export"
         ]
       }
     },
@@ -6370,6 +6815,66 @@
         ]
       }
     },
+    "/api/v1/meta/frontend-modules": {
+      "get": {
+        "description": "Return the tenant's enabled runtime frontend modules (§17.5).",
+        "operationId": "read_frontend_modules_api_v1_meta_frontend_modules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrontendModulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Enabled bundles unchanged (ETag match)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Frontend Modules",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/meta/languages": {
+      "get": {
+        "description": "Kernel language registry with the tenant default language, the allowed-language restriction, and the resolved language for the caller (user, tenant default, Accept-Language, then English).",
+        "operationId": "list_languages_api_v1_meta_languages_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LanguageListOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the supported languages",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
     "/api/v1/meta/navigation": {
       "get": {
         "description": "Return the caller's menu: visible entities grouped by module section (§12).",
@@ -6395,6 +6900,196 @@
           }
         ],
         "summary": "Read Navigation",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/meta/string-overrides": {
+      "get": {
+        "description": "Return this tenant's ``string_override`` rows for admin management.",
+        "operationId": "list_string_overrides_api_v1_meta_string_overrides_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StringOverrideResponse"
+                  },
+                  "title": "Response List String Overrides Api V1 Meta String Overrides Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the tenant's per-language string overrides",
+        "tags": [
+          "customization"
+        ]
+      },
+      "post": {
+        "description": "Store a per-language label/string override (tenant admin only).",
+        "operationId": "create_string_override_api_v1_meta_string_overrides_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StringOverrideCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StringOverrideResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid target, language or value."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Override one string for this tenant in one language",
+        "tags": [
+          "customization"
+        ]
+      }
+    },
+    "/api/v1/meta/string-overrides/{override_id}": {
+      "delete": {
+        "description": "Delete a ``string_override`` row by id.",
+        "operationId": "delete_string_override_api_v1_meta_string_overrides__override_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "override_id",
+            "required": true,
+            "schema": {
+              "title": "Override Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown string override."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Discard one per-language string override",
+        "tags": [
+          "customization"
+        ]
+      }
+    },
+    "/api/v1/meta/strings": {
+      "get": {
+        "description": "Merged ``string_override`` values keyed by catalog key or metadata path for the requested language (requested, then base language). The web app layers these over the static catalogs so a tenant admin can override any string for their tenant only.",
+        "operationId": "read_strings_api_v1_meta_strings_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "language",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Language"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StringsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Show the tenant's string overrides for one language",
         "tags": [
           "meta"
         ]
@@ -8075,7 +8770,7 @@
     },
     "/api/v1/modules/{name}/disable": {
       "post": {
-        "description": "Disable a module, keeping its data so it can be re-enabled.\n\nDisabling previews every enabled module that would also be disabled\n(dependents plus ``auto_install`` bridges whose triggers break) and\nneeds ``force=true`` to proceed while others are affected; ``core``\nis always enabled and cannot be disabled.",
+        "description": "Disable a module, keeping its data so it can be re-enabled.\n\nDisabling previews every enabled module that would also be disabled\n(dependents plus ``auto_install`` bridges whose triggers break) and\nneeds ``force=true`` to proceed while others are affected.",
         "operationId": "disable_module_api_v1_modules__name__disable_post",
         "parameters": [
           {
@@ -8662,7 +9357,7 @@
         ]
       },
       "post": {
-        "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables ``core`` plus the requested modules through the activation\nplanner, creates the admin as a Supabase Auth user through the Auth\nAdmin API, and returns the generated password **once** — it is never\nstored or logged. Re-running with the same slug fails with 409.",
+        "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables the requested modules through the activation planner, creates\nthe admin as a Supabase Auth user through the Auth Admin API, and\nreturns the generated password **once** — it is never stored or logged.\nRe-running with the same slug fails with 409. The kernel needs no\nenablement and is never listed.",
         "operationId": "platform_create_tenant_api_v1_platform_tenants_post",
         "requestBody": {
           "content": {
@@ -11079,6 +11774,90 @@
         "summary": "Delete Share",
         "tags": [
           "shares"
+        ]
+      }
+    },
+    "/api/v1/tenants/current": {
+      "get": {
+        "description": "Tenant default language and allowed-language restriction.",
+        "operationId": "read_current_tenant_api_v1_tenants_current_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLanguageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Show the tenant's language settings",
+        "tags": [
+          "tenants"
+        ]
+      },
+      "patch": {
+        "description": "Tenant admin only: change the default language and/or restrict the allowed languages. The default must itself be allowed.",
+        "operationId": "update_current_tenant_api_v1_tenants_current_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTenantLanguageIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TenantLanguageOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Unsupported language or default outside the allowed set."
+          },
+          "401": {
+            "description": "Missing or invalid token."
+          },
+          "403": {
+            "description": "Missing an admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update the tenant's language settings",
+        "tags": [
+          "tenants"
         ]
       }
     },

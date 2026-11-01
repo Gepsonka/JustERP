@@ -3,8 +3,6 @@ name: masterdata
 title: Master Data
 version: 0.1.0
 python_package: erp_masterdata
-depends:
-  - core >=0.1
 application: false
 category: Master data
 summary: "Shared reference data every business module builds on: currencies with exchange rates and rounding rules, units of measure with conversions, and countries."

@@ -58,11 +58,19 @@ def ordered_closure(targets: Sequence[str], manifests: Mapping[str, ModuleManife
 
     Raises :class:`PlatformModuleError` for malformed names, unknown
     modules, or unresolvable dependencies — before any name reaches the
-    filesystem or SQL.
+    filesystem or SQL. Naming ``core`` is an error: the kernel is never
+    installed.
     """
+    from erp_core.kernel import KERNEL_NAME
+
     for name in targets:
         if not is_valid_module_name(name):
             raise PlatformModuleError(f"invalid module name: {name!r}")
+        if name == KERNEL_NAME:
+            raise PlatformModuleError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from the module list."
+            )
         if name not in manifests:
             raise PlatformModuleError(f"unknown module: {name!r}")
     try:
@@ -75,11 +83,15 @@ def ordered_closure(targets: Sequence[str], manifests: Mapping[str, ModuleManife
         name = stack.pop()
         if name in wanted:
             continue
+        if name == KERNEL_NAME:
+            continue  # implicit kernel dependency (§9.11).
         manifest = manifests.get(name)
         if manifest is None:
             raise PlatformModuleError(f"unknown module: {name!r}")
         wanted.add(name)
         for req in (*manifest.requirements, *manifest.optional_requirements):
+            if req.name == KERNEL_NAME:
+                continue  # implicit kernel dependency (§9.11).
             if req.name not in manifests:
                 if any(req.name == r.name for r in manifest.requirements):
                     raise PlatformModuleError(f"module {name!r} needs missing module {req.name!r}")
@@ -98,13 +110,22 @@ async def ensure_modules(
 
     ``conn`` is an owner-level connection (sees every tenant, bypasses
     RLS like the CLI). ``names`` must already be in dependency order (see
-    :func:`ordered_closure`). Returns per-module outcomes plus warning
-    lines (orphaned/revived customizations). Fail-fast: every targeted
-    module is checksum-verified before anything is applied.
+    :func:`ordered_closure`). The kernel syncs separately via
+    ``erp kernel sync`` (never through this path). Returns per-module
+    outcomes plus warning lines (orphaned/revived customizations).
+    Fail-fast: every targeted module is checksum-verified before anything
+    is applied.
     """
+    from erp_core.kernel import KERNEL_NAME
+
     for name in names:
         if not is_valid_module_name(name):
             raise PlatformModuleError(f"invalid module name: {name!r}")
+        if name == KERNEL_NAME:
+            raise PlatformModuleError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); sync it with 'erp kernel sync'."
+            )
     targets = [(name, modules_dir / name / "migrations") for name in names]
     await verify_module_migrations(conn, targets)
     outcomes: dict[str, ModuleOutcome] = {}

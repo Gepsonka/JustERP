@@ -1,8 +1,9 @@
 import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowDown, ArrowUp, Download, MoreHorizontal, Upload } from "lucide-react";
-import { fieldLabel, stateStyleTone } from "@justerp/engine";
+import { ArrowDown, ArrowUp, MoreHorizontal } from "lucide-react";
+import { Slot, fieldLabel, stateStyleTone, frontendRegistry } from "@justerp/engine";
+import type { FrontendRegistry } from "@justerp/engine";
 import {
   flexRender,
   getCoreRowModel,
@@ -52,8 +53,6 @@ import {
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
-import { ExportDialog } from "../transfer/ExportDialog.js";
-import { ImportDialog } from "../transfer/ImportDialog.js";
 import { reportError } from "../app/reportError.js";
 
 interface ColumnSpec {
@@ -207,18 +206,18 @@ function useMediaQuery(query: string): boolean {
 
 export interface ListViewProps {
   entity: string;
+  /** Registry the list toolbar slot reads (tests pass an isolated one). */
+  registry?: FrontendRegistry;
 }
 
 /** Metadata-driven list: columns, filters and sort all come from metadata. */
-export function ListView({ entity }: ListViewProps): JSX.Element {
+export function ListView({ entity, registry }: ListViewProps): JSX.Element {
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "list");
   // Live updates arrive as invalidation hints and refetch through the API.
   useRealtimeInvalidation({ entities: [entity] });
   const [inputs, setInputs] = useState<Record<string, string>>({});
   const [sorting, setSorting] = useState<SortingState>([]);
-  const [importOpen, setImportOpen] = useState(false);
-  const [exportOpen, setExportOpen] = useState(false);
   const deferredInputs = useDeferredValue(inputs);
   const deferredSorting = useDeferredValue(sorting);
 
@@ -294,21 +293,35 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
 
   return (
     <section aria-label={meta.label}>
-      {/* Wrapping header: the buttons flex-wrap so Import/Export stay
-          reachable on a 375px viewport. */}
+      {/* Wrapping header: the buttons flex-wrap so the toolbar stays
+          reachable on a 375px viewport. List actions arrive through
+          `{entity}.list.toolbar`: contributing modules render there,
+          and an empty slot renders nothing. */}
       <div className="mb-1 flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <h1 className="break-words text-2xl font-semibold tracking-tight">{meta.label}</h1>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
-            <Upload className="size-4" aria-hidden="true" />
-            Import
-          </Button>
-          <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
-            <Download className="size-4" aria-hidden="true" />
-            Export
-          </Button>
+          <ErrorBoundary
+            name="list-toolbar"
+            onError={(error) =>
+              reportError(error, {
+                route: window.location.pathname,
+                entity,
+                boundary: "list-toolbar",
+              })
+            }
+          >
+            <Slot
+              name={`${entity}.list.toolbar`}
+              registry={registry ?? frontendRegistry}
+              entity={entity}
+              entityLabel={meta.label}
+              columns={specs.map((spec) => ({ name: spec.field, label: spec.label }))}
+              filters={filters}
+              orderBy={orderBy}
+            />
+          </ErrorBoundary>
           <ErrorBoundary
             name="customize-dialog"
             onError={(error) =>
@@ -382,21 +395,6 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
         orderBy={orderBy}
         sorting={sorting}
         onSortingChange={setSorting}
-      />
-      <ImportDialog
-        entity={entity}
-        entityLabel={meta.label}
-        open={importOpen}
-        onOpenChange={setImportOpen}
-      />
-      <ExportDialog
-        entity={entity}
-        entityLabel={meta.label}
-        columns={specs.map((spec) => ({ name: spec.field, label: spec.label }))}
-        filters={filters}
-        orderBy={orderBy}
-        open={exportOpen}
-        onOpenChange={setExportOpen}
       />
     </section>
   );

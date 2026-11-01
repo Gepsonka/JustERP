@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
-import { ApiError, useSessionStore, useUiStore } from "@justerp/engine";
+import { ApiError, useI18n, useSessionStore, useUiStore } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -40,6 +40,7 @@ export function TenantSwitcherDialog({
 }: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
   const queryClient = useQueryClient();
+  const { t } = useI18n();
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -84,14 +85,14 @@ export function TenantSwitcherDialog({
       clearLinkLabelCache();
       setSelected(null);
       onOpenChange(false);
-      pushToast({ title: "Tenant switched", variant: "success" });
+      pushToast({ title: t("shell.nav.tenant_switched"), variant: "success" });
     } catch (caught) {
       setError(
         caught instanceof ApiError
           ? caught.message
           : caught instanceof Error
             ? caught.message
-            : "Could not switch tenant.",
+            : t("shell.nav.tenant_switch_failed"),
       );
     } finally {
       setPending(false);
@@ -109,16 +110,16 @@ export function TenantSwitcherDialog({
         onOpenChange(next);
       }}
     >
-      <DialogContent aria-label="Switch tenant">
+      <DialogContent aria-label={t("shell.nav.switch_tenant")}>
         <DialogHeader>
-          <DialogTitle>Switch tenant</DialogTitle>
-          <DialogDescription>Pick one of your memberships to switch to it.</DialogDescription>
+          <DialogTitle>{t("shell.nav.tenant_title")}</DialogTitle>
+          <DialogDescription>{t("shell.nav.tenant_description")}</DialogDescription>
         </DialogHeader>
-        {tenantsQuery.isPending && <p role="status">Loading memberships…</p>}
+        {tenantsQuery.isPending && <p role="status">{t("shell.nav.tenant_loading")}</p>}
         {tenantsQuery.isError && (
           <div>
             <p role="alert" className="text-sm text-destructive">
-              Could not load your tenants.
+              {t("shell.nav.tenant_load_failed")}
             </p>
             <Button
               type="button"
@@ -127,22 +128,25 @@ export function TenantSwitcherDialog({
               className="mt-2"
               onClick={() => void tenantsQuery.refetch()}
             >
-              Retry
+              {t("shell.nav.retry")}
             </Button>
           </div>
         )}
         {tenantsQuery.data !== undefined && (
-          <form aria-label="Switch tenant" onSubmit={(event) => void onSwitch(event)}>
+          <form
+            aria-label={t("shell.nav.switch_tenant")}
+            onSubmit={(event) => void onSwitch(event)}
+          >
             <fieldset>
-              <legend className="text-sm font-medium">Your tenants</legend>
+              <legend className="text-sm font-medium">{t("shell.nav.tenant_yours")}</legend>
               {memberships.length === 1 && (
-                <p className="mt-1 text-sm text-muted-foreground">This is your only tenant.</p>
+                <p className="mt-1 text-sm text-muted-foreground">{t("shell.nav.tenant_only")}</p>
               )}
               <RadioGroup
                 value={selected ?? ""}
                 onValueChange={setSelected}
                 className="mt-2 flex flex-col gap-1"
-                aria-label="Your tenants"
+                aria-label={t("shell.nav.tenant_yours")}
               >
                 {memberships.map((member) => (
                   <div key={member.id}>
@@ -159,7 +163,9 @@ export function TenantSwitcherDialog({
                         {member.name}{" "}
                         <span className="text-xs text-muted-foreground">({member.slug})</span>
                         {member.current && (
-                          <span className="ml-1 text-xs text-muted-foreground">(current)</span>
+                          <span className="ml-1 text-xs text-muted-foreground">
+                            {t("shell.nav.tenant_current")}
+                          </span>
                         )}
                       </span>
                     </Label>
@@ -174,10 +180,10 @@ export function TenantSwitcherDialog({
             )}
             <DialogFooter className="mt-3">
               <Button type="button" variant="outline" disabled={pending} onClick={close}>
-                Cancel
+                {t("shell.nav.tenant_cancel")}
               </Button>
               <Button type="submit" disabled={switchDisabled}>
-                {pending ? "Switching…" : "Switch"}
+                {pending ? t("shell.nav.tenant_switching") : t("shell.nav.tenant_switch")}
               </Button>
             </DialogFooter>
           </form>
@@ -187,9 +193,10 @@ export function TenantSwitcherDialog({
   );
 }
 
-function shortTenant(id: string | null): string {
-  if (id === null || id === "") return "No tenant";
-  return id.length > 13 ? `${id.slice(0, 8)}…` : id;
+function ShortTenant({ id }: { id: string | null }): JSX.Element {
+  const { t } = useI18n();
+  if (id === null || id === "") return <>{t("shell.nav.tenant_none")}</>;
+  return <>{id.length > 13 ? `${id.slice(0, 8)}…` : id}</>;
 }
 
 function initials(name: string | null): string {
@@ -210,6 +217,7 @@ function initials(name: string | null): string {
  */
 export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const tenantsQuery = useQuery({
     queryKey: ["session", "tenants"],
@@ -222,13 +230,17 @@ export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element
 
   return (
     <div className="flex items-center gap-2">
-      <span aria-label="Active tenant" title={tenantId ?? undefined} className="sr-only">
-        {tenantId ?? "No tenant"}
+      <span
+        aria-label={t("shell.nav.tenant_active")}
+        title={tenantId ?? undefined}
+        className="sr-only"
+      >
+        <ShortTenant id={tenantId} />
       </span>
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label="Switch tenant"
+        aria-label={t("shell.nav.switch_tenant")}
         onClick={() => {
           setOpen(true);
           onOpen?.();
@@ -243,12 +255,12 @@ export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element
         </span>
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-sidebar-foreground">
-            {current?.name ?? shortTenant(tenantId)}
+            {current?.name ?? <ShortTenant id={tenantId} />}
           </span>
           {/* NB: `/70` modifiers do not apply to var-based token colors in
               Tailwind 3 (nothing is generated); `opacity-70` dims instead. */}
           <span className="block truncate text-xs text-sidebar-foreground opacity-70">
-            {current?.slug ?? shortTenant(tenantId)}
+            {current?.slug ?? <ShortTenant id={tenantId} />}
           </span>
         </span>
         <ChevronsUpDown

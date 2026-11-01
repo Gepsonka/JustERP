@@ -3,7 +3,7 @@ name = "erp-cli"
 version = "0.1.0"
 description = "erp modules / tenant / metadata commands"
 requires-python = ">=3.12"
-dependencies = ["erp-core", "typer>=0.12", "asyncpg>=0.29", "pyyaml>=6", "jsonschema>=4.26.0", "packaging>=24"]
+dependencies = ["erp-core", "typer>=0.12", "asyncpg>=0.29", "pyyaml>=6", "packaging>=24"]
 
 [project.scripts]
 erp = "erp_cli.cli:app"

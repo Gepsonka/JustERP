@@ -13,10 +13,12 @@ cached field list.
 from __future__ import annotations
 
 import hashlib
+from typing import Any
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.i18n.metadata_labels import label_catalogs, localize_compiled_entity
 from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compiled_entity
 from erp_core.permissions import (
     PermissionBundle,
@@ -29,14 +31,15 @@ from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
+from erp_api.i18n import fetch_string_overrides, resolve_request_language
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
 
 async def _compiled_for_request(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
-) -> tuple[CompiledEntity, str]:
+    entity: str, ctx: CurrentContext, tx: TransactionContext, request: Request
+) -> tuple[dict[str, Any], str, str]:
     # ``read`` on the entity gates the compiled document (issue #26); the
     # field list is filtered to the caller's permlevels. A module profile
     # blocking the entity's module denies first (issue #92).
@@ -63,8 +66,30 @@ async def _compiled_for_request(
     filtered = document.model_copy(
         update={"fields": [item for item in document.fields if item.name in allowed]}
     )
+    # Labels resolve at the edge (issue #254 §4): tenant overrides, then
+    # catalogs keyed by metadata path, then the compiled source text. The
+    # shared compiled cache is never multiplied by language; the language
+    # joins the ETag instead, so each language caches separately.
+    try:
+        user_id = UUID(ctx.user_id)
+    except ValueError:
+        user_id = None
+    language = await resolve_request_language(
+        tx.connection,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=user_id,
+        accept_language=request.headers.get("accept-language"),
+    )
+    overrides = await fetch_string_overrides(tx.connection, entity_key=entity, language=language)
+    localized = localize_compiled_entity(
+        filtered.model_dump(mode="json"),
+        entity_key=entity,
+        language=language,
+        catalogs=label_catalogs(entity, language),
+        overrides=overrides,
+    )
     roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
-    return filtered, f"{etag}.{roles_suffix}"
+    return localized, f"{etag}.{roles_suffix}.{language}", language
 
 
 async def _bundle_for_request(
@@ -95,11 +120,11 @@ async def read_entity_metadata(
     entity: str, request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> CompiledEntity | Response:
     """Return the compiled metadata document for one entity (§7.5, §12)."""
-    document, etag = await _compiled_for_request(entity, ctx, tx)
+    document, etag, language = await _compiled_for_request(entity, ctx, tx, request)
     cached = _not_modified_response(request, etag)
     if cached is not None:
         return cached
-    return JSONResponse(content=document.model_dump(mode="json"), headers={"ETag": etag})
+    return JSONResponse(content=document, headers={"ETag": etag, "Content-Language": language})
 
 
 @router.get(
@@ -114,11 +139,16 @@ async def read_entity_view(
     entity: str, view_type: str, request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> CompiledView | Response:
     """Return one compiled view layout for an entity (§12)."""
-    document, etag = await _compiled_for_request(entity, ctx, tx)
-    view = document.views.get(view_type)
+    document, etag, language = await _compiled_for_request(entity, ctx, tx, request)
+    views = document.get("views", {}) if isinstance(document, dict) else {}
+    view = views.get(view_type)
     if view is None:
-        raise errors.NotFound(f"Unknown view {entity!r} type {view_type!r}")
+        raise errors.NotFound(
+            f"Unknown view {entity!r} type {view_type!r}",
+            code="not_found",
+            params={"entity": entity},
+        )
     cached = _not_modified_response(request, etag)
     if cached is not None:
         return cached
-    return JSONResponse(content=view.model_dump(mode="json"), headers={"ETag": etag})
+    return JSONResponse(content=view, headers={"ETag": etag, "Content-Language": language})

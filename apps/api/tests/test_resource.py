@@ -617,9 +617,11 @@ async def test_duplicate_email_returns_409_with_documented_series_gap(
     assert body["type"] == "conflict"
     assert body["details"]["constraint"] == "uq_widget_tenant_id_email"
     assert body["details"]["field"] == "email"
-    assert body["errors"] == [{"field": "email", "code": "duplicate", "message": "already exists"}]
-    assert "email" in body["title"]
-    assert WIDGET in body["title"]
+    assert body["errors"] == [
+        {"field": "email", "code": "duplicate", "message": "This email is already in use."}
+    ]
+    assert "email" in body["detail"]
+    assert WIDGET in body["detail"]
 
     admin = await _admin()
     try:
@@ -671,7 +673,11 @@ async def test_patch_duplicate_email_returns_409_unchanged(seed: dict[str, Any])
     assert conflicted.json()["details"]["constraint"] == "uq_widget_tenant_id_email"
     assert conflicted.json()["details"]["field"] == "email"
     assert conflicted.json()["errors"] == [
-        {"field": "email", "code": "duplicate", "message": "already exists"}
+        {
+            "field": "email",
+            "code": "duplicate",
+            "message": "This email is already in use.",
+        }
     ]
 
     reread = await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{beta['id']}")
@@ -723,9 +729,13 @@ def test_unique_conflict_generic_when_untellable() -> None:
 
 def test_data_violation_error_with_and_without_column() -> None:
     with_column = data_violation_error("t99.Widget", column="status")
-    assert with_column.field_errors == [{"field": "status", "message": "rejected by the database"}]
+    assert with_column.field_errors == [
+        {"field": "status", "code": "invalid", "message": "rejected by the database"}
+    ]
     generic = data_violation_error("t99.Widget", column=None)
-    assert generic.field_errors == [{"field": "body", "message": "rejected by the database"}]
+    assert generic.field_errors == [
+        {"field": "body", "code": "invalid", "message": "rejected by the database"}
+    ]
 
 
 def test_reraise_db_error_maps_and_passes_through() -> None:
@@ -854,7 +864,8 @@ async def test_value_error_hook_is_400_and_rolls_back(seed: dict[str, Any]) -> N
     assert response.status_code == 400, response.text
     body = response.json()
     assert body["type"] == "validation_error"
-    assert body["title"] == "bad company name"
+    assert body["title"] == "Invalid request"
+    assert body["detail"] == "bad company name"
 
     admin = await _admin()
     try:

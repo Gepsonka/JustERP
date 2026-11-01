@@ -19,6 +19,8 @@ members = [
   "modules/printing",
   "modules/sales",
   "modules/webhooks",
+  "modules/import_export",
+  "modules/config_as_code",
   "packages/erp-core",
   "packages/erp-remote-sdk",
   "tools/bench",

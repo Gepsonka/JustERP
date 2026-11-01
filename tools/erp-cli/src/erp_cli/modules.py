@@ -84,6 +84,22 @@ async def _ensure_many(
         await conn.close()
 
 
+def _run_kernel_sync(database_url: str, root: Path) -> None:
+    """Best-effort kernel sync before module installs (fresh DBs need it)."""
+    from erp_core.kernel.sync import sync_kernel_metadata
+    from erp_core.metadata.sync import MetadataError as _MetadataError
+
+    try:
+        result = asyncio.run(sync_kernel_metadata(database_url=database_url, repo_root=root))
+    except _MetadataError as exc:
+        raise typer.BadParameter(f"kernel sync failed: {exc}") from exc
+    if result.changed:
+        typer.echo(
+            f"kernel: synced ({result.entities} entities,"
+            f" {result.fields} fields, version {result.version})"
+        )
+
+
 def _echo_outcome(verb: str, name: str, applied: int, total: int, result: SyncResult) -> None:
     if applied or result.changed:
         typer.echo(
@@ -122,6 +138,11 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
         wanted = sorted(manifests)
     elif name:
         validate_module_name(name)
+        if name == "core":
+            raise typer.BadParameter(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); sync it with 'erp kernel sync'."
+            )
         if name not in manifests:
             raise typer.BadParameter(f"unknown module: {name!r}")
         wanted = [name]
@@ -135,6 +156,11 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
 
 
 def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) -> None:
+    # The kernel syncs separately (``erp kernel sync``): installing modules
+    # never writes a ``core`` row. ``install --all`` also ensures the kernel
+    # metadata is present, so a fresh database serves kernel entities.
+    if len(ordered) > 1 or (ordered and ordered != ["core"]):
+        _run_kernel_sync(database_url, root)
     try:
         outcomes, warnings = asyncio.run(_ensure_many(ordered, database_url, root))
     except MigrationChecksumError as exc:
@@ -315,7 +341,7 @@ async def _fetch_lists(
 
 @modules_app.command("install")
 def install(
-    name: str | None = typer.Argument(None, help="Module name, e.g. core"),
+    name: str | None = typer.Argument(None, help="Module name, e.g. crm"),
     all_modules: bool = typer.Option(
         False, "--all", help="Install every available module in dependency order"
     ),
@@ -365,3 +391,152 @@ def upgrade(
     old_versions = asyncio.run(_fetch_versions(url, ordered))
     _run_ensure("upgraded", ordered, url, root)
     asyncio.run(_run_upgrade_hooks(url, ordered, old_versions, root))
+
+
+@modules_app.command("publish-frontend")
+def publish_frontend(
+    name: str = typer.Argument(..., help="Module name, e.g. crm"),
+    bundle_dir: str = typer.Option(
+        "",
+        "--bundle-dir",
+        help="Directory holding bundle.json (default: modules/<name>/frontend/dist)",
+    ),
+    sign_key_file: str = typer.Option(
+        "",
+        "--sign-key-file",
+        help="Ed25519 private key (PEM) to sign the bundle entry with",
+    ),
+    key_id: str = typer.Option(
+        "",
+        "--key-id",
+        envvar="JUSTERP_FRONTEND_SIGNING_KEY_ID",
+        help="Key id recorded in the signature (defaults to $JUSTERP_FRONTEND_SIGNING_KEY_ID)",
+    ),
+    database_url: str = typer.Option(
+        "",
+        "--database-url",
+        envvar="DATABASE_URL",
+        help="Postgres URL (defaults to $DATABASE_URL)",
+    ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        envvar="JUSTERP_REPO_ROOT",
+        help="Repo root holding modules/ (default: this checkout).",
+    ),
+) -> None:
+    """Validate a frontend bundle and publish it to a running platform.
+
+    The bundle (built with ``pnpm --filter <pkg> build:bundle``) is
+    validated exactly like the Platform API install job validates it —
+    manifest, platform range, sizes, SHA-384 of every file, then the
+    Ed25519 signature — copied into the bundle store
+    (``$JUSTERP_FRONTEND_BUNDLES_DIR``) and recorded in
+    ``meta.frontend_bundle``. The API and the CLI must point at the same
+    store directory (a shared volume in production) or the serving route
+    cannot find the published files.
+    """
+    import json
+    from importlib import metadata as importlib_metadata
+
+    from erp_core.frontend import (
+        BundleError,
+        bundle_store_dir,
+        install_bundle_from_dir,
+        sign_entry_bytes,
+        signing_previous_public_key,
+        signing_public_key,
+        signing_settings,
+        upsert_bundle_row,
+    )
+
+    url = resolve_database_url(database_url)
+    root = _repo_root(repo_root_opt)
+    validate_module_name(name)
+    directory = (
+        Path(bundle_dir).expanduser()
+        if bundle_dir
+        else root / "modules" / name / "frontend" / "dist"
+    )
+    manifest_path = directory / "bundle.json"
+    if not manifest_path.is_file():
+        raise typer.BadParameter(
+            f"no bundle.json in {directory} (build it with"
+            f" `pnpm --filter <pkg> build:bundle` first)"
+        )
+    if sign_key_file:
+        try:
+            private_pem = Path(sign_key_file).expanduser().read_text(encoding="utf-8")
+        except OSError as exc:
+            raise typer.BadParameter(f"cannot read --sign-key-file: {exc}") from exc
+        try:
+            raw = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise typer.BadParameter(f"unreadable bundle.json: {exc}") from exc
+        if not isinstance(raw, dict):
+            raise typer.BadParameter("bundle.json must be a JSON object")
+        entry_rel = raw.get("entry")
+        if not isinstance(entry_rel, str) or not entry_rel:
+            raise typer.BadParameter("bundle.json needs a non-empty 'entry' string")
+        try:
+            entry_bytes = (directory / entry_rel).read_bytes()
+        except OSError as exc:
+            raise typer.BadParameter(f"cannot read bundle entry {entry_rel!r}: {exc}") from exc
+        try:
+            signature = sign_entry_bytes(entry_bytes, private_pem)
+        except BundleError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        raw["signature"] = {"keyId": key_id or "default", "value": signature}
+        manifest_path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+        typer.echo(f"module {name}: bundle entry signed (key id {raw['signature']['keyId']!r})")
+    try:
+        platform_version = importlib_metadata.version("erp-core")
+    except importlib_metadata.PackageNotFoundError as exc:
+        raise typer.BadParameter(
+            "cannot determine the platform version: package 'erp-core' is not installed"
+        ) from exc
+    required, _active_key_id, public_key = signing_settings()
+    public_pem = public_key or signing_public_key()
+    if sign_key_file and public_pem is None:
+        # The operator signs locally without a configured public key:
+        # verify against the key they just signed with.
+        from cryptography.hazmat.primitives import serialization
+
+        private_key = serialization.load_pem_private_key(
+            Path(sign_key_file).expanduser().read_bytes(), password=None
+        )
+        public_pem = (
+            private_key.public_key()
+            .public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            .decode("utf-8")
+        )
+    try:
+        manifest = install_bundle_from_dir(
+            directory,
+            module=name,
+            platform_version=platform_version,
+            root=bundle_store_dir(),
+            require_signature=required,
+            public_key_pem=public_pem,
+            previous_public_key_pem=signing_previous_public_key(),
+        )
+    except BundleError as exc:
+        raise typer.BadParameter(f"frontend bundle for {name!r} is invalid: {exc}") from exc
+
+    async def _record() -> None:
+        conn = await asyncpg.connect(url)
+        try:
+            await upsert_bundle_row(conn, manifest)
+        finally:
+            await conn.close()
+
+    try:
+        asyncio.run(_record())
+    except (OSError, asyncpg.PostgresError) as exc:
+        raise typer.BadParameter(f"cannot record the frontend bundle: {exc}") from exc
+    typer.echo(
+        f"module {name}: frontend bundle {manifest.version} published"
+        f" ({len(manifest.files)} file(s), entry {manifest.entry})"
+    )

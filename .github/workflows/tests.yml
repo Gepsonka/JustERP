@@ -33,6 +33,12 @@ on:
           Run the docs site build (broken links and anchors fail it)
         type: boolean
         default: false
+      i18n:
+        description: >
+          Run `erp i18n check` (catalog completeness, pseudo freshness,
+          no hard-coded strings in converted files)
+        type: boolean
+        default: false
       minimal:
         description: >
           Run the core-only distribution gate (no non-core content)
@@ -363,6 +369,21 @@ jobs:
             apps/web/test-results
           retention-days: 7
 
+  i18n:
+    if: inputs.i18n
+    name: i18n catalog and string check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      - run: uv sync --all-packages --all-groups
+      - name: erp i18n check (catalogs, pseudo freshness, converted files)
+        run: uv run --no-sync erp i18n check
+
   docs:
     if: inputs.docs
     name: docs (docusaurus build)
@@ -383,7 +404,7 @@ jobs:
 
   minimal:
     if: inputs.minimal
-    name: minimal distribution (core-only gate)
+    name: minimal distribution (kernel-only gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -394,8 +415,8 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build minimal distribution (offline)
-        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
-      - name: assert no non-core module content
+        run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
+      - name: assert no module content (kernel only)
         run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
 
   standard:
@@ -411,7 +432,7 @@ jobs:
           enable-cache: true
       - run: uv sync --all-packages --all-groups
       - name: build standard distribution (offline)
-        run: uv run erp build --manifest examples/core-only/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
+        run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
       - name: assert only listed modules present
         run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
 

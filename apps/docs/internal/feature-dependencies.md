@@ -32,8 +32,8 @@ manifest-declared entries first, then each `Module.register` merges its
 callable and Python probe via `ctx.features.provide` (same-module merges,
 cross-module duplicates fail). The kernel registers its own flags
 (`attachments.upload` gated on `S3_ENDPOINT_URL`, `views.kanban`,
-`views.calendar`, `comments`, `themes`) from `CoreModule.register`
-through the same call — kernel code never names a module's feature.
+`views.calendar`, `comments`, `themes`) from `erp_core.kernel.features.register_kernel_features`
+through the same registry — the kernel is not a module and never names one.
 
 ## Availability is computed per tenant
 
