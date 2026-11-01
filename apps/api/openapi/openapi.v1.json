@@ -1606,6 +1606,127 @@
         "title": "LedgerConfig",
         "type": "object"
       },
+      "MadeRef": {
+        "description": "Pointer to one document read or created by the action.",
+        "properties": {
+          "id": {
+            "description": "Document id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Document name (naming-series value)",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MadeRef",
+        "type": "object"
+      },
+      "MakeReceiptLine": {
+        "additionalProperties": false,
+        "description": "One requested receipt quantity, against one order line.",
+        "properties": {
+          "purchase_order_line": {
+            "description": "Order line id to receive against",
+            "format": "uuid",
+            "title": "Purchase Order Line",
+            "type": "string"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity to receive (over-receipt is refused)",
+            "title": "Qty"
+          }
+        },
+        "required": [
+          "purchase_order_line",
+          "qty"
+        ],
+        "title": "MakeReceiptLine",
+        "type": "object"
+      },
+      "MakeReceiptRequest": {
+        "additionalProperties": false,
+        "description": "Options for ``POST /orders/{id}/make-receipt``.\n\nOmit ``lines`` to receive everything still open; pass explicit lines\nfor a partial receipt. The warehouse is required: orders carry no\nwarehouse, so the call names where the goods land.",
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MakeReceiptLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Partial receipt lines (default: all remaining)",
+            "title": "Lines"
+          },
+          "posting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Receipt date (default today)",
+            "title": "Posting Date"
+          },
+          "warehouse": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target warehouse for the receipt",
+            "title": "Warehouse"
+          }
+        },
+        "title": "MakeReceiptRequest",
+        "type": "object"
+      },
+      "MakeReceiptResponse": {
+        "description": "The drafted receipt plus the order it receives against.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The approved order being received"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The created draft receipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "order"
+        ],
+        "title": "MakeReceiptResponse",
+        "type": "object"
+      },
       "MatrixCellSave": {
         "additionalProperties": false,
         "description": "Save one cell: the full 14-right grant for a role x level x owner.",
@@ -10052,6 +10173,77 @@
         "summary": "Sign out everywhere",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/purchasing/orders/{order_id}/make-receipt": {
+      "post": {
+        "description": "Draft one receipt for the open quantities of an Approved order.\n\nThe ``read`` grant on orders gates the route; the order itself loads\nthrough the generic read (record rules apply, so another tenant's\norder reads as 404), and the caller's ``write`` grant is judged\nagainst the loaded document — a Purchase User with an owner-only\nwrite grant receives only their own orders (403 otherwise). The\nreceipt is created through the single write path, so the receipt\n``create`` grant, validation, the audit trail and the outbox apply\nunchanged; the remainder is pre-checked here for a clear error, and\nthe submit hook enforces it authoritatively.",
+        "operationId": "purchasing_order_make_receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeReceiptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakeReceiptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not approved, over-receipt, or bad options"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "409": {
+            "description": "Order already fully received"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a receipt for an approved order",
+        "tags": [
+          "purchasing"
         ]
       }
     },

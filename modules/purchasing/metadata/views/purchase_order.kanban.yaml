@@ -1,0 +1,17 @@
+# Purchase Order kanban board (ARCHITECTURE.md §17.1, issue #49). Columns
+# come from the approval workflow states, so the board stays in sync
+# with the flow; `column_order` only pins their left-to-right order and
+# `show_empty` keeps values with no cards visible as drop targets.
+view: PurchaseOrder.kanban
+entity: purchasing.PurchaseOrder
+type: kanban
+layout:
+  - kanban:
+      id: kb_purchase_orders
+      group_by: workflow_state
+      title_field: name
+      card_fields: [supplier, order_date, grand_total]
+      badge_fields: [status]
+      column_order: [Draft, Pending Approval, Approved, Rejected, Cancelled]
+      show_empty: true
+      card_limit: 20

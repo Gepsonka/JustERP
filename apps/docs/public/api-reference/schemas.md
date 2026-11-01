@@ -498,6 +498,49 @@ Required: `dimensions`, `amounts`
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
 
+## `MadeRef`
+
+Type: `object`
+
+Required: `id`, `name`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string (uuid)` |
+| `name` | `string` |
+
+## `MakeReceiptLine`
+
+Type: `object`
+
+Required: `purchase_order_line`, `qty`
+
+| Property | Type |
+| --- | --- |
+| `purchase_order_line` | `string (uuid)` |
+| `qty` | `number \| string` |
+
+## `MakeReceiptRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `lines` | `array[MakeReceiptLine] \| null` |
+| `posting_date` | `string (date) \| null` |
+| `warehouse` | `string (uuid) \| null` |
+
+## `MakeReceiptResponse`
+
+Type: `object`
+
+Required: `receipt`, `order`
+
+| Property | Type |
+| --- | --- |
+| `order` | `MadeRef` |
+| `receipt` | `MadeRef` |
+
 ## `MatrixCellSave`
 
 Type: `object`

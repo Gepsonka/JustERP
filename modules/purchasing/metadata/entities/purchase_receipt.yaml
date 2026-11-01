@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Receipt: what a supplier delivered against an approved order
+# (issue #49). Submittable with no approval workflow of its own:
+# submitting validates every line against the order's remaining
+# quantities, moves the order's `received_qty` (To Receive, then
+# Completed), and posts a Receipt `inventory.StockEntry` into the
+# receipt's warehouse through the engine create/submit services; the
+# created entry links back through `stock_entry`. Cancelling the receipt
+# cancels that entry (the ledger reverses) and gives the quantities back
+# to the order. Drafts may hold anything the write model allows — only
+# valid documents ever submit, like inventory's Stock Entry.
+entity: PurchaseReceipt
+module: purchasing
+table: purchasing.purchase_receipt
+label: Purchase Receipt
+submittable: true
+naming:
+  series: "PUR-RCT-.#####"
+search_fields: [name]
+fields:
+  - name: supplier
+    type: link
+    target: purchasing.Supplier
+    label: Supplier
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: purchase_order
+    type: link
+    target: purchasing.PurchaseOrder
+    label: Purchase order
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Target warehouse
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: stock_entry
+    type: link
+    target: inventory.StockEntry
+    label: Stock entry
+
+  - name: lines
+    type: table
+    target: purchasing.PurchaseReceiptLine
+    label: Lines

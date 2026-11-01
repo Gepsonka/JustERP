@@ -1,0 +1,15 @@
+# Supplier list view (ARCHITECTURE.md §7.4). Column elements carry stable
+# ids; new columns append new ids, never rename.
+view: Supplier.list
+entity: purchasing.Supplier
+type: list
+layout:
+  - table:
+      id: tbl_suppliers
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_supplier_name, field: supplier_name }
+      - column: { id: c_email, field: email }
+      - column: { id: c_phone, field: phone }
+      - column: { id: c_disabled, field: disabled }
