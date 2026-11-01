@@ -49,8 +49,10 @@ switching the CLI to the API later changes no behaviour.
 
 Secrets are never exported. A webhook subscription carries a reference
 such as `secret_ref: "env:WEBHOOK_SECRET_ORDERS_HOOK"` instead, resolved
-from the **target** environment when you plan or apply. A missing
-variable fails the plan before anything writes:
+from the **target** environment when you plan or apply. The variable
+name must start with `WEBHOOK_SECRET_` (any other name is refused, so a
+configuration can never read an unrelated variable of the server). A
+missing variable fails the plan before anything writes:
 
 ```bash
 export WEBHOOK_SECRET_ORDERS_HOOK="$(vault read -field secret ...)"

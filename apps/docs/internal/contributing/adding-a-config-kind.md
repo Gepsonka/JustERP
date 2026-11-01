@@ -79,7 +79,12 @@ kinds sort after by name in
   assignments, user permissions, shares and users stay out of every kind.
 - Secrets travel as `env:VAR_NAME` references resolved by
   `resolve_secret()` (explicit map, then the environment); values never
-  appear in exports, plans, reports, logs or errors.
+  appear in exports, plans, reports, logs or errors. The variable name
+  must start with one of the allowed prefixes (`SECRET_ENV_PREFIXES`,
+  `WEBHOOK_SECRET_` by default; pass `env_prefixes=` for a kind with its
+  own): the process environment of the API holds platform secrets on a
+  hosted service, so a reference to `DATABASE_URL` or a service key is
+  refused, never resolved.
 
 ## Tests and docs
 

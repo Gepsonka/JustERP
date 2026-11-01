@@ -24,6 +24,7 @@ from erp_core.config_kinds.registry import (
     unregister_config_kind,
 )
 from erp_core.config_kinds.safety import (
+    SECRET_ENV_PREFIXES,
     SECRET_REF_PREFIX,
     ConfigFileError,
     dump_yaml,
@@ -34,6 +35,7 @@ from erp_core.config_kinds.safety import (
 
 __all__ = [
     "KERNEL_KINDS",
+    "SECRET_ENV_PREFIXES",
     "SECRET_REF_PREFIX",
     "ApplyContext",
     "ConfigFileError",

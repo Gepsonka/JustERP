@@ -201,15 +201,23 @@ def test_resolve_secret_prefers_explicit_over_environment(
 ) -> None:
     """Explicit values win; the environment is the fallback; missing is None."""
     assert SECRET_REF_PREFIX == "env:"
-    monkeypatch.setenv("CONFIG_KINDS_TEST_VAR", "from-env")
-    assert resolve_secret("env:CONFIG_KINDS_TEST_VAR", None) == "from-env"
+    monkeypatch.setenv("WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR", "from-env")
+    assert resolve_secret("env:WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR", None) == "from-env"
     assert (
-        resolve_secret("env:CONFIG_KINDS_TEST_VAR", {"CONFIG_KINDS_TEST_VAR": "explicit"})
+        resolve_secret(
+            "env:WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR",
+            {"WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR": "explicit"},
+        )
         == "explicit"
     )
-    monkeypatch.delenv("CONFIG_KINDS_TEST_VAR")
-    assert resolve_secret("env:CONFIG_KINDS_TEST_VAR", None) is None
-    assert resolve_secret("env:CONFIG_KINDS_TEST_VAR", {"CONFIG_KINDS_TEST_VAR": ""}) is None
+    monkeypatch.delenv("WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR")
+    assert resolve_secret("env:WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR", None) is None
+    assert (
+        resolve_secret(
+            "env:WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR", {"WEBHOOK_SECRET_CONFIG_KINDS_TEST_VAR": ""}
+        )
+        is None
+    )
 
 
 def test_resolve_secret_rejects_bad_format() -> None:
@@ -256,3 +264,37 @@ def test_canonical_hash_is_stable() -> None:
     document = {"b": 1, "a": [3, 2], "id": "volatile", "created_at": "whenever"}
     assert hash_canonical(document) == hash_canonical({"a": [3, 2], "b": 1})
     assert canonicalize({"a": 1, "id": "x"}) == {"a": 1}
+
+
+@pytest.mark.parametrize(
+    "variable",
+    [
+        "DATABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "JUSTERP_WEBHOOK_SECRET_KEY",
+        "PATH",
+        "HOME",
+        "S3_SECRET_KEY",
+        "SECRET_WEBHOOK_X",
+        "NOT_WEBHOOK_SECRET_X",
+    ],
+)
+def test_secret_reference_cannot_name_a_platform_variable(
+    variable: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A config apply must never read an arbitrary variable of the API process."""
+    monkeypatch.setenv(variable, "platform-secret-value")
+    with pytest.raises(errors.ValidationError, match="not allowed"):
+        resolve_secret(f"env:{variable}", None)
+    # An explicit value for such a name does not make it acceptable: the name is the contract.
+    with pytest.raises(errors.ValidationError, match="not allowed"):
+        resolve_secret(f"env:{variable}", {variable: "explicit"})
+
+
+def test_secret_reference_prefix_is_overridable_per_kind(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MAILER_SECRET_SMTP", "smtp-secret")
+    assert resolve_secret("env:MAILER_SECRET_SMTP", None, env_prefixes=("MAILER_SECRET_",)) == (
+        "smtp-secret"
+    )
+    with pytest.raises(errors.ValidationError, match="not allowed"):
+        resolve_secret("env:MAILER_SECRET_SMTP", None)
