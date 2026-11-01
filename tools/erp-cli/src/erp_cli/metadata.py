@@ -127,8 +127,9 @@ async def _compile_all(
         tenants = await owner.fetch("select id, slug from core.tenant order by slug")
         entities = await owner.fetch(
             "select e.key from meta.entity e"
-            " join meta.installed_module i on i.name = e.module"
-            " where e.is_active and i.state = 'installed' order by e.key"
+            " left join meta.installed_module i on i.name = e.module"
+            " where e.is_active and (e.module = 'core' or i.state = 'installed')"
+            " order by e.key"
         )
         custom_targets = await owner.fetch(
             "select distinct tenant_id, target from meta.customization"

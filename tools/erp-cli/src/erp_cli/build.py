@@ -254,11 +254,8 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
     raw_modules = data.get("modules", [])
     if not isinstance(raw_modules, list):
         raise BuildError(f"{what} must set 'modules' to a list.")
-    if not raw_modules and extends is None:
-        raise BuildError(
-            f"{what} must set 'modules' to a non-empty list "
-            "(or 'extends' a named distribution; the kernel is implicit, ARCH 9.13)."
-        )
+    # An empty list means kernel-only (§9.11, issue #218): allowed for the
+    # minimal distribution and example.
     sources: list[ModuleSource] = []
     seen: set[str] = set()
     for entry in raw_modules:
