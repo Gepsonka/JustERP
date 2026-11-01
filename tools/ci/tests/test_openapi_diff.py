@@ -266,3 +266,54 @@ def test_cli_json_format_lists_changes(tmp_path: Path, capsys: pytest.CaptureFix
     payload = json.loads(capsys.readouterr().out)
     assert payload["breaking"] == []
     assert [c["kind"] for c in payload["non_breaking"]] == ["path_added"]
+
+
+# ---------------------------------------------------------------------------
+# Per-target gate (issue #221): --target labels the report, gate unchanged
+# ---------------------------------------------------------------------------
+
+
+def test_target_labels_text_and_json_output(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--target`` names the contract under comparison in both formats."""
+    base = _doc(paths={"/a": {"get": _op()}})
+    head = _doc(paths={"/a": {"get": _op()}})
+    base_file = _write(tmp_path, "base.json", base)
+    head_file = _write(tmp_path, "head.json", head)
+    assert (
+        diff_tool.main(["--base", str(base_file), "--head", str(head_file), "--target", "kernel"])
+        == 0
+    )
+    assert "target: kernel" in capsys.readouterr().out
+    assert (
+        diff_tool.main(
+            [
+                "--base",
+                str(base_file),
+                "--head",
+                str(head_file),
+                "--target",
+                "module:webhooks",
+                "--format",
+                "json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["target"] == "module:webhooks"
+    assert payload["breaking"] == []
+
+
+def test_target_gate_requires_bump_for_that_target(tmp_path: Path) -> None:
+    """The version-bump gate works per target with the same exit codes."""
+    base = _doc(paths={"/a": {"get": _op()}}, version="0.1.0")
+    breaking = _doc(paths={}, version="0.1.0")
+    bumped = _doc(paths={}, version="0.2.0")
+    base_file = _write(tmp_path, "base.json", base)
+    breaking_file = _write(tmp_path, "breaking.json", breaking)
+    bumped_file = _write(tmp_path, "bumped.json", bumped)
+    gate = ["--require-version-bump-on-breaking", "--target", "module:webhooks"]
+    assert diff_tool.main(["--base", str(base_file), "--head", str(breaking_file), *gate]) == 1
+    assert diff_tool.main(["--base", str(base_file), "--head", str(bumped_file), *gate]) == 0

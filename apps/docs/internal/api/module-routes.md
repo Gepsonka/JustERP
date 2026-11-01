@@ -56,11 +56,29 @@ python_package: erp_crm
 
 **2. Register the router.** Like hooks, services and controllers, routers
 are collected in the module's `register` method — there is no manifest
-field to learn. `prefix` is `""` or a `/`-led path with no trailing
-slash, unique per module; `tags` ride along into the tenant OpenAPI
-document. Registration is frozen after load, in module dependency order,
-exactly like the other registries. Duplicate `(module, prefix)` pairs
-are rejected.
+field to learn for the routes themselves. `prefix` is `""` or a `/`-led
+path with no trailing slash, unique per module; `tags` ride along into
+the tenant OpenAPI document. Registration is frozen after load, in module
+dependency order, exactly like the other registries. Duplicate
+`(module, prefix)` pairs are rejected.
+
+**2b. Declare a stable prefix (optional).** By default the router serves
+under `/api/v1/m/{module}/`. A module that needs a stable top-level path
+declares it in the manifest (`ARCHITECTURE.md` §9.11):
+
+```yaml
+# modules/webhooks/module.yaml
+api_prefix: /api/v1/webhooks
+```
+
+The router then serves under both mounts, with the same guards. Every
+declared prefix is validated at build time (`erp build`), at registry
+load, at router mount, and before any runtime enable or install —
+against the reserved `/api/v1/m/...` namespace, every kernel route, and
+every other module's prefix, in both containment directions. A collision
+names both owners and fails the build (or refuses the enable/install
+with `409` before changing anything). See
+`packages/erp-core/src/erp_core/modules/api_prefixes.py`.
 
 **3. Declare only the grant.** The mount supplies everything else:
 
@@ -108,17 +126,24 @@ the `tenant_id` filter inside the tenant's RLS-secured transaction.
   enabled set is cached for a few seconds (`ENABLED_MODULES_TTL_SECONDS`
   in `erp_api/module_routers.py`); tests that flip module state call
   `clear_module_enabled_cache()`.
-- **OpenAPI is per tenant.** Module routes appear in the tenant
-  `GET /api/v1/openapi.json` only for tenants that enabled the module,
-  tagged with the module name. The global `GET /openapi.json` never lists
-  them.
+- **OpenAPI is per tenant and per module.** Module routes appear in the
+  tenant `GET /api/v1/openapi.json` only for tenants that enabled the
+  module, tagged with the module name. The in-schema mounts (every stable
+  `api_prefix`) are also covered by the static contract: each module with
+  routes owns `apps/api/openapi/modules/<name>.json`, versioned by its
+  manifest `version`, while `kernel.v1.json` stays module-free —
+  excluding a module changes neither the kernel snapshot nor the kernel
+  version. The `openapi-contract` CI gate runs once per target; see the
+  _OpenAPI contract_ contributor page.
 - **The platform holds no business module code** (`ARCHITECTURE.md`
   §9.11). Discovery is entry points plus the manifest — nothing else.
   No package under `apps/`, `packages/` or `tools/` imports, depends on,
   or special-cases a business module; verify with
   `grep -rni crm apps/api/src apps/worker/src packages/*/src tools/*/src`
   (documentation examples excepted). A distribution without `crm`
-  installs nothing of it: no code, no routes, no OpenAPI paths.
+  installs nothing of it: no code, no routes, no OpenAPI paths — proven
+  per distribution by `tools/ci/check_minimal_distribution.py`, which
+  derives the module list from the repo instead of hardcoding names.
 
 ## Testing a module route
 
@@ -127,9 +152,10 @@ Prove the guarantees with a scratch module defined in the test itself
 through the real registry and asserts `200` with a grant, `403` without,
 `404` for a tenant without the module and for unknown modules,
 cross-tenant isolation, the rate limit, per-tenant OpenAPI inclusion and
-exclusion, and the mount dependencies). Registry behaviour (ordering,
-freezing, duplicate prefixes) is covered in
-`packages/erp-core/tests/test_modules_routers.py`.
+exclusion, and the mount dependencies). Registry behaviour (ordering, freezing, duplicate prefixes, prefix
+collisions) is covered in
+`packages/erp-core/tests/test_modules_routers.py` and
+`packages/erp-core/tests/api_prefix_collision_test.py`.
 
 The module's own route gets its own tests inside the module
 (`modules/crm/tests/test_crm_api.py` exercises the real installed
