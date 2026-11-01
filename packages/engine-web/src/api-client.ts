@@ -516,7 +516,13 @@ export function createApiClient(opts: ApiClientOptions) {
           : errorMessage(body, `Request failed: ${res.status}`);
       throw new ApiError(400, message, { fieldErrors });
     }
-    if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+    if (!res.ok) {
+      // 422, 5xx and friends: surface the server title so the form can
+      // show it (issue #272); only a real network failure (no response)
+      // gets the retry treatment.
+      const body = await parseBody(res);
+      throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
+    }
     return (await parseBody(res)) as T;
   }
 

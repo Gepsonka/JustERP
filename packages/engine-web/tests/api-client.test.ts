@@ -526,3 +526,21 @@ describe("lifecycle actions (issue #272)", () => {
     for (const key of seen) expect(key.length).toBeGreaterThan(0);
   });
 });
+
+describe("server error messages (issue #272)", () => {
+  it("surfaces the server title for unexpected statuses", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({ title: "hook exploded" }, { status: 500 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.runTransition("sales.SalesOrder", "1", "submit", { version: 2 }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(500);
+    expect((error as ApiError).message).toBe("hook exploded");
+  });
+});
