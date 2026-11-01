@@ -11,6 +11,7 @@ summary: "Shared reference data every business module builds on: currencies with
 icon: Database
 provides:
   entities: [Currency, CurrencyRate, Uom, UomConversion, Country]
+  features: [masterdata.currency, masterdata.uom]
 navigation:
   - label: Currencies
     icon: Coins

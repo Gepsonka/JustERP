@@ -113,7 +113,22 @@ if currency is not None:
     )
 ```
 
-Depending on master data is optional by design:
+Depending on master data is optional by design. Masterdata provides two
+features, `masterdata.currency` and `masterdata.uom`; declare the ones you
+use in `module.yaml` (see [Feature dependencies](/authoring/features)):
+
+```yaml
+optional_depends: [masterdata >=0.1]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Convert totals to the company currency
+```
+
+Then ask at run time with `await ctx.features.available("masterdata.currency")`
+or fetch the service with `ctx.services.optional("masterdata.currency")`
+(`None` when masterdata is absent); `erp build` lists the degradation when
+a build leaves masterdata out.
 
 - Declare `optional_depends: [masterdata >=0.1]` in `module.yaml` so the
   loader orders masterdata first when it is present — and never `depends`,
