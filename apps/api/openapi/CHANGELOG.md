@@ -25,6 +25,12 @@ invitations_unsafe_auth_configuration` while Supabase Auth allows open
   enable/disable, database module catalog, install/upgrade/uninstall as
   background jobs, job reads) plus 14 new schemas. Purely additive:
   no existing path, operation, or schema changed.
+- Tree entities (issue #263): 2 new paths
+  (`GET /api/v1/resource/{entity}/{id}/children|/ancestors` for entities
+  declaring `tree`), the `descendant_of`/`ancestor_of` filter operators
+  (with `include_self`) on list, search, aggregate and export, and an
+  optional `filters` query parameter on search. Purely additive: no
+  existing path, operation, or schema changed.
 
 ## 1.0 — 2026-10-31 (baseline)
 

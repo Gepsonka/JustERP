@@ -132,3 +132,80 @@ async def enable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
 async def disable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
     """Remove the tenant's module flags (per-test teardown)."""
     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+
+
+NODE = "t99.Node"
+NODE_TABLE = "t99.node"
+NODE_MODULE = "t99"
+
+_CREATE_NODE_TABLE = "SELECT core.create_entity_table('t99', 'node', false)"
+
+_NODE_COLUMNS = """ALTER TABLE t99.node
+  ADD COLUMN title text,
+  ADD COLUMN parent uuid"""
+
+_NODE_DEFINITION = json.dumps(
+    {
+        "entity": "Node",
+        "module": "t99",
+        "table": "t99.node",
+        "label": "Node",
+        "tree": {"parent": "parent"},
+        "fields": [
+            {"name": "title", "type": "data"},
+            {"name": "parent", "type": "link", "target": "t99.Node"},
+        ],
+    }
+)
+
+_NODE_FIELD_ROWS = """INSERT INTO meta.field
+  (entity_key, fieldname, module, fieldtype, label, storage,
+   required, read_only, in_list_view, in_filter)
+  VALUES
+    ('t99.Node', 'title', 't99', 'data', 'Title', 'column',
+     FALSE, FALSE, TRUE, TRUE),
+    ('t99.Node', 'parent', 't99', 'link', 'Parent', 'column',
+     FALSE, FALSE, FALSE, FALSE)"""
+
+_NODE_PERMISSION_ROWS = """INSERT INTO meta.permission
+  (entity_key, role, permlevel, module,
+   can_read, can_write, can_create, can_delete, can_submit, can_cancel)
+  VALUES
+    ('t99.Node', 'Tenant Admin', 0, 't99',
+     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
+    ('t99.Node', 'Node Viewer', 0, 't99',
+     TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)"""
+
+
+async def ensure_node(admin: asyncpg.Connection) -> None:
+    """Create the scratch ``t99.Node`` tree catalog rows, table, and guard.
+
+    A neutral hierarchy (title plus a self-link parent) wired with
+    ``core.apply_tree_standards`` the way a module migration wires a
+    tree table; the sync DDL path is covered by the erp-core suite.
+    """
+    await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
+    await admin.execute(_CREATE_NODE_TABLE)
+    await admin.execute(_NODE_COLUMNS)
+    await admin.execute("SELECT core.apply_tree_standards('t99', 'node', 'parent', 32)")
+    await admin.execute(
+        "INSERT INTO meta.entity"
+        " (key, module, table_name, label, is_submittable, definition)"
+        " VALUES ('t99.Node', 't99', 't99.node', 'Node', FALSE, $1::jsonb)",
+        _NODE_DEFINITION,
+    )
+    await admin.execute(_NODE_FIELD_ROWS)
+    await admin.execute(_NODE_PERMISSION_ROWS)
+
+
+async def drop_node(admin: asyncpg.Connection) -> None:
+    """Remove every ``t99.Node`` catalog row and table."""
+    await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", NODE)
+    await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", NODE)
+    await admin.execute("DELETE FROM meta.entity WHERE key = $1", NODE)
+    await admin.execute("DROP TABLE IF EXISTS t99.node")
+
+
+async def delete_node_rows(admin: asyncpg.Connection, tenant_id: object) -> None:
+    """Delete one tenant's node rows (per-test teardown)."""
+    await admin.execute("DELETE FROM t99.node WHERE tenant_id = $1", tenant_id)

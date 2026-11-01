@@ -19,6 +19,7 @@ from threading import Lock
 from typing import Any, Literal
 from uuid import UUID
 
+from erp_core.filters import TreeScope, tree_scope_for_table
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
 from pydantic import ConfigDict, Field, create_model
 
@@ -217,6 +218,18 @@ class WriteSpec:
         self.field_types: dict[str, str] = {
             item.name: item.type for item in entity.fields if item.name in self.writable
         }
+        #: Tree walk scope for ``descendant_of``/``ancestor_of`` (issue
+        #: #263): set when the compiled entity declares ``tree``, so the
+        #: parent link field filters through the recursive CTE.
+        self.tree_scope: TreeScope | None = (
+            tree_scope_for_table(
+                entity.table,
+                parent=entity.tree.parent,
+                max_depth=entity.tree.max_depth,
+            )
+            if entity.tree is not None
+            else None
+        )
 
     def split_storage(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Split validated values into ``(column_values, custom_values)``.
