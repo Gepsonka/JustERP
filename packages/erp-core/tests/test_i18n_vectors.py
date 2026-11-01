@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from erp_core.i18n.messageformat import MessageFormatError, format_message
+from erp_core.i18n.messageformat import MAX_NESTING, MessageFormatError, format_message
 
 _VECTORS = json.loads(
     (Path(__file__).resolve().parents[1] / "src" / "erp_core" / "i18n" / "vectors.json").read_text(
@@ -40,3 +40,18 @@ def test_shared_vectors_format_identically(vector: dict[str, Any]) -> None:
 def test_shared_error_vectors_raise(vector: dict[str, Any]) -> None:
     with pytest.raises(MessageFormatError):
         format_message(vector["pattern"], vector.get("locale", "en"), dict(vector.get("args", {})))
+
+
+def test_hostile_nesting_fails_with_the_parsers_own_error() -> None:
+    """A deeply nested message is refused, not a stack overflow (overrides are user input)."""
+    ok_depth = MAX_NESTING - 1
+    ok = "{a, select, other {" * ok_depth + "x" + "}}" * ok_depth
+    assert format_message(ok, "en", {"a": "other"}) == "x"
+
+    for depth in (MAX_NESTING + 1, 500, 5000):
+        hostile = "{a, select, other {" * depth + "x" + "}}" * depth
+        try:
+            format_message(hostile, "en", {"a": "other"})
+        except MessageFormatError:
+            continue
+        raise AssertionError(f"nesting {depth} was accepted")

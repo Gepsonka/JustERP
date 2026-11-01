@@ -21,6 +21,11 @@ from erp_core.i18n import formats as _formats
 __all__ = ["MessageFormatError", "format_message"]
 
 
+#: Plural/select branches may nest this deep; real messages nest two or three levels. A hostile or
+#: broken message fails with a MessageFormatError instead of a stack overflow.
+MAX_NESTING = 16
+
+
 class MessageFormatError(ValueError):
     """A message pattern (or its arguments) is outside the supported subset."""
 
@@ -73,6 +78,7 @@ class _Parser:
     def __init__(self, pattern: str) -> None:
         self.pattern = pattern
         self.pos = 0
+        self._depth = 0
 
     def parse(self) -> tuple[_Node, ...]:
         nodes = self._parse_message(top_level=True)
@@ -81,6 +87,15 @@ class _Parser:
         return nodes
 
     def _parse_message(self, *, top_level: bool) -> tuple[_Node, ...]:
+        self._depth += 1
+        if self._depth > MAX_NESTING:
+            raise MessageFormatError(f"message is nested deeper than {MAX_NESTING} levels")
+        try:
+            return self._parse_message_nodes(top_level=top_level)
+        finally:
+            self._depth -= 1
+
+    def _parse_message_nodes(self, *, top_level: bool) -> tuple[_Node, ...]:
         nodes: list[_Node] = []
         text: list[str] = []
 
@@ -359,5 +374,8 @@ def _format_explicit(number: float) -> str:
 
 def format_message(pattern: str, locale: str, args: dict[str, Any] | None = None) -> str:
     """Format one ICU pattern for a locale (subset documented above)."""
-    nodes = _Parser(pattern).parse()
-    return _Formatter(locale, dict(args or {})).render(nodes).replace(_QUOTED_HASH, "#")
+    try:
+        nodes = _Parser(pattern).parse()
+        return _Formatter(locale, dict(args or {})).render(nodes).replace(_QUOTED_HASH, "#")
+    except RecursionError as exc:  # the parser caps nesting; this is the last line of defence
+        raise MessageFormatError("message is too complex to format") from exc
