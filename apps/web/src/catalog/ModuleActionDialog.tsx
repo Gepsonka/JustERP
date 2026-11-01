@@ -1,7 +1,13 @@
 import { useEffect, useState } from "react";
 import type { JSX } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ApiError, moduleKeys, type DisableResult, type EnableResult } from "@justerp/engine";
+import {
+  ApiError,
+  useI18n,
+  moduleKeys,
+  type DisableResult,
+  type EnableResult,
+} from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -43,6 +49,7 @@ export function ModuleActionDialog({
   moduleName,
   moduleTitle,
 }: ModuleActionDialogProps): JSX.Element {
+  const { t } = useI18n();
   const [forceAcknowledged, setForceAcknowledged] = useState(false);
   const enableMutation = useEnableModule();
   const disableMutation = useDisableModule();
@@ -75,15 +82,17 @@ export function ModuleActionDialog({
     const cascade = (data?.to_enable ?? []).filter((name) => name !== moduleName);
     return (
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent>
+        <DialogContent aria-label={t("catalog.dialog.enable_label", { title: moduleTitle })}>
           <DialogHeader>
-            <DialogTitle>Enable {moduleTitle}?</DialogTitle>
-            <DialogDescription>
-              Enabling also enables the dependencies it needs. Nothing changes until you confirm.
-            </DialogDescription>
+            <DialogTitle>{t("catalog.dialog.enable_title", { title: moduleTitle })}</DialogTitle>
+            <DialogDescription>{t("catalog.dialog.enable_hint")}</DialogDescription>
           </DialogHeader>
           {preview.isPending ? (
-            <div className="flex flex-col gap-2" role="status" aria-label="Loading preview">
+            <div
+              className="flex flex-col gap-2"
+              role="status"
+              aria-label={t("catalog.dialog.loading_preview")}
+            >
               <Skeleton className="h-5 w-full" />
               <Skeleton className="h-5 w-2/3" />
             </div>
@@ -92,7 +101,7 @@ export function ModuleActionDialog({
               <p>
                 {preview.error instanceof Error
                   ? preview.error.message
-                  : "Could not preview the change."}
+                  : t("catalog.dialog.preview_failed")}
               </p>
               <Button
                 type="button"
@@ -100,13 +109,13 @@ export function ModuleActionDialog({
                 onClick={() => void preview.refetch()}
                 className="min-h-[44px] self-start"
               >
-                Retry
+                {t("access.common.retry")}
               </Button>
             </div>
           ) : (
             <div className="text-sm">
-              <p className="font-medium">This will enable:</p>
-              <ul className="mt-1 list-disc space-y-1 pl-5">
+              <p className="font-medium">{t("catalog.dialog.will_enable")}</p>
+              <ul className="mt-1 list-disc space-y-1 ps-5">
                 {[moduleName, ...cascade].map((name) => (
                   <li key={name}>
                     <code>{name}</code>
@@ -115,7 +124,9 @@ export function ModuleActionDialog({
               </ul>
               {(data?.already_enabled ?? []).length > 0 && (
                 <p className="mt-2 text-muted-foreground">
-                  Already enabled: {(data?.already_enabled ?? []).join(", ")}.
+                  {t("catalog.dialog.already_enabled", {
+                    modules: (data?.already_enabled ?? []).join(", "),
+                  })}
                 </p>
               )}
             </div>
@@ -132,7 +143,7 @@ export function ModuleActionDialog({
               onClick={() => onOpenChange(false)}
               className="min-h-[44px]"
             >
-              Cancel
+              {t("access.common.cancel")}
             </Button>
             <Button
               type="button"
@@ -144,7 +155,7 @@ export function ModuleActionDialog({
               }}
               className="min-h-[44px]"
             >
-              {applying ? "Enabling…" : "Enable"}
+              {applying ? t("catalog.dialog.enabling") : t("catalog.dialog.enable")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -157,21 +168,22 @@ export function ModuleActionDialog({
   const needsForce = dependents.length > 0;
   const forbidden =
     preview.error instanceof ApiError && preview.error.isForbidden()
-      ? "Only tenant admins can change module state."
+      ? t("catalog.dialog.forbidden")
       : null;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent aria-label={t("catalog.dialog.disable_label", { title: moduleTitle })}>
         <DialogHeader>
-          <DialogTitle>Disable {moduleTitle}?</DialogTitle>
-          <DialogDescription>
-            Disabling also disables the apps that depend on it. Content is kept — nothing is
-            deleted. Nothing changes until you confirm.
-          </DialogDescription>
+          <DialogTitle>{t("catalog.dialog.disable_title", { title: moduleTitle })}</DialogTitle>
+          <DialogDescription>{t("catalog.dialog.disable_hint")}</DialogDescription>
         </DialogHeader>
         {preview.isPending ? (
-          <div className="flex flex-col gap-2" role="status" aria-label="Loading preview">
+          <div
+            className="flex flex-col gap-2"
+            role="status"
+            aria-label={t("catalog.dialog.loading_preview")}
+          >
             <Skeleton className="h-5 w-full" />
             <Skeleton className="h-5 w-2/3" />
           </div>
@@ -181,7 +193,7 @@ export function ModuleActionDialog({
               {forbidden ??
                 (preview.error instanceof Error
                   ? preview.error.message
-                  : "Could not preview the change.")}
+                  : t("catalog.dialog.preview_failed"))}
             </p>
             <Button
               type="button"
@@ -189,13 +201,13 @@ export function ModuleActionDialog({
               onClick={() => void preview.refetch()}
               className="min-h-[44px] self-start"
             >
-              Retry
+              {t("access.common.retry")}
             </Button>
           </div>
         ) : (
           <div className="text-sm">
-            <p className="font-medium">This will disable:</p>
-            <ul className="mt-1 list-disc space-y-1 pl-5">
+            <p className="font-medium">{t("catalog.dialog.will_disable")}</p>
+            <ul className="mt-1 list-disc space-y-1 ps-5">
               {[moduleName, ...dependents].map((name) => (
                 <li key={name}>
                   <code>{name}</code>
@@ -212,11 +224,13 @@ export function ModuleActionDialog({
                 />
                 <div>
                   <Label htmlFor="module-disable-force">
-                    I understand {dependents.length === 1 ? "this app" : "these apps"} will also be
-                    disabled
+                    {t("catalog.dialog.force_label", { count: dependents.length })}
                   </Label>
                   <p id="module-disable-force-hint" className="text-muted-foreground">
-                    {dependents.join(", ")} depend on {moduleTitle}.
+                    {t("catalog.dialog.force_hint", {
+                      modules: dependents.join(", "),
+                      title: moduleTitle,
+                    })}
                   </p>
                 </div>
               </div>
@@ -235,7 +249,7 @@ export function ModuleActionDialog({
             onClick={() => onOpenChange(false)}
             className="min-h-[44px]"
           >
-            Cancel
+            {t("access.common.cancel")}
           </Button>
           <Button
             type="button"
@@ -251,7 +265,7 @@ export function ModuleActionDialog({
             }}
             className="min-h-[44px]"
           >
-            {applying ? "Disabling…" : "Disable"}
+            {applying ? t("catalog.dialog.disabling") : t("catalog.dialog.disable")}
           </Button>
         </DialogFooter>
       </DialogContent>
