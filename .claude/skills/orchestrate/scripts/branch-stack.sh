@@ -48,7 +48,9 @@ S3_KEY="justerp"; S3_SECRET="justerp-local-dev-only"
 
 write_project() {
   mkdir -p "$DIR/supabase"
-  python3 - "$ROOT/supabase/config.toml" "$DIR/supabase/config.toml" "$PROJECT" "$BASE" <<'PY'
+  # The branch's own config (a ticket may change it, for example to harden Auth), else the main checkout's.
+  local src_config="$SRC/supabase/config.toml"; [[ -f "$src_config" ]] || src_config="$ROOT/supabase/config.toml"
+  python3 - "$src_config" "$DIR/supabase/config.toml" "$PROJECT" "$BASE" <<'PY'
 import re, sys
 src, dest, project, base = sys.argv[1], sys.argv[2], sys.argv[3], int(sys.argv[4])
 text = open(src).read()
