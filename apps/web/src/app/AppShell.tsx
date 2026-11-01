@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import {
   recordTitle,
+  Slot,
   useIsTenantAdmin,
   useSessionStore,
   useUiStore,
@@ -343,22 +344,11 @@ export function AppShell(): JSX.Element {
           <kbd className="rounded-sm border border-border bg-background px-1.5 text-xs">⌘K</kbd>
         </button>
         <div className="flex shrink-0 items-center gap-1">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Notifications"
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                <Bell className="size-4" aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuLabel>Notifications</DropdownMenuLabel>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled>No new notifications</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          {/* Module header actions (issue #225): the notifications module
+              contributes its bell here through `app.header.actions`; an
+              empty slot renders nothing, so a build without the module
+              shows no bell and makes no inbox request. */}
+          <Slot name="app.header.actions" />
           <button
             type="button"
             aria-label="Help"

@@ -3,6 +3,7 @@
 import type { FrontendModule } from "@justerp/engine";
 import crmModule from "@justerp/module-crm";
 import importExportModule from "@justerp/module-import-export";
+import notificationsModule from "@justerp/module-notifications";
 import printingModule from "@justerp/module-printing";
 import webhooksModule from "@justerp/module-webhooks";
 
@@ -10,6 +11,7 @@ import webhooksModule from "@justerp/module-webhooks";
 export const frontendModules: FrontendModule[] = [
   crmModule,
   importExportModule,
+  notificationsModule,
   printingModule,
   webhooksModule,
 ];

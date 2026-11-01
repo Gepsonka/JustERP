@@ -1,0 +1,102 @@
+import type { JSX } from "react";
+import { useNavigate } from "react-router-dom";
+import { Bell } from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+  toast,
+} from "@justerp/ui";
+import {
+  notificationTarget,
+  useMarkAllNotificationsRead,
+  useNotifications,
+  useUnreadCount,
+} from "./notifications.js";
+
+/** Rows shown in the header dropdown preview (the history page paginates). */
+const PREVIEW_ROWS = 5;
+
+/**
+ * Header notification menu (issues #54, #225): an unread badge on the
+ * bell, a dropdown preview of the newest inbox rows linking to their
+ * records, mark-all-read, and a "View all" jump to the history page.
+ * Contributed by the notifications module through the
+ * `app.header.actions` slot, so a build without the module shows no
+ * bell and makes no inbox request. When the inbox fails to load the
+ * menu keeps the neutral empty state instead of breaking the header.
+ */
+export function NotificationsBell(): JSX.Element {
+  const navigate = useNavigate();
+  const unread = useUnreadCount();
+  const preview = useNotifications(false);
+  const markAll = useMarkAllNotificationsRead();
+
+  const count = unread.data?.count ?? 0;
+  const rows = preview.data?.pages[0]?.items.slice(0, PREVIEW_ROWS) ?? [];
+  const failed = preview.isError && !preview.isPending;
+
+  function handleMarkAllRead(): void {
+    markAll.mutate(undefined, {
+      onError: () => toast("Could not mark all notifications read."),
+    });
+  }
+
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label={count > 0 ? `Notifications, ${count} unread` : "Notifications"}
+          className="relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <Bell className="size-4" aria-hidden="true" />
+          {count > 0 && (
+            <span
+              aria-hidden="true"
+              className="absolute right-1 top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[11px] font-semibold text-primary-foreground"
+            >
+              {count > 99 ? "99+" : count}
+            </span>
+          )}
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-80">
+        <DropdownMenuLabel>Notifications</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {failed && <DropdownMenuItem disabled>Could not load notifications.</DropdownMenuItem>}
+        {!failed && rows.length === 0 && (
+          <DropdownMenuItem disabled>No new notifications</DropdownMenuItem>
+        )}
+        {rows.map((item) => (
+          <DropdownMenuItem
+            key={item.id}
+            onSelect={() => navigate(notificationTarget(item))}
+            className="flex-col items-start gap-0.5"
+          >
+            <span className="w-full truncate font-medium">
+              {item.read_at === null && (
+                <span
+                  aria-hidden="true"
+                  className="mr-1.5 inline-block size-2 rounded-full bg-primary"
+                />
+              )}
+              {item.subject}
+            </span>
+            <span className="w-full truncate text-xs text-muted-foreground">{item.body_text}</span>
+          </DropdownMenuItem>
+        ))}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={handleMarkAllRead} disabled={markAll.isPending || count === 0}>
+          Mark all read
+        </DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => navigate("/app/notifications")}>
+          View all notifications
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
