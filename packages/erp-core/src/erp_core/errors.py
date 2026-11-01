@@ -74,5 +74,44 @@ class ImmutableDocument(ConflictError):
     pass
 
 
+class InvitationsUnsafeError(ConflictError):
+    """Invitation work refused: the Auth configuration is unsafe (issue #215).
+
+    A verified JWT email proves the token signature, not that the address
+    belongs to the holder: with open sign-up and email auto-confirm anyone
+    can hold any address. Invitations only proceed when sign-up is disabled
+    or email auto-confirm is off. The API maps this to HTTP 409 with the
+    ``invitations_unsafe_auth_configuration`` problem type.
+    """
+
+
 class IntegrationError(DomainError):
     pass
+
+
+class FeatureUnavailable(DomainError):
+    """A code path needs a feature whose provider is absent (``ARCHITECTURE.md`` §9.12).
+
+    Raised only when the caller's ``uses`` fallback is ``error``: that code
+    path cannot work without the feature. The API maps this to HTTP 503
+    ``feature_unavailable`` problem+json so callers can distinguish "the
+    deployment lacks this capability" from a bug. Carries the feature id,
+    the absent provider (if any module in the build offers it), and why it
+    is unavailable in ``details``.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: str | None = None,
+        *,
+        feature: str,
+        provider: str | None = None,
+        reason: str | None = None,
+    ) -> None:
+        super().__init__(message, path)
+        self.details["feature"] = feature
+        if provider is not None:
+            self.details["provider"] = provider
+        if reason is not None:
+            self.details["reason"] = reason

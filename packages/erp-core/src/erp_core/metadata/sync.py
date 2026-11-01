@@ -136,6 +136,16 @@ class RecordRuleRow:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowRow:
+    """Normalized workflow ready for meta.workflow (definition as JSON text)."""
+
+    entity_key: str
+    module: str
+    name: str
+    definition: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModuleMetadata:
     """Pure load result: everything a module declares, before any SQL."""
 
@@ -144,6 +154,7 @@ class ModuleMetadata:
     entities: tuple[EntityRow, ...]
     fields: tuple[FieldRow, ...]
     views: tuple[ViewRow, ...]
+    workflows: tuple[WorkflowRow, ...] = ()
     permissions: tuple[PermissionRow, ...] = ()
     record_rules: tuple[RecordRuleRow, ...] = ()
 
@@ -161,6 +172,8 @@ class SyncResult:
     deactivated_entities: int
     deactivated_fields: int
     deactivated_views: int
+    workflows: int = 0
+    deactivated_workflows: int = 0
     permissions: int = 0
     record_rules: int = 0
     deactivated_permissions: int = 0
@@ -369,6 +382,39 @@ def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
     )
 
 
+def _normalize_workflow(
+    module: str,
+    data: dict[str, Any],
+    source: str,
+    entity_keys: set[str],
+    repo_root: Path,
+) -> WorkflowRow:
+    """Validate one workflow file against the schema plus the semantic rules."""
+    from erp_core.metadata.workflows import normalize_workflow
+
+    _validate_with_schema(data, _load_schema(repo_root, "workflow.schema.json"), source)
+    entity_ref = data.get("entity")
+    if not isinstance(entity_ref, str) or not entity_ref.strip():
+        raise MetadataValidationError(f"{source}: 'entity' must be a non-empty string")
+    entity_key = entity_ref if "." in entity_ref else f"{module}.{entity_ref}"
+    if entity_key not in entity_keys:
+        raise MetadataValidationError(
+            f"workflow {data.get('workflow', '?')!r}: unknown entity {entity_key!r}"
+        )
+    try:
+        normalized = normalize_workflow({**data, "entity": entity_key}, source=source)
+    except ValidationError as exc:
+        raise MetadataValidationError(str(exc)) from exc
+    definition = _normalize_json(normalized)
+    assert definition is not None
+    return WorkflowRow(
+        entity_key=entity_key,
+        module=module,
+        name=str(normalized["workflow"]),
+        definition=definition,
+    )
+
+
 def _normalize_permission(
     module: str, item: dict[str, Any], source: str, entity_keys: set[str]
 ) -> PermissionRow:
@@ -520,6 +566,13 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     for view in views:
         if view.entity_key not in entity_keys:
             raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    workflows: list[WorkflowRow] = []
+    workflows_dir = module_dir / "metadata" / "workflows"
+    if workflows_dir.is_dir():
+        for path in sorted(workflows_dir.glob("*.yaml")):
+            workflows.append(
+                _normalize_workflow(module, _read_yaml(path), str(path), entity_keys, root)
+            )
     permission_rows, record_rule_rows = _load_permission_rows(
         module,
         module_dir,
@@ -535,6 +588,7 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
         entities=tuple(entities),
         fields=tuple(fields),
         views=tuple(views),
+        workflows=tuple(workflows),
         permissions=tuple(permission_rows),
         record_rules=tuple(record_rule_rows),
     )
@@ -805,6 +859,19 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
             metadata.module,
         )
     }
+    try:
+        existing_workflows = {
+            record["entity_key"]: record
+            for record in await conn.fetch(
+                "select entity_key, module, name, definition, is_active"
+                " from meta.workflow where module = $1",
+                metadata.module,
+            )
+        }
+        has_workflow_table = True
+    except asyncpg.UndefinedTableError:
+        existing_workflows = {}
+        has_workflow_table = False
 
     changed = False
 
@@ -1014,6 +1081,52 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         )
         changed = True
 
+    desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
+    deactivated_workflows: list[str] = []
+    if has_workflow_table:
+        for wflow in metadata.workflows:
+            record = existing_workflows.get(wflow.entity_key)
+            if record is None:
+                await conn.execute(
+                    "insert into meta.workflow (entity_key, module, name, definition,"
+                    " is_active) values ($1, $2, $3, $4::jsonb, true)",
+                    wflow.entity_key,
+                    wflow.module,
+                    wflow.name,
+                    wflow.definition,
+                )
+                changed = True
+            else:
+                same = (
+                    record["module"] == wflow.module
+                    and record["name"] == wflow.name
+                    and _db_json(record["definition"]) == wflow.definition
+                    and bool(record["is_active"])
+                )
+                if not same:
+                    await conn.execute(
+                        "update meta.workflow set module = $2, name = $3,"
+                        " definition = $4::jsonb, is_active = true, updated_at = now()"
+                        " where entity_key = $1",
+                        wflow.entity_key,
+                        wflow.module,
+                        wflow.name,
+                        wflow.definition,
+                    )
+                    changed = True
+        deactivated_workflows = [
+            key
+            for key, record in existing_workflows.items()
+            if key not in desired_workflows and bool(record["is_active"])
+        ]
+        if deactivated_workflows:
+            await conn.execute(
+                "update meta.workflow set is_active = false, updated_at = now()"
+                " where entity_key = any($1::text[])",
+                deactivated_workflows,
+            )
+            changed = True
+
     permission_count, deactivated_permissions, permissions_changed = await _sync_permissions(
         conn, metadata
     )
@@ -1056,9 +1169,11 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         entities=len(metadata.entities),
         fields=len(metadata.fields),
         views=len(metadata.views),
+        workflows=len(metadata.workflows),
         deactivated_entities=len(deactivated_entities),
         deactivated_fields=len(deactivated_fields),
         deactivated_views=len(deactivated_views),
+        deactivated_workflows=len(deactivated_workflows),
         permissions=permission_count,
         record_rules=record_rule_count,
         deactivated_permissions=deactivated_permissions,

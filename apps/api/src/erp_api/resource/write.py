@@ -12,7 +12,9 @@ import asyncpg
 from erp_core import errors, naming
 from erp_core.hooks import HookContext
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.modules.features import FeaturesView
 from erp_core.permissions import can, forbidden, writable_fields
+from erp_core.services import ServiceRegistry
 from erp_core.settings import (
     get_settings_model,
     settings_defaults,
@@ -56,6 +58,79 @@ from erp_api.resource.links import _child_link_existing, _validate_link_values
 from erp_api.resource.read import read_document
 
 
+def _reject_workflow_state_write(entity_key: str, body: Mapping[str, Any]) -> None:
+    """Reject direct ``workflow_state`` writes (§16).
+
+    The state only changes through ``POST .../actions/{action}``; a new
+    document starts in the workflow's initial state. The write model
+    would reject the unknown field anyway — this names the reason.
+    """
+    if "workflow_state" in body:
+        raise errors.ValidationError(
+            f"{entity_key} workflow_state changes only through a transition"
+            " (POST .../actions/{action})",
+            field_errors=[
+                {
+                    "field": "workflow_state",
+                    "message": "workflow_state is engine-managed: use a transition action",
+                }
+            ],
+        )
+
+
+def _workflow_edit_check(
+    entity_key: str,
+    compiled: CompiledEntity,
+    current: Mapping[str, Any],
+    body: Mapping[str, Any],
+    *,
+    roles: tuple[str, ...] | list[str],
+) -> None:
+    """Enforce per-state edit rights on the write path (§16).
+
+    In a workflow state only the listed roles may edit, and fields the
+    state lists read-only stay locked. ``edit_roles`` omitted means no
+    workflow restriction (docstatus rules still apply); an empty list
+    locks the state to transitions only.
+    """
+    workflow = compiled.workflow
+    if not isinstance(workflow, dict) or not workflow:
+        return
+    states = workflow.get("states", [])
+    if not isinstance(states, list):
+        return
+    current_state = current.get("workflow_state") or workflow.get("initial_state")
+    definition: dict[str, Any] | None = None
+    for state in states:
+        if isinstance(state, dict) and state.get("name") == current_state:
+            definition = dict(state)
+            break
+    if definition is None:
+        return
+    edit_roles = definition.get("edit_roles")
+    if edit_roles is not None:
+        allowed = {str(role) for role in edit_roles}
+        if allowed.isdisjoint(set(roles)):
+            raise errors.PermissionDenied(
+                f"State {current_state!r} of {entity_key} is editable"
+                f" only by {sorted(allowed) or 'nobody (transitions only)'}"
+            )
+    locked = {str(name) for name in definition.get("read_only", []) or []}
+    attempted = locked.intersection(set(body) - {"version"})
+    if attempted:
+        raise errors.ValidationError(
+            f"{entity_key} {current.get('name')} is in state {current_state!r}:"
+            f" {len(attempted)} field(s) are read-only in this state",
+            field_errors=[
+                {
+                    "field": name,
+                    "message": f"field {name!r} is read-only in state {current_state!r}",
+                }
+                for name in sorted(attempted)
+            ],
+        )
+
+
 # ---------------------------------------------------------------------------
 # Hook context: the transaction-scoped world hooks observe (issue #5 contract)
 # ---------------------------------------------------------------------------
@@ -77,6 +152,22 @@ class RequestHookContext:
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def features(self) -> FeaturesView:
+        """Tenant-scoped feature facade over this request (``ARCHITECTURE.md`` §9.12).
+
+        ``await ctx.features.available("id")`` gates optional behavior;
+        ``await ctx.features.call(...)`` degrades (typed skip) instead of
+        raising when the provider is absent. Enablement loads on this
+        request's connection and is cached per process and tenant.
+        """
+        return self.engine.tx.features
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """Process-wide services; ``services.optional(name)`` never raises."""
+        return self.engine.registries.services
 
     async def get(self, entity: str, document_id: Any) -> Any:
         try:
@@ -205,7 +296,9 @@ async def ensure_settings_document(
         name = entity_key
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
     ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
@@ -300,6 +393,7 @@ async def create_document(
 ) -> dict[str, Any]:
     """Run the §11 create lifecycle and return the stored flat document."""
     _check_entity_key(entity_key)
+    _reject_workflow_state_write(entity_key, values)
     compiled, etag = await get_compiled_entity(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
@@ -371,10 +465,20 @@ async def create_document(
     )
 
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
+    workflow = compiled.workflow
+    initial_state: str | None = None
+    if isinstance(workflow, dict) and workflow:
+        raw_initial = workflow.get("initial_state")
+        if isinstance(raw_initial, str) and raw_initial:
+            initial_state = raw_initial
+    if initial_state is not None:
+        doc["workflow_state"] = initial_state
     ctx = hook_ctx or RequestHookContext(
         tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
     )
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
@@ -397,6 +501,9 @@ async def create_document(
             insert_values.append(_bind_value(stored_columns[name]))
     insert_columns.append("custom")
     insert_values.append(json.dumps(stored_custom, default=_json_default))
+    if initial_state is not None:
+        insert_columns.append("workflow_state")
+        insert_values.append(initial_state)
     placeholders = ", ".join(f"${index}" for index in range(1, len(insert_columns) + 1))
     quoted = ", ".join(f'"{_check_identifier("column", name)}"' for name in insert_columns)
     field_names = set(spec.writable) | set(spec.read_only)
@@ -463,6 +570,7 @@ async def patch_document(
             field_errors=[{"field": "version", "message": "must be an integer"}],
         )
     _check_entity_key(entity_key)
+    _reject_workflow_state_write(entity_key, body)
     compiled, etag = await get_compiled_entity(
         engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
     )
@@ -475,6 +583,7 @@ async def patch_document(
     bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
     _require_parent_entity(bundle, entity_key, "patch")
     current = await read_document(engine, entity_key, document_id)
+    _workflow_edit_check(entity_key, compiled, current, body, roles=engine.roles)
     status = int(current["docstatus"])
     if status == 2:
         raise errors.ValidationError(
@@ -581,7 +690,9 @@ async def patch_document(
         engine=engine,
         document_id=document_id,
     )
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)

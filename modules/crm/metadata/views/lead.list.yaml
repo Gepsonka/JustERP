@@ -1,0 +1,14 @@
+# Lead list view (ARCHITECTURE.md §7.4).
+view: Lead.list
+entity: crm.Lead
+type: list
+layout:
+  - table:
+      id: tbl_leads
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_lead_name, field: lead_name }
+      - column: { id: c_company, field: company }
+      - column: { id: c_email, field: email }
+      - column: { id: c_status, field: status }

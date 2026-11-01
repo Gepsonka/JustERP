@@ -189,9 +189,11 @@ export function AppDetailPage(): JSX.Element {
           <CardTitle>Provides</CardTitle>
         </CardHeader>
         <CardContent>
-          {module.provides_entities.length === 0 && module.provides_roles.length === 0 ? (
+          {module.provides_entities.length === 0 &&
+          module.provides_roles.length === 0 &&
+          module.provides_features.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              This module does not provide entities or roles.
+              This module does not provide entities, roles or features.
             </p>
           ) : (
             <div className="space-y-4">
@@ -215,6 +217,50 @@ export function AppDetailPage(): JSX.Element {
                   </ul>
                 </div>
               )}
+              {module.provides_features.length > 0 && (
+                <div>
+                  <h3 className="text-sm font-medium">Features</h3>
+                  <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
+                    {module.provides_features.map((feature) => (
+                      <li key={feature}>
+                        <code>{feature}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Works without</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {module.unmet_uses.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Every optional feature this app uses is available.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                This app keeps working without these features; only the affected functionality is
+                off.
+              </p>
+              <ul className="list-disc space-y-1 pl-5 text-sm">
+                {module.unmet_uses.map((use) => (
+                  <li key={use.feature}>
+                    <code>{use.feature}</code> is off
+                    {use.providers.length > 0 ? (
+                      <span> — add {use.providers.join(", ")} for full functionality</span>
+                    ) : (
+                      <span> — no app in this installation provides it</span>
+                    )}
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
         </CardContent>

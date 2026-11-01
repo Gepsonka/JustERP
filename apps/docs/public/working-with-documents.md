@@ -119,6 +119,28 @@ Companies are saved directly and stay editable. Lifecycle actions will be
 documented here when the first submittable document type ships; see
 [What is not available yet](not-available-yet.md).
 
+## Approval workflows
+
+Some document types move through an approval flow instead of a single
+submit step — for example Draft → Pending Approval → Approved (or
+Rejected, Cancelled). The stages and the rules differ per document type,
+but the mechanics are the same everywhere:
+
+- **State badge.** The header shows the current stage (for example
+  _Pending Approval_), styled by the module. The list shows the same
+  badge in a State column.
+- **Transition buttons.** Below Save, the form offers one button per
+  step you may take now — only your allowed steps show. Steps that need
+  a comment open a small dialog first; the comment is stored with the
+  record.
+- **Locked fields.** A stage can lock the whole record (nothing is
+  editable while it is pending) or single fields (for example the total
+  cannot change while under approval). Locked controls say why
+  (_Read-only in Pending Approval._) — the server enforces the same
+  rule, so the form never promises an edit it cannot save.
+- **Conflicts.** If someone else changed the record meanwhile, the
+  banner asks you to reload first — the same as for Save.
+
 ## Attachments
 
 Record types that enable attachments show an **Attachments** section

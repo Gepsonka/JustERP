@@ -17,16 +17,42 @@ export type {
   LayoutNode,
   ListResponse,
   PropertyOverride,
+  Invitation,
+  InvitationList,
+  InviteUserInput,
+  PendingInvitation,
   PropertyOverrideCreate,
   PropertyOverridePreview,
   TenantMembership,
+  TenantUser,
+  UpdateProfileInput,
+  UpdateUserInput,
+  UserAssignables,
+  UserList,
+  UserListOptions,
+  UserProfile,
+  UserSession,
+  UserSessions,
   ViewOperation,
   ViewPatch,
   ViewPatchCreate,
   ViewPatchPreview,
   ViewPatchUpdate,
+  WorkflowDefinition,
+  WorkflowPreview,
+  WorkflowResponse,
+  WorkflowState,
+  WorkflowTransition,
 } from "./types.js";
 export { shouldShowField } from "./depends.js";
+export {
+  availableTransitions,
+  canEditInState,
+  lockedFieldsForState,
+  satisfiesCondition,
+  stateStyleTone,
+  workflowStateDef,
+} from "./workflows.js";
 export type {
   FrontendAction,
   FrontendActionApi,
@@ -59,6 +85,8 @@ export {
   toTagged,
 } from "./expressions/index.js";
 export { defineFrontendModule } from "./define-module.js";
+export type { FeatureState, FeaturesResponse } from "./features.js";
+export { IfFeature, parseFeaturesResponse, useFeature, useFeatureStore } from "./features.js";
 export type { SlotEntry } from "./registry.js";
 export {
   STANDARD_SLOT_NAMES,
@@ -69,7 +97,9 @@ export {
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
 export {
+  accessKeys,
   activityKeys,
+  featureKeys,
   resourceKeys,
   metaKeys,
   moduleKeys,
@@ -109,16 +139,28 @@ export type {
   ImportPreviewField,
   LinkSearchItem,
   LinkSearchResult,
+  InspectorLayer,
+  InspectorResult,
+  AccessMember,
+  AccessRole,
+  DocShare,
   ListParams,
+  ModuleProfile,
   MentionableItem,
   RequestOptions,
   RequestUploadResponse,
+  RightsCell,
+  RightsMatrix,
+  RoleProfile,
   RunImportOptions,
+  TenantMember,
   RunImportResult,
   SearchLinksOptions,
   StartExportOptions,
   StartExportResult,
   TenantTheme,
+  UserPermission,
+  UserPermissionBulkResult,
   ThemeMode,
   TimelineChange,
   TimelineItem,
@@ -140,6 +182,8 @@ export type {
   DisableResult,
   EnableResult,
   ModuleDetail,
+  ModuleFeatureUse,
   ModuleFilter,
   ModuleSummary,
+  UnmetUse,
 } from "./modules.js";

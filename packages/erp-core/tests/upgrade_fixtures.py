@@ -21,8 +21,10 @@ Kind coverage (11 kinds):
 - ``naming_override``: replace the series.
 - ``permission_rule``: read-only grant (permission change, tightened).
 - ``record_rule``: filter to one value (validation rule shape).
-- ``workflow`` / ``print_format`` / ``report`` / ``automation``: stored
-  mappings with no compiler consumer (entity-scoped, never applied).
+- ``workflow``: a minimal approval flow (Draft -> Approved) compiled into
+  the entity document (§16); tenant replacement runs under the ceiling.
+- ``print_format`` / ``report`` / ``automation``: stored mappings with no
+  compiler consumer (entity-scoped, never applied).
 - ``theme``: user preference mapping (stored, entity-scoped).
 """
 
@@ -98,7 +100,21 @@ def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title"
             "filter": {"field": field, "op": "=", "value": "x"},
         }
     if kind == "workflow":
-        return {"workflow": "approval", "steps": ["submit", "approve"]}
+        return {
+            "workflow": "approval",
+            "states": [
+                {"name": "Draft", "docstatus": 0, "edit_roles": ["Tenant Admin"]},
+                {"name": "Approved", "docstatus": 1},
+            ],
+            "transitions": [
+                {
+                    "name": "Approve",
+                    "from": "Draft",
+                    "to": "Approved",
+                    "roles": ["Tenant Admin"],
+                }
+            ],
+        }
     if kind == "print_format":
         return {"format": "standard", "columns": ["title", "code"]}
     if kind == "report":

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
@@ -6,11 +6,15 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
   ApiError,
+  availableTransitions,
   buildZodSchema,
+  canEditInState,
   fieldLabel,
+  lockedFieldsForState,
   recordTitle,
   shouldShowField,
   Slot,
+  stateStyleTone,
   useSessionStore,
   useUiStore,
   useWidget,
@@ -21,6 +25,7 @@ import {
   type FieldValidationError,
   type LayoutNode,
   type WidgetProps,
+  type WorkflowTransition,
 } from "@justerp/engine";
 import type {
   AttachmentRef,
@@ -36,6 +41,12 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -43,6 +54,7 @@ import {
   ErrorBoundary,
   AttachmentWidget,
   HideFieldLabels,
+  Label,
   LINK_LABEL_TTL_MS,
   Skeleton,
   StatusBadge,
@@ -50,6 +62,7 @@ import {
   TabsContent,
   TabsList,
   TabsTrigger,
+  Textarea,
   type StatusTone,
 } from "@justerp/ui";
 import { clearLinkLabelCache } from "@justerp/ui";
@@ -64,6 +77,8 @@ import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 import { reportError } from "../app/reportError.js";
+import { ShareDialog } from "../access/ShareDialog.js";
+import { useShareRight } from "../access/useAccess.js";
 
 /** Registry widgets accept their search extras on top of base widget props. */
 type ExtraWidgetProps = WidgetProps &
@@ -86,6 +101,51 @@ function toneForStatus(value: string): StatusTone {
   if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
   if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
   return "neutral";
+}
+
+/**
+ * Record-level actions behind the form's More menu (issue #92, slice 2).
+ * The Share entry appears only when the caller holds the `share` right on
+ * the entity (probed once through the shares endpoint; a 403 hides it).
+ * New documents and settings forms have no shareable row, so the menu
+ * keeps its "no actions" placeholder there.
+ */
+function RecordActionsMenu({
+  entity,
+  documentId,
+}: {
+  entity: string;
+  documentId: string | null;
+}): JSX.Element {
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareRight = useShareRight(entity, documentId);
+  const canShare = documentId !== null && shareRight.data === true;
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <Button type="button" variant="ghost" size="icon" aria-label="More actions">
+            <MoreHorizontal className="size-4" aria-hidden="true" />
+          </Button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          {canShare ? (
+            <DropdownMenuItem onSelect={() => setShareOpen(true)}>Share…</DropdownMenuItem>
+          ) : (
+            <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {canShare && (
+        <ShareDialog
+          entity={entity}
+          documentId={documentId}
+          open={shareOpen}
+          onOpenChange={setShareOpen}
+        />
+      )}
+    </>
+  );
 }
 
 export interface FormViewProps {
@@ -291,10 +351,26 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       : documentValues(meta, doc);
   const initial = blank;
   const version = typeof doc?.["version"] === "number" ? doc["version"] : null;
+  // Workflow state for the header badge and transition bar: the stored
+  // `workflow_state`, falling back to the flow's initial state for new
+  // documents and pre-workflow rows. Unrelated to the `status` select.
+  const storedWorkflowState =
+    doc !== undefined && typeof doc["workflow_state"] === "string"
+      ? (doc["workflow_state"] as string)
+      : null;
+  const workflowState = storedWorkflowState ?? meta.workflow?.initial_state ?? null;
+  const workflowStyle =
+    workflowState === null
+      ? null
+      : (meta.workflow?.states.find((state) => state.name === workflowState)?.style ?? null);
   const title = settings || doc === undefined ? null : recordTitle(meta, doc);
   const rawName = doc?.["name"];
   const docName = settings || typeof rawName !== "string" || rawName === "" ? null : rawName;
   const statusValue = doc !== undefined && typeof doc["status"] === "string" ? doc["status"] : null;
+  const statusTone: StatusTone =
+    workflowState !== null && meta.workflow !== undefined && meta.workflow !== null
+      ? stateStyleTone(workflowStyle)
+      : toneForStatus(statusValue ?? "");
 
   return (
     <FormBody
@@ -308,7 +384,9 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       version={version}
       documentId={settings ? settingsDocId : documentId}
       settingsMode={settings}
-      statusValue={statusValue}
+      statusValue={workflowState ?? statusValue}
+      statusTone={statusTone}
+      workflowState={settings ? null : workflowState}
       reloadDocument={
         settings
           ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
@@ -341,7 +419,112 @@ interface FormBodyProps {
   settingsMode?: boolean;
   /** Raw `status` value for the header badge, null when absent. */
   statusValue: string | null;
+  /** Workflow-aware badge tone (falls back to the keyword tone). */
+  statusTone?: StatusTone;
+  /** Current workflow state for transitions and locks, null when none. */
+  workflowState?: string | null;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
+}
+
+/**
+ * Workflow field locks for the subtree: fields the current state holds
+ * read-only (the server enforces the same set, so this is a hint, not a
+ * gate). A context avoids threading props through every layout level.
+ */
+interface WorkflowLock {
+  lockedFields: ReadonlySet<string>;
+  lockReason: string | null;
+}
+
+const WorkflowLockContext = createContext<WorkflowLock>({
+  lockedFields: new Set(),
+  lockReason: null,
+});
+
+/**
+ * Workflow transition bar: one button per transition the caller may take
+ * now (state, roles and conditions already filtered). `require_comment`
+ * transitions open a small dialog; 409 reuses the conflict banner.
+ */
+function TransitionBar({
+  transitions,
+  disabled,
+  onRun,
+}: {
+  transitions: WorkflowTransition[];
+  disabled: boolean;
+  onRun: (action: string, comment?: string) => void;
+}): JSX.Element | null {
+  const [pending, setPending] = useState<WorkflowTransition | null>(null);
+  const [comment, setComment] = useState("");
+  if (transitions.length === 0) return null;
+  function start(transition: WorkflowTransition): void {
+    if (transition.require_comment === true) {
+      setPending(transition);
+      setComment("");
+      return;
+    }
+    onRun(transition.name);
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center gap-2" aria-label="Workflow transitions">
+        {transitions.map((transition) => (
+          <Button
+            key={transition.name}
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={disabled}
+            onClick={() => start(transition)}
+          >
+            {transition.name}
+          </Button>
+        ))}
+      </div>
+      <Dialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+      >
+        <DialogContent aria-label={`Comment for ${pending?.name ?? "transition"}`}>
+          <DialogHeader>
+            <DialogTitle>{pending?.name}</DialogTitle>
+            <DialogDescription>
+              This transition needs a comment, stored with the record.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="workflow-comment">Comment</Label>
+            <Textarea
+              id="workflow-comment"
+              value={comment}
+              onChange={(event) => setComment(event.target.value)}
+              rows={3}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={() => setPending(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={comment.trim() === "" || disabled}
+              onClick={() => {
+                if (pending !== null) {
+                  onRun(pending.name, comment.trim());
+                  setPending(null);
+                }
+              }}
+            >
+              Confirm
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
 }
 
 /**
@@ -375,6 +558,8 @@ function FormBody({
   documentId,
   settingsMode = false,
   statusValue,
+  statusTone,
+  workflowState = null,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
@@ -382,12 +567,72 @@ function FormBody({
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number | null>(version);
+  const [transitioning, setTransitioning] = useState(false);
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
   // fall back to open so the page keeps working without localStorage.
   const userId = useSessionStore((state) => state.userId);
+  const roles = useSessionStore((state) => state.roles ?? []);
   const [activityOpen, setActivityOpen] = useState(() => readActivityOpen(userId));
   const showActivity = documentId !== null;
+  // Workflow framing (§16): transitions the caller may take now plus the
+  // field locks of the current state. The server re-checks everything —
+  // this only decides which buttons and locks the form shows.
+  const workflow = settingsMode ? null : (meta.workflow ?? null);
+  const docForConditions = useMemo(
+    () => ({ ...initial, workflow_state: workflowState }),
+    [initial, workflowState],
+  );
+  const transitions = useMemo(
+    () =>
+      workflow === null || documentId === null
+        ? []
+        : availableTransitions(workflow, workflowState ?? undefined, docForConditions, roles),
+    [workflow, documentId, workflowState, docForConditions, roles],
+  );
+  const lock = useMemo<WorkflowLock>(() => {
+    if (workflow === null || documentId === null)
+      return { lockedFields: new Set(), lockReason: null };
+    const locked = new Set(lockedFieldsForState(workflow, workflowState ?? undefined));
+    return {
+      lockedFields: locked,
+      lockReason:
+        locked.size > 0 && workflowState !== null ? `Read-only in ${workflowState}.` : null,
+    };
+  }, [workflow, documentId, workflowState]);
+  const stateEditable = useMemo(
+    () =>
+      workflow === null ||
+      documentId === null ||
+      canEditInState(workflow, workflowState ?? undefined, roles),
+    [workflow, documentId, workflowState, roles],
+  );
+
+  async function onTransition(action: string, comment?: string): Promise<void> {
+    if (documentId === null || currentVersion === null) return;
+    setTransitioning(true);
+    setServerError(null);
+    try {
+      const saved = await getApi().runTransition(entity, documentId, action, {
+        version: currentVersion,
+        ...(comment !== undefined ? { comment } : {}),
+      });
+      const nextVersion: unknown = saved["version"];
+      setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
+      reset(documentValues(meta, saved));
+      clearLinkLabelCache();
+      pushToast({ title: `${action} done`, variant: "success" });
+      await reloadDocument();
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        setConflict(true);
+        return;
+      }
+      setServerError(caught instanceof Error ? caught.message : "Transition failed.");
+    } finally {
+      setTransitioning(false);
+    }
+  }
 
   function toggleActivity(): void {
     const next = !activityOpen;
@@ -569,7 +814,10 @@ function FormBody({
             </code>
           )}
           {statusValue !== null && (
-            <StatusBadge tone={toneForStatus(statusValue)} title={`Status: ${statusValue}`}>
+            <StatusBadge
+              tone={statusTone ?? toneForStatus(statusValue ?? "")}
+              title={`Status: ${statusValue}`}
+            >
               {statusValue}
             </StatusBadge>
           )}
@@ -595,11 +843,19 @@ function FormBody({
             </Button>
             <Button
               type="button"
-              disabled={isSubmitting}
+              disabled={isSubmitting || !stateEditable}
+              title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
               onClick={() => void handleSubmit((values) => onSubmit(values))()}
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
+            {transitions.length > 0 && (
+              <TransitionBar
+                transitions={transitions}
+                disabled={transitioning || isSubmitting}
+                onRun={(action, comment) => void onTransition(action, comment)}
+              />
+            )}
             <ErrorBoundary
               name="customize-dialog"
               onError={(error) =>
@@ -612,16 +868,7 @@ function FormBody({
             >
               <CustomizeButton entity={entity} entityLabel={meta.label} />
             </ErrorBoundary>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button type="button" variant="ghost" size="icon" aria-label="More actions">
-                  <MoreHorizontal className="size-4" aria-hidden="true" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem disabled>No additional actions</DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <RecordActionsMenu entity={entity} documentId={documentId} />
             <Button
               type="button"
               variant="ghost"
@@ -673,14 +920,16 @@ function FormBody({
               className="flex flex-col gap-4"
               noValidate
             >
-              <FormNodes
-                entity={entity}
-                meta={meta}
-                nodes={layout}
-                saving={isSubmitting}
-                form={form}
-                documentId={settingsMode ? null : documentId}
-              />
+              <WorkflowLockContext.Provider value={lock}>
+                <FormNodes
+                  entity={entity}
+                  meta={meta}
+                  nodes={layout}
+                  saving={isSubmitting}
+                  form={form}
+                  documentId={settingsMode ? null : documentId}
+                />
+              </WorkflowLockContext.Provider>
               {/* Plain (non-field) attachments (§20): the entity opts in
                   with `attachments: true`, and the section lists every
                   file on the document — field-bound or not. */}
@@ -1002,6 +1251,8 @@ function FieldControlInner({
   documentId,
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
+  const { lockedFields, lockReason } = useContext(WorkflowLockContext);
+  const locked = lockedFields.has(def.name);
   const Widget = useWidget(entity, def.name, def.type);
   const targetMetaCache = useRef(new Map<string, EntityMeta>());
   const linkLabelCache = useRef(new Map<string, { label: string | null; at: number }>());
@@ -1017,6 +1268,12 @@ function FieldControlInner({
   }
   const Resolved: ComponentType<ExtraWidgetProps> = Widget;
   const siblingField = def.type === "dynamic_link" ? dynamicSiblingField(def) : null;
+  // Workflow state lock (§16): the server enforces the same set, so the
+  // caption only explains why the control is read-only.
+  const lockNote =
+    locked && lockReason !== null ? (
+      <p className="text-xs text-muted-foreground">{lockReason}</p>
+    ) : null;
   // Test-only failure injection (issue 183): honoured in dev builds only,
   // so Playwright can prove one broken widget leaves the form usable.
   // Production builds ignore the parameter (`import.meta.env.DEV` gates it).
@@ -1034,38 +1291,44 @@ function FieldControlInner({
       render={({ field, fieldState }) => {
         if (siblingField !== null) {
           return (
-            <Resolved
-              def={def}
-              value={dynamicValue(field.value, values[siblingField])}
-              onChange={(next) => writeDynamicValue(next, field.onChange, siblingField, setValue)}
-              readOnly={def.read_only}
-              disabled={saving}
-              error={fieldState.error?.message}
-              {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
-            />
+            <>
+              <Resolved
+                def={def}
+                value={dynamicValue(field.value, values[siblingField])}
+                onChange={(next) => writeDynamicValue(next, field.onChange, siblingField, setValue)}
+                readOnly={def.read_only || locked}
+                disabled={saving}
+                error={fieldState.error?.message}
+                {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+              />
+              {lockNote}
+            </>
           );
         }
         return (
-          <Resolved
-            def={def}
-            value={field.value ?? null}
-            onChange={(next) => {
-              // Only stored-file removal confirms: every other field type
-              // writes straight through (jsdom has no `confirm`, and a
-              // text keystroke must never open a dialog).
-              if (def.type !== "attachment" && def.type !== "image") {
-                field.onChange(next);
-                return;
-              }
-              const confirmed = confirmStoredRemoval(field.value, next, def.label ?? def.name);
-              if (confirmed !== undefined) field.onChange(confirmed);
-            }}
-            readOnly={def.read_only}
-            disabled={saving}
-            error={fieldState.error?.message}
-            {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
-            {...attachmentExtras(def, entity, documentId)}
-          />
+          <>
+            <Resolved
+              def={def}
+              value={field.value ?? null}
+              onChange={(next) => {
+                // Only stored-file removal confirms: every other field type
+                // writes straight through (jsdom has no `confirm`, and a
+                // text keystroke must never open a dialog).
+                if (def.type !== "attachment" && def.type !== "image") {
+                  field.onChange(next);
+                  return;
+                }
+                const confirmed = confirmStoredRemoval(field.value, next, def.label ?? def.name);
+                if (confirmed !== undefined) field.onChange(confirmed);
+              }}
+              readOnly={def.read_only || locked}
+              disabled={saving}
+              error={fieldState.error?.message}
+              {...linkExtras(def, targetMetaCache.current, linkLabelCache.current)}
+              {...attachmentExtras(def, entity, documentId)}
+            />
+            {lockNote}
+          </>
         );
       }}
     />

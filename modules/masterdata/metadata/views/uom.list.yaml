@@ -1,0 +1,14 @@
+# Unit of measure list view (ARCHITECTURE.md §7.4).
+view: Uom.list
+entity: masterdata.Uom
+type: list
+layout:
+  - table:
+      id: tbl_uoms
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_uom_name, field: uom_name }
+      - column: { id: c_symbol, field: symbol }
+      - column: { id: c_category, field: category }
+      - column: { id: c_active, field: active }

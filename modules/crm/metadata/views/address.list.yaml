@@ -1,0 +1,14 @@
+# Address list view (ARCHITECTURE.md §7.4).
+view: Address.list
+entity: crm.Address
+type: list
+layout:
+  - table:
+      id: tbl_addresses
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_address_line1, field: address_line1 }
+      - column: { id: c_city, field: city }
+      - column: { id: c_kind, field: kind }
+      - column: { id: c_country_code, field: country_code }

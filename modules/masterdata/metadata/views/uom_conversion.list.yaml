@@ -1,0 +1,13 @@
+# UOM conversion list view (ARCHITECTURE.md §7.4).
+view: UomConversion.list
+entity: masterdata.UomConversion
+type: list
+layout:
+  - table:
+      id: tbl_uom_conversions
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_from_uom, field: from_uom }
+      - column: { id: c_to_uom, field: to_uom }
+      - column: { id: c_factor, field: factor }

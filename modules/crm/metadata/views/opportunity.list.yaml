@@ -1,0 +1,15 @@
+# Opportunity list view (ARCHITECTURE.md §7.4).
+view: Opportunity.list
+entity: crm.Opportunity
+type: list
+layout:
+  - table:
+      id: tbl_opportunities
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_opportunity_name, field: opportunity_name }
+      - column: { id: c_customer, field: customer }
+      - column: { id: c_stage, field: stage }
+      - column: { id: c_expected_value, field: expected_value }
+      - column: { id: c_expected_close_date, field: expected_close_date }

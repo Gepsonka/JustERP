@@ -1,0 +1,17 @@
+# Opportunity kanban board (ARCHITECTURE.md §17.1). Columns come from the
+# `stage` select choices, so the board stays in sync with the entity;
+# `column_order` only pins their left-to-right order and `show_empty`
+# keeps values with no cards visible as drop targets.
+view: Opportunity.kanban
+entity: crm.Opportunity
+type: kanban
+layout:
+  - kanban:
+      id: kb_opportunities
+      group_by: stage
+      title_field: opportunity_name
+      card_fields: [customer, expected_value, expected_close_date]
+      badge_fields: [stage]
+      column_order: [New, Qualified, Proposal, Negotiation, Won, Lost]
+      show_empty: true
+      card_limit: 20

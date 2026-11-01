@@ -1,0 +1,13 @@
+# Unit of measure form view (ARCHITECTURE.md §7.4).
+view: Uom.form
+entity: masterdata.Uom
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_uom_name, field: uom_name }
+          - field: { id: f_symbol, field: symbol }
+          - field: { id: f_category, field: category }
+          - field: { id: f_active, field: active }

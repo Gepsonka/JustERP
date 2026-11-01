@@ -1,3 +1,5 @@
+import { parseFeaturesResponse } from "./features.js";
+import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
@@ -12,13 +14,28 @@ import type {
   Document,
   EntityMeta,
   FieldValidationError,
+  Invitation,
+  InvitationList,
+  InviteUserInput,
   ListResponse,
+  PendingInvitation,
   PropertyOverride,
   PropertyOverrideCreate,
   TenantMembership,
+  TenantUser,
+  UpdateProfileInput,
+  UpdateUserInput,
+  UserAssignables,
+  UserList,
+  UserListOptions,
+  UserProfile,
+  UserSession,
+  UserSessions,
   ViewPatch,
   ViewPatchCreate,
   ViewPatchUpdate,
+  WorkflowDefinition,
+  WorkflowResponse,
 } from "./types.js";
 
 /**
@@ -85,6 +102,26 @@ export interface ListParams {
 }
 
 export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+/** Query string for the member directory (search, filters, paging). */
+function userListQuery(options?: UserListOptions): string {
+  const params = new URLSearchParams();
+  if (options?.search !== undefined && options.search !== "") {
+    params.set("search", options.search);
+  }
+  if (options?.status !== undefined) params.set("status", options.status);
+  if (options?.user_type !== undefined) params.set("user_type", options.user_type);
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.offset !== undefined) params.set("offset", String(options.offset));
+  const query = params.toString();
+  return query === "" ? "" : `?${query}`;
+}
+
+/** Options for the invitation list. */
+export interface InvitationListOptions {
+  status?: "pending" | "accepted" | "revoked" | "expired";
   signal?: AbortSignal;
 }
 
@@ -217,6 +254,109 @@ export interface DownloadedFile {
   blob: Blob;
   filename: string;
   contentType: string;
+}
+
+/**
+ * Role and access management (issue #92, slice 2). Shapes mirror
+ * `apps/api/src/erp_api/access.py`; every route needs an admin role
+ * (Tenant Admin, Administrator or System Manager) and is tenant-scoped.
+ */
+export interface AccessRole {
+  id: string;
+  name: string;
+  description: string | null;
+  desk_access: boolean;
+  standard: boolean;
+  member_count: number;
+  created_at: string;
+}
+
+export interface AccessMember {
+  id: string;
+  label: string;
+}
+
+export interface TenantMember extends AccessMember {
+  roles: string[];
+}
+
+export interface RoleProfile {
+  id: string;
+  name: string;
+  description: string | null;
+  roles: string[];
+  member_count: number;
+  members?: AccessMember[];
+}
+
+export interface ModuleProfile {
+  id: string;
+  name: string;
+  description: string | null;
+  blocked_modules: string[];
+  member_count: number;
+  members?: AccessMember[];
+}
+
+export interface UserPermission {
+  id: string;
+  user_id: string;
+  entity_key: string;
+  value: string;
+  apply_to_all: boolean;
+  entities: string[];
+  is_default: boolean;
+  created_at: string;
+}
+
+export interface UserPermissionBulkResult {
+  created: number;
+  updated: number;
+}
+
+export interface RightsCell {
+  role: string;
+  permlevel: number;
+  if_owner: boolean;
+  /** Module default grant (`null` when the module grants no row). */
+  module: Record<string, boolean> | null;
+  /** Tenant override (`null` when the tenant follows the default). */
+  tenant: Record<string, boolean> | null;
+  effective: Record<string, boolean>;
+}
+
+export interface RightsMatrix {
+  entity: string;
+  rights: string[];
+  roles: AccessRole[];
+  cells: RightsCell[];
+}
+
+export interface InspectorLayer {
+  layer: string;
+  effect: string;
+  detail: Record<string, unknown>;
+}
+
+export interface InspectorResult {
+  user_id: string;
+  entity_key: string;
+  right: string;
+  document_id: string | null;
+  allowed: boolean;
+  layers: InspectorLayer[];
+}
+
+export interface DocShare {
+  id: string;
+  entity_key: string;
+  document_id: string;
+  shared_with_user_id: string | null;
+  can_write: boolean;
+  can_submit: boolean;
+  can_share: boolean;
+  created_by: string | null;
+  created_at: string;
 }
 
 /** Aggregate response: ordered groups plus the whole-query total. */
@@ -524,6 +664,21 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: options?.signal,
       });
       return parseNavigationResponse(payload);
+    },
+
+    /**
+     * Per-tenant feature verdicts (`ARCHITECTURE.md` §9.12): every
+     * feature the build provides with its availability. The shell writes
+     * the available ids into the feature store and the registry's
+     * feature filter; `useFeature` / `<IfFeature>` read them. A 200
+     * with an invalid shape throws: silently gating everything off
+     * would hide that backend bug.
+     */
+    listFeatures: async (options?: RequestOptions): Promise<FeaturesResponse> => {
+      const payload = await request<unknown>("/api/v1/meta/features", {
+        signal: options?.signal,
+      });
+      return parseFeaturesResponse(payload);
     },
 
     /**
@@ -899,6 +1054,46 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
+     * Run a lifecycle or workflow action (`POST .../actions/{action}`,
+     * issues #23 and #44). Carries the optimistic-lock `version` and,
+     * for transitions with `require_comment`, a `comment`.
+     */
+    runTransition: <T = Document>(
+      entity: string,
+      id: string,
+      action: string,
+      payload: { version: number; comment?: string },
+    ): Promise<T> => {
+      const encodedAction = encodeURIComponent(action);
+      return request<T>(`/api/v1/resource/${entity}/${id}/actions/${encodedAction}`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    },
+
+    /** Read the effective workflow for one entity (issue #44). */
+    getWorkflow: (entity: string): Promise<WorkflowResponse> =>
+      request<WorkflowResponse>(`/api/v1/meta/${entity}/workflow`),
+
+    /** Replace the tenant's workflow for one entity (Tenant Admin, #44). */
+    putWorkflow: (
+      entity: string,
+      payload: Pick<WorkflowDefinition, "states" | "transitions"> & {
+        workflow?: string;
+      },
+    ): Promise<WorkflowResponse> =>
+      request<WorkflowResponse>(`/api/v1/meta/${entity}/workflow`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Reset the workflow to the module default (Tenant Admin, #44). */
+    deleteWorkflow: (entity: string): Promise<void> =>
+      request<void>(`/api/v1/meta/${entity}/workflow`, {
+        method: "DELETE",
+      }),
+
+    /**
      * Document history, newest first (`ARCHITECTURE.md` §19, issue 168).
      * Keyset-paginated: pass `next_cursor` back as `cursor`. Actor ids
      * resolve to display names via `actor.label` when known (`"Someone"`
@@ -1171,6 +1366,425 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Download a finished export (the requester or a Tenant Admin only). */
     downloadExport: (entity: string, jobId: string): Promise<DownloadedFile> =>
       download(`/api/v1/export/${entity}/${jobId}/download`),
+
+    /**
+     * Member directory (issue 215, Tenant Admins only): id, email,
+     * display name, roles and profiles, last sign-in, active flag.
+     */
+    listUsers: (options?: UserListOptions): Promise<UserList> =>
+      request<UserList>(`/api/v1/users${userListQuery(options)}`, {
+        signal: options?.signal,
+      }),
+
+    /** Assignable roles and profiles for the invite dialog and editor. */
+    listAssignables: (options?: RequestOptions): Promise<UserAssignables> =>
+      request<UserAssignables>("/api/v1/users/assignables", { signal: options?.signal }),
+
+    /** One member of the caller's tenant (404 for foreign users). */
+    getUser: (userId: string, options?: RequestOptions): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}`, { signal: options?.signal }),
+
+    /** Edit a member's name, type, roles and profiles. */
+    updateUser: (userId: string, patch: UpdateUserInput): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /** Remove a membership (history is kept, sessions revoked). */
+    removeUser: (userId: string): Promise<void> =>
+      request<void>(`/api/v1/users/${userId}`, { method: "DELETE" }),
+
+    /** Deactivate with immediate effect (reversible). */
+    deactivateUser: (userId: string): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}/deactivate`, { method: "POST" }),
+
+    /** Reactivate a deactivated membership. */
+    reactivateUser: (userId: string): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}/reactivate`, { method: "POST" }),
+
+    /** A member's sessions plus last sign-in (global sign-out only). */
+    listUserSessions: (userId: string, options?: RequestOptions): Promise<UserSessions> =>
+      request<UserSessions>(`/api/v1/users/${userId}/sessions`, {
+        signal: options?.signal,
+      }),
+
+    /** Sign a member out everywhere (sessions + refresh tokens). */
+    signOutUser: (userId: string): Promise<{ revoked: number }> =>
+      request<{ revoked: number }>(`/api/v1/users/${userId}/sign-out`, {
+        method: "POST",
+      }),
+
+    /** Trigger the password-recovery email for a member. */
+    forcePasswordReset: (userId: string): Promise<void> =>
+      request<void>(`/api/v1/users/${userId}/force-password-reset`, {
+        method: "POST",
+      }),
+
+    /** Invite a colleague by email (capped per tenant per hour). */
+    inviteUser: (input: InviteUserInput): Promise<Invitation> =>
+      request<Invitation>("/api/v1/users/invite", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+
+    /** The tenant's invitations (never tokens: none is stored). */
+    listInvitations: (options?: InvitationListOptions): Promise<InvitationList> =>
+      request<InvitationList>(
+        options?.status !== undefined
+          ? `/api/v1/invitations?status=${options.status}`
+          : "/api/v1/invitations",
+        { signal: options?.signal },
+      ),
+
+    /** Resend a pending invitation's email. */
+    resendInvitation: (invitationId: string): Promise<Invitation> =>
+      request<Invitation>(`/api/v1/invitations/${invitationId}/resend`, {
+        method: "POST",
+      }),
+
+    /** Revoke a pending invitation (it can never be accepted). */
+    revokeInvitation: (invitationId: string): Promise<Invitation> =>
+      request<Invitation>(`/api/v1/invitations/${invitationId}/revoke`, {
+        method: "POST",
+      }),
+
+    /**
+     * The caller's own pending invitations by verified email, whatever
+     * tenant they currently belong to (powers `/accept-invitation`).
+     */
+    listMyInvitations: (options?: RequestOptions): Promise<PendingInvitation[]> =>
+      request<PendingInvitation[]>("/api/v1/invitations/pending", {
+        signal: options?.signal,
+      }),
+
+    /**
+     * Accept an invitation: join its tenant with the invited roles. The
+     * caller then refreshes the Supabase session so the next token
+     * carries the new tenant.
+     */
+    acceptInvitation: (invitationId: string): Promise<{ tenant_id: string }> =>
+      request<{ tenant_id: string }>("/api/v1/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify({ invitation_id: invitationId }),
+      }),
+
+    /** The caller's own profile and per-user settings. */
+    getProfile: (options?: RequestOptions): Promise<UserProfile> =>
+      request<UserProfile>("/api/v1/profile", { signal: options?.signal }),
+
+    /** Edit the caller's own display name, language and time zone. */
+    updateProfile: (patch: UpdateProfileInput): Promise<UserProfile> =>
+      request<UserProfile>("/api/v1/profile", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /**
+     * Sign the caller out everywhere through Supabase, then the caller
+     * signs out locally too. A 401 here means the token is already gone.
+     */
+    signOutEverywhere: (): Promise<void> =>
+      request<void>(
+        "/api/v1/profile/sign-out-everywhere",
+        { method: "POST" },
+        { silentUnauthorized: true },
+      ),
+
+    /**
+     * Tenant members with their roles (issue #92, slice 2): backs every
+     * admin user picker. Admin roles only; `q` matches display names.
+     */
+    listTenantMembers: (params?: {
+      q?: string;
+      limit?: number;
+      signal?: AbortSignal;
+    }): Promise<{ items: TenantMember[] }> => {
+      const query = new URLSearchParams();
+      if (params?.q !== undefined) query.set("q", params.q);
+      if (params?.limit !== undefined) query.set("limit", String(params.limit));
+      const suffix = query.toString();
+      return request<{ items: TenantMember[] }>(
+        `/api/v1/access/users${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** Every tenant role with member counts and standard marking. */
+    listRoles: (options?: RequestOptions): Promise<AccessRole[]> =>
+      request<AccessRole[]>("/api/v1/access/roles", { signal: options?.signal }),
+
+    /** Create one custom tenant role (standard names are reserved). */
+    createRole: (payload: {
+      name: string;
+      description?: string | null;
+      desk_access?: boolean;
+    }): Promise<AccessRole> =>
+      request<AccessRole>("/api/v1/access/roles", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Rename a role (custom roles only) or edit its blurb/desk access. */
+    updateRole: (
+      roleId: string,
+      payload: { name?: string; description?: string | null; desk_access?: boolean },
+    ): Promise<AccessRole> =>
+      request<AccessRole>(`/api/v1/access/roles/${roleId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Delete a custom role; standards and the last admin stay put. */
+    deleteRole: (roleId: string): Promise<void> =>
+      request<void>(`/api/v1/access/roles/${roleId}`, { method: "DELETE" }),
+
+    /** Every role profile with its roles and assigned-user count. */
+    listRoleProfiles: (options?: RequestOptions): Promise<RoleProfile[]> =>
+      request<RoleProfile[]>("/api/v1/access/role-profiles", { signal: options?.signal }),
+
+    /** One role profile with its roles and assigned members. */
+    getRoleProfile: (profileId: string, options?: RequestOptions): Promise<RoleProfile> =>
+      request<RoleProfile>(`/api/v1/access/role-profiles/${profileId}`, {
+        signal: options?.signal,
+      }),
+
+    /** Create a named bundle of roles (members assigned separately). */
+    createRoleProfile: (payload: {
+      name: string;
+      description?: string | null;
+      roles?: string[];
+    }): Promise<RoleProfile> =>
+      request<RoleProfile>("/api/v1/access/role-profiles", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Rename a profile or replace its bundle (members re-sync on save). */
+    updateRoleProfile: (
+      profileId: string,
+      payload: { name?: string; description?: string | null; roles?: string[] },
+    ): Promise<RoleProfile> =>
+      request<RoleProfile>(`/api/v1/access/role-profiles/${profileId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Delete a profile; synced grants go, direct grants stay. */
+    deleteRoleProfile: (profileId: string): Promise<void> =>
+      request<void>(`/api/v1/access/role-profiles/${profileId}`, { method: "DELETE" }),
+
+    /** Assign one member; the sync trigger grants the bundle's roles. */
+    assignRoleProfile: (profileId: string, userId: string): Promise<{ profile_id: string }> =>
+      request<{ profile_id: string }>(`/api/v1/access/role-profiles/${profileId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId }),
+      }),
+
+    /** Unassign one member; profile-derived roles go, direct grants stay. */
+    unassignRoleProfile: (profileId: string, userId: string): Promise<void> =>
+      request<void>(`/api/v1/access/role-profiles/${profileId}/members/${userId}`, {
+        method: "DELETE",
+      }),
+
+    /** Every module profile with blocked modules and member counts. */
+    listModuleProfiles: (options?: RequestOptions): Promise<ModuleProfile[]> =>
+      request<ModuleProfile[]>("/api/v1/access/module-profiles", {
+        signal: options?.signal,
+      }),
+
+    /** One module profile with its blocked modules and members. */
+    getModuleProfile: (profileId: string, options?: RequestOptions): Promise<ModuleProfile> =>
+      request<ModuleProfile>(`/api/v1/access/module-profiles/${profileId}`, {
+        signal: options?.signal,
+      }),
+
+    /** Create a blocked-modules bundle (members assigned separately). */
+    createModuleProfile: (payload: {
+      name: string;
+      description?: string | null;
+      blocked_modules?: string[];
+    }): Promise<ModuleProfile> =>
+      request<ModuleProfile>("/api/v1/access/module-profiles", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Rename a profile or replace its blocked list (next request). */
+    updateModuleProfile: (
+      profileId: string,
+      payload: { name?: string; description?: string | null; blocked_modules?: string[] },
+    ): Promise<ModuleProfile> =>
+      request<ModuleProfile>(`/api/v1/access/module-profiles/${profileId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Delete a module profile; blocked modules return on next request. */
+    deleteModuleProfile: (profileId: string): Promise<void> =>
+      request<void>(`/api/v1/access/module-profiles/${profileId}`, { method: "DELETE" }),
+
+    /** Assign one member; their next request enforces the blocked list. */
+    assignModuleProfile: (profileId: string, userId: string): Promise<{ profile_id: string }> =>
+      request<{ profile_id: string }>(`/api/v1/access/module-profiles/${profileId}/members`, {
+        method: "POST",
+        body: JSON.stringify({ user_id: userId }),
+      }),
+
+    /** Unassign one member from a module profile. */
+    unassignModuleProfile: (profileId: string, userId: string): Promise<void> =>
+      request<void>(`/api/v1/access/module-profiles/${profileId}/members/${userId}`, {
+        method: "DELETE",
+      }),
+
+    /** A member's User Permissions (or every member's when unfiltered). */
+    listUserPermissions: (params?: {
+      user_id?: string;
+      signal?: AbortSignal;
+    }): Promise<UserPermission[]> => {
+      const query = new URLSearchParams();
+      if (params?.user_id !== undefined) query.set("user_id", params.user_id);
+      const suffix = query.toString();
+      return request<UserPermission[]>(
+        `/api/v1/access/user-permissions${suffix.length > 0 ? `?${suffix}` : ""}`,
+        { signal: params?.signal },
+      );
+    },
+
+    /** Restrict one user to one record; applies on their next request. */
+    createUserPermission: (payload: {
+      user_id: string;
+      entity_key: string;
+      value: string;
+      apply_to_all?: boolean;
+      entities?: string[];
+      is_default?: boolean;
+    }): Promise<UserPermission> =>
+      request<UserPermission>("/api/v1/access/user-permissions", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Apply one restriction to many users (at most 100 per call). */
+    bulkUserPermissions: (payload: {
+      user_ids: string[];
+      entity_key: string;
+      value: string;
+      apply_to_all?: boolean;
+      entities?: string[];
+      is_default?: boolean;
+    }): Promise<UserPermissionBulkResult> =>
+      request<UserPermissionBulkResult>("/api/v1/access/user-permissions/bulk", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Lift one restriction; the member's next request sees every record. */
+    deleteUserPermission: (permissionId: string): Promise<void> =>
+      request<void>(`/api/v1/access/user-permissions/${permissionId}`, {
+        method: "DELETE",
+      }),
+
+    /**
+     * One entity's rights matrix: module default beside tenant override
+     * per role x level x owner cell, with the effective grant the engine
+     * enforces. Backs the Role Permission Manager.
+     */
+    getRightsMatrix: (entity: string, options?: RequestOptions): Promise<RightsMatrix> => {
+      const query = new URLSearchParams({ entity });
+      return request<RightsMatrix>(`/api/v1/access/matrix?${query.toString()}`, {
+        signal: options?.signal,
+      });
+    },
+
+    /**
+     * Save one matrix cell as a tenant `permission_rule` (tighten-only).
+     * Rights the module never granted are a 400 naming each right;
+     * saving exactly the module grant deletes the override (`reset`).
+     */
+    saveMatrixCell: (payload: {
+      entity: string;
+      role: string;
+      permlevel: number;
+      if_owner: boolean;
+      rights: Record<string, boolean>;
+    }): Promise<{ reset: boolean; entity: string }> =>
+      request<{ reset: boolean; entity: string }>("/api/v1/access/matrix/cells", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Reset one cell to the module default (delete the override row). */
+    resetMatrixCell: (params: {
+      entity: string;
+      role: string;
+      permlevel: number;
+      if_owner: boolean;
+    }): Promise<{ reset: boolean; entity: string }> => {
+      const query = new URLSearchParams({
+        entity: params.entity,
+        role: params.role,
+        permlevel: String(params.permlevel),
+        if_owner: String(params.if_owner),
+      });
+      return request<{ reset: boolean; entity: string }>(
+        `/api/v1/access/matrix/cells?${query.toString()}`,
+        { method: "DELETE" },
+      );
+    },
+
+    /**
+     * Explain whether a tenant member may perform an action, and why
+     * (issue #92, slice 1): one entry per enforcement layer with the
+     * deciding one. Admin roles only, own tenant only.
+     */
+    inspectPermission: (params: {
+      user_id: string;
+      entity_key: string;
+      right: string;
+      document_id?: string;
+      signal?: AbortSignal;
+    }): Promise<InspectorResult> => {
+      const query = new URLSearchParams({
+        user_id: params.user_id,
+        entity_key: params.entity_key,
+        right: params.right,
+      });
+      if (params.document_id !== undefined) query.set("document_id", params.document_id);
+      return request<InspectorResult>(`/api/v1/permissions/inspect?${query.toString()}`, {
+        signal: params.signal,
+      });
+    },
+
+    /** One document's shares; needs the `share` right on its entity. */
+    listShares: (
+      entity: string,
+      documentId: string,
+      options?: RequestOptions,
+    ): Promise<DocShare[]> => {
+      const query = new URLSearchParams({ entity_key: entity, document_id: documentId });
+      return request<DocShare[]>(`/api/v1/shares?${query.toString()}`, {
+        signal: options?.signal,
+      });
+    },
+
+    /** Share one document (or the whole tenant when `userId` is null). */
+    createShare: (payload: {
+      entity_key: string;
+      document_id: string;
+      shared_with_user_id?: string | null;
+      can_write?: boolean;
+      can_submit?: boolean;
+      can_share?: boolean;
+    }): Promise<DocShare> =>
+      request<DocShare>("/api/v1/shares", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Revoke one share; needs the `share` right on its entity. */
+    deleteShare: (shareId: string): Promise<void> =>
+      request<void>(`/api/v1/shares/${shareId}`, { method: "DELETE" }),
   };
 }
 

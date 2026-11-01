@@ -144,6 +144,9 @@ select is(
        ('meta', 'entity'), ('meta', 'field'), ('meta', 'view'), ('meta', 'patch'),
        ('meta', 'installed_module'), ('meta', 'metadata_version'),
        ('meta', 'module_migrations'),
+       -- Workflow definitions from issue #44 (module catalog, like
+       -- entities and views: shared by every tenant, engine-only).
+       ('meta', 'workflow'),
        -- Permission catalog from issue #26 (absent on branches without it;
        -- unused allowlist entries are harmless, so either merge order passes).
        ('meta', 'permission'), ('meta', 'record_rule'),

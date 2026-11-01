@@ -24,7 +24,13 @@ from typing import Annotated, Any, Literal
 
 import typer
 import yaml
-from erp_core.modules.errors import ModuleResolutionError
+from erp_core.modules.errors import DuplicateFeatureError, ModuleResolutionError
+from erp_core.modules.features import (
+    DegradationEntry,
+    build_degradation,
+    format_degradation,
+    resolve_feature_providers,
+)
 from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
 from erp_core.modules.resolver import resolve, resolve_auto_install
 from packaging.requirements import Requirement
@@ -562,18 +568,44 @@ def fetch_modules(
 
 def resolve_distribution(fetched: dict[str, FetchedModule]) -> list[str]:
     """Resolve dependency order for the fetched modules (ARCH 9.2)."""
-    manifests: dict[str, ModuleManifest] = {}
-    for name, fetched_module in fetched.items():
-        try:
-            manifests[name] = load_manifest(fetched_module.source_dir / "module.yaml")
-        except Exception as exc:
-            raise BuildError(f"Module '{name}': invalid module.yaml: {exc}") from exc
+    manifests = _load_fetched_manifests(fetched)
+    try:
+        resolve_feature_providers(manifests)
+    except DuplicateFeatureError as exc:
+        raise BuildError(f"distribution build failed: {exc}") from exc
     try:
         return list(resolve(manifests).order)
     except ModuleResolutionError as exc:
         raise BuildError(
             f"distribution build failed: cannot resolve module dependencies: {exc}"
         ) from exc
+
+
+def check_feature_degradation(
+    selected: dict[str, FetchedModule],
+    catalog: dict[str, FetchedModule],
+    *,
+    strict: bool = False,
+) -> tuple[DegradationEntry, ...]:
+    """Print the §9.12 degradation report for one build; fail when ``strict``.
+
+    ``selected`` is the resolved module set, ``catalog`` the wider
+    distribution the report suggests additions from. Every ``uses`` entry
+    with no provider in ``selected`` is reported with its fallback and
+    which module would provide it; ``strict`` (``--strict-features``)
+    turns any unmet ``uses`` into a build error.
+    """
+    selected_manifests = _load_fetched_manifests(selected)
+    catalog_manifests = _load_fetched_manifests(catalog)
+    entries = build_degradation(selected_manifests, catalog=catalog_manifests)
+    typer.echo(format_degradation(entries))
+    if strict and entries:
+        missing = ", ".join(sorted({f"{entry.module} needs {entry.feature}" for entry in entries}))
+        raise BuildError(
+            f"--strict-features: unmet feature dependencies: {missing}. "
+            "Add the providing modules or relax the check."
+        )
+    return entries
 
 
 def parse_module_csv(value: str) -> list[str]:
@@ -1780,6 +1812,7 @@ def run_build(
     without: list[str] | None = None,
     distribution: str | None = None,
     strict: bool = False,
+    strict_features: bool = False,
 ) -> dict[str, Path]:
     """Run the full ``erp build`` pipeline; return written file paths.
 
@@ -1840,6 +1873,7 @@ def run_build(
         lock=lock,
         frozen=frozen,
     )
+    catalog = fetched
     origins: dict[str, str] = dict(explicit_origins)
     merged, order, fetched = apply_module_selection(
         merged,
@@ -1856,6 +1890,9 @@ def run_build(
         if mod_name not in origins:
             origins[mod_name] = explicit_origins.get(mod_name, "deploy manifest")
     check_metadata(fetched)
+    check_feature_degradation(
+        {name: fetched[name] for name in order}, catalog, strict=strict_features
+    )
     if frozen:
         check_lock_fresh(
             lock,
@@ -2006,6 +2043,11 @@ def build(
             "extractions)."
         ),
     ),
+    strict_features: bool = typer.Option(
+        False,
+        "--strict-features",
+        help="Fail when any selected module uses a feature nobody in the build provides.",
+    ),
 ) -> None:
     """Build a deployment from justerp.deploy.yaml (ARCH 9.8, 9.13, ADR 0001).
 
@@ -2027,6 +2069,7 @@ def build(
             without=flatten_module_args(without_opt) or None,
             distribution=distribution,
             strict=strict,
+            strict_features=strict_features,
         )
     except BuildError as exc:
         typer.echo(f"error: {exc}")

@@ -13,4 +13,6 @@ apiVersion: justerp/v1
 kind: Distribution
 name: standard
 platform: ">=0.1,<0.2"
-modules: []
+modules:
+  - name: masterdata
+    source: builtin

@@ -1,0 +1,14 @@
+# Currency rate form view (ARCHITECTURE.md §7.4).
+view: CurrencyRate.form
+entity: masterdata.CurrencyRate
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_from_currency, field: from_currency }
+          - field: { id: f_to_currency, field: to_currency }
+          - field: { id: f_rate_date, field: rate_date }
+          - field: { id: f_rate, field: rate }
+          - field: { id: f_source, field: source }

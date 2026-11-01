@@ -64,6 +64,19 @@ enabled (`400` otherwise). The response is the dependency-ordered plan:
 `preview: true` returns the same plan with `applied: false` and writes
 nothing. Re-enabling an enabled module is a no-op success.
 
+Applying goes through the activation service
+(`erp_core.modules.lifecycle.apply_enable_plan`): the `meta.tenant_module`
+rows are inserted in dependency order and `Module.on_install` runs for
+every module the tenant never had, all in one transaction inside a
+tenant-scoped `TenantContext` (tenant id plus the transaction's
+connection, `app.tenant_id` set). A failing hook rolls everything back
+and returns problem+json naming the module (`400` with the module name).
+Re-enabling a disabled module keeps its data and runs no hook unless the
+module sets `reinstall_on_enable = True`. Hooks must be idempotent and
+tenant-scoped. The CLI (`erp tenant enable`), the Platform API and
+config-as-code `modules` kind use the same service, so no caller inserts
+into `meta.tenant_module` directly.
+
 ## Disable
 
 Disabling keeps all data; the module can be re-enabled losslessly.
