@@ -24,6 +24,7 @@ from erp_core.db import (
     current_roles_for,
     engine_transaction_for,
     get_pool,
+    is_member_active,
 )
 
 __all__ = [
@@ -172,6 +173,13 @@ async def get_request_context(
             detail=INVALID_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    except MembershipRevokedError as exc:
+        logger.info("rejected deactivated membership: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=INVALID_TOKEN_DETAIL,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
 
 
 CurrentContext = Annotated[RequestContext, Depends(get_request_context)]
@@ -192,7 +200,12 @@ async def _current_user_roles(tenant_id: str, user_id: str) -> tuple[str, ...]:
         async with connection.transaction():
             await connection.execute("SELECT set_config('app.tenant_id', $1, true)", tenant_id)
             try:
-                return await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
+                roles = await current_roles_for(connection, tenant_id=tenant_id, user_id=user_id)
+                if not await is_member_active(connection, tenant_id=tenant_id, user_id=user_id):
+                    raise MembershipRevokedError("user is deactivated in this tenant")
+                return roles
+            except MembershipRevokedError:
+                raise
             except ValueError:
                 # Not parseable as UUIDs: no user_role row can match, and
                 # the membership check rejects the token afterwards.
