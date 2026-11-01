@@ -283,6 +283,43 @@ async def test_tenant_string_override_wins_for_one_tenant(seed: dict[str, Any]) 
     assert other_fields["widget_name"] == "Widget name"
 
 
+async def test_tenant_overrides_custom_field_label_per_language(
+    seed: dict[str, Any],
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/meta/{ENTITY}/custom-fields",
+        json={"name": "x_note", "type": "data", "label": "Note"},
+    )
+    assert created.status_code == 201, created.text
+    override = await _request(
+        app,
+        "POST",
+        "/api/v1/meta/string-overrides",
+        json={
+            "target": f"{ENTITY}.fields.x_note.label",
+            "language": "de",
+            "value": "Notiz",
+        },
+    )
+    assert override.status_code == 201, override.text
+    german = await _request(app, "GET", f"/api/v1/meta/{ENTITY}", headers={"Accept-Language": "de"})
+    labels = {item["name"]: item["label"] for item in german.json()["fields"]}
+    assert labels["x_note"] == "Notiz"
+    english = await _request(app, "GET", f"/api/v1/meta/{ENTITY}")
+    en_labels = {item["name"]: item["label"] for item in english.json()["fields"]}
+    assert en_labels["x_note"] == "Note"
+    # The other tenant keeps the source label (isolation).
+    app_b = _app_for(seed["tenant_b"])
+    other = await _request(
+        app_b, "GET", f"/api/v1/meta/{ENTITY}", headers={"Accept-Language": "de"}
+    )
+    other_labels = {item["name"]: item["label"] for item in other.json()["fields"]}
+    assert "x_note" not in other_labels
+
+
 async def test_tenant_can_override_any_catalog_string(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     created = await _request(
