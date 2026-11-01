@@ -41,6 +41,8 @@ describe("isStandardSlotName", () => {
     "sales.SalesOrder.list.row_actions",
     "app.dashboard.widgets",
     "app.navbar.right",
+    "app.header.actions",
+    "app.mobile.tabs",
     // Generic contributions serve every entity (issue #223).
     "{entity}.form.header",
     "{entity}.form.footer",
