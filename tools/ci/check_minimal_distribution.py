@@ -211,7 +211,9 @@ def check_build(
     compose_mods: set[str] = set()
     match = re.search(r"# Modules:\s*(.*)\.", compose_text)
     if match:
-        compose_mods = {m.strip() for m in match.group(1).split(",") if m.strip()}
+        raw = {m.strip() for m in match.group(1).split(",") if m.strip()}
+        # An empty distribution renders "(none)".
+        compose_mods = set() if raw in (set(), {"(none)"}) else raw
     # An empty distribution renders "(none)" or an empty list comment.
     if not allowed:
         if compose_mods:

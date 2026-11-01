@@ -77,10 +77,10 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 def test_migrations_and_modules_run_db() -> None:
     # Platform migrations also reselect the upgrade suite (issue #42).
     assert run("supabase/migrations/0004_x.sql") == {"db", "upgrade"}
-    selected = run("modules/core/migrations/0003_x.sql")
-    assert {"module-core", "db", "upgrade"} <= selected
+    selected = run("modules/crm/migrations/0003_x.sql")
+    assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
-    assert "mcp" in run("modules/core/metadata/entities/company.yaml")
+    assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
 
 
 def test_ci_changes_run_everything() -> None:
@@ -195,12 +195,12 @@ def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
 
 
 def test_outputs_are_matrices() -> None:
-    out = ci.outputs({"api", "ui", "db", "module-core"}, SCOPES)
+    out = ci.outputs({"api", "ui", "db", "module-crm"}, SCOPES)
     assert json.loads(out["python"]) == [
         {"name": "api", "src": "apps/api", "tests": "apps/api/tests"}
     ]
     assert json.loads(out["node"])[0]["package"] == "@justerp/ui"
-    assert json.loads(out["modules"])[0]["path"] == "modules/core"
+    assert json.loads(out["modules"])[0]["path"] == "modules/crm"
     assert (out["db"], out["e2e"], out["licenses"]) == ("true", "false", "false")
 
 
@@ -215,7 +215,7 @@ def test_business_module_change_skips_platform_scopes() -> None:
 
 
 def test_minimal_scope_selection() -> None:
-    assert run("examples/core-only/justerp.deploy.yaml") == {"minimal"}
+    assert run("examples/minimal/justerp.deploy.yaml") == {"minimal"}
     selected = run("tools/erp-cli/src/erp_cli/build.py")
     assert {"erp-cli", "minimal", "standard"} <= selected
     # A pure business-module change never triggers the core-only gate.
