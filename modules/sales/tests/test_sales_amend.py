@@ -44,9 +44,7 @@ async def test_amend_cancelled_order_creates_named_draft(sales_tenants: dict[str
     app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
     customer = await _create(app, CUSTOMER, {"customer_name": "Amend Acres"})
     item = await _create(app, ITEM, {"item_code": "AMEND-001", "item_name": "Amend part"})
-    await _create(
-        app, PRICE, {"item": item["id"], "currency_code": "USD", "price": "10"}
-    )
+    await _create(app, PRICE, {"item": item["id"], "currency_code": "USD", "price": "10"})
     order = await _create(
         app,
         ORDER,
@@ -62,9 +60,7 @@ async def test_amend_cancelled_order_creates_named_draft(sales_tenants: dict[str
     assert submitted.status_code == 200, submitted.text
     assert submitted.json()["docstatus"] == 1
 
-    cancelled = await _action(
-        app, ORDER, order["id"], "cancel", submitted.json()["version"]
-    )
+    cancelled = await _action(app, ORDER, order["id"], "cancel", submitted.json()["version"])
     assert cancelled.status_code == 200, cancelled.text
     assert cancelled.json()["docstatus"] == 2
 
