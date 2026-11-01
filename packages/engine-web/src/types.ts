@@ -157,6 +157,13 @@ export interface EntityMeta {
   /** Submittable document with a Draft → Submitted → Cancelled lifecycle (§11). */
   is_submittable?: boolean;
   /**
+   * The caller's entity-level rights (`GET /api/v1/meta/{entity}`,
+   * issue #272): owner-blind role grants mirroring the lifecycle route
+   * gate. Absent on older backends (treat as allowed) and in fixtures
+   * that do not stub it.
+   */
+  caller_rights?: Record<string, boolean> | null;
+  /**
    * Effective workflow (`ARCHITECTURE.md` §16, issue #44): module
    * definition plus the tenant's `workflow` customization, or absent
    * when the entity has no approval flow.

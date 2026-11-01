@@ -111,6 +111,19 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * One idempotency key per user-confirmed action (issue #272): the
+ * caller keeps the same key across retries of one attempt so a replay
+ * after a network failure replays instead of double-submitting.
+ */
+export function newIdempotencyKey(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `action-${Date.now()}-${Math.floor(Math.random() * 1_000_000_000)}`;
+  }
+}
+
 /** Query string for the member directory (search, filters, paging). */
 function userListQuery(options?: UserListOptions): string {
   const params = new URLSearchParams();
