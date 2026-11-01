@@ -499,11 +499,20 @@ describe("<ActivityPanel>", () => {
 
   it("shows a relative time with the absolute time on hover", async () => {
     useActivityStubs({
-      pages: [[item({ id: "t-created", kind: "created", action: "create" })]],
+      pages: [
+        [
+          item({
+            id: "t-created",
+            kind: "created",
+            action: "create",
+            at: new Date(Date.now() - 2 * 60_000).toISOString(),
+          }),
+        ],
+      ],
     });
     renderPanel();
 
-    const time = await screen.findByText(/\d+ min ago|just now|\d+ hr ago/);
+    const time = await screen.findByText(/\d+ min ago|just now/);
     expect(time.tagName).toBe("TIME");
     expect(time).toHaveAttribute("title");
     expect(time.getAttribute("title")).not.toBe(time.textContent);

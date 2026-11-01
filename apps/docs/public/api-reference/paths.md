@@ -1674,6 +1674,125 @@ Request body: `EnableRequest`
 | `200` | Successful Response |
 | `422` | Validation Error |
 
+## `/api/v1/notifications`
+
+### `GET /api/v1/notifications`
+
+List the caller's notifications (newest first)
+
+Operation ID: `list_notifications_api_v1_notifications_get`
+
+Tags: `notifications`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `limit` | query | no | `integer` |
+| `cursor` | query | no | `string \| null` |
+| `unread_only` | query | no | `boolean` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Bad limit or cursor. |
+| `422` | Validation Error |
+
+## `/api/v1/notifications/email-preference`
+
+### `GET /api/v1/notifications/email-preference`
+
+Read the caller's email notification preference
+
+Operation ID: `read_email_preference_api_v1_notifications_email_preference_get`
+
+Tags: `notifications`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+### `PUT /api/v1/notifications/email-preference`
+
+Turn the caller's notification emails on or off
+
+Operation ID: `write_email_preference_api_v1_notifications_email_preference_put`
+
+Tags: `notifications`
+
+Request body: `EmailPreferencePut`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/notifications/read-all`
+
+### `POST /api/v1/notifications/read-all`
+
+Mark all of the caller's notifications read
+
+Operation ID: `mark_all_read_api_v1_notifications_read_all_post`
+
+Tags: `notifications`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/notifications/unread-count`
+
+### `GET /api/v1/notifications/unread-count`
+
+Count the caller's unread notifications
+
+Operation ID: `unread_count_api_v1_notifications_unread_count_get`
+
+Tags: `notifications`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/notifications/{notification_id}`
+
+### `DELETE /api/v1/notifications/{notification_id}`
+
+Delete one notification
+
+Operation ID: `delete_notification_api_v1_notifications__notification_id__delete`
+
+Tags: `notifications`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `notification_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `404` | Unknown id (or another user's notification). |
+| `422` | Validation Error |
+
+## `/api/v1/notifications/{notification_id}/read`
+
+### `POST /api/v1/notifications/{notification_id}/read`
+
+Mark one notification read
+
+Operation ID: `mark_read_api_v1_notifications__notification_id__read_post`
+
+Tags: `notifications`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `notification_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown id (or another user's notification). |
+| `422` | Validation Error |
+
 ## `/api/v1/openapi.json`
 
 ### `GET /api/v1/openapi.json`
@@ -2182,11 +2301,12 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `q` | query | no | `string` |
 | `limit` | query | no | `integer` |
+| `filters` | query | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `400` | Bad q, limit or unknown entity |
+| `400` | Bad q, filters, limit or unknown entity |
 | `404` | Unknown entity |
 | `422` | Validation Error |
 
@@ -2281,6 +2401,28 @@ Tags: `resource`
 | `409` | Stale version or name clash on amend |
 | `422` | Idempotency key reused with a different body |
 
+## `/api/v1/resource/{entity}/{document_id}/ancestors`
+
+### `GET /api/v1/resource/{entity}/{document_id}/ancestors`
+
+List Resource Ancestors
+
+Operation ID: `list_resource_ancestors_api_v1_resource__entity___document_id__ancestors_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not a tree entity |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}/{document_id}/attachments`
 
 ### `GET /api/v1/resource/{entity}/{document_id}/attachments`
@@ -2324,6 +2466,32 @@ Tags: `resource`
 | --- | --- |
 | `201` | Successful Response |
 | `400` | Validation failed |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
+## `/api/v1/resource/{entity}/{document_id}/children`
+
+### `GET /api/v1/resource/{entity}/{document_id}/children`
+
+List Resource Children
+
+Operation ID: `list_resource_children_api_v1_resource__entity___document_id__children_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+| `fields` | query | no | `string \| null` |
+| `order_by` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+| `cursor` | query | no | `string \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not a tree entity or bad paging |
 | `404` | Unknown entity or document |
 | `422` | Validation Error |
 

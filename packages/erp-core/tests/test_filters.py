@@ -175,7 +175,7 @@ def test_dot_path_join_rejected() -> None:
 
 
 def test_descendant_of_rejected() -> None:
-    with pytest.raises(FilterError, match="'descendant_of' is not supported"):
+    with pytest.raises(FilterError, match="needs a tree entity"):
         render({"field": "status", "op": "descendant_of", "value": "x"})
 
 

@@ -39,17 +39,33 @@ only lists operations the caller's roles allow.
 
 List, bulk and aggregate endpoints accept a `filters` query parameter
 with a JSON expression. Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`,
-`in`, `not_in`, `like`, `is_null`, `between`. Combinators: `and`, `or`,
-`not`. Field references may use dotted paths for child tables.
+`in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`,
+`ancestor_of`. Combinators: `and`, `or`, `not`. Field references may use
+dotted paths for child tables.
 
 ```text
 GET /api/v1/resource/crm.Customer?filters={"and":[{"status":{"=":"Active"}},{"created_at":{">=":"2026-01-01"}}]}
 ```
 
 Unknown fields, unknown operators and type mismatches are `400` with a
-message naming the offending clause — never an empty result. There is
-no `descendant_of` operator: hierarchical queries are expressed with
-`in` over an explicit id list.
+message naming the offending clause — never an empty result.
+Hierarchical data uses the tree operators instead of id lists:
+`descendant_of` matches the subtree below an anchor document,
+`ancestor_of` the chain above it, on the tree's parent link field:
+
+```text
+GET /api/v1/resource/inventory.Warehouse?filters={"field":"parent_warehouse","op":"descendant_of","value":"WH-00001"}
+```
+
+The value is a document id or a tenant-scoped name; unknown ids and
+names answer an empty result, never an existence leak, and an ambiguous
+name is a `422`. `include_self: true` keeps the anchor row itself.
+Every CTE level is tenant-scoped, bounded by the entity's `max_depth`
+and cycle-safe; record rules and permissions apply as for any other
+filter. Tree entities also serve their structure directly:
+`GET /api/v1/resource/{entity}/{id}/children` (direct children, list
+semantics) and `.../ancestors` (path to the root, root-first), both
+permission-checked like reads. See [Tree entities](authoring/trees.md).
 
 ## Pagination
 
