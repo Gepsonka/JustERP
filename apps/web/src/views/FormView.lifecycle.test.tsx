@@ -541,9 +541,9 @@ describe("<FormView> document lifecycle", () => {
 
     await user.click(screen.getByRole("button", { name: "Create amendment" }));
     expect(await findToast("Amendment created.")).toBeInTheDocument();
-    expect(await screen.findByTestId("test-location")).toHaveTextContent(
-      "/app/test.Order/rec-amended",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("test-location")).toHaveTextContent("/app/test.Order/rec-amended");
+    });
     await waitFor(() => {
       expect(state.actions).toHaveLength(1);
     });
@@ -753,9 +753,9 @@ describe("<FormView> document lifecycle", () => {
 
     expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findByTestId("test-location")).toHaveTextContent(
-      "/app/test.Order/rec-amended",
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("test-location")).toHaveTextContent("/app/test.Order/rec-amended");
+    });
   });
 
   it("ignores double clicks on the confirm button", async () => {
