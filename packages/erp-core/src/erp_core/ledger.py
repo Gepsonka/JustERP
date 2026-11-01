@@ -28,6 +28,7 @@ document from another tenant reads as not found, never forbidden.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import uuid
@@ -387,6 +388,12 @@ def _check_non_negative(
             )
 
 
+def _balance_name(key: tuple[Any, ...]) -> str:
+    """Deterministic balance-row name for one dimension combination."""
+    canonical = json.dumps([str(part) for part in key], separators=(",", ":"))
+    return "BAL-" + hashlib.sha256(canonical.encode()).hexdigest()[:16]
+
+
 async def _apply_balance_deltas(
     connection: EngineConnection,
     spec: LedgerSpec,
@@ -404,8 +411,8 @@ async def _apply_balance_deltas(
     values: list[str] = []
     params: list[Any] = []
     for key, delta in sorted(deltas.items(), key=lambda item: [str(part) for part in item[0]]):
-        placeholders = [f"${len(params) + 1}"]
-        params.append(tenant_id)
+        placeholders = [f"${len(params) + 1}", f"${len(params) + 2}"]
+        params.extend([tenant_id, _balance_name(key)])
         for _name, part in zip(spec.dimensions, key, strict=True):
             placeholders.append(f"${len(params) + 1}")
             params.append(part)
@@ -413,7 +420,9 @@ async def _apply_balance_deltas(
             placeholders.append(f"${len(params) + 1}")
             params.append(delta[name])
         values.append(f"({', '.join(placeholders)})")
-    quoted = ", ".join([_ident("tenant_id"), *(_ident(name) for name in spec.dimensions)])
+    quoted = ", ".join(
+        [_ident("tenant_id"), _ident("name"), *(_ident(name) for name in spec.dimensions)]
+    )
     quoted_amounts = ", ".join(_ident(name) for name in spec.amounts)
     try:
         await connection.execute(
@@ -487,21 +496,22 @@ async def post_entries(
     ids: list[UUID] = []
     value_count = len(spec.dimensions) + len(spec.amounts)
     value_placeholders = ", ".join(f"${index}" for index in range(5, 5 + value_count))
-    for (dimensions, coerced), entry_id in zip(
-        checked, (uuid.uuid4() for _ in checked), strict=True
+    for (dimensions, coerced), entry_name in zip(
+        checked, (uuid.uuid4().hex for _ in checked), strict=True
     ):
-        ids.append(entry_id)
-        await connection.execute(
+        row = await connection.fetchrow(
             f"INSERT INTO {_entries_table(spec)} ({quoted})"
             f" VALUES ($1, $2, $3, $4, {value_placeholders},"
-            f" false, {actor}, {actor}, {actor})",
+            f" false, {actor}, {actor}, {actor}) RETURNING id",
             tenant_id,
-            entry_id.hex,
+            entry_name,
             source_entity,
             source_id,
             *(dimensions[name] for name in spec.dimensions),
             *(coerced[name] for name in spec.amounts),
         )
+        assert row is not None
+        ids.append(UUID(str(row["id"])))
     await _apply_balance_deltas(connection, spec, tenant_id, totals)
     return ids
 
@@ -622,22 +632,25 @@ async def reverse_entries(
             "owner_id",
         ]
         quoted = ", ".join(_ident(name) for name in entry_columns)
-        for (_, original), reversal_id in zip(group, (uuid.uuid4() for _ in group), strict=True):
+        names = (uuid.uuid4().hex for _ in group)
+        for (_, original), reversal_name in zip(group, names, strict=True):
             value_start = 5
             value_end = value_start + len(spec.dimensions) + len(spec.amounts)
             value_placeholders = ", ".join(f"${i}" for i in range(value_start, value_end))
-            await connection.execute(
+            row = await connection.fetchrow(
                 f"INSERT INTO {_entries_table(spec)} ({quoted})"
                 f" VALUES ($1, $2, $3, $4, {value_placeholders},"
-                f" ${value_end}, true, {actor}, {actor}, {actor})",
+                f" ${value_end}, true, {actor}, {actor}, {actor}) RETURNING id",
                 tenant_id,
-                reversal_id.hex,
+                reversal_name,
                 source_entity,
                 source_id,
                 *(original[name] for name in spec.dimensions),
                 *(-Decimal(str(original[name])) for name in spec.amounts),
                 UUID(str(original["id"])),
             )
+            assert row is not None
+            reversal_id = UUID(str(row["id"]))
             reversals.append(
                 LedgerReversal(
                     id=reversal_id,
@@ -744,7 +757,7 @@ async def _set_balance(
     amounts: Mapping[str, Decimal],
 ) -> None:
     """Write one cache row to its exact recomputed value (rebuild only)."""
-    columns = ["tenant_id", *spec.dimensions, *spec.amounts]
+    columns = ["tenant_id", "name", *spec.dimensions, *spec.amounts]
     quoted = ", ".join(_ident(name) for name in columns)
     placeholders = ", ".join(f"${index}" for index in range(1, len(columns) + 1))
     assignments = ", ".join(f"{_ident(name)} = EXCLUDED.{_ident(name)}" for name in spec.amounts)
@@ -754,6 +767,7 @@ async def _set_balance(
             f" ON CONFLICT (tenant_id, {', '.join(_ident(name) for name in spec.dimensions)})"
             f" DO UPDATE SET {assignments}",
             tenant_id,
+            _balance_name(key),
             *key,
             *(amounts[name] for name in spec.amounts),
         )
