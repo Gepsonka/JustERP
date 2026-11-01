@@ -1,0 +1,107 @@
+"""Per-side server formatting tests (issue #254 §7): Babel-backed helpers.
+
+Cross-implementation pinning lives in the shared vectors; these cover
+the tenant-facing helpers (time zones, lists, relative time, first
+weekday) plus locales whose CLDR spellings drift between revisions.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+from erp_core.i18n.formats import (
+    RenderContext,
+    first_weekday,
+    format_currency,
+    format_date,
+    format_datetime,
+    format_integer,
+    format_list,
+    format_number,
+    format_percent,
+    format_relative_time,
+    format_time,
+    plural_category,
+    supported_locale,
+    text_direction,
+)
+
+
+def test_format_number_groups_per_locale() -> None:
+    assert format_number(1234.5, locale="en") == "1,234.5"
+    assert format_number(1234.5, locale="de") == "1.234,5"
+    assert format_number(1234.5, locale="ja") == "1,234.5"
+    assert format_integer(1234.4, locale="de") == "1.234"
+
+
+def test_format_currency_per_locale() -> None:
+    rendered = format_currency(1234.56, "EUR", locale="de")
+    assert "1.234,56" in rendered and "€" in rendered
+    assert format_currency(1234.56, "USD", locale="en") == "$1,234.56"
+
+
+def test_format_percent_per_locale() -> None:
+    assert format_percent(0.25, locale="en") == "25%"
+    assert "25" in format_percent(0.25, locale="de")
+
+
+def test_stable_english_dates() -> None:
+    assert format_date("2025-01-12T00:00:00Z", locale="en") == "Jan 12, 2025"
+    assert format_date("2025-01-12T00:00:00Z", locale="en", style="short") == "1/12/25"
+    assert format_time("2025-01-12T12:30:00Z", locale="en") == "12:30\u202fPM"
+
+
+def test_format_datetime_applies_time_zone() -> None:
+    rendered = format_datetime(
+        "2025-01-12T12:30:00Z", locale="en", time_zone="Europe/Vienna"
+    )
+    assert "Jan 12, 2025" in rendered
+    assert "1:30" in rendered
+
+
+def test_format_list_joins_names() -> None:
+    assert format_list(["a", "b", "c"], locale="en") == "a, b, and c"
+    assert "und" in format_list(["a", "b"], locale="de")
+
+
+def test_format_relative_time_picks_largest_unit() -> None:
+    now = datetime(2025, 6, 1, 12, tzinfo=timezone.utc)
+    assert (
+        format_relative_time(datetime(2025, 6, 1, 11, tzinfo=timezone.utc), locale="en", now=now)
+        == "1 hour ago"
+    )
+    assert (
+        format_relative_time(datetime(2025, 5, 30, 12, tzinfo=timezone.utc), locale="en", now=now)
+        == "2 days ago"
+    )
+
+
+def test_plural_category_uses_cldr() -> None:
+    assert plural_category(1, locale="en") == "one"
+    assert plural_category(5, locale="en") == "other"
+    assert plural_category(0, locale="fr") == "one"
+    assert plural_category(1, locale="ja") == "other"
+
+
+def test_supported_locale_falls_back_to_english() -> None:
+    assert supported_locale("de") == "de"
+    assert supported_locale("pt-BR") == "pt_BR"
+    assert supported_locale("xx") == "en"
+    assert supported_locale("en-XA") == "en"
+    assert supported_locale(None) == "en"
+
+
+def test_first_weekday_and_direction() -> None:
+    assert first_weekday("en") == 0
+    assert first_weekday("xx") == 0
+    assert text_direction("de") == "ltr"
+    assert text_direction("ar-XB") == "rtl"
+    assert text_direction("xx") == "ltr"
+
+
+def test_render_context_formats_for_a_tenant() -> None:
+    ctx = RenderContext(language="de", time_zone="Europe/Vienna")
+    assert ctx.number(1234.5) == "1.234,5"
+    assert "2025" in ctx.date("2025-01-12")
+    assert "a" in ctx.lst(["a", "b"])
+    assert ctx.message("shell.nav.home") == "Start"
