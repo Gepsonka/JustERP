@@ -139,7 +139,7 @@ def _customization_identifier(data: Mapping[str, Any]) -> str:
     Database ids and timestamps never appear: re-exporting the same state
     yields the same identifiers, which is what makes re-applying
     idempotent. Kinds without a natural key (``record_rule`` and the
-    not-yet-consumed ``workflow``/``print_format``/``report``/``automation``)
+    not-yet-consumed ``print_format``/``report``/``automation``)
     use a fingerprint suffix: editing one plans as delete + create, which
     is honest for keyless rule sets.
     """
@@ -1615,6 +1615,10 @@ async def _export_modules(connection: EngineConnection, tenant_id: UUID) -> list
 
 
 async def _apply_module(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
+    from erp_core.modules.activation import DisablePlan, EnablePlan
+    from erp_core.modules.errors import ModuleActivationError
+    from erp_core.modules.lifecycle import apply_disable_plan, apply_enable_plan
+
     name = data.get("module")
     if not isinstance(name, str) or _MODULE_NAME.match(name) is None:
         raise errors.ValidationError(
@@ -1624,14 +1628,21 @@ async def _apply_module(ctx: ApplyContext, data: Mapping[str, Any], action: str)
     if action == "delete":
         if name == "core":
             return "skipped: core is always enabled and cannot be disabled"
-        updated = await ctx.connection.execute(
-            "update meta.tenant_module set state = 'disabled', updated_at = now()"
-            " where tenant_id = $1 and module = $2 and state = 'enabled'",
+        current = await ctx.connection.fetchval(
+            "select state from meta.tenant_module where tenant_id = $1 and module = $2",
             ctx.tenant_id,
             name,
         )
-        if updated.split()[-1] == "0":
+        if current != "enabled":
             return "skipped: module already disabled"
+        try:
+            await apply_disable_plan(
+                ctx.connection,
+                tenant_id=ctx.tenant_id,
+                plan=DisablePlan(target=name, to_disable=(name,), unaffected=()),
+            )
+        except ModuleActivationError as exc:
+            raise errors.ValidationError(str(exc)) from exc
         return "disabled"
     installed = await ctx.connection.fetchval(
         "select state from meta.installed_module where name = $1", name
@@ -1642,12 +1653,21 @@ async def _apply_module(ctx: ApplyContext, data: Mapping[str, Any], action: str)
             " (install it before enabling it for a tenant)",
             field_errors=[{"field": "module", "message": "module is not installed"}],
         )
-    await ctx.connection.execute(
-        "insert into meta.tenant_module (tenant_id, module, state) values ($1, $2, 'enabled')"
-        " on conflict (tenant_id, module) do update set state = 'enabled', updated_at = now()",
-        ctx.tenant_id,
-        name,
-    )
+    modules = dict(ctx.modules) if ctx.modules is not None else {}
+    from erp_core.modules.registration import Module as _Module
+
+    typed_modules: dict[str, _Module] = {k: v for k, v in modules.items() if isinstance(v, _Module)}
+    try:
+        outcome = await apply_enable_plan(
+            ctx.connection,
+            tenant_id=ctx.tenant_id,
+            plan=EnablePlan(to_enable=(name,), already_enabled=()),
+            modules=typed_modules,
+        )
+    except ModuleActivationError as exc:
+        raise errors.ValidationError(str(exc)) from exc
+    if not outcome.installed_first_time:
+        return "skipped: module already enabled"
     return "updated" if action == "update" else "created"
 
 

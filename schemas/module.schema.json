@@ -31,9 +31,42 @@
       "type": "object",
       "properties": {
         "entities": { "type": "array", "items": { "type": "string" } },
-        "roles": { "type": "array", "items": { "type": "string" } }
+        "roles": { "type": "array", "items": { "type": "string" } },
+        "features": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" },
+          "description": "Feature ids this module offers, `<owner>.<capability>` (ARCHITECTURE.md §9.12)."
+        }
       },
       "additionalProperties": false
+    },
+    "uses": {
+      "type": "array",
+      "description": "Feature dependencies with graceful degradation (ARCHITECTURE.md §9.12).",
+      "items": {
+        "type": "object",
+        "properties": {
+          "feature": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" },
+          "fallback": { "type": "string", "enum": ["skip", "log", "error"] },
+          "reason": { "type": "string" }
+        },
+        "required": ["feature", "fallback"],
+        "additionalProperties": false
+      }
+    },
+    "available_when": {
+      "type": "array",
+      "description": "Declarative availability checks for every feature this module provides.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "config": { "type": "string", "minLength": 1 },
+          "setting": { "type": "string", "minLength": 1 }
+        },
+        "minProperties": 1,
+        "maxProperties": 1,
+        "additionalProperties": false
+      }
     },
     "trust": { "type": "string", "enum": ["first_party", "remote"] },
     "navigation": {

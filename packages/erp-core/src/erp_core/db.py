@@ -18,7 +18,7 @@ import logging
 import threading
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 import asyncpg
@@ -26,6 +26,10 @@ from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_core.outbox import emit_event
+
+if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
+    from erp_core.modules.features import FeaturesView
+    from erp_core.services import ServiceRegistry
 
 __all__ = [
     "AfterCommitCallback",
@@ -36,6 +40,7 @@ __all__ = [
     "engine_transaction_for",
     "get_naming_pool",
     "get_pool",
+    "is_member_active",
     "list_user_tenants",
     "update_active_tenant",
 ]
@@ -168,6 +173,41 @@ class EngineTransaction:
         """The underlying tenant-scoped connection (still inside the transaction)."""
         return self._connection
 
+    @property
+    def features(self) -> FeaturesView:
+        """Tenant-scoped feature facade for this request (``ARCHITECTURE.md`` §9.12).
+
+        ``await tx.features.available("id")`` and ``await tx.features.call(...)``
+        never raise for an absent provider. Enablement loads from
+        ``meta.tenant_module`` on this transaction's connection on first use
+        (then cached per process and tenant until invalidated).
+        """
+        from erp_core.modules.features import features_for
+
+        connection = self._connection
+        tenant_id = self._tenant_id
+
+        async def _load_enabled() -> set[str]:
+            if tenant_id is None:
+                return set()
+            rows = await connection.fetch(
+                "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+                tenant_id,
+            )
+            return {str(row["module"]) for row in rows}
+
+        return features_for(
+            str(tenant_id) if tenant_id is not None else "",
+            enabled_loader=_load_enabled,
+        )
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """Process-wide services; ``services.optional(name)`` never raises."""
+        from erp_core.services import get_service_registry
+
+        return get_service_registry()
+
     def on_commit(self, callback: AfterCommitCallback) -> None:
         """Register ``callback`` to run once after a successful commit."""
         self._after_commit.append(callback)
@@ -246,6 +286,29 @@ async def _enforce_membership(
     )
     if not member:
         raise MembershipRevokedError("user is no longer a member of the tenant")
+    if not await is_member_active(connection, tenant_id=tenant_uuid, user_id=user_uuid):
+        raise MembershipRevokedError("user is deactivated in this tenant")
+
+
+async def is_member_active(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID | str,
+    user_id: UUID | str,
+) -> bool:
+    """Whether ``(tenant_id, user_id)`` may act (issue #215).
+
+    Deactivation flips ``core.tenant_member.is_active`` but keeps the
+    ``core.user_role`` rows as history, so the membership check must consult
+    this flag too. A missing row (predating the 0041 backfill) counts as
+    active.
+    """
+    row = await connection.fetchval(
+        "SELECT is_active FROM core.tenant_member WHERE tenant_id = $1 AND user_id = $2",
+        UUID(str(tenant_id)),
+        UUID(str(user_id)),
+    )
+    return bool(row) if row is not None else True
 
 
 async def current_roles_for(
@@ -384,7 +447,8 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     ``tenant_member_read`` policies (migration 0016) reveal exactly the
     caller's own memberships — one row per membership with ``{"id",
     "name", "slug"}`` ordered by name. Only id/name/slug cross the
-    tenant boundary, never tenant data.
+    tenant boundary, never tenant data. Deactivated memberships (issue
+    #215) are hidden, so switching back requires reactivation.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
@@ -393,6 +457,8 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
             "SELECT t.id, t.name, t.slug FROM core.tenant t"
             " WHERE EXISTS (SELECT 1 FROM core.user_role m"
             " WHERE m.tenant_id = t.id AND m.user_id = $1)"
+            " AND COALESCE((SELECT tm.is_active FROM core.tenant_member tm"
+            " WHERE tm.tenant_id = t.id AND tm.user_id = $1), TRUE)"
             " ORDER BY t.name",
             user_id,
         )

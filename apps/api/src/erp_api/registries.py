@@ -12,13 +12,21 @@ default built from discovery is used.
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from erp_core.controllers import ControllerRegistry
 from erp_core.hooks import HookRegistry
 from erp_core.modules.discovery import discover_modules
-from erp_core.modules.manifest import ModuleManifest
+from erp_core.modules.features import (
+    FeatureRegistry,
+    set_feature_manifests,
+    set_feature_registry,
+)
+from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.modules.registration import ModuleEntry, RegistrationResult, register_modules
+from erp_core.services import ServiceRegistry, set_service_registry
 from fastapi import Request
 
 __all__ = ["EngineRegistries", "build_engine_registries", "get_engine_registries"]
@@ -26,12 +34,23 @@ __all__ = ["EngineRegistries", "build_engine_registries", "get_engine_registries
 
 @dataclass(frozen=True, slots=True)
 class EngineRegistries:
-    """Frozen controller + hook registries the resource routes dispatch through."""
+    """Frozen registries the resource routes dispatch through.
+
+    Controllers and hooks stay the hot path; ``services`` backs
+    ``ctx.services`` (``optional`` never raises for an absent provider),
+    ``features`` backs ``ctx.features`` (graceful degradation, §9.12),
+    and ``manifests`` feeds ``uses`` fallback lookup plus the features
+    endpoint. All three default to empty registries so test-injected
+    overrides keep working without them.
+    """
 
     controllers: ControllerRegistry
     hooks: HookRegistry
     order: tuple[str, ...] = ()
     dependencies: dict[str, tuple[str, ...]] = field(default_factory=dict)
+    services: ServiceRegistry = field(default_factory=ServiceRegistry)
+    features: FeatureRegistry = field(default_factory=FeatureRegistry)
+    manifests: dict[str, ModuleManifest] = field(default_factory=dict)
 
 
 _DEFAULT: EngineRegistries | None = None
@@ -55,9 +74,10 @@ async def build_engine_registries(
     """
     if entries is None:
         discovered = discover_modules()
+        repo_manifests = _load_runtime_manifests()
         entries = {
             name: ModuleEntry(
-                manifest=ModuleManifest(name=name, version="0"),
+                manifest=repo_manifests.get(name, ModuleManifest(name=name, version="0")),
                 module=module,
             )
             for name, module in discovered.items()
@@ -65,12 +85,56 @@ async def build_engine_registries(
     result: RegistrationResult = await register_modules(
         entries, strict_global_decorators=strict_global_decorators
     )
+    manifests = {name: entry.manifest for name, entry in entries.items()}
+    # Process singletons behind ``ctx.features`` / ``ctx.services`` outside
+    # request code (worker handlers, controller helpers): the registries
+    # built here are the deployment's own, not a test double.
+    set_feature_registry(result.features)
+    set_feature_manifests(manifests)
+    set_service_registry(result.services)
     return EngineRegistries(
         controllers=result.controllers,
         hooks=result.hooks,
         order=result.order,
         dependencies={name: tuple(deps) for name, deps in result.dependencies.items()},
+        services=result.services,
+        features=result.features,
+        manifests=manifests,
     )
+
+
+def _load_runtime_manifests() -> dict[str, ModuleManifest]:
+    """Best-effort repo manifests for discovered modules (§9.12).
+
+    The features a module declares in YAML (``provides.features``,
+    ``uses`` fallbacks) reach the runtime registry only through these
+    manifests; entry-point discovery alone carries no YAML. Search order
+    mirrors the modules catalog (``JUSTERP_MODULES_DIR``, the image's
+    ``/app/modules``, the checkout's ``modules/``). An unreadable
+    manifest falls back to the blank one discovery used before, so boot
+    never regresses where no YAML ships.
+    """
+    override = os.environ.get("JUSTERP_MODULES_DIR")
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override))
+    candidates.append(Path("/app/modules"))
+    candidates.append(Path(__file__).resolve().parents[4] / "modules")
+    for directory in candidates:
+        if directory.is_dir():
+            modules_dir = directory
+            break
+    else:
+        return {}
+    manifests: dict[str, ModuleManifest] = {}
+    for candidate in sorted(modules_dir.glob("*/module.yaml")):
+        try:
+            manifest = load_manifest(candidate)
+        except Exception:
+            continue
+        if manifest.name == candidate.parent.name:
+            manifests[manifest.name] = manifest
+    return manifests
 
 
 async def get_engine_registries(request: Request) -> EngineRegistries:

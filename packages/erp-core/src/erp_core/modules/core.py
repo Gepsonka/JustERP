@@ -10,6 +10,7 @@ business applications — is an optional module registering itself here.
 
 from __future__ import annotations
 
+from erp_core.modules.manifest import AvailableWhen
 from erp_core.modules.registration import Module, RegistrationContext
 
 __all__ = ["CoreModule", "module"]
@@ -21,7 +22,17 @@ class CoreModule(Module):
     name = "core"
 
     def register(self, ctx: RegistrationContext) -> None:
-        del ctx
+        # Kernel features through the same registry as modules (§9.12):
+        # availability-only flags the UI gates on. ``attachments.upload``
+        # additionally needs the deployment's storage endpoint configured.
+        ctx.features.provide("views.kanban")
+        ctx.features.provide("views.calendar")
+        ctx.features.provide("comments")
+        ctx.features.provide("themes")
+        ctx.features.provide(
+            "attachments.upload",
+            available_when=(AvailableWhen(kind="config", name="S3_ENDPOINT_URL"),),
+        )
 
 
 module = CoreModule()

@@ -1,10 +1,11 @@
-"""Verify a core-only distribution build contains no other module (issue #177).
+"""Verify a distribution build contains only its modules (issues #177, #219).
 
-Reads the files ``erp build`` generated for ``examples/core-only`` and fails
-with a readable message when any business module leaks in: no ``crm`` (or any
-non-``core`` module) code, migration, entity, route, nav entry, or sample
-data may be present. Booting the stack stays a documented local check;
-this script is the offline CI gate.
+Reads the files ``erp build`` generated and fails with a readable message
+when an unexpected module leaks in. For ``minimal`` no non-``core`` module
+code, migration, entity, route, nav entry, or sample data may be present.
+For ``standard`` (or any named distribution) only the distribution's listed
+modules plus the kernel may appear. Booting the stack stays a documented
+local check; this script is the offline CI gate.
 
 Standard library only, so it runs before any dependency is installed.
 """
@@ -35,8 +36,99 @@ def _read(path: Path) -> str:
         raise SystemExit(f"error: cannot read {path}: {exc}") from exc
 
 
-def check_build(build_dir: Path) -> list[str]:
-    """Return a list of failure messages (empty when the build is core-only)."""
+def _repo_modules(repo_root: Path) -> list[str]:
+    """Sorted module directory names (the absence proof is about these)."""
+    modules_dir = repo_root / "modules"
+    if not modules_dir.is_dir():
+        return []
+    return sorted(p.name for p in modules_dir.iterdir() if p.is_dir())
+
+
+def _parse_named_modules(path: Path) -> tuple[str | None, list[str]]:
+    """Minimal YAML parse of a named distribution (stdlib only).
+
+    Returns ``(extends, [module names])``. Supports ``- name: x``, ``- x``
+    and ``{name: x}``/``{name: x, source: ...}`` spellings; anything else is
+    ignored (schema validation happens in the CLI tests, not here).
+    """
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return None, []
+    extends: str | None = None
+    modules: list[str] = []
+    in_modules = False
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].rstrip()
+        if not line.strip():
+            continue
+        stripped = line.strip()
+        if stripped.startswith("extends:"):
+            extends = stripped.split(":", 1)[1].strip().strip("'\"")
+            in_modules = False
+            continue
+        if stripped.startswith("modules:"):
+            rest = stripped.split(":", 1)[1].strip()
+            if rest == "[]":
+                in_modules = False
+                continue
+            in_modules = True
+            continue
+        if in_modules:
+            if not (line.startswith(" ") or line.startswith("-") or stripped.startswith("-")):
+                # Dedent: modules list ended (e.g. `image:` is never in named files).
+                in_modules = False
+                continue
+            match = re.search(r"name\s*:\s*['\"]?([a-z0-9_]+)['\"]?", stripped)
+            if match:
+                modules.append(match.group(1))
+                continue
+            match = re.match(r"-\s*['\"]?([a-z0-9_]+)['\"]?\s*$", stripped)
+            if match:
+                modules.append(match.group(1))
+    # Dedupe, preserve order.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for name in modules:
+        if name not in seen:
+            seen.add(name)
+            ordered.append(name)
+    return extends, ordered
+
+
+def allowed_modules(distribution: str, repo_root: Path) -> set[str]:
+    """Kernel plus the named distribution's members (following ``extends:``)."""
+    allowed = {"core"}
+    current: str | None = distribution
+    seen_chain: set[str] = set()
+    while current is not None:
+        if current in seen_chain:
+            break
+        seen_chain.add(current)
+        extends, members = _parse_named_modules(repo_root / "distributions" / f"{current}.yaml")
+        allowed.update(members)
+        current = extends
+    return allowed
+
+
+def _frontend_var(name: str) -> str:
+    return f"{name.replace('_', ' ').title().replace(' ', '')}Module"
+
+
+def check_build(
+    build_dir: Path,
+    distribution: str = "minimal",
+    repo_root: Path | None = None,
+) -> list[str]:
+    """Return failures (empty when the build contains only the distribution).
+
+        ``minimal`` asserts nothing of any module exists; any other named
+    distribution asserts only its listed modules (plus the kernel) do.
+    """
+    root = repo_root or Path(__file__).resolve().parents[2]
+    allowed = allowed_modules(distribution, root)
+    repo_mods = set(_repo_modules(root)) or (allowed | {"crm", "sales"})
+    forbidden_mods = sorted(repo_mods - allowed)
     failures: list[str] = []
     backend = build_dir / "Dockerfile.backend"
     web = build_dir / "Dockerfile.web"
@@ -65,62 +157,115 @@ def check_build(build_dir: Path) -> list[str]:
             failures.append(f"{label} runtime copies every module (COPY modules ./modules)")
     if "COPY --from=builder /src/modules/core ./modules/core" not in backend_text:
         failures.append("Dockerfile.backend runtime misses the core module COPY")
+    # Every allowed module must be copied into the runtime; no other repo
+    # module may be referenced anywhere in the generated file set.
+    for mod in sorted(allowed - {"core"}):
+        if f"/src/modules/{mod} ./modules/{mod}" not in backend_text:
+            failures.append(f"Dockerfile.backend runtime misses allowed module {mod!r}")
     for label, text in (
         ("Dockerfile.backend", backend_text),
         ("Dockerfile.web", web_text),
         ("frontend index", index_text),
         ("compose file", compose_text),
     ):
-        match = FORBIDDEN_RE.search(text)
-        if match:
-            failures.append(f"{label} mentions a non-core module ({match.group(0)!r})")
-        webhook = WEBHOOK_RE.search(text)
-        if webhook:
-            failures.append(
-                f"{label} mentions webhooks ({webhook.group(0)!r}): "
-                "the optional webhooks module must leave no trace in a core-only build"
-            )
+        if distribution == "minimal":
+            match = FORBIDDEN_RE.search(text)
+            if match:
+                failures.append(f"{label} mentions a non-core module ({match.group(0)!r})")
+            webhook = WEBHOOK_RE.search(text)
+            if webhook:
+                failures.append(
+                    f"{label} mentions webhooks ({webhook.group(0)!r}): "
+                    "the optional webhooks module must leave no trace in a core-only build"
+                )
+        else:
+            for forbidden in forbidden_mods:
+                if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
+                    failures.append(
+                        f"{label} mentions forbidden module {forbidden!r} "
+                        f"(not in distribution '{distribution}')"
+                    )
+                    break
         for mod in re.findall(r"(?:COPY |\./|/src/)modules/([a-z0-9_]+)(?=[\s/])", text):
-            if mod != "core":
-                failures.append(f"{label} references non-core module dir ({mod!r})")
+            if mod not in allowed:
+                failures.append(f"{label} references non-{distribution} module dir ({mod!r})")
                 break
+    allowed_vars = {_frontend_var(mod) for mod in allowed} | {"FrontendModule"}
     for imported in re.findall(r"import (\w+) from", index_text):
-        # The type import is not a module; anything else must be core.
-        if imported not in ("CoreModule", "FrontendModule"):
-            failures.append(f"frontend index imports non-core module ({imported!r})")
+        # The type import is not a module; anything else must be allowed.
+        if imported not in allowed_vars:
+            failures.append(f"frontend index imports non-{distribution} module ({imported!r})")
             break
     if "CoreModule" not in index_text:
         failures.append("frontend index misses CoreModule")
-    if "# Modules: core." not in compose_text:
-        failures.append("compose file does not list exactly the core module")
+    # Compose lists the resolved set: exactly the allowed modules.
+    compose_mods: set[str] = set()
+    match = re.search(r"# Modules:\s*(.*)\.", compose_text)
+    if match:
+        compose_mods = {m.strip() for m in match.group(1).split(",") if m.strip()}
+    if compose_mods != allowed:
+        failures.append(
+            f"compose file lists {sorted(compose_mods) or '(none)'}; "
+            f"distribution '{distribution}' allows {sorted(allowed)}"
+        )
 
     requirements = build_dir / "backend-requirements.txt"
     if requirements.is_file():
         req_text = _read(requirements)
-        match = FORBIDDEN_RE.search(req_text)
-        if match:
-            failures.append(f"backend requirements mention {match.group(0)!r}")
-        webhook = WEBHOOK_RE.search(req_text)
-        if webhook:
-            failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
+        if distribution == "minimal":
+            match = FORBIDDEN_RE.search(req_text)
+            if match:
+                failures.append(f"backend requirements mention {match.group(0)!r}")
+            webhook = WEBHOOK_RE.search(req_text)
+            if webhook:
+                failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
+        else:
+            for forbidden in forbidden_mods:
+                if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):
+                    failures.append(f"backend requirements mention forbidden module {forbidden!r}")
+                    break
     helm_text = _read(helm)
-    if FORBIDDEN_RE.search(helm_text):
-        failures.append("helm values mention a non-core module")
-    if WEBHOOK_RE.search(helm_text):
-        failures.append("helm values mention webhooks")
+    if distribution == "minimal":
+        if FORBIDDEN_RE.search(helm_text):
+            failures.append("helm values mention a non-core module")
+        if WEBHOOK_RE.search(helm_text):
+            failures.append("helm values mention webhooks")
+    else:
+        for forbidden in forbidden_mods:
+            if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):
+                failures.append(
+                    f"helm values mention forbidden module {forbidden!r} "
+                    f"(not in distribution '{distribution}')"
+                )
+                break
     return failures
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build-dir", required=True, help="Directory with generated files")
+    parser.add_argument(
+        "--distribution",
+        default="minimal",
+        help="Named distribution the build should contain (minimal, standard, crm).",
+    )
+    parser.add_argument(
+        "--repo-root",
+        default=None,
+        help="Repository root holding distributions/ and modules/ (default: this checkout).",
+    )
     args = parser.parse_args(argv)
-    failures = check_build(Path(args.build_dir))
+    root = Path(args.repo_root) if args.repo_root else Path(__file__).resolve().parents[2]
+    failures = check_build(Path(args.build_dir), args.distribution, root)
     for failure in failures:
         print(f"FAIL: {failure}")
     if failures:
         return 1
-    print("core-only distribution is clean: no non-core module content found")
+    if args.distribution == "minimal":
+        print("core-only distribution is clean: no non-core module content found")
+    else:
+        allowed = sorted(allowed_modules(args.distribution, root))
+        print(f"distribution '{args.distribution}' is clean: only {allowed} present")
     return 0
 
 

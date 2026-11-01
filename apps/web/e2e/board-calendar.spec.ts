@@ -9,6 +9,7 @@ import {
   taskMeta,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubFeatureVerdicts } from "./fixtures.js";
 
 const CUSTOMER = "test.Customer";
 const TASK = "test.Task";
@@ -209,6 +210,11 @@ export async function installBackend(
   // The Activity panel mounts on every record form; feed it the
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
+  // Renderer-gated controls (§9.12): verdicts on, so the Kanban and
+  // Calendar switcher buttons render for entities that offer them.
+  // Registered after the meta catch-all, which would otherwise answer
+  // `/features` with a metadata shape the parser rejects.
+  await stubFeatureVerdicts(page);
 }
 
 export function freshState(): { customer: FakeState; task: FakeState } {
@@ -223,6 +229,9 @@ export async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
+  // Wait for the sign-in to finish: a navigation right after the click would abort the
+  // request, the session would never be stored and the app would bounce back to /login.
+  await page.waitForURL(/\/app\//);
 }
 
 const VIEWPORTS = [1280, 375] as const;

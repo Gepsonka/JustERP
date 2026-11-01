@@ -1,0 +1,17 @@
+# Lead kanban board (ARCHITECTURE.md §17.1). Columns come from the
+# `status` select choices, so the board stays in sync with the entity;
+# `column_order` only pins their left-to-right order and `show_empty`
+# keeps values with no cards visible as drop targets.
+view: Lead.kanban
+entity: crm.Lead
+type: kanban
+layout:
+  - kanban:
+      id: kb_leads
+      group_by: status
+      title_field: lead_name
+      card_fields: [company, email, phone]
+      badge_fields: [status]
+      column_order: [New, Contacted, Qualified, Lost]
+      show_empty: true
+      card_limit: 20

@@ -58,6 +58,12 @@ export interface FrontendRoute {
   component: ComponentType<Record<string, unknown>>;
   /** Permission required to see the route, e.g. `loyalty.PointEntry:read`. */
   permission?: string;
+  /**
+   * Feature id gating this route (e.g. `views.kanban`). The shell hides
+   * the route while the feature is unavailable (§9.12); unset means
+   * the route needs no feature beyond its module being enabled.
+   */
+  feature?: string;
 }
 
 /** The user an action's `visible` predicate receives. */
@@ -81,6 +87,10 @@ export interface FrontendAction {
   label: string;
   /** Where the button appears, e.g. `form.menu`. */
   placement: string;
+  /**
+   * Feature id gating this action. Hidden while unavailable (§9.12).
+   */
+  feature?: string;
   /** Pure predicate deciding visibility. Defaults to always visible. */
   visible?: (doc: unknown, user: FrontendActionUser) => boolean;
   /** Effect run on click. Destructive actions must confirm first. */
@@ -95,6 +105,10 @@ export interface FrontendNavigationEntry {
   label: string;
   /** Absolute path the entry links to. Must start with `/`. */
   path: string;
+  /**
+   * Feature id gating this entry. Hidden while unavailable (§9.12).
+   */
+  feature?: string;
   /** Lucide icon name, e.g. `Gift`. */
   icon?: string;
   /**

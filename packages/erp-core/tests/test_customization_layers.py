@@ -100,6 +100,22 @@ def _valid_payload(kind: str) -> Any:
             "colors": {"primary": {"light": "#1d4f91", "dark": "#7fb0f0"}},
             "radius": {"radius-md": "8px"},
         }
+    if kind == "workflow":
+        return {
+            "workflow": "approval",
+            "states": [
+                {"name": "Draft", "docstatus": 0},
+                {"name": "Approved", "docstatus": 1},
+            ],
+            "transitions": [
+                {
+                    "name": "Approve",
+                    "from": "Draft",
+                    "to": "Approved",
+                    "roles": ["Tenant Admin"],
+                }
+            ],
+        }
     return {"anything": "accepted"}
 
 

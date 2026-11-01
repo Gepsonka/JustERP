@@ -15,8 +15,12 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 ## Administration
 
-- **Roles UI** — granting roles is not self-service yet (see
-  [Permissions](administration/permissions.md)); a roles UI is ticket #92.
+- **Roles UI** — tenant admins manage roles, role and module profiles,
+  User Permissions, the rights matrix, and the permission inspector from
+  Access control (see [Permissions](administration/permissions.md),
+  ticket #92). Still manual: inviting users by email, activating or
+  deactivating them, portal users, a "view as user" preview, and share
+  notifications.
 - **Apps catalog UI** — tenant admins browse, enable, and disable apps
   from the in-app catalog (see [Managing modules](administration/modules.md),
   ticket #84). Installing, upgrading, and uninstalling module code has

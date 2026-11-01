@@ -1,0 +1,11 @@
+# CRM distribution: standard plus CRM (ARCHITECTURE.md §9.13).
+#
+# yaml-language-server: $schema=../schemas/distribution.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: crm
+extends: standard
+platform: ">=0.1,<0.2"
+modules:
+  - name: crm
+    source: builtin

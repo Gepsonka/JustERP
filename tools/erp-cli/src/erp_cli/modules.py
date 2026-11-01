@@ -18,9 +18,8 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.metadata.sync import MetadataError, SyncResult
-from erp_core.modules.migrations import (
-    MigrationChecksumError,
-)
+from erp_core.modules.migrations import MigrationChecksumError
+from erp_core.modules.registration import Module
 
 from erp_cli.common import (
     manifests_or_error,
@@ -150,6 +149,132 @@ def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) ->
         _echo_outcome(verb, mod, applied, total, result)
 
 
+async def _fetch_versions(database_url: str, names: list[str]) -> dict[str, str | None]:
+    """Installed versions before an upgrade (None when never installed)."""
+    conn = await asyncpg.connect(database_url)
+    try:
+        rows = await conn.fetch(
+            "select name, version from meta.installed_module where name = any($1)",
+            names,
+        )
+        found = {str(row["name"]): str(row["version"]) for row in rows}
+        return {name: found.get(name) for name in names}
+    finally:
+        await conn.close()
+
+
+def _module_instances() -> dict[str, Module]:
+    """Installed ``Module`` objects for upgrade hooks (empty when unavailable)."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
+
+
+async def _run_upgrade_hooks(
+    database_url: str, ordered: list[str], old_versions: dict[str, str | None], root: Path
+) -> None:
+    """Run ``on_upgrade`` for tenants of modules whose version moved.
+
+    One transaction per tenant; a failing tenant is reported and skipped
+    while the others still run. Exits non-zero naming the failed modules.
+    """
+    from erp_core.modules.lifecycle import fetch_enabled_tenant_ids, run_upgrade_for_tenants
+
+    manifests = manifests_or_error(root)
+    instances = _module_instances()
+    conn = await asyncpg.connect(database_url)
+    try:
+        failures: list[str] = []
+        for name in ordered:
+            old = old_versions.get(name)
+            manifest = manifests.get(name)
+            new = str(manifest.version) if manifest is not None else None
+            if old is None or new is None or old == new:
+                continue
+            module = instances.get(name)
+            if module is None:
+                continue  # metadata-only or code not installed: no hook to run.
+            tenant_ids = await fetch_enabled_tenant_ids(conn, name)
+            if not tenant_ids:
+                continue
+            # Slugs for readable per-tenant reporting (platform facts only).
+            slug_rows = await conn.fetch(
+                "select m.tenant_id, t.slug from meta.tenant_module m"
+                " join core.tenant t on t.id = m.tenant_id"
+                " where m.module = $1 and m.state = 'enabled' order by t.slug",
+                name,
+            )
+            slugs = {str(r["tenant_id"]): str(r["slug"]) for r in slug_rows}
+            outcomes = await run_upgrade_for_tenants(
+                conn, module=module, from_version=str(old), tenant_ids=tenant_ids
+            )
+            for outcome in outcomes:
+                slug = slugs.get(str(outcome.tenant_id), str(outcome.tenant_id))
+                if outcome.ok:
+                    typer.echo(f"module {name}: tenant {slug!r} upgraded ({old} -> {new})")
+                else:
+                    typer.echo(f"module {name}: tenant {slug!r} on_upgrade failed: {outcome.error}")
+                    failures.append(f"{name}:{slug}")
+        if failures:
+            raise typer.BadParameter(
+                f"on_upgrade failed for {', '.join(failures)} (tenant data kept)"
+            )
+    finally:
+        await conn.close()
+
+
+@modules_app.command("check")
+def check(
+    modules_opt: str = typer.Option(
+        "",
+        "--modules",
+        help="Comma-separated modules to report on (default: every module).",
+    ),
+    strict_features: bool = typer.Option(
+        False,
+        "--strict-features",
+        help="Fail when any reported module uses a feature nobody in the build provides.",
+    ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        envvar="JUSTERP_REPO_ROOT",
+        help="Repo root holding modules/ (default: this checkout).",
+    ),
+) -> None:
+    """Print the feature degradation report (``ARCHITECTURE.md`` §9.12).
+
+    For every module in the resolved set, each ``uses`` entry whose
+    provider is absent, the fallback, and which module would provide it.
+    A ``uses`` of a feature nobody provides is allowed (that is the
+    point), so the default only reports; ``--strict-features`` turns any
+    unmet ``uses`` into an error.
+    """
+    from erp_core.modules.errors import DuplicateFeatureError
+    from erp_core.modules.features import build_degradation, format_degradation
+
+    root = _repo_root(repo_root_opt)
+    manifests = manifests_or_error(root)
+    wanted = [item.strip() for item in modules_opt.split(",") if item.strip()]
+    if wanted:
+        unknown = sorted(name for name in wanted if name not in manifests)
+        if unknown:
+            raise typer.BadParameter(f"unknown module(s): {', '.join(unknown)}")
+        selected = {name: manifests[name] for name in wanted}
+    else:
+        selected = dict(manifests)
+    try:
+        entries = build_degradation(selected, catalog=manifests)
+    except DuplicateFeatureError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(format_degradation(entries))
+    if strict_features and entries:
+        raise typer.Exit(code=1)
+
+
 @modules_app.command("list")
 def list_modules(
     database_url: str = typer.Option(
@@ -237,4 +362,6 @@ def upgrade(
     url = resolve_database_url(database_url)
     root = _repo_root(repo_root_opt)
     ordered, _ = _targets(name, all_modules, root)
+    old_versions = asyncio.run(_fetch_versions(url, ordered))
     _run_ensure("upgraded", ordered, url, root)
+    asyncio.run(_run_upgrade_hooks(url, ordered, old_versions, root))

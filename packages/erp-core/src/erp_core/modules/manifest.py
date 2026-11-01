@@ -19,6 +19,7 @@ types, and parsable versions and requirements. Both layers raise
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -31,14 +32,61 @@ from packaging.version import InvalidVersion, Version  # pyright: ignore[reportM
 from erp_core.modules.errors import ManifestError
 
 __all__ = [
+    "AvailableWhen",
+    "FeatureFallback",
+    "FeatureUse",
     "ModuleManifest",
     "NavigationEntry",
     "find_repo_schema",
     "load_manifest",
     "validate_against_schema",
+    "validate_feature_id",
 ]
 
 Trust = Literal["first_party", "remote"]
+
+#: Fallback contract for ``uses`` entries (``ARCHITECTURE.md`` §9.12).
+FeatureFallback = Literal["skip", "log", "error"]
+
+#: Feature ids are ``<owner>.<capability>`` (lowercase, dots, underscores).
+#: The kernel's own flags (``comments``, ``themes``) are single-segment.
+FEATURE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$")
+
+_FALLBACKS: tuple[str, ...] = ("skip", "log", "error")
+
+
+def validate_feature_id(value: object, *, source: Path, where: str) -> str:
+    """Check one feature id, returning it unchanged (raises ``ManifestError``)."""
+    if not isinstance(value, str) or not FEATURE_ID_PATTERN.match(value):
+        raise ManifestError(
+            f"Manifest {source}: {where} {value!r} is not a valid feature id "
+            "(expected '<owner>.<capability>', lowercase with dots and "
+            "underscores, e.g. 'notifications.send')."
+        )
+    return value
+
+
+@dataclass(frozen=True, slots=True)
+class FeatureUse:
+    """One ``uses:`` entry: a feature dependency with a fallback contract (§9.12)."""
+
+    feature: str
+    fallback: FeatureFallback = "skip"
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AvailableWhen:
+    """One declarative availability check for a provided feature (§9.12).
+
+    ``config`` names a deployment setting (an environment variable such as
+    ``S3_ENDPOINT_URL``) that must be non-empty; ``setting`` names a tenant
+    setting that must be truthy. Providers with richer needs register a
+    Python check callable alongside these (see ``features.py``).
+    """
+
+    kind: Literal["config", "setting"]
+    name: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +136,9 @@ class ModuleManifest:
     #: under ``/api/v1/m/<module>``; a value like ``"/api/v1/webhooks"``
     #: additionally mounts the module's routers there.
     api_prefix: str | None = None
+    provides_features: tuple[str, ...] = ()
+    uses: tuple[FeatureUse, ...] = ()
+    available_when: tuple[AvailableWhen, ...] = ()
     trust: Trust | None = None
     navigation: tuple[NavigationEntry, ...] = ()
 
@@ -237,10 +288,80 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         demo=_string_tuple(data, "demo", source),
         provides_entities=_string_tuple(provides, "entities", source),
         provides_roles=_string_tuple(provides, "roles", source),
+        provides_features=_provides_features(provides.get("features"), source),
+        uses=_feature_uses(data.get("uses"), source),
+        available_when=_available_when(data.get("available_when"), source),
         trust=_trust(data.get("trust"), source),
         navigation=_navigation(data.get("navigation"), source),
         api_prefix=_api_prefix(data.get("api_prefix"), source),
     )
+
+
+def _provides_features(value: object, source: Path) -> tuple[str, ...]:
+    """Parse ``provides.features``: validated ``<owner>.<capability>`` ids (§9.12)."""
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or not all(isinstance(item, str) for item in value):
+        raise ManifestError(f"Manifest {source}: 'provides.features' must be a list of strings.")
+    seen: set[str] = set()
+    for item in value:
+        assert isinstance(item, str)
+        validate_feature_id(item, source=source, where="'provides.features' entry")
+        if item in seen:
+            raise ManifestError(f"Manifest {source}: 'provides.features' lists {item!r} twice.")
+        seen.add(item)
+    return tuple(value)
+
+
+def _feature_uses(value: object, source: Path) -> tuple[FeatureUse, ...]:
+    """Parse ``uses:``: ``{feature, fallback: skip|log|error, reason?}`` (§9.12)."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ManifestError(f"Manifest {source}: 'uses' must be a list of entries.")
+    entries: list[FeatureUse] = []
+    for index, raw in enumerate(value):
+        where = f"Manifest {source}: 'uses[{index}]'"
+        if not isinstance(raw, dict):
+            raise ManifestError(f"{where} must be a mapping.")
+        feature = raw.get("feature")
+        validate_feature_id(feature, source=source, where=f"{where} 'feature'")
+        assert isinstance(feature, str)
+        fallback = raw.get("fallback")
+        if fallback not in _FALLBACKS:
+            raise ManifestError(
+                f"{where} 'fallback' must be one of 'skip', 'log' or 'error', got {fallback!r}."
+            )
+        reason = raw.get("reason")
+        if reason is not None and not isinstance(reason, str):
+            raise ManifestError(f"{where} 'reason' must be a string.")
+        for key in raw:
+            if key not in ("feature", "fallback", "reason"):
+                raise ManifestError(f"{where} has an unknown key {key!r}.")
+        entries.append(FeatureUse(feature=feature, fallback=fallback, reason=reason))
+    return tuple(entries)
+
+
+def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
+    """Parse ``available_when:``: ``[{config: NAME} | {setting: NAME}]`` (§9.12)."""
+    if value is None:
+        return ()
+    if not isinstance(value, list):
+        raise ManifestError(f"Manifest {source}: 'available_when' must be a list of entries.")
+    checks: list[AvailableWhen] = []
+    for index, raw in enumerate(value):
+        where = f"Manifest {source}: 'available_when[{index}]'"
+        if not isinstance(raw, dict) or set(raw) not in ({"config"}, {"setting"}):
+            raise ManifestError(
+                f"{where} must be exactly one of '{{config: NAME}}' or "
+                f"'{{setting: NAME}}', got {raw!r}."
+            )
+        kind, name = next(iter(raw.items()))
+        assert kind in ("config", "setting")
+        if not isinstance(name, str) or not name:
+            raise ManifestError(f"{where} '{kind}' must be a non-empty string.")
+        checks.append(AvailableWhen(kind=kind, name=name))
+    return tuple(checks)
 
 
 def _navigation(value: object, source: Path) -> tuple[NavigationEntry, ...]:

@@ -387,6 +387,7 @@ async def apply_plan(
     secrets: Mapping[str, str] | None = None,
     prune: bool = False,
     actor: UUID | None = None,
+    modules: Mapping[str, Any] | None = None,
 ) -> ApplyReport:
     """Run a plan: one transaction per kind, stopping after the first failure.
 
@@ -411,7 +412,11 @@ async def apply_plan(
             ),
         )
     ctx = ApplyContext(
-        connection=connection, tenant_id=tenant_id, secrets=secrets or {}, actor=actor
+        connection=connection,
+        tenant_id=tenant_id,
+        secrets=secrets or {},
+        actor=actor,
+        modules=modules,
     )
     applied: dict[str, list[str]] = {}
     skipped: list[str] = []

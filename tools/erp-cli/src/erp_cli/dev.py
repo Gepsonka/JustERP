@@ -12,9 +12,11 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+from typing import Annotated
 
 import typer
 
+from erp_cli.build import flatten_module_args, resolve_named_chain
 from erp_cli.common import manifests_or_error, ordered_for, repo_root
 
 
@@ -71,22 +73,55 @@ async def _run_services(services: list[tuple[str, list[str], Path]]) -> int:
 # http://127.0.0.1:5173 unreachable. Binding the loopback IPv4 address keeps
 # both working (browsers fall back from ::1 to 127.0.0.1 for `localhost`).
 # 0.0.0.0 stays off the table: dev must never listen on a LAN interface.
-def _resolve_dev_selection(root: Path, modules_opt: str, without_opt: str) -> list[str] | None:
-    """Validate ``--modules``/``--without`` against repo manifests (ARCH 9.11)."""
-    wanted = [item.strip() for item in modules_opt.split(",") if item.strip()]
-    excluded = [item.strip() for item in without_opt.split(",") if item.strip()]
-    if not wanted and not excluded:
+def _resolve_dev_selection(
+    root: Path,
+    modules_opt: list[str] | str | None,
+    without_opt: list[str] | str | None,
+    distribution: str | None = None,
+    strict: bool = False,
+) -> list[str] | None:
+    """Validate ``--distribution``/``--modules``/``--without`` (ARCH 9.11, 9.13)."""
+    wanted = flatten_module_args(modules_opt)
+    excluded = flatten_module_args(without_opt)
+    if distribution is None and not wanted and not excluded:
         return None
     manifests = manifests_or_error(root)
     known = sorted(manifests)
-    for name in (*wanted, *excluded):
+    base: set[str] = set()
+    if distribution is not None:
+        try:
+            sources, _, _ = resolve_named_chain(distribution, root, strict=strict)
+        except Exception as exc:
+            raise typer.BadParameter(str(exc)) from exc
+        base = {s.name for s in sources}
+        # Named files warn-and-skip missing builtins; keep only what exists.
+        base = {name for name in base if name in manifests}
+        base.add("core")
+    overlap = set(wanted) & set(excluded)
+    if overlap:
+        name = sorted(overlap)[0]
+        raise typer.BadParameter(
+            f"module {name!r} is both included (--modules) and excluded (--without)"
+        )
+    for name in wanted:
         if name not in manifests:
             raise typer.BadParameter(
                 f"unknown module {name!r} (known modules: {', '.join(known) or '(none)'})"
             )
+    # Excluding an absent module is a no-op: warn and ignore (ARCH 9.13).
+    filtered_excluded: list[str] = []
+    for name in excluded:
+        if name not in manifests:
+            typer.echo(f"warning: --without {name!r} matches no known module; ignoring.")
+            continue
+        filtered_excluded.append(name)
+    excluded = filtered_excluded
     if "core" in excluded:
         raise typer.BadParameter("cannot exclude 'core': it is always included (ARCH 9.11)")
-    selected = set(wanted) | {"core"} if wanted else set(known)
+    if distribution is not None:
+        selected = set(base) | set(wanted)
+    else:
+        selected = set(wanted) | {"core"} if wanted else set(known)
     selected -= set(excluded)
     # Closure is validated here; missing/chain errors surface as BadParameter.
     try:
@@ -96,8 +131,23 @@ def _resolve_dev_selection(root: Path, modules_opt: str, without_opt: str) -> li
     except Exception as exc:
         raise typer.BadParameter(str(exc)) from exc
     # ordered_for returns closure restricted to wanted+deps; verify exclusions.
+    # Name both sides so the operator knows which kept module needs the excluded one.
     pulled = [name for name in ordered if name in excluded]
     if pulled:
+        from erp_cli.build import _dependency_chain as _chain
+
+        keeper: str | None = None
+        chain: list[str] | None = None
+        for start in sorted(selected):
+            chain = _chain(manifests, start, pulled[0])
+            if chain is not None:
+                keeper = start
+                break
+        detail = f" (chain: {' -> '.join(chain)})" if chain else ""
+        if keeper is not None:
+            raise typer.BadParameter(
+                f"cannot exclude {pulled[0]!r}: module {keeper!r} needs it{detail}"
+            )
         raise typer.BadParameter(f"cannot exclude {pulled[0]!r}: another selected module needs it")
     # ordered_for already includes auto deps; but when --modules is given it
     # returns only closure of wanted — exactly what dev should run.
@@ -121,26 +171,47 @@ def dev(
     api_port: int = typer.Option(
         8000, "--api-port", envvar="API_PORT", help="API port (defaults to $API_PORT or 8000)"
     ),
-    modules_opt: str = typer.Option(
-        "",
-        "--modules",
-        help="Modules for this session (core always included; deps auto).",
+    modules_opt: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--modules",
+            help=(
+                "Comma-separated modules for this session (repeatable). Added after "
+                "--distribution; dependencies and auto-install bridges are added last. "
+                "The kernel is never listed."
+            ),
+        ),
+    ] = None,
+    without_opt: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--without",
+            help=(
+                "Comma-separated modules to exclude (repeatable). Fails when another "
+                "kept module hard-depends on one, naming both and the chain."
+            ),
+        ),
+    ] = None,
+    distribution: str | None = typer.Option(
+        None,
+        "--distribution",
+        help="Named distribution from distributions/<name>.yaml (minimal, standard, crm).",
     ),
-    without_opt: str = typer.Option(
-        "",
-        "--without",
-        help="Comma-separated modules to exclude from this session.",
+    strict: bool = typer.Option(
+        False,
+        "--strict",
+        help="Fail when the named distribution lists a module missing from this checkout.",
     ),
 ) -> None:
     """Start API (reload) + worker + web app with prefixed logs; Ctrl+C stops all.
 
-    Selection precedence: ``--modules``/``--without`` flags, then every available
-    module. ``core`` is always included. The resolved set is exported as
-    ``JUSTERP_DEV_MODULES`` for the API/worker children (the backend only
-    collects those entry points; ARCH 9.11).
+    Resolution order: named distribution (``--distribution``), then ``--modules``,
+    then ``--without``; dependencies and auto-install bridges are added last.
+    ``core`` (the kernel) is always included and never listed. The resolved set
+    is exported as ``JUSTERP_DEV_MODULES`` for the API/worker children (ARCH 9.13).
     """
     root = repo_root()
-    dev_modules = _resolve_dev_selection(root, modules_opt, without_opt)
+    dev_modules = _resolve_dev_selection(root, modules_opt, without_opt, distribution, strict)
     if dev_modules is not None:
         os.environ["JUSTERP_DEV_MODULES"] = ",".join(dev_modules)
         typer.echo(f"dev modules: {', '.join(dev_modules)}")

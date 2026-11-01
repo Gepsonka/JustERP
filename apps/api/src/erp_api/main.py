@@ -18,8 +18,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from erp_api.access import router as access_router
 from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
+from erp_api.docs import router as docs_router
+from erp_api.features import router as features_router
 from erp_api.inspector import router as inspector_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -44,6 +47,8 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.theme import router as theme_router
 from erp_api.transfer import router as transfer_router
+from erp_api.users import invitation_router as users_invitation_router
+from erp_api.users import router as users_router
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +91,18 @@ def create_app(
     module_routers: tuple[RouterRegistration, ...] | list[RouterRegistration] | None = None,
 ) -> FastAPI:
     resolved = settings or ApiSettings()
-    app = FastAPI(title="JustERP API", version="1.0", lifespan=lifespan)
+    # ReDoc (self-hosted, see erp_api.docs) replaces both of FastAPI's
+    # built-in UIs: no Swagger UI, no Swagger OAuth redirect, no CDN Redoc
+    # (ARCHITECTURE.md §9.14). ``/openapi.json`` stays the static document.
+    app = FastAPI(
+        title="JustERP API",
+        version="1.0",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        openapi_url="/openapi.json",
+        swagger_ui_oauth2_redirect_url=None,
+    )
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
     app.state.strict_global_decorators = resolved.strict_global_decorators
@@ -158,8 +174,10 @@ def create_app(
     # ``/{entity}/views/{view_type}/preferences`` sit under the generic
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
+    app.include_router(features_router)
     app.include_router(config_router)
     app.include_router(customization_router)
+    app.include_router(access_router)
     app.include_router(inspector_router)
     app.include_router(preferences_router)
     app.include_router(theme_router)
@@ -167,9 +185,12 @@ def create_app(
     app.include_router(modules_router)
     app.include_router(platform_router)
     app.include_router(openapi_router)
+    app.include_router(docs_router)
     app.include_router(resource_router)
     app.include_router(transfer_router)
     app.include_router(session_router)
+    app.include_router(users_router)
+    app.include_router(users_invitation_router)
     app.include_router(shares_router)
     app.include_router(settings_router)
     # Optional modules (webhooks, CRM, ...) mount below: a module that
@@ -202,6 +223,12 @@ def create_app(
     async def forbidden_handler(_req: Request, exc: errors.PermissionDenied) -> JSONResponse:
         return problem_response(403, "forbidden", str(exc))
 
+    @app.exception_handler(errors.FeatureUnavailable)
+    async def feature_unavailable_handler(
+        _req: Request, exc: errors.FeatureUnavailable
+    ) -> JSONResponse:
+        return problem_response(503, "feature_unavailable", str(exc), details=exc.details or None)
+
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:
         return problem_response(400, "validation_error", str(exc), errors=exc.field_errors or None)
@@ -233,6 +260,12 @@ def create_app(
             retry_after=wait,
             headers=headers,
         )
+
+    @app.exception_handler(errors.InvitationsUnsafeError)
+    async def invitations_unsafe_handler(
+        _req: Request, exc: errors.InvitationsUnsafeError
+    ) -> JSONResponse:
+        return problem_response(409, "invitations_unsafe_auth_configuration", str(exc))
 
     @app.exception_handler(errors.ConflictError)
     async def conflict_handler(_req: Request, exc: errors.ConflictError) -> JSONResponse:

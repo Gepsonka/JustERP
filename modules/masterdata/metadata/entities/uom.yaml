@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Uom
+module: masterdata
+table: masterdata.uom
+label: Unit of Measure
+submittable: false
+naming:
+  series: UOM-.#####
+title_field: symbol
+search_fields: [uom_name, symbol]
+fields:
+  - name: uom_name
+    type: data
+    label: Unit name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: symbol
+    type: data
+    label: Symbol
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: category
+    type: select
+    label: Category
+    options: { choices: [Count, Mass, Volume, Length, Time] }
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true
+    in_filter: true

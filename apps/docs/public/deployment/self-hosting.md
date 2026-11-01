@@ -4,7 +4,7 @@ sidebar_position: 3
 ---
 
 This page deploys JustERP from a distribution manifest. Read
-[Choosing modules](choosing-modules.md) first for what a distribution
+[Choosing a distribution](choosing-modules.md) first for what a distribution
 contains.
 
 ## Prerequisites
@@ -31,10 +31,10 @@ modules:
     source: builtin
 ```
 
-Every module except `core` is optional; anything not listed is absent from
-the shipped images (see [Choosing modules](choosing-modules.md)).
+Every module except the kernel is optional; anything not selected is absent from
+the shipped images (see [Choosing a distribution](choosing-modules.md)).
 Besides `builtin`, a source can be a local `path`, a `git` URL plus `ref`,
-or a `package` from an index.
+or a `package` from an index. The kernel (`core`) is never listed: it is implicit.
 
 ## Building
 
@@ -42,19 +42,26 @@ or a `package` from an index.
 erp build
 ```
 
-Selection precedence: `--modules` / `--without` flags first, then the
-manifest, then every listed module. `core` is always included and
-dependencies are added automatically:
+Resolution order (ARCH 9.13): the named distribution (`extends:` in the
+manifest or `--distribution`), then the deploy file's `modules:`, then
+`--modules`, then `--without`; dependencies and auto-install bridges are
+added last. The kernel is never listed.
 
 ```bash
-erp build --modules crm            # core + crm
+erp build --distribution minimal                    # kernel only
+erp build --distribution standard --modules crm     # standard plus CRM
+erp build --distribution standard --modules crm --without webhooks
+erp build --modules crm            # core + crm (core is implicit)
 erp build --without crm            # everything listed except crm
 erp build --out ./build            # generated files go here (default: <manifest-dir>/build)
 erp build --frozen                 # fail instead of fetching when the manifest or lock is stale
 erp build --push                   # build and push multi-arch images with docker buildx
+erp build --strict                 # fail when a named distribution lists a missing module
 ```
 
-Other options: `--manifest` (default `justerp.deploy.yaml`), `--lock`
+`--modules` and `--without` accept comma-separated names and are repeatable;
+`--distribution` names a file in `distributions/`. Other options: `--manifest`
+(default `justerp.deploy.yaml`), `--lock`
 (default `<manifest-dir>/justerp.lock`), `--repo-root`, `--cache-dir`
 (default `~/.cache/erp/build`).
 
@@ -82,20 +89,20 @@ All services are configured with environment variables; deployments
 override every secret from their secrets manager and never commit them.
 The names match the settings classes exactly:
 
-| Variable                                                                                                                     | Used by            | Meaning                                         |
-| ---------------------------------------------------------------------------------------------------------------------------- | ------------------ | ----------------------------------------------- |
-| `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.    |
-| `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.        |
-| `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.        |
-| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                          |
-| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.   |
-| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.  |
-| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                          |
-| `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default). |
-| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                      |
-| `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                       |
-| `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                                   | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot. |
-| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                    | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.          |
+| Variable                                                                                                                     | Used by            | Meaning                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                                                                               | `migrate`, CLI     | Postgres URL with the platform (owner) role.                                                                     |
+| `ENGINE_DATABASE_URL`                                                                                                        | `api`, handlers    | Postgres URL with the `erp_engine` role.                                                                         |
+| `WORKER_DATABASE_URL`                                                                                                        | `worker`           | Postgres URL with the `erp_worker` role.                                                                         |
+| `SUPABASE_URL`                                                                                                               | CLI, auth          | Supabase API base URL.                                                                                           |
+| `SUPABASE_SERVICE_ROLE_KEY`                                                                                                  | CLI                | Creates tenant admin users; server-side only.                                                                    |
+| `JWT_JWKS_URL`                                                                                                               | `api`              | JWKS endpoint the API verifies tokens against.                                                                   |
+| `JWT_ISS`                                                                                                                    | `api`              | Expected token issuer.                                                                                           |
+| `JWT_AUD`                                                                                                                    | `api`              | Expected audience (`authenticated` by default).                                                                  |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_API_URL`                                                                | `web` (build time) | What the browser talks to.                                                                                       |
+| `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                                                                                        |
+| `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot. |
+| `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.           |
 
 Local-dev defaults for all of these live in `.env.example`. Two details
 matter when pointing at a real stack:

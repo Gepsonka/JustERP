@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: UomConversion
+module: masterdata
+table: masterdata.uom_conversion
+label: UOM Conversion
+submittable: false
+naming:
+  series: UOMC-.#####
+fields:
+  - name: from_uom
+    type: link
+    target: masterdata.Uom
+    label: From unit
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: to_uom
+    type: link
+    target: masterdata.Uom
+    label: To unit
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: factor
+    type: decimal
+    label: Factor
+    required: true
+    in_list_view: true

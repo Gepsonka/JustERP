@@ -1,9 +1,11 @@
 # yaml-language-server: $schema=../../../schemas/permissions.schema.json
 # Role permissions for the CRM module (ARCHITECTURE.md §15.2, issue #26).
-# Tenant Admin holds every right on every CRM entity. Sales roles get a
-# least-privilege default; tenants may only tighten these grants via
-# `permission_rule` customizations (§8). (There is no roles.yaml: roles
-# are tenant data in `core.role`, so only permissions ship here.)
+# Tenant Admin holds every right on every CRM entity. Sales Manager is the
+# full sales role; Sales User reads everything and creates, but writes
+# only rows they own (`if_owner`, enforced with the document on writes
+# and as an owner filter on reads). Tenants may only tighten these grants
+# via `permission_rule` customizations (§8). (There is no roles.yaml:
+# roles are tenant data in `core.role`, so only permissions ship here.)
 permissions:
   - entity: crm.Customer
     role: Tenant Admin
@@ -20,9 +22,133 @@ permissions:
     role: Sales User
     permlevel: 0
     read: true
-    write: true
     create: true
   - entity: crm.Customer
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: crm.Customer
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: crm.Contact
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: crm.Contact
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: crm.Contact
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: crm.Contact
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: crm.Address
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: crm.Address
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: crm.Address
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: crm.Address
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: crm.Lead
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: crm.Lead
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: crm.Lead
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: crm.Lead
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: crm.Opportunity
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: crm.Opportunity
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: crm.Opportunity
+    role: Sales User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: crm.Opportunity
     role: Sales Manager
     permlevel: 0
     read: true

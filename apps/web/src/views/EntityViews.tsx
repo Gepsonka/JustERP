@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Calendar, Kanban, List } from "lucide-react";
-import { useSessionStore, type EntityMeta } from "@justerp/engine";
+import { IfFeature, useSessionStore, type EntityMeta } from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { parseKanbanConfig } from "./kanban.js";
@@ -156,20 +156,33 @@ export function EntityViews({ entity }: EntityViewsProps): JSX.Element {
           aria-label="Views"
           className="mb-3 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted p-1 sm:w-fit"
         >
-          {VIEW_CHOICES.filter((view) => kinds.includes(view.kind)).map((view) => (
-            <Button
-              key={view.kind}
-              type="button"
-              variant={active === view.kind ? "secondary" : "ghost"}
-              size="sm"
-              aria-pressed={active === view.kind}
-              onClick={() => select(view.kind)}
-              className="gap-1.5"
-            >
-              <view.Icon className="size-4" aria-hidden="true" />
-              {view.label}
-            </Button>
-          ))}
+          {VIEW_CHOICES.filter((view) => kinds.includes(view.kind)).map((view) => {
+            const button = (
+              <Button
+                type="button"
+                variant={active === view.kind ? "secondary" : "ghost"}
+                size="sm"
+                aria-pressed={active === view.kind}
+                onClick={() => select(view.kind)}
+                className="gap-1.5"
+              >
+                <view.Icon className="size-4" aria-hidden="true" />
+                {view.label}
+              </Button>
+            );
+            // Renderer-gated controls (§9.12): the switcher hides Kanban
+            // and Calendar while their kernel feature is unavailable —
+            // hidden, never shown broken — while deep links keep working.
+            if (view.kind === "list") return <Fragment key={view.kind}>{button}</Fragment>;
+            return (
+              <IfFeature
+                key={view.kind}
+                id={view.kind === "kanban" ? "views.kanban" : "views.calendar"}
+              >
+                {button}
+              </IfFeature>
+            );
+          })}
         </div>
       )}
       {active === "kanban" ? (

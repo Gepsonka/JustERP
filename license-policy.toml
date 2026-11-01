@@ -1,5 +1,9 @@
 # Third-party dependency license policy. Checked by tools/license-check/check_licenses.py.
 # Any license not listed in `allowed` needs an entry in [[exceptions]] with a reason, reviewed in the PR.
+#
+# NOTE (issue #220): the ReDoc bundle (apps/api/src/erp_api/static/redoc.standalone.js,
+# pinned 2.5.1) is vendored, not installed, so the checker never sees it. It is MIT
+# (REDOC-LICENSE.txt next to the bundle); keep that file next to any future upgrade.
 
 allowed = [
   # Requested core set
@@ -33,6 +37,7 @@ forbidden = ["AGPL-1.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL
 ignore_packages = [
   "justerp", "erp-api", "erp-bench", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
   "justerp-module-crm",
+  "justerp-module-masterdata",
   "justerp-module-webhooks",
   "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]

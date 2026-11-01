@@ -1,0 +1,190 @@
+import { http, HttpResponse } from "msw";
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { useSessionStore, type EntityMeta, type WorkflowDefinition } from "@justerp/engine";
+import { server } from "../test/msw/server.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import {
+  customerFormView,
+  customerListView,
+  customerMeta,
+  customerRecords,
+} from "../test/fixtures.js";
+import { renderWithProviders } from "../test/render.js";
+import { FormView } from "./FormView.js";
+
+// Views subscribe to realtime hints; stub the channel surface so view tests
+// stay on the unit side (the hook itself is covered in engine/realtime.test).
+vi.mock("../app/supabaseClient.js", () => {
+  function stubChannel() {
+    const channel = {
+      on: () => channel,
+      subscribe: () => channel,
+      unsubscribe: () => undefined,
+    };
+    return channel;
+  }
+  return { getSupabase: () => ({ channel: () => stubChannel() }) };
+});
+
+const ENTITY = "test.Customer";
+
+const WORKFLOW: WorkflowDefinition = {
+  workflow: "Customer Approval",
+  entity: ENTITY,
+  state_field: "workflow_state",
+  initial_state: "Draft",
+  states: [
+    { name: "Draft", docstatus: 0, edit_roles: ["Sales User", "Sales Manager"] },
+    {
+      name: "Pending Approval",
+      docstatus: 0,
+      edit_roles: [],
+      read_only: ["notes"],
+      style: "info",
+    },
+    { name: "Approved", docstatus: 1, style: "success" },
+  ],
+  transitions: [
+    {
+      name: "Submit for Approval",
+      from: "Draft",
+      to: "Pending Approval",
+      roles: ["Sales User", "Sales Manager"],
+    },
+    {
+      name: "Approve",
+      from: "Pending Approval",
+      to: "Approved",
+      roles: ["Sales Manager"],
+    },
+    {
+      name: "Reject",
+      from: "Pending Approval",
+      to: "Draft",
+      roles: ["Sales Manager"],
+      require_comment: true,
+    },
+  ],
+};
+
+const META: EntityMeta = { ...customerMeta, workflow: WORKFLOW };
+
+function useBackend(state = "Draft") {
+  const records = customerRecords.map((record, index) =>
+    index === 0 ? { ...record, workflow_state: state, version: 3 } : record,
+  );
+  server.use(
+    // Live-record overrides first: msw matches in order, and the fake
+    // backend copies `records`, so its GET would otherwise stay stale
+    // while the transition handler mutates this array.
+    http.get(`/api/v1/resource/${ENTITY}/:id`, ({ params }) => {
+      const found = records.find((record) => record["id"] === params["id"]);
+      if (found === undefined) {
+        return HttpResponse.json({ title: "not found" }, { status: 404 });
+      }
+      return HttpResponse.json(found);
+    }),
+    ...fakeBackend(ENTITY, {
+      meta: META,
+      formView: customerFormView,
+      listView: customerListView,
+      records,
+    }),
+    http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, async ({ params, request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      const action = params["action"];
+      const record = records.find((item) => item["id"] === params["id"]);
+      if (record === undefined) {
+        return HttpResponse.json({ title: "not found" }, { status: 404 });
+      }
+      if (body["version"] !== record["version"]) {
+        return HttpResponse.json(
+          { title: "modified concurrently", details: { current_version: record["version"] } },
+          { status: 409 },
+        );
+      }
+      const transition = WORKFLOW.transitions.find((item) => item.name === action);
+      if (transition === undefined) {
+        return HttpResponse.json({ title: "unknown action" }, { status: 404 });
+      }
+      if (transition.require_comment === true && body["comment"] === undefined) {
+        return HttpResponse.json(
+          { title: "needs a comment", errors: [{ field: "comment", message: "required" }] },
+          { status: 400 },
+        );
+      }
+      Object.assign(record, {
+        workflow_state: transition.to,
+        version: (record["version"] as number) + 1,
+      });
+      return HttpResponse.json(record);
+    }),
+  );
+}
+
+function renderForm(documentId: string) {
+  return renderWithProviders(<FormView entity={ENTITY} documentId={documentId} />);
+}
+
+describe("<FormView> workflow transitions", () => {
+  it("shows only the caller's transitions and runs one", async () => {
+    useBackend("Draft");
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    // renderWithProviders signs in without roles; grant them afterwards.
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales User"],
+    });
+
+    // Sales User sees Submit but not the manager-only Approve.
+    expect(await screen.findByRole("button", { name: "Submit for Approval" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Submit for Approval" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Submit for Approval" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("opens a comment dialog for require_comment transitions", async () => {
+    useBackend("Pending Approval");
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales Manager"],
+    });
+
+    await user.click(await screen.findByRole("button", { name: "Reject" }));
+    expect(await screen.findByLabelText("Comment")).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Comment"), "Too risky");
+    await user.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Reject" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("locks state read-only fields with the reason", async () => {
+    useBackend("Pending Approval");
+    renderForm("rec-1");
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales Manager"],
+    });
+
+    expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
+    expect(await screen.findByText("Pending Approval")).toBeInTheDocument();
+  });
+});

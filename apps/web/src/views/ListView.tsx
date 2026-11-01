@@ -2,7 +2,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import type { JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowUp, Download, MoreHorizontal, Upload } from "lucide-react";
-import { fieldLabel } from "@justerp/engine";
+import { fieldLabel, stateStyleTone } from "@justerp/engine";
 import {
   flexRender,
   getCoreRowModel,
@@ -10,7 +10,13 @@ import {
   type ColumnDef,
   type SortingState,
 } from "@tanstack/react-table";
-import type { Document, EntityMeta, FieldDef, LayoutNode } from "@justerp/engine";
+import type {
+  Document,
+  EntityMeta,
+  FieldDef,
+  LayoutNode,
+  WorkflowDefinition,
+} from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -223,6 +229,14 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
     () => (meta === undefined ? [] : columnSpecs(meta, layout)),
     [meta, layout],
   );
+  // Workflow state badge (§16): entities with an approval flow gain a
+  // trailing `State` column styled by the workflow, even though
+  // `workflow_state` is engine-managed and never a metadata field.
+  const displaySpecs = useMemo<ColumnSpec[]>(() => {
+    if (meta?.workflow == null) return specs;
+    if (specs.some((spec) => spec.field === "workflow_state")) return specs;
+    return [...specs, { field: "workflow_state", label: "State", sortable: false, type: "select" }];
+  }, [specs, meta]);
 
   const tableNode = useMemo<{
     default_sort_field?: string;
@@ -362,7 +376,8 @@ export function ListView({ entity }: ListViewProps): JSX.Element {
         key={`${entity}:${resetKey}`}
         entity={entity}
         entityLabel={meta.label}
-        specs={specs}
+        specs={displaySpecs}
+        workflow={meta.workflow ?? null}
         filters={filters}
         orderBy={orderBy}
         sorting={sorting}
@@ -401,6 +416,8 @@ interface ListTableProps {
   /** Entity label for the empty state ("No Customer records found."). */
   entityLabel: string;
   specs: ColumnSpec[];
+  /** Effective workflow for the state badge, null when none (§16). */
+  workflow: WorkflowDefinition | null;
   filters: Record<string, unknown> | undefined;
   orderBy: string | undefined;
   sorting: SortingState;
@@ -411,6 +428,7 @@ function ListTable({
   entity,
   entityLabel,
   specs,
+  workflow,
   filters,
   orderBy,
   sorting,
@@ -432,6 +450,10 @@ function ListTable({
         accessorFn: (row) => row[spec.field],
         cell: (info) => {
           const value = info.getValue();
+          if (spec.field === "workflow_state" && typeof value === "string" && workflow !== null) {
+            const style = workflow.states.find((state) => state.name === value)?.style;
+            return <StatusBadge tone={stateStyleTone(style)}>{value}</StatusBadge>;
+          }
           if (spec.type === "select" && typeof value === "string") {
             return <StatusBadge tone={toneForStatus(value)}>{formatCellValue(value)}</StatusBadge>;
           }
@@ -439,7 +461,7 @@ function ListTable({
         },
         enableSorting: spec.sortable,
       })),
-    [specs],
+    [specs, workflow],
   );
 
   const table = useReactTable({
@@ -522,6 +544,11 @@ function ListTable({
   const detailSpec = restSpecs.find(
     (spec) => spec !== statusSpec && typeof items[0]?.[spec.field] === "string",
   );
+  const workflowToneFor = (value: string): StatusTone => {
+    if (workflow === null) return toneForStatus(value);
+    const style = workflow.states.find((state) => state.name === value)?.style;
+    return stateStyleTone(style);
+  };
 
   return (
     <div>
@@ -564,7 +591,15 @@ function ListTable({
                         )}
                       </span>
                       {typeof status === "string" && (
-                        <StatusBadge tone={toneForStatus(status)}>{status}</StatusBadge>
+                        <StatusBadge
+                          tone={
+                            statusSpec?.field === "workflow_state"
+                              ? workflowToneFor(status)
+                              : toneForStatus(status)
+                          }
+                        >
+                          {status}
+                        </StatusBadge>
                       )}
                     </Link>
                   </li>

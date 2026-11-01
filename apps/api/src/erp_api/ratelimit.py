@@ -41,11 +41,15 @@ from erp_core.deps import CurrentContext
 from fastapi import HTTPException, Request, Response
 
 #: Paths that never count against any bucket (no auth, no tenant data, or
-#: the tenant OpenAPI document, which stays freely fetchable).
+#: the tenant OpenAPI document, which stays freely fetchable). The ReDoc
+#: pages and their self-hosted bundle ride along with ``/docs``.
 EXEMPT_PATHS = frozenset(
     {
         "/health",
         "/docs",
+        "/docs/tenant",
+        "/docs/redoc.standalone.js",
+        "/docs/docs-tenant.js",
         "/redoc",
         "/openapi.json",
         "/api/v1/openapi.json",
