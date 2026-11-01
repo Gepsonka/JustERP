@@ -21,22 +21,21 @@ Supported paths only (the point is to prove the setup works):
   items with prices, warehouse, opening stock) — never raw SQL into
   module tables.
 
-Pytest imports this module (``pilot_tenants`` fixture below); the live
-Playwright project uses the same steps through
-``apps/api/tests/pilot_seed.py`` (prints nothing secret).
+Pytest test modules import the helpers below (each defines its own
+``pilot`` fixture so masters stay per-test); the live Playwright
+project uses the same steps through ``apps/api/tests/pilot_seed.py``
+(prints nothing secret).
 """
 
 from __future__ import annotations
 
 import os
 import uuid
-from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import httpx
-import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
@@ -368,38 +367,3 @@ async def cleanup_pilot_tenant(
     invalidate_all_cached()
     invalidate_feature_cache()
     await close_pool()
-
-
-@pytest_asyncio.fixture
-async def pilot_tenants() -> AsyncIterator[dict[str, Any]]:
-    """One pilot tenant (strict modules, one user per role) plus a second tenant."""
-    admin = await asyncpg.connect(ADMIN_DSN)
-    shop = await make_pilot_tenant(admin, "shop")
-    tenant_id = shop["tenant_id"]
-    await enable_pilot_modules(admin, tenant_id)
-    other = await make_pilot_tenant(admin, "other", slug_prefix="pilot-other")
-    await enable_pilot_modules(admin, other["tenant_id"])
-    try:
-        yield {
-            "tenant_id": tenant_id,
-            "users": shop["users"],
-            "other": other,
-        }
-    finally:
-        try:
-            await cleanup_pilot_tenant(
-                admin,
-                tenant_id,
-                [v["user_id"] for v in shop["users"].values()],
-            )
-            await cleanup_pilot_tenant(
-                admin,
-                other["tenant_id"],
-                [v["user_id"] for v in other["users"].values()],
-            )
-        finally:
-            clear_module_enabled_cache()
-            invalidate_all_cached()
-            invalidate_feature_cache()
-            await close_pool()
-            await admin.close()
