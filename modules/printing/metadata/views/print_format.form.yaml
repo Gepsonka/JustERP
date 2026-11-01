@@ -1,0 +1,29 @@
+# Print Format form view (ARCHITECTURE.md §7.4). Every layout element
+# carries a stable id so tenant customizations can target it. The
+# template itself is edited in the print format editor (live preview),
+# which writes back to the same fields.
+view: PrintFormat.form
+entity: printing.PrintFormat
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_title, field: title }
+          - field: { id: f_entity_key, field: entity_key }
+          - field: { id: f_paper_size, field: paper_size }
+          - field: { id: f_orientation, field: orientation }
+          - field: { id: f_is_default, field: is_default }
+          - field: { id: f_disabled, field: disabled }
+      - section: { id: sec_margins, label: Margins (mm), columns: 4 }
+        children:
+          - field: { id: f_margin_top, field: margin_top_mm }
+          - field: { id: f_margin_bottom, field: margin_bottom_mm }
+          - field: { id: f_margin_left, field: margin_left_mm }
+          - field: { id: f_margin_right, field: margin_right_mm }
+      - section: { id: sec_template, label: Template }
+        children:
+          - field: { id: f_template, field: template }
+          - field: { id: f_header_html, field: header_html }
+          - field: { id: f_footer_html, field: footer_html }

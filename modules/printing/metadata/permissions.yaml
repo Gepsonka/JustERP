@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the printing module (ARCHITECTURE.md §15.2).
+# Tenant Admin manages formats and sees every job; members read formats
+# and track their own jobs. Rendering a document additionally requires
+# the document's own `read` grant (checked per request in the route), so
+# the format grants below never widen document access. (There is no
+# roles.yaml: roles are tenant data in `core.role`, so only permissions
+# ship here.)
+permissions:
+  - entity: printing.PrintFormat
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    print: true
+  - entity: printing.PrintFormat
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    print: true
+  - entity: printing.PrintFormat
+    role: Sales User
+    permlevel: 0
+    read: true
+    print: true
+  - entity: printing.PrintFormat
+    role: All
+    permlevel: 0
+    read: true
+  - entity: printing.PrintJob
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+  - entity: printing.PrintJob
+    role: Sales Manager
+    permlevel: 0
+    read: true
+  - entity: printing.PrintJob
+    role: Sales User
+    permlevel: 0
+    read: true
+  - entity: printing.PrintJob
+    role: All
+    permlevel: 0
+    read: true
