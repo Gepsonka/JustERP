@@ -375,7 +375,7 @@ async def test_sync_persists_singleton_flag(tmp_path: Path) -> None:
 
 @pytest.mark.db
 async def test_sync_is_idempotent_with_an_explicit_empty_search_fields(tmp_path: Path) -> None:
-    """``search_fields: []`` is stored and compared as an empty list, not as unset (found in #50)."""
+    """``search_fields: []`` is stored and compared as an empty list, not unset (found in #50)."""
     module = "sync50mod"
     module_dir = _make_module(tmp_path, module)
     (module_dir / "metadata" / "entities" / "bin.yaml").write_text(
