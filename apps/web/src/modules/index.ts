@@ -2,9 +2,11 @@
 // Regenerate with `pnpm --filter @justerp/web build:modules`.
 import type { FrontendModule } from "@justerp/engine";
 import coreModule from "@justerp/module-core";
+import printingModule from "@justerp/module-printing";
 
 /** Every installed frontend module, in module dependency order. */
 export const frontendModules: FrontendModule[] = [
   coreModule,
+  printingModule,
 ];
 

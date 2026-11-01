@@ -1,5 +1,7 @@
 import type { JSX } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { frontendRegistry, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
 import { AuthProvider, RequireAuth } from "./app/auth.js";
 import { AppShell } from "./app/AppShell.js";
@@ -24,8 +26,33 @@ import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
 import { WidgetGallery } from "./gallery.js";
 
+/**
+ * Module-contributed pages (`ARCHITECTURE.md` §17.4, issue #51).
+ *
+ * Every enabled module's routes, filtered by tenant enablement and
+ * feature verdicts through the registry. Re-renders when navigation or
+ * features land: before they do, every registered module reads as
+ * enabled, and a module the tenant disabled unmounts its pages (the
+ * `*` route takes over) — hidden, not broken (§9.12). Must be spread
+ * as direct `<Route>` children of `<Routes>` (React Router rejects
+ * wrapper components there), so callers map the result inline.
+ */
+export function useModuleRoutes(): FrontendRoute[] {
+  // The registry version is the subscription signal; the route list derives.
+  const version = useSyncExternalStore(
+    frontendRegistry.subscribe,
+    frontendRegistry.getVersion,
+  );
+  return useMemo(
+    () => frontendRegistry.getRoutes(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
+    [version],
+  );
+}
+
 /** Route table without the browser router, so tests can mount it in memory. */
 export function AppRoutes(): JSX.Element {
+  const moduleRoutes = useModuleRoutes();
   return (
     <Routes>
       <Route
@@ -197,6 +224,17 @@ export function AppRoutes(): JSX.Element {
             </RouteBoundary>
           }
         />
+        {moduleRoutes.map((route) => (
+          <Route
+            key={route.path}
+            path={route.path}
+            element={
+              <RouteBoundary name={`route:module:${route.path}`}>
+                <route.component />
+              </RouteBoundary>
+            }
+          />
+        ))}
       </Route>
       <Route path="*" element={<p role="alert">Page not found.</p>} />
     </Routes>
