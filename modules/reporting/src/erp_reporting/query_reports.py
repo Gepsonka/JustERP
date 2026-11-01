@@ -72,6 +72,17 @@ _PARAM_TYPES: frozenset[str] = frozenset(
     {"text", "int", "decimal", "boolean", "date", "datetime", "uuid"}
 )
 
+#: Declared parameter types to Postgres casts for bound values.
+_PG_TYPES: dict[str, str] = {
+    "text": "text",
+    "int": "bigint",
+    "decimal": "numeric",
+    "boolean": "boolean",
+    "date": "date",
+    "datetime": "timestamptz",
+    "uuid": "uuid",
+}
+
 _SCOPES: frozenset[str] = frozenset({"rows", "aggregate"})
 
 #: Statement verbs that never appear in a read-only report (word match,
@@ -205,6 +216,55 @@ _ALLOWED_FUNCTIONS: frozenset[str] = frozenset(
         "jsonb_agg",
         "json_build_object",
         "jsonb_build_object",
+    }
+)
+
+#: Keywords that look like ``name(`` to the function scanner (``AND (``, ``IN (``,
+#: ``CASE (``) but are SQL syntax, never calls.
+_SQL_KEYWORDS: frozenset[str] = frozenset(
+    {
+        "and",
+        "or",
+        "not",
+        "in",
+        "is",
+        "isnull",
+        "notnull",
+        "like",
+        "ilike",
+        "between",
+        "case",
+        "when",
+        "then",
+        "else",
+        "end",
+        "exists",
+        "select",
+        "from",
+        "where",
+        "group",
+        "order",
+        "having",
+        "limit",
+        "offset",
+        "cast",
+        "as",
+        "on",
+        "join",
+        "full",
+        "inner",
+        "outer",
+        "cross",
+        "union",
+        "all",
+        "distinct",
+        "over",
+        "partition",
+        "by",
+        "rows",
+        "range",
+        "filter",
+        "within",
     }
 )
 
@@ -428,8 +488,11 @@ def _validate_sql(sql: str, *, source: str) -> None:
         if qualifier.lower() in _FORBIDDEN_SCHEMAS:
             raise _fail(f"{source}: sql must not reference schema {qualifier.lower()!r}")
     for function in _FUNC_RE.findall(code):
-        if function.lower() not in _ALLOWED_FUNCTIONS:
-            raise _fail(f"{source}: sql calls forbidden function {function.lower()!r}")
+        lowered_function = function.lower()
+        if lowered_function in _SQL_KEYWORDS:
+            continue
+        if lowered_function not in _ALLOWED_FUNCTIONS:
+            raise _fail(f"{source}: sql calls forbidden function {lowered_function!r}")
     if "tenant_id" not in code.lower():
         raise _fail(f"{source}: sql must scope rows by tenant_id")
     if re.search(r"\$[0-9]", code):
@@ -518,14 +581,24 @@ def _bind_parameters(report: QueryReport, params: Any) -> tuple[str, list[Any]]:
             raise _fail(f"Missing required parameter {param.name!r}")
         else:
             values[param.name] = _coerce_value(param.default, param.type, param.name)
+    # NOTE: one placeholder per NAME (``:status`` twice is still ``$2``
+    # twice), wrapped in an explicit CAST from the declared type.
+    # Postgres cannot infer a parameter's type through ``OR``/``IS NULL``
+    # branches (``($2 IS NULL OR status = $2)`` reads as ambiguous), so
+    # the declared type rides in the SQL and ``None`` binds cleanly.
+    # Values still travel only as bound parameters — never interpolated.
+    positions: dict[str, int] = {"tenant_id": 1}
+    casts: dict[str, str] = {"tenant_id": "uuid"}
     bound: list[Any] = [None]
+    for param in report.parameters:
+        casts[param.name] = _PG_TYPES[param.type]
 
     def _replace(match: re.Match[str]) -> str:
         name = match.group(1)
-        if name == "tenant_id":
-            return "$1"
-        bound.append(values[name])
-        return f"${len(bound)}"
+        if name not in positions:
+            bound.append(values[name])
+            positions[name] = len(bound)
+        return f"CAST(${positions[name]} AS {casts[name]})"
 
     rewritten = _PLACEHOLDER_RE.sub(_replace, report.sql)
     return rewritten, bound
@@ -553,21 +626,25 @@ async def _run_rows_scope(
     """Wrap the report SQL in the caller's record-rule predicate."""
     assert report.record_id_column is not None
     column = _check_identifier("record_id_column", report.record_id_column)
+    # NOTE: positional placeholders do not care that the wrapper's tenant
+    # predicate textually follows the report SQL: the inner tenant takes
+    # the next position after the report's bound values, then the record
+    # predicate, then the row cap.
+    inner_tenant_pos = len(bound) + 1
     record_clause, record_params = await _record_clause(
         engine,
         await _bundle_for(engine, report.entity),
         entity_bundle.spec,
         report.entity,
         "read",
-        offset=len(bound) + 2,
+        offset=len(bound) + 1,
     )
-    inner_where = "tenant_id = $1 AND deleted_at IS NULL"
+    inner_where = f"tenant_id = ${inner_tenant_pos} AND deleted_at IS NULL"
     inner_params: list[Any] = [engine.tenant_id]
     if record_clause is not None:
         inner_where += f" AND {record_clause}"
         inner_params.extend(record_params)
-    offset = len(bound) + len(inner_params) + 1
-    limit_pos = offset + 1
+    limit_pos = len(bound) + len(inner_params) + 1
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
