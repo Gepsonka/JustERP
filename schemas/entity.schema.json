@@ -65,7 +65,23 @@
       "required": ["series"],
       "additionalProperties": false
     },
-    "fields": { "type": "array", "items": { "type": "object" } }
+    "fields":
+    {
+      "type": "array",
+      "items":
+      {
+        "type": "object",
+        "properties":
+        {
+          "personal_data":
+          {
+            "type": "boolean",
+            "default": false,
+            "description": "GDPR flag (ARCHITECTURE.md §19, issue #71): the field holds personal data and is irreversibly replaced by the compliance anonymization job. Module patches may set it; tenant customizations inherit it from the payload. Served on the compiled field."
+          }
+        }
+      }
+    }
   },
   "additionalProperties": true
 }

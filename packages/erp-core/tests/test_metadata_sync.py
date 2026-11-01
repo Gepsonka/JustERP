@@ -399,3 +399,20 @@ async def test_sync_is_idempotent_with_an_explicit_empty_search_fields(tmp_path:
         await conn.execute("delete from meta.entity where module = $1", module)
         await conn.execute("delete from meta.installed_module where name = $1", module)
         await conn.close()
+
+
+def test_load_carries_personal_data_flag(tmp_path: Path) -> None:
+    """`personal_data: true` in entity YAML reaches the normalized field row (#71)."""
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "contact.yaml").write_text(
+        "entity: Contact\nmodule: testmod\ntable: testmod.contact\nlabel: Contact\n"
+        "fields:\n"
+        "    - { name: full_name, type: data }\n"
+        "    - { name: email, type: data, personal_data: true }\n"
+        "    - { name: phone, type: data, personal_data: true }\n"
+    )
+    metadata = load_module_metadata("testmod", tmp_path)
+    by_name = {item.fieldname: item for item in metadata.fields}
+    assert by_name["email"].personal_data is True
+    assert by_name["phone"].personal_data is True
+    assert by_name["full_name"].personal_data is False

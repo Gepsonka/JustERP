@@ -80,6 +80,7 @@ Field flags (`_normalize_field`):
 | `depends_on`                    | string  | —                                                  | Expression gating field visibility           |
 | `permlevel`                     | integer | `0`                                                | Permission level                             |
 | `allow_on_submit`               | boolean | `false`                                            | Editable after submission                    |
+| `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
 | `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter         |
 | `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping |
 
