@@ -61,6 +61,7 @@ __all__ = [
     "delete_bundle_row",
     "fetch_bundle_row",
     "install_bundle_from_dir",
+    "manifest_to_dict",
     "parse_bundle_manifest",
     "publish_bundle_files",
     "remove_bundle_files",
@@ -90,6 +91,10 @@ SHARED_DEPENDENCIES: Final[tuple[str, ...]] = (
     "@tanstack/react-router",
     "@tanstack/react-table",
     "@tanstack/react-virtual",
+    # The shell routes on react-router-dom: runtime pages render inside
+    # its tree, so router hooks need the same copies, not bundled ones.
+    "react-router-dom",
+    "react-router",
 )
 
 #: Largest accepted bundle on disk (all files together). Bundles are
@@ -581,23 +586,47 @@ def remove_bundle_files(root: str | Path, module: str) -> None:
     shutil.rmtree(Path(root) / module, ignore_errors=True)
 
 
+def manifest_to_dict(manifest: BundleManifest) -> dict[str, Any]:
+    """The validated ``bundle.json`` as plain data (stored for the list endpoint)."""
+    return {
+        "name": manifest.name,
+        "version": manifest.version,
+        "entry": manifest.entry,
+        "files": [
+            {"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files
+        ],
+        "depends": list(manifest.depends),
+        "platform": manifest.platform,
+        "shared": dict(manifest.shared),
+        "navigation": list(manifest.navigation),
+        "signature": (
+            {"keyId": manifest.signature.key_id, "value": manifest.signature.value}
+            if manifest.signature is not None
+            else None
+        ),
+    }
+
+
 async def upsert_bundle_row(conn: asyncpg.Connection, manifest: BundleManifest) -> None:
     """Record the bundle in ``meta.frontend_bundle`` (one row per module)."""
     await conn.execute(
         "insert into meta.frontend_bundle"
-        " (module, version, entry, integrity, files, navigation, key_id)"
-        " values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7)"
+        " (module, version, entry, integrity, files, navigation, key_id, manifest)"
+        " values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8::jsonb)"
         " on conflict (module) do update set version = excluded.version,"
         " entry = excluded.entry, integrity = excluded.integrity,"
         " files = excluded.files, navigation = excluded.navigation,"
-        " key_id = excluded.key_id, installed_at = now()",
+        " key_id = excluded.key_id, manifest = excluded.manifest, installed_at = now()",
         manifest.name,
         manifest.version,
         manifest.entry,
         manifest.entry_integrity,
-        json.dumps([{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]),
+        json.dumps(
+            [{"path": f.path, "sha384": f.sha384, "size": f.size} for f in manifest.files]
+        ),
         json.dumps(list(manifest.navigation)),
         manifest.signature.key_id if manifest.signature is not None else None,
+        json.dumps(manifest_to_dict(manifest)),
     )
 
 

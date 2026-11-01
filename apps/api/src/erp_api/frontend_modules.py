@@ -68,6 +68,13 @@ _CONTENT_TYPES = {
 }
 
 
+class FrontendBundleSignatureOut(BaseModel):
+    """Ed25519 signature over the raw entry bytes (``bundle.json``)."""
+
+    key_id: str = Field(min_length=1)
+    value: str = Field(min_length=1)
+
+
 class FrontendModuleEntryOut(BaseModel):
     """One enabled runtime module: where to load it and what to check."""
 
@@ -75,6 +82,10 @@ class FrontendModuleEntryOut(BaseModel):
     version: str = Field(min_length=1)
     entry: str = Field(min_length=1)
     integrity: str = Field(min_length=1)
+    shared: dict[str, str] = Field(default_factory=dict)
+    depends: list[str] = Field(default_factory=list)
+    signature: FrontendBundleSignatureOut | None = None
+    files: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class FrontendSigningOut(BaseModel):
@@ -116,6 +127,47 @@ def _entry_url(module: str, version: str, entry: str) -> str:
     return f"/api/v1/frontend-modules/{module}/{version}/{entry}"
 
 
+def _manifest_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str):
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return {}
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
+
+
+def _entry_out(row: Any) -> FrontendModuleEntryOut:
+    """One list entry: serving URL and hashes plus the checks the loader needs."""
+    manifest = _manifest_dict(row["manifest"])
+    shared = manifest.get("shared")
+    depends = manifest.get("depends")
+    raw_signature = manifest.get("signature")
+    signature: FrontendBundleSignatureOut | None = None
+    if isinstance(raw_signature, dict):
+        key_id = raw_signature.get("keyId")
+        value = raw_signature.get("value")
+        if isinstance(key_id, str) and key_id and isinstance(value, str) and value:
+            signature = FrontendBundleSignatureOut(key_id=key_id, value=value)
+    files = manifest.get("files")
+    return FrontendModuleEntryOut(
+        module=str(row["module"]),
+        version=str(row["version"]),
+        entry=_entry_url(str(row["module"]), str(row["version"]), str(row["entry"])),
+        integrity=str(row["integrity"]),
+        shared=(
+            {str(key): str(value) for key, value in shared.items()}
+            if isinstance(shared, dict)
+            else {}
+        ),
+        depends=[str(item) for item in depends] if isinstance(depends, list) else [],
+        signature=signature,
+        files=[dict(item) for item in files] if isinstance(files, list) else [],
+    )
+
+
 async def build_frontend_modules(
     tx: TransactionContext, *, tenant_id: str
 ) -> FrontendModulesResponse:
@@ -124,21 +176,13 @@ async def build_frontend_modules(
 
     enabled = await enabled_modules_for(tx, UUID(tenant_id))
     rows = await tx.connection.fetch(
-        "select b.module, b.version, b.entry, b.integrity"
+        "select b.module, b.version, b.entry, b.integrity, b.manifest"
         " from meta.frontend_bundle b"
         " join meta.installed_module i on i.name = b.module and i.state = 'installed'"
         " where b.module = any($1) order by b.module",
         enabled,
     )
-    modules = [
-        FrontendModuleEntryOut(
-            module=str(row["module"]),
-            version=str(row["version"]),
-            entry=_entry_url(str(row["module"]), str(row["version"]), str(row["entry"])),
-            integrity=str(row["integrity"]),
-        )
-        for row in rows
-    ]
+    modules = [_entry_out(row) for row in rows]
     required, key_id, public_pem = _signing_settings()
     public_key: dict[str, Any] | None = None
     if public_pem is not None:

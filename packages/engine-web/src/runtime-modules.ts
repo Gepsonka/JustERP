@@ -43,6 +43,13 @@ export const runtimeBundleFileSchema = z.object({
 
 export type RuntimeBundleFile = z.infer<typeof runtimeBundleFileSchema>;
 
+const runtimeBundleSignatureSchema = z.object({
+  keyId: z.string().min(1),
+  value: z.string().min(1),
+});
+
+export type RuntimeBundleSignature = z.infer<typeof runtimeBundleSignatureSchema>;
+
 /** One enabled runtime module: where to load it and what to check. */
 export const runtimeModuleInfoSchema = z.object({
   module: z.string().min(1),
@@ -51,6 +58,8 @@ export const runtimeModuleInfoSchema = z.object({
   integrity: z.string().regex(/^sha384-/),
   shared: z.record(z.string(), z.string()).default({}),
   depends: z.array(z.string()).default([]),
+  signature: runtimeBundleSignatureSchema.nullable().default(null),
+  files: z.array(runtimeBundleFileSchema).default([]),
 });
 
 export type RuntimeModuleInfo = z.infer<typeof runtimeModuleInfoSchema>;
@@ -390,6 +399,12 @@ export interface RuntimeLoaderDeps {
   sharedVersions: Readonly<Record<string, string>>;
   /** Registry to register verified modules with. */
   registry?: FrontendRegistry;
+  /**
+   * Wrap a verified module before registration — the shell wraps route
+   * and slot components in an error boundary so a crashing runtime
+   * module disables itself instead of breaking the shell.
+   */
+  wrapModule?: (mod: FrontendModule) => FrontendModule;
 }
 
 /**
@@ -485,7 +500,7 @@ export async function loadRuntimeModules(
       problems.push(problem);
       continue;
     }
-    const def = moduleDef as FrontendModule;
+    const def = (deps.wrapModule?.(moduleDef as FrontendModule) ?? moduleDef) as FrontendModule;
     try {
       // The runtime bundle wins only when strictly newer (see
       // `selectRuntimeModules`); anything already registered otherwise
@@ -530,19 +545,18 @@ function validateRuntimeModule(def: unknown, info: RuntimeModuleInfo): RuntimeMo
 /**
  * Check the bundle signature against the deployment trust config.
  *
- * The signature itself travels inside the bundle (the default export
- * may carry `signature: {keyId, value}`); the list endpoint tells the
- * loader whether signatures are required and which key to verify
- * against. Self-hosted without a configured key trusts installed
- * bundles: no signature, no check.
+ * The signature travels beside the serving URL in the tenant list
+ * (signed over the raw entry bytes at publish time); the list also
+ * tells the loader whether signatures are required and which key to
+ * verify against. Self-hosted without a configured key trusts
+ * installed bundles: no signature, no check.
  */
 export async function verifyBundleSignature(
   source: Uint8Array,
   info: RuntimeModuleInfo,
   signing: RuntimeSigning,
-  readSignature: (info: RuntimeModuleInfo) => { keyId: string; value: string } | null = () => null,
 ): Promise<void> {
-  const signature = readSignature(info);
+  const signature = info.signature;
   if (signature === null) {
     if (signing.required) {
       throw new Error(`bundle signatures are required but ${info.module} carries none`);

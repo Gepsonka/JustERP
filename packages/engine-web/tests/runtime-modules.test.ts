@@ -26,6 +26,7 @@ function info(overrides?: Partial<RuntimeModuleInfo>): RuntimeModuleInfo {
     integrity: "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
     shared: {},
     depends: [],
+    signature: null,
     ...overrides,
   };
 }
@@ -172,6 +173,19 @@ describe("signature verification", () => {
     await expect(verifySignature(data, signature, publicJwk)).resolves.toBeUndefined();
   });
 
+  it("verifies a list-provided signature against the configured key", async () => {
+    const { publicJwk, sign } = await keypair();
+    const data = encoder.encode("bundle entry source");
+    const signed = info({ signature: { keyId: "2026-11", value: await sign(data) } });
+    await expect(
+      verifyBundleSignature(data, signed, {
+        required: true,
+        key_id: "2026-11",
+        public_key: publicJwk,
+      }),
+    ).resolves.toBeUndefined();
+  });
+
   it("refuses bytes signed by another key", async () => {
     const { publicJwk } = await keypair();
     const { sign } = await keypair();
@@ -203,14 +217,17 @@ describe("signature verification", () => {
 
   it("refuses a signed bundle while no public key is configured", async () => {
     await expect(
-      verifyBundleSignature(
-        encoder.encode("x"),
-        info(),
-        { required: false, key_id: null, public_key: null },
-        () => ({ keyId: "2026-11", value: "AAAA" }),
-      ),
+      verifyBundleSignature(encoder.encode("x"), infoWithSignature(), {
+        required: false,
+        key_id: null,
+        public_key: null,
+      }),
     ).rejects.toThrow(/no public key is configured/);
   });
+
+  function infoWithSignature(): RuntimeModuleInfo {
+    return info({ signature: { keyId: "2026-11", value: "AAAA" } });
+  }
 });
 
 describe("parseFrontendModulesResponse", () => {

@@ -102,6 +102,7 @@ export {
 export type {
   BundledModuleVersion,
   FrontendModulesResponse,
+  RuntimeBundleSignature,
   RuntimeLoaderDeps,
   RuntimeModuleFailure,
   RuntimeModuleInfo,
@@ -124,6 +125,7 @@ export {
   accessKeys,
   activityKeys,
   featureKeys,
+  frontendModulesKeys,
   resourceKeys,
   metaKeys,
   moduleKeys,

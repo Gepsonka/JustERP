@@ -22,7 +22,12 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { build } from "esbuild";
-import { exactExternalPlugin, SHARED_SPECIFIERS, sharedEntries } from "./shared-map.js";
+import {
+  exactExternalPlugin,
+  rewriteSharedRequiresPlugin,
+  SHARED_SPECIFIERS,
+  sharedEntries,
+} from "./shared-map.js";
 
 const OUT_DIR_NAME = "dist";
 const ENTRY_FILE = "index.js";
@@ -121,7 +126,13 @@ async function main(): Promise<void> {
     target: "es2022",
     minify: true,
     jsx: "automatic",
-    plugins: [exactExternalPlugin(SHARED_SPECIFIERS)],
+    // Production branches only (mirrors `build-shared.ts`): development
+    // CJS shims carry dynamic requires browsers reject.
+    define: { "process.env.NODE_ENV": '"production"' },
+    plugins: [
+      exactExternalPlugin(SHARED_SPECIFIERS),
+      rewriteSharedRequiresPlugin(SHARED_SPECIFIERS),
+    ],
     outdir: outDir,
     entryNames: "index",
     logLevel: "warning",

@@ -5,7 +5,7 @@
 -- no grants, and one row per module records the validated bundle the
 -- serving route may hand out.
 begin;
-select plan(11);
+select plan(12);
 
 select has_table('meta', 'frontend_bundle', 'frontend_bundle table exists');
 select has_column('meta', 'frontend_bundle', 'module', 'module column exists');
@@ -15,6 +15,7 @@ select has_column('meta', 'frontend_bundle', 'integrity', 'integrity column exis
 select has_column('meta', 'frontend_bundle', 'files', 'files column exists');
 select has_column('meta', 'frontend_bundle', 'navigation', 'navigation column exists');
 select has_column('meta', 'frontend_bundle', 'key_id', 'key_id column exists');
+select has_column('meta', 'frontend_bundle', 'manifest', 'manifest column exists');
 
 select ok(
   (select count(*)::int from pg_class c

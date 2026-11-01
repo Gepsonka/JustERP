@@ -12,7 +12,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Plugin } from "esbuild";
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url));
@@ -231,6 +231,115 @@ export function exactExternalPlugin(specifiers: readonly string[]): Plugin {
       }
     },
   };
+}
+
+/**
+ * Rewrite top-level CJS `require("<shared>")` calls into static imports.
+ *
+ * esbuild keeps `require` calls inside lazily-wrapped CJS (React's
+ * `react-dom.production.js`, the router dists, …) dynamic, and browsers
+ * reject dynamic `require` outright — the shared file would throw on
+ * first use. The rewritten files are machine-generated CJS with stable
+ * `var Name = require("<pkg>")` heads; anything else stays untouched.
+ * Only the shared specifiers are rewritten (everything else keeps
+ * bundling from `node_modules`).
+ */
+export function rewriteSharedRequiresPlugin(specifiers: readonly string[]): Plugin {
+  const names = new Set(specifiers);
+  // Declarators, not whole statements: CJS heads declare several
+  // requires in one `var` (`var Scheduler = require("scheduler"),` +
+  // `React = require("react"), …`), so each `Name = require("<pkg>")`
+  // fragment is swapped for an alias of a hoisted static import.
+  const pattern = /([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*require\(("[^"]+"|'[^']+')\)/g;
+  return {
+    name: "rewrite-shared-requires",
+    setup(pluginBuild) {
+      pluginBuild.onLoad({ filter: /\.(js|cjs|mjs)$/ }, async (args) => {
+        if (!args.path.includes("node_modules")) return undefined;
+        const { readFile } = await import("node:fs/promises");
+        const text = await readFile(args.path, "utf8");
+        if (!text.includes("require(")) return undefined;
+        const aliases = new Map<string, string>();
+        let counter = 0;
+        const rewritten = text.replace(
+          pattern,
+          (fragment, name: string, quoted: string) => {
+            const specifier = quoted.slice(1, -1);
+            if (!names.has(specifier)) return fragment;
+            let alias = aliases.get(specifier);
+            if (alias === undefined) {
+              alias = `__shared_require_${counter++}`;
+              aliases.set(specifier, alias);
+            }
+            return `${name} = ${alias}`;
+          },
+        );
+        if (aliases.size === 0) return undefined;
+        const imports = [...aliases].map(
+          ([specifier, alias]) => `import * as ${alias} from ${JSON.stringify(specifier)};`,
+        );
+        return { contents: `${imports.join("\n")}\n${rewritten}`, loader: "js" };
+      });
+    },
+  };
+}
+
+/**
+ * Smoke-import built files in Node ESM through the import map: a resolve
+ * hook maps every shared specifier to its built file, mirroring the
+ * shell's import map. Like browsers, Node ESM has no `require` global,
+ * so a file keeping a dynamic `require` throws here exactly as it would
+ * in the shell. Fails the build loudly (on upgrades that add new CJS
+ * shapes) instead of shipping a broken shared module.
+ */
+export async function smokeTestEsmFiles(
+  files: readonly string[],
+  fromSpecifier: (specifier: string) => string,
+): Promise<void> {
+  const { execFile } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { promisify } = await import("node:util");
+  const run = promisify(execFile);
+  const dir = mkdtempSync(join(tmpdir(), "justerp-shared-smoke-"));
+  const map: Record<string, string> = {};
+  for (const specifier of SHARED_SPECIFIERS) map[specifier] = fromSpecifier(specifier);
+  writeFileSync(
+    join(dir, "hooks.mjs"),
+    [
+      `import { pathToFileURL } from "node:url";`,
+      `const map = JSON.parse(process.env.JUSTERP_SHARED_SMOKE_MAP ?? "{}");`,
+      `export async function resolve(specifier, context, next) {`,
+      `  if (Object.hasOwn(map, specifier)) {`,
+      `    return { url: pathToFileURL(map[specifier]).href, shortCircuit: true };`,
+      `  }`,
+      `  return next(specifier, context);`,
+      `}`,
+      ``,
+    ].join("\n"),
+  );
+  for (const file of files) {
+    try {
+      await run(
+        process.execPath,
+        [
+          "--input-type=module",
+          "--eval",
+          [
+            `import { pathToFileURL } from "node:url";`,
+            `import { register } from "node:module";`,
+            `register(${JSON.stringify(pathToFileURL(join(dir, "hooks.mjs")).href)});`,
+            `await import(${JSON.stringify(pathToFileURL(file).href)});`,
+          ].join("\n"),
+        ],
+        { env: { ...process.env, JUSTERP_SHARED_SMOKE_MAP: JSON.stringify(map) } },
+      );
+    } catch (error) {
+      const detail = (error as { stderr?: string }).stderr ?? String(error);
+      throw new Error(`${file} cannot be imported without require(): ${detail.slice(0, 500)}`);
+    }
+  }
 }
 
 /** Versioned `/shared/` URLs by bare specifier (for `vite.config.ts`). */

@@ -693,20 +693,23 @@ export function createApiClient(opts: ApiClientOptions) {
      */
     getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
       let payload: unknown;
+      const empty: FrontendModulesResponse = {
+        modules: [],
+        signing: { required: false, key_id: null, public_key: null },
+      };
+      let raw: unknown;
       try {
-        payload = await request<unknown>("/api/v1/meta/frontend-modules", {
+        raw = await request<unknown>("/api/v1/meta/frontend-modules", {
           signal: options?.signal,
         });
       } catch (caught) {
-        if (caught instanceof ApiError && caught.isNotFound()) {
-          return { modules: [], signing: { required: false, key_id: null, public_key: null } };
-        }
+        if (caught instanceof ApiError && caught.isNotFound()) return empty;
         throw caught;
       }
       try {
-        return parseFrontendModulesResponse(payload);
+        return parseFrontendModulesResponse(raw);
       } catch {
-        return { modules: [], signing: { required: false, key_id: null, public_key: null } };
+        return empty;
       }
     },
 

@@ -81,3 +81,8 @@ export const moduleKeys = {
 export const featureKeys = {
   all: ["features"] as const,
 };
+
+/** Runtime frontend module cache keys (`GET /api/v1/meta/frontend-modules`, §17.5). */
+export const frontendModulesKeys = {
+  all: ["frontend-modules"] as const,
+};

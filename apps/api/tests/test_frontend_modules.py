@@ -54,9 +54,9 @@ def _manifest() -> dict[str, Any]:
         "version": VERSION,
         "entry": ENTRY,
         "files": [{"path": ENTRY, "sha384": ENTRY_SRI, "size": len(ENTRY_BODY)}],
-        "depends": [],
+        "depends": ["core"],
         "platform": ">=0.1",
-        "shared": {},
+        "shared": {"react": "19.0.0"},
         "navigation": [{"section": "Extras", "label": "T99 Board", "path": "/t99"}],
     }
 
@@ -240,6 +240,9 @@ async def test_list_returns_enabled_runtime_module(bundle_env: dict[str, Any]) -
     assert entry["version"] == VERSION
     assert entry["entry"] == f"/api/v1/frontend-modules/{MODULE}/{VERSION}/{ENTRY}"
     assert entry["integrity"] == ENTRY_SRI
+    assert entry["shared"] == {"react": "19.0.0"}
+    assert entry["depends"] == ["core"]
+    assert entry.get("signature") is None
     assert body["signing"]["required"] is False
 
 
