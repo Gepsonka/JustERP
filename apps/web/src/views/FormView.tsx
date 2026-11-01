@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ComponentType, JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
+import { useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
@@ -12,6 +13,7 @@ import {
   fieldLabel,
   lockedFieldsForState,
   recordTitle,
+  resourceKeys,
   shouldShowField,
   Slot,
   stateStyleTone,
@@ -563,6 +565,7 @@ function FormBody({
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -622,6 +625,10 @@ function FormBody({
       reset(documentValues(meta, saved));
       clearLinkLabelCache();
       pushToast({ title: `${action} done`, variant: "success" });
+      // A lifecycle action may change sibling rows (a receipt completing its
+      // order, issue #274): invalidate by entity key so lists sharing this
+      // entity refetch, with the realtime hint covering already-open views.
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) });
       await reloadDocument();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {

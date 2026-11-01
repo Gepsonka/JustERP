@@ -104,6 +104,11 @@ export function useDocumentList(entity: string, params: DocumentListParams = {})
   return useQuery({
     queryKey: resourceKeys.list(entity, { filters, orderBy, limit, cursor: cursor ?? null }),
     enabled: tenantId !== null && entity !== "",
+    // A related document's lifecycle action (e.g. a receipt completing its
+    // order, issue #274) changes rows without touching this query's cache:
+    // revisiting the view must refetch even inside the shell's 30s stale
+    // window, with realtime hints covering already-open views.
+    refetchOnMount: "always",
     queryFn: ({ signal }): Promise<ListResponse> =>
       getApi().listDocuments(entity, {
         ...(filters === undefined ? {} : { filters }),
@@ -121,6 +126,9 @@ export function useDocument(entity: string, id: string | null) {
   return useQuery({
     queryKey: id === null ? resourceKeys.list(entity, {}) : resourceKeys.detail(entity, id),
     enabled: tenantId !== null && entity !== "" && id !== null,
+    // Same revisit guarantee as the list above (issue #274): the order page
+    // must not keep showing "To Receive" after a receipt completed it.
+    refetchOnMount: "always",
     queryFn: ({ signal }): Promise<Document> => {
       if (id === null) throw new Error("useDocument requires an id");
       return getApi().getDocument(entity, id, { signal });
