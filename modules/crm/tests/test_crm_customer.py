@@ -45,7 +45,20 @@ _STANDARD_COLUMNS = frozenset(
         "deleted_at",
     }
 )
-_CUSTOMER_COLUMNS = frozenset({"customer_name", "email", "phone", "status", "notes"})
+_CUSTOMER_COLUMNS = frozenset(
+    {
+        "customer_name",
+        "kind",
+        "email",
+        "phone",
+        "tax_id",
+        "website",
+        "industry",
+        "status",
+        "tags",
+        "notes",
+    }
+)
 
 
 async def _connect_admin() -> asyncpg.Connection:
@@ -155,7 +168,18 @@ async def test_customer_meta_rows_exist(admin: asyncpg.Connection) -> None:
             "crm.Customer",
         )
     }
-    assert set(fields) == {"customer_name", "email", "phone", "status", "notes"}
+    assert set(fields) == {
+        "customer_name",
+        "kind",
+        "email",
+        "phone",
+        "tax_id",
+        "website",
+        "industry",
+        "status",
+        "tags",
+        "notes",
+    }
     assert fields["customer_name"]["required"] is True
     assert fields["customer_name"]["in_list_view"] is True
     assert fields["customer_name"]["in_filter"] is True

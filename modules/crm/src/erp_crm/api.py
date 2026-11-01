@@ -235,6 +235,9 @@ async def convert_lead(
     customer_name = body.customer_name or company or lead_name
     contact_name = body.contact_name or lead_name
 
+    lead_email = lead.get("email")
+    lead_phone = lead.get("phone")
+
     customer: dict[str, Any] | None = None
     if body.create_customer:
         if body.customer_id is not None:
@@ -250,13 +253,15 @@ async def convert_lead(
         customer = await create_document(
             engine,
             CUSTOMER,
-            {
-                "customer_name": customer_name,
-                "kind": "Company" if company else "Person",
-                "email": lead.get("email"),
-                "phone": lead.get("phone"),
-                "status": "Active",
-            },
+            _drop_none(
+                {
+                    "customer_name": customer_name,
+                    "kind": "Company" if company else "Person",
+                    "email": lead_email,
+                    "phone": lead_phone,
+                    "status": "Active",
+                }
+            ),
         )
     elif body.customer_id is not None:
         # Link the existing customer (tenant-scoped read: another
@@ -280,13 +285,15 @@ async def convert_lead(
         contact = await create_document(
             engine,
             CONTACT,
-            {
-                "contact_name": contact_name,
-                "customer": customer["id"],
-                "email": lead.get("email"),
-                "phone": lead.get("phone"),
-                "is_primary": True,
-            },
+            _drop_none(
+                {
+                    "contact_name": contact_name,
+                    "customer": customer["id"],
+                    "email": lead_email,
+                    "phone": lead_phone,
+                    "is_primary": True,
+                }
+            ),
         )
 
     if customer is None:
@@ -303,16 +310,18 @@ async def convert_lead(
     opportunity = await create_document(
         engine,
         OPPORTUNITY,
-        {
-            "opportunity_name": body.opportunity_name
-            or (f"{company} Opportunity" if company else f"{lead_name} Opportunity"),
-            "customer": customer_id,
-            "stage": "New",
-            "expected_value": body.expected_value,
-            "currency_code": body.currency_code or "USD",
-            "expected_close_date": body.expected_close_date,
-            "probability": body.probability,
-        },
+        _drop_none(
+            {
+                "opportunity_name": body.opportunity_name
+                or (f"{company} Opportunity" if company else f"{lead_name} Opportunity"),
+                "customer": customer_id,
+                "stage": "New",
+                "expected_value": body.expected_value,
+                "currency_code": body.currency_code or "USD",
+                "expected_close_date": body.expected_close_date,
+                "probability": body.probability,
+            }
+        ),
     )
 
     stamped = await patch_document(
@@ -337,6 +346,11 @@ async def convert_lead(
             ConvertedRef(id=contact["id"], name=contact["name"]) if contact is not None else None
         ),
     )
+
+
+def _drop_none(values: dict[str, Any]) -> dict[str, Any]:
+    """Drop unset optionals: the write model rejects explicit nulls."""
+    return {key: value for key, value in values.items() if value is not None}
 
 
 def _text_of(document: dict[str, Any], field: str) -> str:
