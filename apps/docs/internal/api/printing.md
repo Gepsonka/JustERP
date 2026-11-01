@@ -73,27 +73,54 @@ with backoff.
 presigned GET URL (one hour). Non-admins see only their own
 (`requested_by`) jobs.
 
-## Sandbox rules (`erp_printing.sandbox`)
+## Sandbox rules (`erp_printing.sandbox`, `_render_child.py`)
 
-Templates are hostile. The environment is `SandboxedEnvironment` with
-`autoescape=True`, `loader=None` (includes/imports/extends have nothing
-to load from and raise as blocked), `StrictUndefined` (typos fail
-loudly), an explicit filter allowlist (formatting helpers for dates
-and numbers; no `attr`, no `pprint`), and exactly two globals: a
-length-capped `range` and `now`. Bounds: 500 KiB template cap, 1 MiB
-output cap, 10 s wall-time cap (the async entry point races the sync
-render in a worker thread). Every failure surfaces as
-`PrintTemplateError`. `test_sandbox.py` pins the payload battery
-(`__class__` walks, `cycler` globals, includes, huge loops/output);
-extend it with any new vector before widening the allowlist.
+Templates are hostile. Every compile and render runs in a killable
+child process (`sys.executable -I _render_child.py`, JSON over stdio):
+the child imports nothing but the standard library, jinja2, and the
+sibling `sandbox.py` loaded by path — the `erp_printing` package
+(`__init__`, the API, the engine, settings) never loads in it, and
+there is no DB, network, engine, or settings access. A `sandbox.py`
+with relative or `erp_*` imports would silently re-enter the package;
+`test_sandbox.py` pins the absence with an AST check. Limits in the
+child: 512 MiB address space, CPU budget of wall timeout + 10 s, small
+file-write cap; the parent additionally kills the whole process group past
+`RENDER_TIMEOUT_SECONDS` (10 s) and maps kills, OOM, and crashes to
+`TemplateRenderError`. Save-time checks compile in the same child.
+
+Inside the child, defence in depth (`_HardenedEnvironment`): constant
+folding disabled (`optimized=False`, so `9**(9**9)` cannot evaluate at
+compile time), `**`/`*`/`%` intercepted before allocating (exponent,
+base, repetition, and printf width/precision caps), `str.format` and
+`str.format_map` refused, width-capped string padding methods
+(`center`/`ljust`/`rjust`/`zfill`/`expandtabs`) and width-capped
+`format`/`indent` filters — plus the pre-existing allowlists,
+`StrictUndefined`, autoescape, capped `range`, and the output cap.
+Every failure surfaces as `PrintTemplateError`. `test_sandbox.py` pins
+the payload battery (`__class__` walks, `cycler` globals, includes,
+allocation bombs, killed triple-nested loops with pid-gone and
+over/under-cap outputs); extend it with any new vector before
+widening anything.
 
 ## Preview (`erp_printing.sanitize`)
 
 The preview endpoint returns HTML, never bytes. It is scrubbed with a
 stdlib allowlist sanitizer (no `bleach` dependency) and served with a
 restrictive `Content-Security-Policy` meta tag; the editor additionally
-confines it to `<iframe sandbox="">`. The PDF path skips sanitizing —
-the worker renders for print, not for browsers.
+confines it to `<iframe sandbox="">`.
+
+The PDF path sanitizes separately (`sanitize_pdf_html`, applied by
+both backends before typesetting): `meta`/`link`/`base` go entirely,
+`@font-face` and non-`data:` `url()` are stripped from style blocks,
+and `img src` keeps only `data:` URIs. WeasyPrint additionally
+resolves URLs through a deny-all fetcher (`print_url_fetcher`:
+`data:` images up to 2 MiB only, everything else raises; `base_url`
+is always `None` and `attachments` are never passed), so even
+sanitizer misses degrade to skipped resources with zero requests
+leaving the worker — pinned by the counting-server integration test.
+There is deliberately no attachment-inlining helper: it would need
+storage access inside a sandbox that must stay offline, so logos are
+pasted `data:` URIs instead.
 
 ## PDF backends (`erp_printing.pdf`)
 

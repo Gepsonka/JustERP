@@ -76,6 +76,19 @@ printed page; the body flows between them. Letterhead colours should
 come from the tenant [theme](../administration/themes.md) tokens so
 print and screen stay consistent.
 
+## What the renderer may load
+
+Nothing by URL. Templates are tenant-editable and therefore hostile:
+the worker never fetches `http(s)`, `ftp`, or `file` URLs and never
+reads local files — images, stylesheets, `@import`, `@font-face`, and
+non-`data:` CSS `url()` references are all dropped or refused before
+and during typesetting, so a hostile template degrades to a missing
+image instead of a request. Logos and illustrations arrive as `data:`
+image URIs pasted into the template (at most 2 MiB each). There is no
+attachment picker that resolves at render time: resolution would need
+storage access inside the render sandbox, so pasting the `data:` URI
+is the whole mechanism.
+
 ## Limits
 
 - One render per document, format, and version: asking twice reuses the
@@ -85,6 +98,9 @@ print and screen stay consistent.
 - PDF rendering needs file storage configured by the operator; when it
   is missing, printing reports itself unavailable instead of queueing
   jobs that can never finish.
+- Every render runs in a killable child process with CPU, memory, and
+  output caps (10 s wall clock, 1 MiB output). A runaway template is
+  killed and reported — it cannot slow the API or the worker.
 
 ## For module authors
 
