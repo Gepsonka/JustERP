@@ -14,6 +14,14 @@ rendering goes through :class:`PdfRenderer`:
   xref table) embedding the document's text, so tests assert on bytes
   without a system dependency.
 
+Both backends sanitize with :func:`erp_printing.sanitize.sanitize_pdf_html`
+first and WeasyPrint additionally resolves URLs through
+:func:`print_url_fetcher`, which allows only size-capped ``data:`` URIs:
+a tenant template can never make the worker fetch ``http(s)``/``file``/
+``ftp`` URLs or read local files (blind SSRF at least, exfiltrated file
+contents at worst). Logos arrive as ``data:`` URIs pasted into the
+template — never as URLs resolved at render time.
+
 :func:`get_pdf_renderer` picks the backend from ``PRINTING_PDF_BACKEND``
 (``weasyprint`` by default, ``test-double`` for tests and dev machines
 without Pango). Integration tests that need a real typeset PDF skip with
@@ -22,13 +30,17 @@ a clear reason when WeasyPrint is unavailable.
 
 from __future__ import annotations
 
+import base64
 import os
 import re
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Any, Final, Protocol
+
+from erp_printing.sanitize import sanitize_pdf_html
 
 __all__ = [
     "DEFAULT_PAPER_SIZES_MM",
+    "MAX_DATA_URI_BYTES",
     "PageOptions",
     "PdfRenderer",
     "PdfUnavailableError",
@@ -36,6 +48,7 @@ __all__ = [
     "WeasyPrintPdfRenderer",
     "get_pdf_renderer",
     "pdf_backend_available",
+    "print_url_fetcher",
 ]
 
 
@@ -47,6 +60,12 @@ class PdfUnavailableError(Exception):
     install instead of debugging a generic failure.
     """
 
+
+#: ``data:`` URIs are the only remote content the PDF backend resolves
+#: (letterhead logos pasted into the template). Decoded payloads past
+#: this are rejected, so a pasted megabyte-scale image fails fast with a
+#: clear error instead of bloating the worker.
+MAX_DATA_URI_BYTES: Final[int] = 2_000_000
 
 #: Paper width/height in millimetres (ISO 216 plus US sizes).
 DEFAULT_PAPER_SIZES_MM: Final[dict[str, tuple[float, float]]] = {
@@ -104,6 +123,38 @@ def _pdf_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def print_url_fetcher(url: str) -> dict[str, Any]:
+    """WeasyPrint ``url_fetcher``: only size-capped ``data:`` URIs resolve.
+
+    ``file://``, ``http(s)://``, ``ftp://``, protocol-relative, and
+    relative URLs all raise :class:`ValueError` — the worker never
+    fetches or reads for a tenant template. WeasyPrint catches the
+    failure per resource and skips it, so a hostile reference degrades
+    to a missing image instead of a request. Surprise subdirectory:
+    ``base_url`` is always ``None`` and ``attachments`` are never
+    passed, so there is no second resolution path.
+    """
+    if not url.lower().startswith("data:"):
+        raise ValueError(f"URL fetching is disabled for print templates: {url!r}")
+    header, comma, payload = url[5:].partition(",")
+    if not comma:
+        raise ValueError(f"malformed data: URI (no payload): {url[:60]!r}")
+    parts = header.split(";")
+    mime = parts[0].strip().lower() or "text/plain"
+    if len(parts) != 2 or parts[1].strip().lower() != "base64":
+        raise ValueError("only base64 data: URIs are allowed in print templates")
+    if not mime.startswith("image/"):
+        raise ValueError(f"only image data: URIs are allowed, not {mime!r}")
+    try:
+        # binascii.Error subclasses ValueError: one clause covers both.
+        raw = base64.b64decode("".join(payload.split()), validate=True)
+    except ValueError as exc:
+        raise ValueError(f"invalid base64 data: URI: {exc}") from exc
+    if len(raw) > MAX_DATA_URI_BYTES:
+        raise ValueError(f"data: URI of {len(raw)} bytes exceeds {MAX_DATA_URI_BYTES} bytes")
+    return {"string": raw, "mime_type": mime}
+
+
 class TestDoublePdfRenderer:
     """Deterministic dependency-free PDF writer (tests, Pango-less machines).
 
@@ -118,6 +169,7 @@ class TestDoublePdfRenderer:
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Render ``html`` text content to deterministic PDF bytes."""
         _ = options
+        html = sanitize_pdf_html(html)
         lines: list[str] = []
         for paragraph in _strip_to_text(html).split("  "):
             paragraph = paragraph.strip()
@@ -184,6 +236,7 @@ class WeasyPrintPdfRenderer:
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Typeset ``html`` to PDF bytes (raises :class:`PdfUnavailableError`)."""
         _ = options
+        html = sanitize_pdf_html(html)
         try:
             from weasyprint import HTML
         except Exception as exc:
@@ -193,7 +246,12 @@ class WeasyPrintPdfRenderer:
                 " or install Pango and the weasyprint package."
             ) from exc
         try:
-            return bytes(HTML(string=html).write_pdf())
+            # base_url=None plus the deny-all fetcher: templates cannot
+            # make the worker fetch URLs or read files. attachments= is
+            # never passed, so there is no second resolution path.
+            return bytes(
+                HTML(string=html, base_url=None, url_fetcher=print_url_fetcher).write_pdf()
+            )
         except Exception as exc:
             raise PdfUnavailableError(f"WeasyPrint failed to render the PDF: {exc}") from exc
 

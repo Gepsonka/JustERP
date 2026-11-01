@@ -14,7 +14,7 @@ from __future__ import annotations
 from html.parser import HTMLParser
 from typing import Final
 
-__all__ = ["PREVIEW_CSP", "sanitize_preview_html"]
+__all__ = ["PREVIEW_CSP", "sanitize_pdf_html", "sanitize_preview_html"]
 
 #: Served as `<meta http-equiv>` inside preview HTML and documented for
 #: the editor iframe: no scripts or plugins ever, inline styles only,
@@ -87,6 +87,12 @@ _DROP_WITH_CONTENT: Final[frozenset[str]] = frozenset(
     {"script", "iframe", "object", "embed", "form", "input", "button", "link", "base", "noscript"}
 )
 
+#: Extra drops for the PDF path: ``meta`` (including ``http-equiv``
+#: refresh/CSP, meaningless and risky for print) joins the preview set.
+#: ``link``/``base`` (external stylesheets, file attachments) are already
+#: dropped above — the PDF backend must never resolve them.
+_PDF_EXTRA_DROPS: Final[frozenset[str]] = frozenset({"meta"})
+
 #: Void elements never have an end tag: dropping them must not touch the
 #: nesting depth, or everything after an ``<input>`` would vanish.
 _VOID_ELEMENTS: Final[frozenset[str]] = frozenset(
@@ -135,15 +141,26 @@ def _scrub_style(value: str) -> str:
     return "; ".join(declarations)
 
 
+def _is_data_url(value: str) -> bool:
+    """Whether ``value`` is a ``data:`` URL (the only URL the PDF path keeps)."""
+    return value.strip().lower().startswith("data:")
+
+
 class _Sanitizer(HTMLParser):
-    def __init__(self) -> None:
+    def __init__(self, *, for_pdf: bool = False) -> None:
         super().__init__(convert_charrefs=True)
         self._parts: list[str] = []
         self._drop_depth = 0
+        self._for_pdf = for_pdf
+
+    def _dropped(self, tag: str) -> bool:
+        if tag in _DROP_WITH_CONTENT:
+            return True
+        return self._for_pdf and tag in _PDF_EXTRA_DROPS
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
-        if tag in _DROP_WITH_CONTENT:
+        if self._dropped(tag):
             if tag not in _VOID_ELEMENTS:
                 self._drop_depth += 1
             return
@@ -163,7 +180,7 @@ class _Sanitizer(HTMLParser):
             if name not in allowed:
                 continue
             text = value or ""
-            if name in ("href", "src") and not _safe_url(text, allow_data_image=(tag == "img")):
+            if name in ("href", "src") and not self._safe_link(tag, text):
                 continue
             if name == "style":
                 text = _scrub_style(text)
@@ -172,9 +189,17 @@ class _Sanitizer(HTMLParser):
             cleaned.append(f' {name}="{_escape_attr(text)}"')
         self._parts.append(f"<{tag}{''.join(cleaned)}>")
 
+    def _safe_link(self, tag: str, text: str) -> bool:
+        # PDF images resolve only as data: URIs (the fetcher enforces the
+        # same rule at render time); links never fetch at render, so the
+        # preview URL rules stand for them.
+        if self._for_pdf and tag == "img":
+            return _is_data_url(text)
+        return _safe_url(text, allow_data_image=(tag == "img"))
+
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
-        if tag in _DROP_WITH_CONTENT:
+        if self._dropped(tag):
             if self._drop_depth:
                 self._drop_depth -= 1
             return
@@ -185,7 +210,7 @@ class _Sanitizer(HTMLParser):
 
     def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)
-        if tag.lower() not in _DROP_WITH_CONTENT and tag.lower() in _ALLOWED_TAGS:
+        if not self._dropped(tag.lower()) and tag.lower() in _ALLOWED_TAGS:
             self.handle_endtag(tag)
 
     def handle_data(self, data: str) -> None:
@@ -209,12 +234,45 @@ def _escape_attr(text: str) -> str:
     return _escape_text(text).replace('"', "&quot;")
 
 
-def _scrub_style_block(css: str) -> str:
-    """Strip ``@import`` and ``url(...)`` from a `<style>` block."""
+def _strip_font_face(css: str) -> str:
+    """Remove ``@font-face`` blocks: web fonts fetch at render time."""
+    out: list[str] = []
+    index = 0
+    lowered = css.lower()
+    while True:
+        found = lowered.find("@font-face", index)
+        if found < 0:
+            out.append(css[index:])
+            break
+        out.append(css[index:found])
+        open_brace = css.find("{", found)
+        if open_brace < 0:
+            break
+        depth = 1
+        pos = open_brace + 1
+        while pos < len(css) and depth:
+            if css[pos] == "{":
+                depth += 1
+            elif css[pos] == "}":
+                depth -= 1
+            pos += 1
+        index = pos
+    return "".join(out)
+
+
+def _scrub_style_block(css: str, *, for_pdf: bool = False) -> str:
+    """Strip ``@import`` and ``url(...)`` from a `<style>` block.
+
+    The PDF variant additionally strips ``@font-face`` and keeps only
+    ``data:`` URLs: every other ``url()`` would make the renderer fetch
+    at print time (the deny-all fetcher is the backstop).
+    """
     lowered = css.lower()
     if "@import" in lowered:
         lines = [line for line in css.splitlines() if "@import" not in line.lower()]
         css = "\n".join(lines)
+    if for_pdf and "@font-face" in lowered:
+        css = _strip_font_face(css)
     out: list[str] = []
     remainder = css
     while True:
@@ -222,7 +280,7 @@ def _scrub_style_block(css: str) -> str:
         if index < 0:
             out.append(remainder)
             break
-        out.append(remainder[:index])
+        # Find the balanced end of url(...).
         depth = 1
         pos = index + 4
         while pos < len(remainder) and depth:
@@ -231,13 +289,17 @@ def _scrub_style_block(css: str) -> str:
             elif remainder[pos] == ")":
                 depth -= 1
             pos += 1
+        inner = remainder[index + 4 : pos - 1].strip().strip("\"'")
+        if for_pdf and _is_data_url(inner):
+            out.append(remainder[:pos])
+        else:
+            out.append(remainder[:index])
         remainder = remainder[pos:]
     return "".join(out)
 
 
-def sanitize_preview_html(html: str) -> str:
-    """Strip active and exfiltrating content from rendered preview HTML."""
-    parser = _Sanitizer()
+def _sanitize(html: str, *, for_pdf: bool) -> str:
+    parser = _Sanitizer(for_pdf=for_pdf)
     parser.feed(html)
     parser.close()
     cleaned = parser.result()
@@ -246,5 +308,23 @@ def sanitize_preview_html(html: str) -> str:
     parts = cleaned.split("<style>")
     for index in range(1, len(parts)):
         head, sep, tail = parts[index].partition("</style>")
-        parts[index] = _scrub_style_block(head) + sep + tail
+        parts[index] = _scrub_style_block(head, for_pdf=for_pdf) + sep + tail
     return "<style>".join(parts)
+
+
+def sanitize_preview_html(html: str) -> str:
+    """Strip active and exfiltrating content from rendered preview HTML."""
+    return _sanitize(html, for_pdf=False)
+
+
+def sanitize_pdf_html(html: str) -> str:
+    """Scrub rendered HTML before it reaches the PDF backend.
+
+    Stricter than the preview: ``meta``/``link``/``base`` go entirely
+    (no http-equiv, no external stylesheets, no file attachments),
+    ``@font-face`` and non-``data:`` ``url()`` are stripped from style
+    blocks, and ``img src`` keeps only ``data:`` URIs. The deny-all URL
+    fetcher enforces the same rule at render time; this is the first
+    layer, so hostile markup degrades before the typesetter sees it.
+    """
+    return _sanitize(html, for_pdf=True)

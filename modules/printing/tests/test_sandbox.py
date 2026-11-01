@@ -118,8 +118,12 @@ def test_range_cap_constant() -> None:
 
 
 def test_huge_output_rejected() -> None:
-    with pytest.raises(TemplateRenderError, match="output"):
+    # The repetition guard fires before allocating (message names the cap).
+    with pytest.raises(TemplateRenderError, match="exceeds"):
         render_html("{{ 'x' * 10000000 }}", {"doc": {}}, max_output=1_000)
+    # Accumulated output past the cap is rejected after rendering.
+    with pytest.raises(TemplateRenderError, match="at most"):
+        render_html("{% for i in range(100) %}{{ 'y' * 50 }}{% endfor %}", {"doc": {}}, max_output=1_000)
 
 
 def test_oversized_template_rejected() -> None:

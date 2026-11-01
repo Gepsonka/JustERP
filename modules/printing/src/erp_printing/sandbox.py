@@ -41,6 +41,7 @@ the render child loads this file by path, outside the package.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import functools
 import json
 import os
@@ -176,8 +177,7 @@ def _capped_range(*args: int) -> range:
     result = range(*args)
     if len(result) > MAX_RANGE_ITERATIONS:
         raise TemplateRenderError(
-            f"range() over {len(result)} iterations is not allowed"
-            f" (at most {MAX_RANGE_ITERATIONS})"
+            f"range() over {len(result)} iterations is not allowed (at most {MAX_RANGE_ITERATIONS})"
         )
     return result
 
@@ -386,8 +386,7 @@ def _check_printf_widths(fmt: str, args: Any) -> None:
                 index += 1
             elif value.isdigit() and int(value) > _MAX_PRINTF_WIDTH:
                 raise TemplateRenderError(
-                    f"printf {group} width {value!r} is not allowed"
-                    f" (at most {_MAX_PRINTF_WIDTH})"
+                    f"printf {group} width {value!r} is not allowed (at most {_MAX_PRINTF_WIDTH})"
                 )
         if match.group("type") != "%" and match.group("key") is None:
             index += 1
@@ -438,9 +437,7 @@ def _checked_pad_method(bound: Any) -> Any:
             )
         result = bound(width, *args, **kwargs)
         if isinstance(result, str) and len(result) > MAX_RENDER_OUTPUT:
-            raise TemplateRenderError(
-                f"padded string exceeds {MAX_RENDER_OUTPUT} characters"
-            )
+            raise TemplateRenderError(f"padded string exceeds {MAX_RENDER_OUTPUT} characters")
         return result
 
     return wrapper
@@ -477,8 +474,7 @@ def _check_power_operands(left: Any, right: Any) -> None:
     if isinstance(right, int):
         if abs(right) > _MAX_POWER_EXPONENT:
             raise TemplateRenderError(
-                f"exponent {right!r} is not allowed"
-                f" (magnitude at most {_MAX_POWER_EXPONENT})"
+                f"exponent {right!r} is not allowed (magnitude at most {_MAX_POWER_EXPONENT})"
             )
         if isinstance(left, int) and left.bit_length() > _MAX_POWER_BASE_BITS:
             raise TemplateRenderError(
@@ -510,8 +506,7 @@ def _check_repeat_operands(left: Any, right: Any) -> None:
         return
     if times >= 0 and len(seq) * times > MAX_RENDER_OUTPUT:
         raise TemplateRenderError(
-            f"repetition of {len(seq)} items {times} times exceeds"
-            f" {MAX_RENDER_OUTPUT} characters"
+            f"repetition of {len(seq)} items {times} times exceeds {MAX_RENDER_OUTPUT} characters"
         )
 
 
@@ -538,12 +533,15 @@ class _HardenedEnvironment(SandboxedEnvironment):
         result = self.binop_table[operator](left, right)
         if operator == "**":
             _check_power_result(result)
-        elif operator in ("*", "%") and isinstance(result, (str, bytes, list, tuple)):
-            if len(result) > MAX_RENDER_OUTPUT:
-                raise TemplateRenderError(
-                    f"operator {operator!r} produced {len(result)} items"
-                    f" (at most {MAX_RENDER_OUTPUT})"
-                )
+        elif (
+            operator in ("*", "%")
+            and isinstance(result, (str, bytes, list, tuple))
+            and len(result) > MAX_RENDER_OUTPUT
+        ):
+            raise TemplateRenderError(
+                f"operator {operator!r} produced {len(result)} items"
+                f" (at most {MAX_RENDER_OUTPUT})"
+            )
         return result
 
     def is_safe_attribute(self, obj: Any, attr: str, value: Any) -> bool:
@@ -672,7 +670,9 @@ def _validate_in_process(templates: list[str]) -> None:
 #: ``sys.executable -I <script>``: ``-I`` ignores user site and
 #: environment, and the child loads ``sandbox.py`` by path so the
 #: ``erp_printing`` package (API, engine, settings) never loads in it.
-_CHILD_SCRIPT: Final[str] = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_render_child.py")
+_CHILD_SCRIPT: Final[str] = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "_render_child.py"
+)
 
 #: Pids of live render children (test hook: suites assert this is empty
 #: after every bomb, proving no orphaned process remains).
@@ -770,11 +770,9 @@ def _decode_child_result(
 
 def _kill_process_group(proc: Any) -> None:
     """SIGKILL the child's process group (best effort: it may be gone)."""
-    try:
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
         if proc.returncode is None and proc.pid is not None:
             os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        pass
 
 
 def _track_child(pid: int | None) -> None:
@@ -814,15 +812,11 @@ async def _run_child_async(payload: bytes, *, timeout: float, max_output: int) -
     _track_child(proc.pid)
     try:
         try:
-            stdout, stderr = await asyncio.wait_for(
-                proc.communicate(payload), timeout=timeout
-            )
-        except (TimeoutError, asyncio.TimeoutError) as exc:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(payload), timeout=timeout)
+        except TimeoutError as exc:
             _kill_process_group(proc)
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(proc.wait())
-            except asyncio.CancelledError:
-                pass
             raise TemplateRenderError(
                 f"template render exceeded {timeout:g}s and its process was killed"
                 " (no output was produced and no thread or process remains;"
@@ -832,10 +826,8 @@ async def _run_child_async(payload: bytes, *, timeout: float, max_output: int) -
     finally:
         if proc.returncode is None:
             _kill_process_group(proc)
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await asyncio.shield(proc.wait())
-            except asyncio.CancelledError:
-                pass
         _untrack_child(proc.pid)
 
 
@@ -939,9 +931,7 @@ async def validate_templates_async(*templates: str) -> None:
         templates=list(templates),
         cpu_seconds=_cpu_budget(RENDER_TIMEOUT_SECONDS),
     )
-    await _run_child_async(
-        payload, timeout=RENDER_TIMEOUT_SECONDS, max_output=MAX_RENDER_OUTPUT
-    )
+    await _run_child_async(payload, timeout=RENDER_TIMEOUT_SECONDS, max_output=MAX_RENDER_OUTPUT)
 
 
 def describe_value(value: Any) -> str:

@@ -40,6 +40,7 @@ from erp_printing.sandbox import (
     MAX_TEMPLATE_SIZE,
     PrintTemplateError,
     render_html_async,
+    validate_templates_async,
 )
 from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
 from erp_printing.service import (
@@ -194,6 +195,18 @@ def _engine(
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
     )
+
+
+async def _validate_templates(*templates: str) -> None:
+    """Compile-check templates in the killable child (save-time validation).
+
+    Bombs pass compilation (nothing evaluates at compile time) and fail
+    at render; syntax errors and blocked constructs fail here with a 400.
+    """
+    try:
+        await validate_templates_async(*[source for source in templates if source])
+    except PrintTemplateError as exc:
+        raise errors.ValidationError(f"invalid template: {exc}") from exc
 
 
 def _check_paper(paper_size: str | None, orientation: str | None) -> None:
@@ -407,9 +420,10 @@ async def list_formats(
 async def create_format(
     ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
 ) -> PrintFormatOut:
-    """Create a tenant format (Tenant Admin; validates paper geometry)."""
+    """Create a tenant format (Tenant Admin; validates geometry and compiles)."""
     _ = ctx
     _check_paper(body.paper_size, body.orientation)
+    await _validate_templates(body.template, body.header_html, body.footer_html)
     try:
         compiled, _etag = await get_compiled_entity(
             tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity
@@ -527,11 +541,15 @@ async def update_format(
             updates[field] = value
     if not updates:
         return _row_to_out(row)
+    template_changed = any(key in updates for key in ("template", "header_html", "footer_html"))
+    if template_changed:
+        await _validate_templates(
+            *(updates[key] for key in ("template", "header_html", "footer_html") if key in updates)
+        )
     _check_paper(
         updates.get("paper_size") if "paper_size" in updates else None,
         updates.get("orientation") if "orientation" in updates else None,
     )
-    template_changed = any(key in updates for key in ("template", "header_html", "footer_html"))
     set_clauses = [f"{column} = ${index + 1}" for index, column in enumerate(updates)]
     params: list[Any] = list(updates.values())
     if template_changed:
