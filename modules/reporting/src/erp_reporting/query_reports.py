@@ -49,8 +49,6 @@ from uuid import UUID
 import sqlglot
 import yaml
 from erp_api.resource.common import _check_identifier
-from sqlglot import exp as _exp
-from sqlglot.errors import SqlglotError
 from erp_api.resource.compiled import (
     EngineHandle,
     _bundle_for,
@@ -61,6 +59,8 @@ from erp_api.resource.compiled import (
 )
 from erp_core import errors
 from erp_core.permissions import record_filter
+from sqlglot import exp as _exp
+from sqlglot.errors import SqlglotError
 
 __all__ = [
     "QUERY_MAX_ROWS",
