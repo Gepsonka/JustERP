@@ -56,7 +56,6 @@ def test_module_provides_render_feature_and_routes() -> None:
 
     assert module.name == "printing"
     registrations: list[tuple[str, object]] = []
-    scheduled: list[tuple[str, object]] = []
     handlers: list[tuple[str, object]] = []
 
     class Routers:
