@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import os
-from collections.abc import Collection
+from collections.abc import Collection, Iterator
 from typing import Any
 from uuid import UUID
 
@@ -97,9 +97,26 @@ def _manifest_api_prefixes() -> dict[str, str]:
 
     Empty when the checkout ships no manifests (an image without them, or
     tests passing synthetic registrations): those routers mount under
-    ``/api/v1/m/{module}`` only. Ticket #221 moves this into the build
-    with full collision checks; the mount below only guards duplicates
-    and kernel overlaps.
+    ``/api/v1/m/{module}`` only. Mounting honors the validated prefixes;
+    the full collision checks live in
+    :mod:`erp_core.modules.api_prefixes` (issue #221).
+    """
+    return {
+        name: str(manifest.api_prefix)
+        for name, manifest in _registered_manifests(None).items()
+        if manifest.api_prefix is not None
+    }
+
+
+def _registered_manifests(
+    registrations: Collection[RouterRegistration] | None,
+) -> dict[str, ModuleManifest]:
+    """Repo manifests for the registered modules (issue #221).
+
+    ``None`` loads every repo manifest (for prefix lookup); a collection
+    restricts to the registered modules. Empty when the checkout ships no
+    manifests, so synthetic test registrations keep mounting under
+    ``/api/v1/m/{module}``.
     """
     directory = _modules_dir()
     if directory is None:
@@ -108,11 +125,50 @@ def _manifest_api_prefixes() -> dict[str, str]:
         manifests = load_repo_manifests(directory)
     except Exception:
         return {}
-    return {
-        name: str(manifest.api_prefix)
-        for name, manifest in manifests.items()
-        if manifest.api_prefix is not None
-    }
+    if registrations is None:
+        return dict(manifests)
+    wanted = {registration.module for registration in registrations}
+    return {name: manifest for name, manifest in manifests.items() if name in wanted}
+
+
+def iter_served_routes(routes: Collection[Any]) -> Iterator[tuple[str, set[str]]]:
+    """``(path, methods)`` for every served route, expanding deferred includes.
+
+    Recent FastAPI keeps ``include_router`` results as lazy
+    ``_IncludedRouter`` entries in ``app.routes`` until they are served, so
+    a plain ``isinstance(route, APIRoute)`` walk only sees routes declared
+    directly on the app. This duck-typed walk expands those entries (and
+    nested mounts/routers) without importing FastAPI internals, so the
+    kernel surface below is complete on any FastAPI version.
+    """
+    for route in routes:
+        expander = getattr(route, "effective_candidates", None)
+        if callable(expander):
+            yield from iter_served_routes(expander())
+            continue
+        nested = getattr(route, "routes", None)
+        if isinstance(nested, list):
+            yield from iter_served_routes(nested)
+            continue
+        path = getattr(route, "path", None)
+        if isinstance(path, str) and path:
+            methods = getattr(route, "methods", None) or ()
+            yield path, {str(method).upper() for method in methods}
+
+
+def kernel_route_paths(app: FastAPI) -> frozenset[str]:
+    """Kernel route paths of a built app (issue #221).
+
+    Every served route path minus the module-attributed mounts recorded by
+    :func:`mount_module_routers` — the kernel surface the ``api_prefix``
+    shadow rule (``ARCHITECTURE.md`` §9.11) validates against.
+    """
+    module_paths = getattr(app.state, "module_route_paths", frozenset())
+    served = {path for path, _methods in iter_served_routes(app.routes)}
+    # ``module_route_paths`` holds ``"METHOD path"`` keys; only the path
+    # half applies here.
+    mounted = {key.split(" ", 1)[1] for key in module_paths if " " in key}
+    return frozenset(served - mounted)
 
 
 def _module_route_keys(prefix: str, router: APIRouter) -> set[str]:
@@ -136,16 +192,22 @@ def mount_module_routers(
     — the per-tenant document gains them selectively in
     :mod:`erp_api.openapi_tenant` — and every route is tagged with its
     module name. Routers of a module declaring ``api_prefix`` additionally
-    mount there (in schema, same guards); ticket #221 formalizes that
-    prefix with build-time checks and per-module snapshots.
+    mount there (in schema, same guards). Declared prefixes are validated
+    up front against the kernel routes and each other — a collision names
+    both owners and fails the boot (issue #221, ``ARCHITECTURE.md`` §9.11).
 
     Every mounted module route is recorded on ``app.state.module_route_paths``
     (``"METHOD path"`` strings, both mounts), so the isolation coverage
     gate in ``apps/api/tests/test_isolation.py`` can attribute module
     routes to their owning module instead of the kernel.
     """
+    from erp_core.modules.api_prefixes import validate_api_prefixes
+
+    # Snapshot the kernel routes first: later loop iterations append module
+    # mounts to ``app.routes``, which must not validate against each other.
+    kernel_paths = {path for path, _methods in iter_served_routes(app.routes)}
+    validate_api_prefixes(_registered_manifests(registrations), kernel_paths)
     api_prefixes = _manifest_api_prefixes()
-    seen_prefixes: dict[str, str] = {}
     module_paths: set[str] = set()
     for registration in registrations:
         guards = [
@@ -163,25 +225,6 @@ def mount_module_routers(
         module_paths.update(_module_route_keys(module_prefix, registration.router))
         api_prefix = api_prefixes.get(registration.module)
         if api_prefix:
-            owner = seen_prefixes.get(api_prefix)
-            if owner is not None:
-                raise ValueError(
-                    f"api_prefix {api_prefix!r} is claimed by both {owner!r} and"
-                    f" {registration.module!r}: each stable prefix needs one owner"
-                    " (ticket #221 formalizes this check at build time)."
-                )
-            for route in app.routes:
-                if (
-                    isinstance(route, APIRoute)
-                    and route.path
-                    and (route.path == api_prefix or route.path.startswith(api_prefix + "/"))
-                ):
-                    raise ValueError(
-                        f"api_prefix {api_prefix!r} of module {registration.module!r}"
-                        f" collides with the kernel route {sorted(route.methods or ())}"
-                        f" {route.path} (ticket #221 formalizes this check at build time)."
-                    )
-            seen_prefixes[api_prefix] = registration.module
             app.include_router(
                 registration.router,
                 prefix=api_prefix,
@@ -291,10 +334,32 @@ def get_module_router_registrations() -> tuple[RouterRegistration, ...]:
     return _cached_registrations
 
 
+_kernel_paths_cache: frozenset[str] | None = None
+
+
+def kernel_app_route_paths() -> frozenset[str]:
+    """Kernel route paths from a module-free app build (cached; issue #221).
+
+    The runtime enable/install paths validate a module's ``api_prefix``
+    against these before changing anything, refusing collisions with 409.
+    Building the app needs no database (pooling happens on serve), and
+    registrations are cached process-wide, so repeated enables stay cheap.
+    Tests needing isolation pass explicit paths instead of touching this.
+    """
+    global _kernel_paths_cache
+    if _kernel_paths_cache is None:
+        from erp_api.main import create_app
+
+        app = create_app(module_routers=[])
+        _kernel_paths_cache = kernel_route_paths(app)
+    return _kernel_paths_cache
+
+
 def _test_reset_cache() -> None:
     """Drop the process-wide registration cache (unit tests only)."""
-    global _cached_registrations
+    global _cached_registrations, _kernel_paths_cache
     _cached_registrations = None
+    _kernel_paths_cache = None
 
 
 __all__ = [
@@ -304,6 +369,8 @@ __all__ = [
     "collect_module_entries",
     "enabled_modules_cached",
     "get_module_router_registrations",
+    "kernel_app_route_paths",
+    "kernel_route_paths",
     "module_openapi_paths",
     "mount_module_routers",
     "require_module_enabled",

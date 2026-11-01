@@ -18,6 +18,7 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.metadata.sync import MetadataError, SyncResult
+from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import MigrationChecksumError
 from erp_core.modules.registration import Module
 
@@ -115,6 +116,38 @@ def _echo_outcome(verb: str, name: str, applied: int, total: int, result: SyncRe
         )
 
 
+def _refuse_colliding_prefixes(manifests: dict[str, ModuleManifest]) -> None:
+    """Refuse modules whose ``api_prefix`` would collide once installed.
+
+    Runs before any migration, so a refused install changes nothing (issue
+    #221, ``ARCHITECTURE.md`` §9.11). The kernel shadow rule needs the
+    kernel routes: read from a module-free app build when ``erp_api`` is
+    importable, otherwise module-module collisions and the reserved
+    namespace still fail the command, with a warning naming the gap.
+    """
+    from erp_core.modules.api_prefixes import ApiPrefixCollisionError, validate_api_prefixes
+
+    kernel_paths: set[str] = set()
+    try:
+        from erp_api.main import create_app
+        from fastapi.routing import APIRoute
+
+        kernel_paths = {
+            route.path
+            for route in create_app(module_routers=[]).routes
+            if isinstance(route, APIRoute) and route.path
+        }
+    except Exception as exc:  # degraded envs still check module-module collisions
+        typer.echo(
+            f"warning: skipping the api_prefix kernel-shadow check ({exc}); "
+            "module-module collisions are still enforced."
+        )
+    try:
+        validate_api_prefixes(manifests, kernel_paths)
+    except ApiPrefixCollisionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+
 def _repo_root(repo_root_opt: str) -> Path:
     """Resolve the repo root holding ``modules/`` (issue #42).
 
@@ -149,6 +182,7 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
     else:
         raise typer.BadParameter("pass a MODULE name or --all")
     ordered = ordered_for(wanted, manifests)
+    _refuse_colliding_prefixes({name: manifests[name] for name in ordered})
     for target in wanted:
         if not (root / "modules" / target / "migrations").is_dir():
             raise typer.BadParameter(f"no migrations dir for module: {target!r}")
