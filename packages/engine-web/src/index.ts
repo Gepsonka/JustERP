@@ -85,6 +85,30 @@ export {
   toTagged,
 } from "./expressions/index.js";
 export { defineFrontendModule } from "./define-module.js";
+export {
+  SHARED_DEPENDENCIES,
+  checkSharedRanges,
+  compareVersions,
+  loadRuntimeModules,
+  orderRuntimeModules,
+  parseFrontendModulesResponse,
+  parseSri,
+  selectRuntimeModules,
+  sha384Sri,
+  verifyBundleSignature,
+  verifySignature,
+  verifySriBytes,
+} from "./runtime-modules.js";
+export type {
+  BundledModuleVersion,
+  FrontendModulesResponse,
+  RuntimeLoaderDeps,
+  RuntimeModuleFailure,
+  RuntimeModuleInfo,
+  RuntimeSelection,
+  RuntimeSigning,
+  SriIntegrity,
+} from "./runtime-modules.js";
 export type { FeatureState, FeaturesResponse } from "./features.js";
 export { IfFeature, parseFeaturesResponse, useFeature, useFeatureStore } from "./features.js";
 export type { SlotEntry } from "./registry.js";

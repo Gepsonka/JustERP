@@ -132,6 +132,9 @@ importers:
       autoprefixer:
         specifier: ^10.6.2
         version: 10.6.2(postcss@8.5.32)
+      esbuild:
+        specifier: 0.21.5
+        version: 0.21.5
       jsdom:
         specifier: ^25.0.1
         version: 25.0.1

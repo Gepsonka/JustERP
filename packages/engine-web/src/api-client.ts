@@ -2,6 +2,8 @@ import { parseFeaturesResponse } from "./features.js";
 import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
+import { parseFrontendModulesResponse } from "./runtime-modules.js";
+import type { FrontendModulesResponse } from "./runtime-modules.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
 import type {
   CompiledView,
@@ -679,6 +681,33 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: options?.signal,
       });
       return parseFeaturesResponse(payload);
+    },
+
+    /**
+     * Enabled runtime frontend modules for the tenant
+     * (`ARCHITECTURE.md` §17.5, Phase 2): entry URL, SRI hash and
+     * version per module plus the bundle trust config. A 200 with an
+     * invalid shape reads as "no runtime modules" — the loader never
+     * breaks the shell over a backend bug — while a 404 (older
+     * backend) resolves to an empty module list.
+     */
+    getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
+      let payload: unknown;
+      try {
+        payload = await request<unknown>("/api/v1/meta/frontend-modules", {
+          signal: options?.signal,
+        });
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.isNotFound()) {
+          return { modules: [], signing: { required: false, key_id: null, public_key: null } };
+        }
+        throw caught;
+      }
+      try {
+        return parseFrontendModulesResponse(payload);
+      } catch {
+        return { modules: [], signing: { required: false, key_id: null, public_key: null } };
+      }
     },
 
     /**
