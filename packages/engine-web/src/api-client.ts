@@ -1,3 +1,5 @@
+import { parseFeaturesResponse } from "./features.js";
+import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
@@ -629,6 +631,21 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: options?.signal,
       });
       return parseNavigationResponse(payload);
+    },
+
+    /**
+     * Per-tenant feature verdicts (`ARCHITECTURE.md` §9.12): every
+     * feature the build provides with its availability. The shell writes
+     * the available ids into the feature store and the registry's
+     * feature filter; `useFeature` / `<IfFeature>` read them. A 200
+     * with an invalid shape throws: silently gating everything off
+     * would hide that backend bug.
+     */
+    listFeatures: async (options?: RequestOptions): Promise<FeaturesResponse> => {
+      const payload = await request<unknown>("/api/v1/meta/features", {
+        signal: options?.signal,
+      });
+      return parseFeaturesResponse(payload);
     },
 
     /**

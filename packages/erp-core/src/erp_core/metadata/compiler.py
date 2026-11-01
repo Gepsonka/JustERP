@@ -1000,10 +1000,15 @@ def invalidate_cached_entity(*, tenant_id: str, entity_key: str) -> int:
 
 def invalidate_all_cached() -> int:
     """Evict the whole compiled cache (reconnects, global changes)."""
+    from erp_core.modules.features import invalidate_feature_cache
+
     with _cache_lock:
         evicted = len(_cache)
         _cache.clear()
-        return evicted
+    # Availability depends on modules and configuration (§9.12): the same
+    # NOTIFY that evicts compiled metadata refreshes feature verdicts.
+    invalidate_feature_cache()
+    return evicted
 
 
 def _check_series_fields(rule: NamingRule, *, source: str, field_names: set[str]) -> None:

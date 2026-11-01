@@ -1,6 +1,7 @@
 import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useFeatureStore } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import {
@@ -92,6 +93,15 @@ describe("<CalendarView>", () => {
 });
 
 describe("<EntityViews>", () => {
+  // Renderer-gated switcher buttons (§9.12) read the feature store:
+  // seed it on (a configured deployment), so these tests cover view
+  // logic instead of gating (gating itself is covered in
+  // engine/features.test.tsx). The MSW backend has no `/features`
+  // handler, which would otherwise leave the store unknown forever.
+  beforeEach(() => {
+    useFeatureStore.getState().setAvailableIds(["views.kanban", "views.calendar"]);
+  });
+
   it("offers only the views the entity really has", async () => {
     server.use(
       ...fakeBackend(CUSTOMER, {

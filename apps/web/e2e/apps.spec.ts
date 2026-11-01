@@ -37,6 +37,8 @@ interface StubModule {
   description: string;
   provides_entities: { key: string; label: string }[];
   provides_roles: string[];
+  provides_features: string[];
+  unmet_uses: { feature: string; fallback: string; providers: string[] }[];
 }
 
 const BASE_MODULES: StubModule[] = [
@@ -54,6 +56,8 @@ const BASE_MODULES: StubModule[] = [
     description: "Full pipeline management for sales teams.",
     provides_entities: [{ key: "crm.Lead", label: "Leads" }],
     provides_roles: ["Sales User"],
+    provides_features: [],
+    unmet_uses: [],
   },
   {
     name: "stock",
@@ -69,6 +73,8 @@ const BASE_MODULES: StubModule[] = [
     description: "Warehouses, stock moves and counts.",
     provides_entities: [],
     provides_roles: [],
+    provides_features: [],
+    unmet_uses: [],
   },
 ];
 
@@ -283,7 +289,7 @@ test("disabling previews the cascade and needs acknowledgement (desktop, dark)",
 
   await page.goto("/apps/stock");
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
-  await expect(page.getByText("This module does not provide entities or roles.")).toBeVisible();
+  await expect(page.getByText("This module does not provide entities, roles or features.")).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Breadcrumb" })).toContainText("Inventory");
   await page.getByRole("button", { name: "Disable", exact: true }).click();
 
@@ -312,7 +318,7 @@ test("catalog and detail render at 375px (light)", async ({ page }) => {
   await page.getByRole("link", { name: /Inventory — Enabled/ }).click();
   await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
   await expect(page.getByText("Warehouses, stock moves and counts.")).toBeVisible();
-  await expect(page.getByText("This module does not provide entities or roles.")).toBeVisible();
+  await expect(page.getByText("This module does not provide entities, roles or features.")).toBeVisible();
   expect(errors).toEqual([]);
 });
 

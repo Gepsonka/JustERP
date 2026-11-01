@@ -12,7 +12,9 @@ import asyncpg
 from erp_core import errors, naming
 from erp_core.hooks import HookContext
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.modules.features import FeaturesView
 from erp_core.permissions import can, forbidden, writable_fields
+from erp_core.services import ServiceRegistry
 from erp_core.settings import (
     get_settings_model,
     settings_defaults,
@@ -151,6 +153,22 @@ class RequestHookContext:
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
 
+    @property
+    def features(self) -> FeaturesView:
+        """Tenant-scoped feature facade over this request (``ARCHITECTURE.md`` §9.12).
+
+        ``await ctx.features.available("id")`` gates optional behavior;
+        ``await ctx.features.call(...)`` degrades (typed skip) instead of
+        raising when the provider is absent. Enablement loads on this
+        request's connection and is cached per process and tenant.
+        """
+        return self.engine.tx.features
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """Process-wide services; ``services.optional(name)`` never raises."""
+        return self.engine.registries.services
+
     async def get(self, entity: str, document_id: Any) -> Any:
         try:
             wanted = UUID(str(document_id))
@@ -278,7 +296,9 @@ async def ensure_settings_document(
         name = entity_key
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
     ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
@@ -456,7 +476,9 @@ async def create_document(
     ctx = hook_ctx or RequestHookContext(
         tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
     )
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
@@ -668,7 +690,9 @@ async def patch_document(
         engine=engine,
         document_id=document_id,
     )
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
