@@ -3,13 +3,12 @@
 Buys ``item_b`` through the approved purchase flow (bin 0 -> 10),
 sells 4 through the quote-to-delivery flow (bin 10 -> 6), and asserts
 the final balance plus the append-only ledger: the API refuses writes
-to ledger rows and direct SQL UPDATE/DELETE fails at the database
-level for every role.
+to ledger rows (403, no write/delete grant for any role) and direct
+SQL UPDATE/DELETE as the engine role fails at the database trigger.
 """
 
 from __future__ import annotations
 
-import uuid
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -19,12 +18,14 @@ import pytest
 import pytest_asyncio
 from pilot_fixture import (
     ADMIN_DSN,
+    ENGINE_DSN,
+    accept_quotation,
     api_request,
-    app_for,
-    cleanup_pilot_tenant,
-    enable_pilot_modules,
-    make_pilot_tenant,
-    seed_pilot_masters,
+    app_for_role,
+    bin_qty,
+    create,
+    pilot_tenant,
+    transition,
 )
 
 pytestmark = pytest.mark.db
@@ -41,78 +42,26 @@ MAKE_DELIVERY = "/api/v1/sales/orders/{id}/make-delivery"
 MAKE_RECEIPT = "/api/v1/purchasing/orders/{id}/make-receipt"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    body: dict[str, Any] = response.json()
-    return body
-
-
-async def _transition(
-    app: Any, entity: str, document_id: str, action: str, version: int, **extra: Any
-) -> Any:
-    return await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{entity}/{document_id}/actions/{action}",
-        json={"version": version, **extra},
-    )
-
-
-async def _bin_qty(
-    admin: asyncpg.Connection, tenant_id: UUID, warehouse_id: str, item_id: str
-) -> Decimal:
-    total = await admin.fetchval(
-        "SELECT COALESCE(SUM(qty), 0) FROM inventory.stock_ledger_entry_balance"
-        " WHERE tenant_id = $1 AND warehouse = $2 AND item = $3",
-        tenant_id,
-        UUID(warehouse_id),
-        UUID(item_id),
-    )
-    return Decimal(str(total))
-
-
 @pytest_asyncio.fixture
 async def pilot() -> Any:
     """One pilot tenant with masters seeded (function-scoped, deleted after)."""
-    admin = await asyncpg.connect(ADMIN_DSN)
-    shop = await make_pilot_tenant(admin, f"cmb-{uuid.uuid4().hex[:6]}")
-    tenant_id = shop["tenant_id"]
-    await enable_pilot_modules(admin, tenant_id)
-    admin_app = app_for(shop["users"]["Tenant Admin"], ("Tenant Admin",))
-    run_id = uuid.uuid4().hex[:6]
-    masters = await seed_pilot_masters(admin_app, run_id)
-    data: dict[str, Any] = {
-        "tenant_id": tenant_id,
-        "users": shop["users"],
-        "masters": masters,
-    }
-    try:
+    async with pilot_tenant("cmb", with_other=False) as data:
         yield data
-    finally:
-        try:
-            await cleanup_pilot_tenant(
-                admin, tenant_id, [v["user_id"] for v in shop["users"].values()]
-            )
-        finally:
-            await admin.close()
 
 
 async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any]) -> None:
     """Buy 10, sell 4: the bin ends at 6 and the ledger stays append-only."""
     tenant_id: UUID = pilot["tenant_id"]
     masters = pilot["masters"]
-    buyer = app_for(pilot["users"]["Purchase User"], ("Purchase User", "Stock User"))
-    purchase_manager = app_for(
-        pilot["users"]["Purchase Manager"], ("Purchase Manager", "Purchase User", "Stock User")
-    )
-    seller = app_for(pilot["users"]["Sales User"], ("Sales User", "Stock User"))
-    admin_app = app_for(pilot["users"]["Tenant Admin"], ("Tenant Admin",))
+    buyer = app_for_role(pilot["users"], "Purchase User")
+    purchase_manager = app_for_role(pilot["users"], "Purchase Manager")
+    seller = app_for_role(pilot["users"], "Sales User")
+    admin_app = app_for_role(pilot["users"], "Tenant Admin")
     item_id = masters["item_b"]["id"]
     warehouse_id = masters["warehouse"]["id"]
 
     # Buy: PO for 10, approve, receive.
-    order = await _create(
+    order = await create(
         buyer,
         PORDER,
         {
@@ -121,9 +70,9 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
             "lines": [{"item": item_id, "qty": "10", "rate": "20"}],
         },
     )
-    pending = await _transition(buyer, PORDER, order["id"], "Submit for Approval", order["version"])
+    pending = await transition(buyer, PORDER, order["id"], "Submit for Approval", order["version"])
     assert pending.status_code == 200, pending.text
-    approved = await _transition(
+    approved = await transition(
         purchase_manager, PORDER, order["id"], "Approve", pending.json()["version"]
     )
     assert approved.status_code == 200, approved.text
@@ -135,15 +84,15 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
     )
     assert made.status_code == 201, made.text
     receipt_id = made.json()["receipt"]["id"]
-    submitted_receipt = await _transition(purchase_manager, RECEIPT, receipt_id, "submit", 1)
+    submitted_receipt = await transition(purchase_manager, RECEIPT, receipt_id, "submit", 1)
     assert submitted_receipt.status_code == 200, submitted_receipt.text
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        assert await _bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("10")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("10")
 
         # Sell: quote 4 at the seeded price, convert, deliver.
-        quotation = await _create(
+        quotation = await create(
             seller,
             QUOTATION,
             {
@@ -153,21 +102,13 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
             },
         )
         assert quotation["lines"][0]["rate"] == "15.00"
-        for status in ("Sent", "Accepted"):
-            response = await api_request(
-                seller,
-                "PATCH",
-                f"/api/v1/resource/{QUOTATION}/{quotation['id']}",
-                json={"version": quotation["version"], "status": status},
-            )
-            assert response.status_code == 200, response.text
-            quotation = response.json()
+        quotation = await accept_quotation(seller, quotation)
         made_order = await api_request(
             seller, "POST", MAKE_ORDER.format(id=quotation["id"]), json={}
         )
         assert made_order.status_code == 201, made_order.text
         sales_order = made_order.json()
-        submitted_order = await _transition(
+        submitted_order = await transition(
             seller, ORDER, sales_order["id"], "submit", sales_order["version"]
         )
         assert submitted_order.status_code == 200, submitted_order.text
@@ -179,13 +120,14 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
         )
         assert made_note.status_code == 201, made_note.text
         note = made_note.json()
-        shipped = await _transition(seller, DELIVERY, note["id"], "submit", note["version"])
+        shipped = await transition(seller, DELIVERY, note["id"], "submit", note["version"])
         assert shipped.status_code == 200, shipped.text
 
-        assert await _bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
 
-        # The ledger is append-only: the API refuses writes and the
-        # database trigger rejects UPDATE/DELETE for every role.
+        # The ledger is append-only: the API refuses writes (no write or
+        # delete grant on ledger rows for any role) and the database
+        # trigger rejects UPDATE/DELETE as the engine role.
         ledger_id = await admin.fetchval(
             "SELECT id FROM inventory.stock_ledger_entry"
             " WHERE tenant_id = $1 AND item = $2 LIMIT 1",
@@ -199,31 +141,34 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
             f"/api/v1/resource/{LEDGER}/{ledger_id}",
             json={"version": 1, "qty": "999"},
         )
-        assert denied_patch.status_code in (400, 403), denied_patch.text
+        assert denied_patch.status_code == 403, denied_patch.text
         denied_delete = await api_request(
             admin_app, "DELETE", f"/api/v1/resource/{LEDGER}/{ledger_id}", json={"version": 1}
         )
-        assert denied_delete.status_code in (400, 403, 404), denied_delete.text
+        assert denied_delete.status_code == 403, denied_delete.text
 
-        import asyncpg as _asyncpg
-
+        engine = await asyncpg.connect(ENGINE_DSN)
         try:
-            await admin.execute(
-                "UPDATE inventory.stock_ledger_entry SET qty = 999 WHERE id = $1", ledger_id
-            )
-        except _asyncpg.PostgresError as exc:
-            assert "append-only" in str(exc), str(exc)
-        else:
-            raise AssertionError("ledger UPDATE should have been refused")
-
-        try:
-            await admin.execute("DELETE FROM inventory.stock_ledger_entry WHERE id = $1", ledger_id)
-        except _asyncpg.PostgresError as exc:
-            assert "append-only" in str(exc), str(exc)
-        else:
-            raise AssertionError("ledger DELETE should have been refused")
+            # Transaction-local tenant context like the engine's request
+            # scope: without it RLS sees zero rows and the trigger never
+            # fires.
+            async with engine.transaction():
+                await engine.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
+                with pytest.raises(asyncpg.PostgresError, match="append-only"):
+                    await engine.execute(
+                        "UPDATE inventory.stock_ledger_entry SET qty = 999 WHERE id = $1",
+                        ledger_id,
+                    )
+            async with engine.transaction():
+                await engine.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
+                with pytest.raises(asyncpg.PostgresError, match="append-only"):
+                    await engine.execute(
+                        "DELETE FROM inventory.stock_ledger_entry WHERE id = $1", ledger_id
+                    )
+        finally:
+            await engine.close()
 
         # The failed writes posted nothing: the bin still reads 6.
-        assert await _bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
+        assert await bin_qty(admin, tenant_id, warehouse_id, item_id) == Decimal("6")
     finally:
         await admin.close()
