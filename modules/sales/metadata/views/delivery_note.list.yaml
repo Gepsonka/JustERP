@@ -1,0 +1,14 @@
+# Delivery Note list view (ARCHITECTURE.md §7.4).
+view: DeliveryNote.list
+entity: sales.DeliveryNote
+type: list
+layout:
+  - table:
+      id: tbl_delivery_notes
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_customer, field: customer }
+      - column: { id: c_sales_order, field: sales_order }
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_grand_total, field: grand_total }

@@ -1,0 +1,14 @@
+# Purchase Receipt list view (ARCHITECTURE.md §7.4).
+view: PurchaseReceipt.list
+entity: purchasing.PurchaseReceipt
+type: list
+layout:
+  - table:
+      id: tbl_purchase_receipts
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_supplier, field: supplier }
+      - column: { id: c_purchase_order, field: purchase_order }
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_warehouse, field: warehouse }

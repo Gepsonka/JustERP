@@ -1,0 +1,25 @@
+# Purchase Order form view (ARCHITECTURE.md §7.4). Totals are computed
+# server-side from the lines on every write, so the form shows them but
+# never drives them; the workflow state moves through the approval
+# transitions, rendered as buttons by the kernel form.
+view: PurchaseOrder.form
+entity: purchasing.PurchaseOrder
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_supplier, field: supplier }
+          - field: { id: f_order_date, field: order_date }
+          - field: { id: f_required_by_date, field: required_by_date }
+          - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_lines, label: Lines }
+        children:
+          - field: { id: f_lines, field: lines }
+      - section: { id: sec_totals, label: Totals }
+        children:
+          - field: { id: f_subtotal, field: subtotal }
+          - field: { id: f_tax_total, field: tax_total }
+          - field: { id: f_grand_total, field: grand_total }

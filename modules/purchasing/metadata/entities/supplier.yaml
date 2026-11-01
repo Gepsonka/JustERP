@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Supplier: who we buy from (issue #49). Tenant-scoped like every
+# purchasing entity; `supplier_name` is the business key (unique per
+# tenant). `currency_code` stays a plain 3-letter code: the optional
+# masterdata module is only a `uses` feature dependency
+# (ARCHITECTURE.md §9.12), so a link field must not target it.
+entity: Supplier
+module: purchasing
+table: purchasing.supplier
+label: Supplier
+submittable: false
+naming:
+  series: "SUP-.#####"
+title_field: supplier_name
+search_fields: [name, supplier_name, email]
+fields:
+  - name: supplier_name
+    type: data
+    label: Supplier name
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: tax_id
+    type: data
+    label: Tax ID
+
+  - name: email
+    type: data
+    label: Email
+    in_list_view: true
+
+  - name: phone
+    type: data
+    label: Phone
+
+  - name: payment_terms
+    type: int
+    label: Payment terms (days)
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+
+  - name: disabled
+    type: check
+    label: Disabled
+    default: false
+    in_list_view: true
+    in_filter: true

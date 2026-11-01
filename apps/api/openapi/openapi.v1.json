@@ -734,6 +734,36 @@
         "title": "CustomizationPreviewRequest",
         "type": "object"
       },
+      "DeliveryLineRequest": {
+        "additionalProperties": false,
+        "description": "One requested shipment: an order line plus a partial quantity.",
+        "properties": {
+          "qty": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity to ship (must not exceed the undelivered rest)",
+            "title": "Qty"
+          },
+          "sales_order_line": {
+            "description": "Sales order line to deliver",
+            "format": "uuid",
+            "title": "Sales Order Line",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sales_order_line",
+          "qty"
+        ],
+        "title": "DeliveryLineRequest",
+        "type": "object"
+      },
       "DisableRequest": {
         "description": "``preview=true`` shows the cascade; ``force=true`` applies it.",
         "properties": {
@@ -1631,6 +1661,230 @@
           "amounts"
         ],
         "title": "LedgerConfig",
+        "type": "object"
+      },
+      "MadeRef": {
+        "description": "Pointer to one document read or created by the action.",
+        "properties": {
+          "id": {
+            "description": "Document id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "Document name (naming-series value)",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "MadeRef",
+        "type": "object"
+      },
+      "MakeDeliveryRequest": {
+        "additionalProperties": false,
+        "description": "Options for ``POST /orders/{id}/make-delivery``.",
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeliveryLineRequest"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Partial shipment (defaults to every undelivered quantity)",
+            "title": "Lines"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Notes copied onto the delivery note",
+            "title": "Notes"
+          },
+          "posting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Posting date (defaults to today)",
+            "title": "Posting Date"
+          },
+          "warehouse": {
+            "description": "Warehouse the shipment leaves from",
+            "format": "uuid",
+            "title": "Warehouse",
+            "type": "string"
+          }
+        },
+        "required": [
+          "warehouse"
+        ],
+        "title": "MakeDeliveryRequest",
+        "type": "object"
+      },
+      "MakeOrderRequest": {
+        "additionalProperties": false,
+        "description": "Options for ``POST /quotations/{id}/make-order``.",
+        "properties": {
+          "delivery_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Promised delivery date (must not precede the order date)",
+            "title": "Delivery Date"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Notes copied onto the order",
+            "title": "Notes"
+          },
+          "order_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Order date (defaults to today)",
+            "title": "Order Date"
+          }
+        },
+        "title": "MakeOrderRequest",
+        "type": "object"
+      },
+      "MakeReceiptLine": {
+        "additionalProperties": false,
+        "description": "One requested receipt quantity, against one order line.",
+        "properties": {
+          "purchase_order_line": {
+            "description": "Order line id to receive against",
+            "format": "uuid",
+            "title": "Purchase Order Line",
+            "type": "string"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity to receive (over-receipt is refused)",
+            "title": "Qty"
+          }
+        },
+        "required": [
+          "purchase_order_line",
+          "qty"
+        ],
+        "title": "MakeReceiptLine",
+        "type": "object"
+      },
+      "MakeReceiptRequest": {
+        "additionalProperties": false,
+        "description": "Options for ``POST /orders/{id}/make-receipt``.\n\nOmit ``lines`` to receive everything still open; pass explicit lines\nfor a partial receipt. The warehouse is required: orders carry no\nwarehouse, so the call names where the goods land.",
+        "properties": {
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/MakeReceiptLine"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Partial receipt lines (default: all remaining)",
+            "title": "Lines"
+          },
+          "posting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Receipt date (default today)",
+            "title": "Posting Date"
+          },
+          "warehouse": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Target warehouse for the receipt",
+            "title": "Warehouse"
+          }
+        },
+        "title": "MakeReceiptRequest",
+        "type": "object"
+      },
+      "MakeReceiptResponse": {
+        "description": "The drafted receipt plus the order it receives against.",
+        "properties": {
+          "order": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The approved order being received"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The created draft receipt"
+          }
+        },
+        "required": [
+          "receipt",
+          "order"
+        ],
+        "title": "MakeReceiptResponse",
         "type": "object"
       },
       "MatrixCellSave": {
@@ -10668,6 +10922,77 @@
         ]
       }
     },
+    "/api/v1/purchasing/orders/{order_id}/make-receipt": {
+      "post": {
+        "description": "Draft one receipt for the open quantities of an Approved order.\n\nThe ``read`` grant on orders gates the route; the order itself loads\nthrough the generic read (record rules apply, so another tenant's\norder reads as 404), and the caller's ``write`` grant is judged\nagainst the loaded document — a Purchase User with an owner-only\nwrite grant receives only their own orders (403 otherwise). The\nreceipt is created through the single write path, so the receipt\n``create`` grant, validation, the audit trail and the outbox apply\nunchanged; the remainder is pre-checked here for a clear error, and\nthe submit hook enforces it authoritatively.",
+        "operationId": "purchasing_order_make_receipt",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeReceiptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MakeReceiptResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not approved, over-receipt, or bad options"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "409": {
+            "description": "Order already fully received"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a receipt for an approved order",
+        "tags": [
+          "purchasing"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}": {
       "get": {
         "description": "List documents with filter DSL and keyset pagination (§12).",
@@ -12459,6 +12784,144 @@
         "summary": "Get Timeline",
         "tags": [
           "resource"
+        ]
+      }
+    },
+    "/api/v1/sales/orders/{order_id}/make-delivery": {
+      "post": {
+        "description": "Create a Delivery Note draft for what the order still owes.\n\nDefaults to every undelivered quantity; ``lines`` ships a partial\nselection instead. The draft submits through the generic lifecycle,\nwhich posts the stock. A fully delivered order is refused with a 409.",
+        "operationId": "sales_order_make_delivery",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeDeliveryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not submitted, bad warehouse, or over-delivery"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order (or warehouse) in this tenant"
+          },
+          "409": {
+            "description": "Order is fully delivered"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a delivery note for the undelivered quantities",
+        "tags": [
+          "sales"
+        ]
+      }
+    },
+    "/api/v1/sales/quotations/{quotation_id}/make-order": {
+      "post": {
+        "description": "Create a Sales Order from an Accepted quotation (idempotent, audited).\n\nCopies customer, currency and lines (resolved rates included); the\norder starts as a Draft with server-computed totals. A reconversion\nis refused with a 409 pointing at the existing order.",
+        "operationId": "sales_quotation_make_order",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quotation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quotation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeOrderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Quotation is not accepted, or the dates do not order"
+          },
+          "403": {
+            "description": "No read grant on quotations, or no write grant on this quotation"
+          },
+          "404": {
+            "description": "Unknown quotation in this tenant"
+          },
+          "409": {
+            "description": "Quotation already converted to a sales order"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Convert an accepted quotation to a sales order",
+        "tags": [
+          "sales"
         ]
       }
     },

@@ -1,0 +1,16 @@
+# Demo suppliers loaded by `erp tenant create --with-sample-data`.
+# Format: `entity` is the metadata key; `name` is allocated from the
+# entity naming series by the loader, so rows must not carry an explicit
+# `name`.
+entity: purchasing.Supplier
+rows:
+  - supplier_name: Acme Steel Supply
+    email: sales@acme-steel.example
+    phone: +1-415-555-0120
+    payment_terms: 30
+    currency_code: USD
+  - supplier_name: Globex Components
+    email: orders@globex-components.example
+    phone: +1-212-555-0160
+    payment_terms: 14
+    currency_code: USD

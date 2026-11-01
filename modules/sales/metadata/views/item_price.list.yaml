@@ -1,0 +1,14 @@
+# Item Price list view (ARCHITECTURE.md §7.4).
+view: ItemPrice.list
+entity: sales.ItemPrice
+type: list
+layout:
+  - table:
+      id: tbl_item_prices
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_item, field: item }
+      - column: { id: c_currency_code, field: currency_code }
+      - column: { id: c_price, field: price }
+      - column: { id: c_valid_from, field: valid_from }

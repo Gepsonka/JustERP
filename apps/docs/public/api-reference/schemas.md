@@ -209,6 +209,17 @@ Required: `kind`
 | `view` | `string \| null` |
 | `workflow` | `object \| null` |
 
+## `DeliveryLineRequest`
+
+Type: `object`
+
+Required: `sales_order_line`, `qty`
+
+| Property | Type |
+| --- | --- |
+| `qty` | `number \| string` |
+| `sales_order_line` | `string (uuid)` |
+
 ## `DisableRequest`
 
 Type: `object`
@@ -509,6 +520,72 @@ Required: `dimensions`, `amounts`
 | `allow_negative` | `boolean` |
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
+
+## `MadeRef`
+
+Type: `object`
+
+Required: `id`, `name`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string (uuid)` |
+| `name` | `string` |
+
+## `MakeDeliveryRequest`
+
+Type: `object`
+
+Required: `warehouse`
+
+| Property | Type |
+| --- | --- |
+| `lines` | `array[DeliveryLineRequest] \| null` |
+| `notes` | `string \| null` |
+| `posting_date` | `string (date) \| null` |
+| `warehouse` | `string (uuid)` |
+
+## `MakeOrderRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `delivery_date` | `string (date) \| null` |
+| `notes` | `string \| null` |
+| `order_date` | `string (date) \| null` |
+
+## `MakeReceiptLine`
+
+Type: `object`
+
+Required: `purchase_order_line`, `qty`
+
+| Property | Type |
+| --- | --- |
+| `purchase_order_line` | `string (uuid)` |
+| `qty` | `number \| string` |
+
+## `MakeReceiptRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `lines` | `array[MakeReceiptLine] \| null` |
+| `posting_date` | `string (date) \| null` |
+| `warehouse` | `string (uuid) \| null` |
+
+## `MakeReceiptResponse`
+
+Type: `object`
+
+Required: `receipt`, `order`
+
+| Property | Type |
+| --- | --- |
+| `order` | `MadeRef` |
+| `receipt` | `MadeRef` |
 
 ## `MatrixCellSave`
 
