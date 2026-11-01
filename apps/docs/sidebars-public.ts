@@ -23,8 +23,6 @@ const sidebars: SidebarsConfig = {
         "administration/naming-and-audit",
         "administration/webhooks",
         "administration/notifications",
-        "administration/moving-configuration",
-        "administration/config-format",
       ],
     },
     {
