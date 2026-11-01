@@ -28,6 +28,15 @@ FORBIDDEN_RE = re.compile(r"(?i)\bcrm\b|customer|sales|inventory|accounting")
 #: generated file is also scanned for its traces.
 WEBHOOK_RE = re.compile(r"(?i)webhook|erp_webhooks|module-webhooks")
 
+#: The bulk import/export module (issue #223): a minimal boot has no
+#: transfer route, table, job, dependency or UI. The pattern names the
+#: module (not bare "transfer": stock transfers and drag-and-drop
+#: ``dataTransfer`` are kernel vocabulary that a minimal build keeps).
+TRANSFER_RE = re.compile(
+    r"(?i)import_export|erp_import_export|module-import-export|transfer_job"
+    r"|/api/v1/import_export|/api/v1/import\b|/api/v1/export\b"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -189,6 +198,13 @@ def check_build(
                     f"{label} mentions webhooks ({webhook.group(0)!r}): "
                     "the optional webhooks module must leave no trace in a minimal build"
                 )
+            transfer = TRANSFER_RE.search(text)
+            if transfer:
+                failures.append(
+                    f"{label} mentions import/export ({transfer.group(0)!r}): "
+                    "the optional import_export module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -237,6 +253,16 @@ def check_build(
             webhook = WEBHOOK_RE.search(req_text)
             if webhook:
                 failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
+            transfer = TRANSFER_RE.search(req_text)
+            if transfer:
+                failures.append(
+                    f"backend requirements mention import/export ({transfer.group(0)!r})"
+                )
+            if re.search(r"(?i)openpyxl", req_text):
+                failures.append(
+                    "backend requirements mention openpyxl: the XLSX dependency is"
+                    " module-level (issue #223) and must not ship in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):
@@ -248,6 +274,8 @@ def check_build(
             failures.append("helm values mention a module in a minimal build")
         if WEBHOOK_RE.search(helm_text):
             failures.append("helm values mention webhooks")
+        if TRANSFER_RE.search(helm_text):
+            failures.append("helm values mention import/export")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):

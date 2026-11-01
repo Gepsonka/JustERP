@@ -21,8 +21,7 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@justerp/ui";
-import { useStartExport, useTransferJob, saveDownloadedFile } from "../engine/transfer.js";
-import { getApi } from "../app/api.js";
+import { downloadExport, useStartExport, useTransferJob, saveDownloadedFile } from "./transfer.js";
 
 export interface ExportColumn {
   name: string;
@@ -109,7 +108,7 @@ export function ExportDialog({
     setDownloading(true);
     setDownloadError(null);
     try {
-      const file = await getApi().downloadExport(entity, id);
+      const file = await downloadExport(entity, id);
       const url = saveDownloadedFile(file.blob, file.filename);
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (error) {

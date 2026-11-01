@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { JSX } from "react";
 import { Download, Loader2, Upload } from "lucide-react";
-import { ApiError, type ImportPreview } from "@justerp/engine";
+import { ApiError } from "@justerp/engine";
+import type { ImportPreview } from "./transferApi.js";
 import {
   Button,
   Checkbox,
@@ -28,8 +29,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@justerp/ui";
-import { usePreviewImport, useRunImport, saveDownloadedFile } from "../engine/transfer.js";
-import { getApi } from "../app/api.js";
+import {
+  downloadImportErrors,
+  usePreviewImport,
+  useRunImport,
+  saveDownloadedFile,
+} from "./transfer.js";
 import {
   applyMappingOverrides,
   missingRequiredFields,
@@ -141,7 +146,7 @@ export function ImportDialog({
     setDownloading(true);
     setDownloadError(null);
     try {
-      const file = await getApi().downloadImportErrors(entity, preview.job.id);
+      const file = await downloadImportErrors(entity, preview.job.id);
       const url = saveDownloadedFile(file.blob, file.filename);
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (error) {

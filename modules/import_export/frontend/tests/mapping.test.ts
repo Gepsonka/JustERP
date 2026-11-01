@@ -4,14 +4,14 @@
  * attention flags, and the review-step summary the wizard renders.
  */
 import { describe, expect, it } from "vitest";
-import type { ImportPreview } from "@justerp/engine";
+import type { ImportPreview } from "../src/transferApi.js";
 import {
   applyMappingOverrides,
   isFullyMapped,
   missingRequiredFields,
   unmappedColumns,
   validationSummary,
-} from "./mapping.js";
+} from "../src/mapping.js";
 
 const SUGGESTED = { "Widget name": "widget_name", Email: null, Phone: "phone" };
 

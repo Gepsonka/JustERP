@@ -72,6 +72,11 @@ standard regions (`packages/engine-web/src/registry.ts`,
 - `{Entity}.list.toolbar`, `{Entity}.list.row_actions`
 - `app.dashboard.widgets`, `app.navbar.right`
 
+A contribution keyed by the `{entity}.*` template (for example
+`{entity}.list.toolbar`) serves every entity's matching region without
+enumerating entities the module must not know — the import/export list
+buttons work this way. Exact entity keys still win and render first.
+
 Use `useSlotComponents(slot, props)` to render a region and `useWidget(entity,
 field)` to resolve an override. Read regions with `<Slot name={...} />`
 in custom pages so other modules can inject into yours.

@@ -1,4 +1,4 @@
-"""CSV/XLSX parsing and export sanitizing for transfers (issue #52).
+"""CSV/XLSX parsing and export sanitizing for transfers (issues #52, #223).
 
 Security notes (each has a test):
 
@@ -27,7 +27,7 @@ from typing import Any, Final, Literal
 
 from erp_core import errors
 
-from erp_api.transfer import limits
+from erp_import_export import limits
 
 TransferFormat = Literal["csv", "xlsx"]
 

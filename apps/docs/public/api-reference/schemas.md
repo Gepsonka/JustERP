@@ -44,7 +44,7 @@ Required: `roles`, `role_profiles`, `module_profiles`
 | `role_profiles` | `array[object]` |
 | `roles` | `array[object]` |
 
-## `Body_preview_import_file_api_v1_import__entity__post`
+## `Body_preview_import_file_api_v1_import_export_import__entity__post`
 
 Type: `object`
 

@@ -1,38 +1,38 @@
--- pgTAP: import/export transfer jobs (issue #52).
+-- pgTAP: import_export transfer jobs (issues #52, #223).
 -- The job table is tenant-scoped infrastructure: engine-only access, forced
 -- RLS, no client-role grants, size caps on the stored payloads.
 begin;
 select plan(14);
 
-select has_table('core', 'transfer_job', 'transfer_job exists');
-select has_pk('core', 'transfer_job', 'transfer_job has a surrogate key');
+select has_table('import_export', 'transfer_job', 'transfer_job exists');
+select has_pk('import_export', 'transfer_job', 'transfer_job has a surrogate key');
 
-select col_not_null('core', 'transfer_job', 'tenant_id', 'tenant_id is not null');
-select col_not_null('core', 'transfer_job', 'kind', 'kind is not null');
-select col_not_null('core', 'transfer_job', 'requested_by', 'requested_by is not null');
+select col_not_null('import_export', 'transfer_job', 'tenant_id', 'tenant_id is not null');
+select col_not_null('import_export', 'transfer_job', 'kind', 'kind is not null');
+select col_not_null('import_export', 'transfer_job', 'requested_by', 'requested_by is not null');
 
 select is(
   (select relrowsecurity and relforcerowsecurity from pg_class
-    where oid = 'core.transfer_job'::regclass),
+    where oid = 'import_export.transfer_job'::regclass),
   true, 'transfer_job has RLS enabled and forced');
 
-select table_privs_are('core', 'transfer_job', 'erp_engine',
+select table_privs_are('import_export', 'transfer_job', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE', 'DELETE'], 'engine owns transfer_job');
-select table_privs_are('core', 'transfer_job', 'erp_worker',
+select table_privs_are('import_export', 'transfer_job', 'erp_worker',
   array[]::text[], 'worker has no privileges on transfer_job');
-select table_privs_are('core', 'transfer_job', 'anon',
+select table_privs_are('import_export', 'transfer_job', 'anon',
   array[]::text[], 'anon has no privileges on transfer_job');
-select table_privs_are('core', 'transfer_job', 'authenticated',
+select table_privs_are('import_export', 'transfer_job', 'authenticated',
   array[]::text[], 'authenticated has no privileges on transfer_job');
 
 -- Kind and status accept only the documented values.
 select throws_ok(
-  $$ insert into core.transfer_job (tenant_id, kind, entity_key, requested_by)
+  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by)
      values ('00000000-0000-0000-0000-000000000000', 'sideways', 't99.Widget',
              '00000000-0000-0000-0000-000000000000') $$,
   '23514'::char(5), null::text, 'transfer_job rejects unknown kinds');
 select throws_ok(
-  $$ insert into core.transfer_job (tenant_id, kind, entity_key, requested_by, status)
+  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by, status)
      values ('00000000-0000-0000-0000-000000000000', 'import', 't99.Widget',
              '00000000-0000-0000-0000-000000000000', 'sideways') $$,
   '23514'::char(5), null::text, 'transfer_job rejects unknown statuses');
@@ -43,15 +43,15 @@ select throws_ok(
 grant usage on schema extensions to erp_engine;
 set local role erp_engine;
 select set_config('app.tenant_id', '11111111-1111-1111-1111-111111111111', true);
-insert into core.transfer_job (tenant_id, kind, entity_key, requested_by)
+insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by)
   values ('11111111-1111-1111-1111-111111111111', 'export', 't99.Widget',
           '22222222-2222-2222-2222-222222222222');
 select is(
-  (select count(*)::int from core.transfer_job),
+  (select count(*)::int from import_export.transfer_job),
   1, 'own tenant row is visible with app.tenant_id set');
 select set_config('app.tenant_id', '', true);
 select is(
-  (select count(*)::int from core.transfer_job),
+  (select count(*)::int from import_export.transfer_job),
   0, 'transfer_job rows are invisible without app.tenant_id set');
 
 select * from finish();

@@ -1,10 +1,10 @@
-"""CSV/XLSX import/export tests (issue #52, ARCHITECTURE.md §§12, 18, 20).
+"""CSV/XLSX import/export tests for the optional module (issues #52, #223).
 
-``POST /api/v1/import/{entity}`` stores an upload and returns a validation
+``POST /api/v1/import_export/import/{entity}`` stores an upload and returns a validation
 preview (detected columns, suggested mapping, dry-run validation without
 writing); ``POST .../{job_id}/run`` creates/updates each row through the
 single write path, so hooks, validation, naming, permission checks, record
-rules and audit behave exactly like the API. ``POST /api/v1/export/{entity}``
+rules and audit behave exactly like the API. ``POST /api/v1/import_export/export/{entity}``
 pages through the list endpoint and stores a sanitized file. The suite
 covers parsing (BOM, delimiters, quoting, empty cells, duplicate headers),
 mapping suggestions, dry-run vs real run, the validate-hook acceptance
@@ -26,14 +26,15 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.module_routers import clear_module_enabled_cache
 from erp_api.registries import EngineRegistries
-from erp_api.transfer import limits, mapping, parse
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_import_export import limits, mapping, parse
 from fastapi import FastAPI
 from scratch import drop_widget, ensure_widget
 
@@ -44,8 +45,8 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 WIDGET = "t99.Widget"
-IMPORT = f"/api/v1/import/{WIDGET}"
-EXPORT = f"/api/v1/export/{WIDGET}"
+IMPORT = f"/api/v1/import_export/import/{WIDGET}"
+EXPORT = f"/api/v1/import_export/export/{WIDGET}"
 
 CSV_TWO_ROWS = (
     b"Widget name,Email,Status\nAcme Corp,acme@example.com,Active\nBeta Ltd,beta@example.com,Lead\n"
@@ -133,6 +134,13 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
         "  can_read, can_write, can_create, can_delete, can_submit, can_cancel)"
         " VALUES ('t99.Widget', 'Visitor', 0, 't99', TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)"
     )
+    for tenant in (tenant_a, tenant_b):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'import_export', 'enabled')",
+            tenant["tenant_id"],
+        )
+    clear_module_enabled_cache()
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b, "viewer": viewer}
     finally:
@@ -146,8 +154,13 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 WIDGET,
             )
             for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM meta.tenant_module"
+                    " WHERE tenant_id = $1 AND module = 'import_export'",
+                    tenant["tenant_id"],
+                )
                 for table in (
-                    "core.transfer_job",
+                    "import_export.transfer_job",
                     "t99.widget",
                     "core.naming_counter",
                     "events.outbox",
