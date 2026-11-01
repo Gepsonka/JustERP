@@ -145,10 +145,11 @@ async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
     try:
         tenant_a = seed["tenant_a"]
         person_id = await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-P1", "preview@example.com", "+31-6-700",
-            submitted=True,
+            admin, tenant_a["tenant_id"], "PRS-P1", "preview@example.com", "+31-6-700"
         )
+        # The child row joins while the parent is still a draft, then submits.
         await _insert_line(admin, tenant_a["tenant_id"], person_id, "999-11-2222")
+        await admin.execute("UPDATE t71.person SET docstatus = 1 WHERE id = $1", person_id)
         before = await _person(admin, person_id)
         audit_before = await admin.fetchval(
             "SELECT count(*) FROM audit.change_log WHERE document_id = $1", person_id

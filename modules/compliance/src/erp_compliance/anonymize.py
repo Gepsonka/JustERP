@@ -708,8 +708,8 @@ async def _delete_scope_attachments(
         except Exception:
             pass
     await connection.execute(
-        "UPDATE core.attachment SET status = 'deleted', deleted_at = now(),"
-        " updated_at = now() WHERE id = ANY($1::uuid[])",
+        "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
+        " WHERE id = ANY($1::uuid[])",
         [row["id"] for row in rows],
     )
     return len(rows)

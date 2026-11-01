@@ -331,7 +331,14 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             # Scratch tables first: TRUNCATE bypasses the lifecycle delete
             # guard (non-draft scratch rows cannot be hard-deleted); they
             # exist only for these tests, and tenants here are per-test.
-            for table in ("t71.line", "t71.note", "t71.person"):
+            # The anonymization log truncates for the same reason (its
+            # append-only trigger rejects every DELETE, cascaded or not).
+            for table in (
+                "t71.line",
+                "t71.note",
+                "t71.person",
+                "compliance.anonymization_log",
+            ):
                 try:
                     await admin.execute("TRUNCATE " + table)
                 except asyncpg.UndefinedTableError:
