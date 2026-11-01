@@ -192,10 +192,15 @@ async def create_run(
                 field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
             )
     if query_name is not None:
-        _queries.load_query_report(query_name)
+        entity_key = _queries.load_query_report(query_name).entity
     if report_id is not None:
         saved = await resolve_saved_report(engine, report_id)
         entity_key = str(saved.get("entity_key", ""))
+    if not entity_key:
+        raise errors.ValidationError(
+            "Report runs need an 'entity_key'",
+            field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
+        )
     import json as _json
     import uuid as _uuid
 

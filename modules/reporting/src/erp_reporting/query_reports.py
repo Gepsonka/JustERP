@@ -876,25 +876,32 @@ async def run_query_report(
 ) -> dict[str, Any]:
     """Run a validated query report as the caller (record rules apply)."""
     await engine.tx.connection.execute(f"SET LOCAL statement_timeout = '{QUERY_TIMEOUT_MS}ms'")
-    await engine.tx.connection.execute("SET LOCAL transaction_read_only = ON")
-    sql, bound = _bind_parameters(report, params)
-    bound[0] = engine.tenant_id
-    entity_bundle, _ = await _read_spec(engine.tx, engine.tenant_id, report.entity)
-    entity_grants = await _bundle_for(engine, report.entity)
-    await _ensure_any_grant(entity_grants, engine=engine, entity_key=report.entity, right="read")
-    # NOTE: field permission levels are NOT applied to query reports —
-    # columns are the author's responsibility — so the runnable-roles
-    # list is the access gate (unknown roles read 404, never 403).
-    if set(engine.roles).isdisjoint(report.allowed_roles):
-        raise errors.NotFound(
-            f"Unknown query report {report.key!r}",
-            code="not_found",
-            params={"report": report.key},
+    # NOTE: the read-only flag is transaction-scoped, and the worker
+    # marks the run row in the SAME transaction afterwards — so the
+    # report executes inside a savepoint whose release undoes the flag
+    # (a mid-transaction toggle back is rejected by Postgres).
+    async with engine.tx.connection.transaction():
+        await engine.tx.connection.execute("SET LOCAL transaction_read_only = ON")
+        sql, bound = _bind_parameters(report, params)
+        bound[0] = engine.tenant_id
+        entity_bundle, _ = await _read_spec(engine.tx, engine.tenant_id, report.entity)
+        entity_grants = await _bundle_for(engine, report.entity)
+        await _ensure_any_grant(
+            entity_grants, engine=engine, entity_key=report.entity, right="read"
         )
-    await _assert_tables_match(engine, report)
-    if report.scope == "aggregate":
-        return await _run_aggregate_scope(engine, report, sql, bound)
-    return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
+        # NOTE: field permission levels are NOT applied to query reports —
+        # columns are the author's responsibility — so the runnable-roles
+        # list is the access gate (unknown roles read 404, never 403).
+        if set(engine.roles).isdisjoint(report.allowed_roles):
+            raise errors.NotFound(
+                f"Unknown query report {report.key!r}",
+                code="not_found",
+                params={"report": report.key},
+            )
+        await _assert_tables_match(engine, report)
+        if report.scope == "aggregate":
+            return await _run_aggregate_scope(engine, report, sql, bound)
+        return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
 
 
 async def _run_rows_scope(

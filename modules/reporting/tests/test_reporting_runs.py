@@ -18,7 +18,14 @@ import httpx
 import pytest
 from erp_reporting import exports as reporting_exports
 from erp_reporting import service as reporting_service
-from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget
+from reporting_helpers import (
+    ADMIN_DSN,
+    WIDGET,
+    WIDGET_SQL,
+    app_for,
+    make_widget,
+    write_query_repo,
+)
 
 pytestmark = pytest.mark.db
 
@@ -268,3 +275,111 @@ def test_xlsx_renders_header_and_rows() -> None:
 def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
     key = reporting_exports.export_storage_key(seed["tenant_a"]["tenant_id"], UUID(int=1), "csv")
     assert key.startswith(f"reporting/{seed['tenant_a']['tenant_id']}/")
+
+
+async def _create_saved_report(app: Any, body: dict[str, Any]) -> UUID:
+    import httpx as _httpx
+
+    transport = _httpx.ASGITransport(app=app)
+    async with _httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/api/v1/resource/reporting.Report", json=body)
+    assert response.status_code == 201, response.text
+    return UUID(response.json()["id"])
+
+
+async def test_export_by_query_name(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    """A job that names only ``query_name`` resolves the entity (no 500)."""
+    from erp_reporting import query_reports as _queries
+
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme", status="Active")
+        write_query_repo(tmp_path, WIDGET_SQL)
+        monkeypatch.setattr(_queries, "_repo_root", lambda: tmp_path)
+        import erp_reporting.service as _service
+
+        monkeypatch.setattr(_service._queries, "_repo_root", lambda: tmp_path)
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app, "POST", RUNS, {"kind": "export", "format": "csv", "query_name": "t99.widgets_by_status"}
+        )
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+        row = await admin.fetchrow(
+            "SELECT entity_key FROM reporting.report_run WHERE id = $1", run_id
+        )
+        assert row is not None and row["entity_key"] == WIDGET
+        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "done", outcome
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.json()["status"] == "done"
+        download = await _request(app, "GET", f"{RUNS}/{run_id}/download")
+        assert download.status_code == 200, download.text
+    finally:
+        await admin.close()
+
+
+async def test_saved_builder_report_runs_successfully(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        app = app_for(seed["tenant_a"])
+        report_id = await _create_saved_report(
+            app,
+            {
+                "title": "Widgets",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": {"fields": ["widget_name"], "limit": 50},
+                "allowed_roles": [],
+            },
+        )
+        inline = await _request(app, "POST", f"/api/v1/reporting/run/report/{report_id}", {})
+        assert inline.status_code == 200, inline.text
+        assert {row["widget_name"] for row in inline.json()["rows"]} == {"Acme"}
+        created = await _request(app, "POST", RUNS, {"kind": "run", "report_id": str(report_id)})
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "done", outcome
+    finally:
+        await admin.close()
+
+
+async def test_saved_query_report_runs_successfully(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    from erp_reporting import query_reports as _queries
+
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        write_query_repo(tmp_path, WIDGET_SQL)
+        monkeypatch.setattr(_queries, "_repo_root", lambda: tmp_path)
+        import erp_reporting.service as _service
+
+        monkeypatch.setattr(_service._queries, "_repo_root", lambda: tmp_path)
+        app = app_for(seed["tenant_a"])
+        report_id = await _create_saved_report(
+            app,
+            {
+                "title": "Widgets by status",
+                "kind": "query",
+                "entity_key": WIDGET,
+                "query_name": "t99.widgets_by_status",
+                "definition": {},
+                "allowed_roles": [],
+            },
+        )
+        inline = await _request(app, "POST", f"/api/v1/reporting/run/report/{report_id}", {})
+        assert inline.status_code == 200, inline.text
+        assert {row["widget_name"] for row in inline.json()["rows"]} == {"Acme"}
+        created = await _request(app, "POST", RUNS, {"kind": "run", "report_id": str(report_id)})
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        assert outcome["status"] == "done", outcome
+    finally:
+        await admin.close()

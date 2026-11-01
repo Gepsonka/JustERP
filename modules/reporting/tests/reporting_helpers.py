@@ -31,6 +31,44 @@ WIDGET = "t99.Widget"
 
 REPORTING_PREFIXES = ("/api/v1/reporting", "/api/v1/m/reporting")
 
+WIDGET_SQL = (
+    "SELECT id, widget_name, status FROM t99.widget"
+    " WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)"
+)
+
+ENTITY_YAML = "entity: Widget\ntable: t99.widget\n"
+
+
+def valid_query_doc(**overrides: Any) -> dict[str, Any]:
+    """A valid ``t99.widgets_by_status`` report document (test-only)."""
+    doc: dict[str, Any] = {
+        "name": "widgets_by_status",
+        "title": "Widgets by status",
+        "entity": "t99.Widget",
+        "scope": "rows",
+        "record_id_column": "id",
+        "reads": ["t99.Widget"],
+        "parameters": [{"name": "status", "type": "text", "required": False, "default": None}],
+        "columns": ["id", "widget_name", "status"],
+        "sql": WIDGET_SQL,
+    }
+    doc.update(overrides)
+    return doc
+
+
+def write_query_repo(root: Any, sql: str, **overrides: Any) -> None:
+    """Point report discovery at a scratch module tree (test-only)."""
+    reports_dir = root / "modules" / "t99" / "metadata" / "reports"
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    entities_dir = root / "modules" / "t99" / "metadata" / "entities"
+    entities_dir.mkdir(parents=True, exist_ok=True)
+    import yaml
+
+    (entities_dir / "widget.yaml").write_text(ENTITY_YAML)
+    (reports_dir / "widgets_by_status.yaml").write_text(
+        yaml.safe_dump(valid_query_doc(sql=sql, **overrides))
+    )
+
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()

@@ -21,9 +21,12 @@ import pytest
 from erp_reporting import query_reports as reports
 from reporting_helpers import (
     ADMIN_DSN,
+    WIDGET_SQL,
     add_record_rule,
     app_for,
     make_widget,
+    valid_query_doc,
+    write_query_repo,
 )
 
 pytestmark = pytest.mark.db
@@ -32,51 +35,21 @@ QUERY_RUN = "/api/v1/reporting/run/query/"
 
 
 def _valid_doc(**overrides: Any) -> dict[str, Any]:
-    doc: dict[str, Any] = {
-        "name": "widgets_by_status",
-        "title": "Widgets by status",
-        "entity": "t99.Widget",
-        "scope": "rows",
-        "record_id_column": "id",
-        "reads": ["t99.Widget"],
-        "parameters": [{"name": "status", "type": "text", "required": False, "default": None}],
-        "columns": ["id", "widget_name", "status"],
-        "sql": "SELECT id, widget_name, status FROM t99.widget"
-        " WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)",
-    }
-    doc.update(overrides)
-    return doc
-
-
-ENTITY_YAML = "entity: Widget\ntable: t99.widget\n"
-
-
-def _write_repo(root: Any, sql: str, **overrides: Any) -> None:
-    """Point report discovery at a scratch module tree (test-only)."""
-    reports_dir = root / "modules" / "t99" / "metadata" / "reports"
-    reports_dir.mkdir(parents=True, exist_ok=True)
-    entities_dir = root / "modules" / "t99" / "metadata" / "entities"
-    entities_dir.mkdir(parents=True, exist_ok=True)
-    import yaml
-
-    (entities_dir / "widget.yaml").write_text(ENTITY_YAML)
-    (reports_dir / "widgets_by_status.yaml").write_text(
-        yaml.safe_dump(_valid_doc(sql=sql, **overrides))
-    )
+    return valid_query_doc(**overrides)
 
 
 @pytest.fixture
 def repo(tmp_path: Any, monkeypatch: Any) -> Any:
     """Scratch module tree with the ``t99.Widget`` entity table declared."""
-    _write_repo(tmp_path, _valid_doc()["sql"])
+    write_query_repo(tmp_path, WIDGET_SQL)
     monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
     return tmp_path
 
 
 def _validate(**overrides: Any) -> Any:
-    sql = overrides.pop("sql", _valid_doc()["sql"])
+    sql = overrides.pop("sql", WIDGET_SQL)
     return reports.validate_query_report(
-        _valid_doc(sql=sql, **overrides), module="t99", source="t99/widgets_by_status.yaml"
+        valid_query_doc(sql=sql, **overrides), module="t99", source="t99/widgets_by_status.yaml"
     )
 
 
@@ -383,12 +356,6 @@ async def _post(app: Any, path: str, payload: dict[str, Any]) -> httpx.Response:
         return await client.post(path, json=payload)
 
 
-WIDGET_SQL = (
-    "SELECT id, widget_name, status FROM t99.widget"
-    " WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)"
-)
-
-
 async def test_query_run_applies_record_rule_wrapper(
     seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
 ) -> None:
@@ -398,7 +365,7 @@ async def test_query_run_applies_record_rule_wrapper(
             admin, seed["tenant_a"]["tenant_id"], "Mine", owner_id=seed["seller"]["user_id"]
         )
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Theirs")
-        _write_repo(tmp_path, WIDGET_SQL, allowed_roles=["Tenant Admin", "Sales User"])
+        write_query_repo(tmp_path, WIDGET_SQL, allowed_roles=["Tenant Admin", "Sales User"])
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         await add_record_rule(
             admin,
@@ -425,7 +392,7 @@ async def test_query_injection_string_matches_nothing(
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Real", status="Active")
-        _write_repo(tmp_path, WIDGET_SQL)
+        write_query_repo(tmp_path, WIDGET_SQL)
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         admin_app = app_for(seed["tenant_a"])
         response = await _post(
@@ -444,7 +411,7 @@ async def test_aggregate_scope_refuses_record_ruled_callers(
 ) -> None:
     admin = await _admin()
     try:
-        _write_repo(
+        write_query_repo(
             tmp_path,
             "SELECT status, COUNT(*) AS n FROM t99.widget"
             " WHERE tenant_id = :tenant_id GROUP BY status",
@@ -481,7 +448,7 @@ async def test_query_run_is_tenant_scoped(
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_b"]["tenant_id"], "Foreign")
-        _write_repo(tmp_path, WIDGET_SQL)
+        write_query_repo(tmp_path, WIDGET_SQL)
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         app = app_for(seed["tenant_a"])
         response = await _post(app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}})
@@ -504,7 +471,7 @@ async def test_query_run_refuses_unlisted_roles(
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
-        _write_repo(tmp_path, WIDGET_SQL)
+        write_query_repo(tmp_path, WIDGET_SQL)
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         seller_app = app_for(seed["seller"], ("Sales User",))
         refused = await _post(seller_app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}})
@@ -524,7 +491,7 @@ async def test_placeholders_inside_literals_are_text(
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
-        _write_repo(
+        write_query_repo(
             tmp_path,
             "SELECT ':status' AS label, id, widget_name, status FROM t99.widget"
             " WHERE tenant_id = :tenant_id -- :status stays a comment",
@@ -551,7 +518,7 @@ async def test_readonly_transaction_cannot_be_switched_off(
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
-        _write_repo(tmp_path, WIDGET_SQL)
+        write_query_repo(tmp_path, WIDGET_SQL)
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         # The accepted report still runs in the read-only transaction.
         app = app_for(seed["tenant_a"])
