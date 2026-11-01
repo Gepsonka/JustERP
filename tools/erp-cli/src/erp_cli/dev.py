@@ -96,7 +96,12 @@ def _resolve_dev_selection(
         base = {s.name for s in sources}
         # Named files warn-and-skip missing builtins; keep only what exists.
         base = {name for name in base if name in manifests}
-        base.add("core")
+    for name in (*wanted, *excluded):
+        if name == "core":
+            raise typer.BadParameter(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from '--modules'/'--without'."
+            )
     overlap = set(wanted) & set(excluded)
     if overlap:
         name = sorted(overlap)[0]
@@ -116,12 +121,10 @@ def _resolve_dev_selection(
             continue
         filtered_excluded.append(name)
     excluded = filtered_excluded
-    if "core" in excluded:
-        raise typer.BadParameter("cannot exclude 'core': it is always included (ARCH 9.11)")
     if distribution is not None:
         selected = set(base) | set(wanted)
     else:
-        selected = set(wanted) | {"core"} if wanted else set(known)
+        selected = set(wanted) if wanted else set(known)
     selected -= set(excluded)
     # Closure is validated here; missing/chain errors surface as BadParameter.
     try:
@@ -207,7 +210,8 @@ def dev(
 
     Resolution order: named distribution (``--distribution``), then ``--modules``,
     then ``--without``; dependencies and auto-install bridges are added last.
-    ``core`` (the kernel) is always included and never listed. The resolved set
+    The kernel is never listed: naming ``core`` anywhere is an error (§9.11).
+    The resolved set
     is exported as ``JUSTERP_DEV_MODULES`` for the API/worker children (ARCH 9.13).
     """
     root = repo_root()

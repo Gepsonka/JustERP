@@ -265,6 +265,11 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
         if not isinstance(entry, (dict, str)):
             raise BuildError(f"{what}: every 'modules' entry must be a mapping or a name.")
         source = _parse_source(entry, what=what)
+        if source.name == "core":
+            raise BuildError(
+                f"{what} lists module 'core': core is the kernel and is always"
+                " present (§9.11, issue #218); remove it from 'modules'."
+            )
         if source.name in seen:
             raise BuildError(f"{what} lists module '{source.name}' twice.")
         seen.add(source.name)
@@ -284,7 +289,13 @@ def load_distribution(path: str | Path, *, schema_path: str | Path | None = None
             f"{what}: 'defaults.enabled_for_new_tenants' must be a list of module names."
         )
     for module_name in enabled:
-        if module_name not in seen and module_name != "core" and extends is None:
+        if module_name == "core":
+            raise BuildError(
+                f"{what} lists module 'core' in"
+                " 'defaults.enabled_for_new_tenants': core is the kernel and is"
+                " always present (§9.11, issue #218); remove it."
+            )
+        if module_name not in seen and extends is None:
             raise BuildError(
                 f"{what}: 'defaults.enabled_for_new_tenants' names unknown "
                 f"module '{module_name}' (not in 'modules')."
@@ -689,6 +700,11 @@ def _parse_named_file(
         if not isinstance(entry, (dict, str)):
             raise BuildError(f"{what}: every 'modules' entry must be a mapping or a name.")
         source = _parse_source(entry, what=what)
+        if source.name == "core":
+            raise BuildError(
+                f"{what} lists module 'core': core is the kernel and is always"
+                " present (§9.11, issue #218); remove it from 'modules'."
+            )
         if source.name in seen:
             raise BuildError(f"{what} lists module '{source.name}' twice.")
         seen.add(source.name)
@@ -814,9 +830,21 @@ def collect_explicit_sources(
     Order: named distribution, then deploy ``modules:``, then ``--flags``.
     Same-name different-source entries are errors. ``--modules`` names absent
     from both become ``builtin`` entries when ``modules/<name>/`` exists.
-    ``core`` is implicit: added as ``kernel (always included)`` when absent;
-    a legacy explicit entry keeps its origin with a legacy note.
+    ``core`` is the kernel and is never listed (§9.11): naming it anywhere
+    is an error.
     """
+    for source in (*named_sources, *deploy_dist.modules):
+        if source.name == "core":
+            raise BuildError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from 'modules'."
+            )
+    for mod_name in modules_flags:
+        if mod_name == "core":
+            raise BuildError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from '--modules'."
+            )
     combined: dict[str, ModuleSource] = {}
     origins: dict[str, str] = {}
     for source in named_sources:
@@ -846,21 +874,20 @@ def collect_explicit_sources(
                     f"unknown module '{mod_name}': known modules are "
                     f"{', '.join(known) or '(none)'}."
                 )
-    if "core" not in combined:
-        # The kernel is implicit (ARCH 9.11, 9.13): add it when the checkout
-        # provides it. Scratch test repos without modules/core stay core-free
-        # so offline unit tests do not need a kernel checkout.
-        if (Path(repo_root) / "modules" / "core").is_dir():
-            combined["core"] = ModuleSource(name="core", kind="builtin")
-            origins["core"] = "kernel (always included)"
-    else:
-        # Legacy explicit `core` entry: keep it, but mark the origin so the
-        # lock file shows the kernel was listed by hand (ARCH 9.11).
-        if origins.get("core") != "kernel (always included)":
-            origins["core"] = f"{origins.get('core', 'deploy manifest')} (legacy 'core' entry)"
+    if "core" in combined:
+        raise BuildError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); remove it from 'modules'."
+        )
     # Deploy defaults may name modules from the named base: validate now.
     for mod_name in deploy_dist.enabled_for_new_tenants:
-        if mod_name not in combined and mod_name != "core":
+        if mod_name == "core":
+            raise BuildError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from"
+                " 'defaults.enabled_for_new_tenants'."
+            )
+        if mod_name not in combined:
             raise BuildError(
                 f"Distribution manifest {deploy_dist.name}: "
                 f"'defaults.enabled_for_new_tenants' names unknown module "
@@ -882,8 +909,8 @@ def apply_module_selection(
 
     Resolution order: named distribution, then deploy ``modules:``, then
     ``--modules``, then ``--without``; dependencies and auto-install bridges
-    are added last. ``core`` (the kernel) is always included and never listed:
-    it is implicit, and a legacy explicit entry is accepted.
+    are added last. ``core`` is the kernel and is never listed (§9.11):
+    naming it in ``--modules`` or ``--without`` is an error.
     Excluding a module another kept module hard-depends on fails naming both;
     naming the same module in ``--modules`` and ``--without`` fails.
     ``origins`` (when given) is updated with the reason each module is kept.
@@ -891,6 +918,12 @@ def apply_module_selection(
     """
     wanted = list(modules) if modules else []
     excluded = list(without) if without else []
+    for name in (*wanted, *excluded):
+        if name == "core":
+            raise BuildError(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from '--modules'/'--without'."
+            )
     local_origins: dict[str, str] = origins if origins is not None else {}
     overlap = set(wanted) & set(excluded)
     if overlap:
@@ -900,12 +933,9 @@ def apply_module_selection(
         )
     if not wanted and not excluded:
         order = resolve_distribution(fetched)
-        # Implicit kernel origin for lock files built without explicit flags.
         if origins is not None:
             for mod_name in order:
                 local_origins.setdefault(mod_name, "deploy manifest")
-            if "core" in local_origins:
-                pass
         return dist, order, fetched
     repo_modules: set[str] = set()
     if repo_root is not None:
@@ -949,31 +979,8 @@ def apply_module_selection(
                     or auto_manifest.python_package is not None,
                 )
                 local_origins[name] = "--modules flag"
-    if "core" not in fetched:
-        if repo_root is not None and "core" in repo_modules:
-            source_dir = Path(repo_root) / "modules" / "core"
-            try:
-                core_manifest = load_manifest(source_dir / "module.yaml")
-            except Exception as exc:
-                raise BuildError(f"Module 'core': invalid module.yaml: {exc}") from exc
-            fetched["core"] = FetchedModule(
-                name="core",
-                version=core_manifest.version,
-                kind="builtin",
-                source_dir=source_dir,
-                pin={},
-                frontend_package=core_manifest.frontend_package,
-                has_backend=(source_dir / "backend").is_dir()
-                or core_manifest.python_package is not None,
-            )
-            local_origins["core"] = "kernel (always included)"
-        else:
-            raise BuildError(
-                "Distribution manifest must list 'core' (ARCH 9.11: only core is required)."
-            )
-    if "core" in excluded:
-        raise BuildError("cannot exclude 'core': it is always included (ARCH 9.11).")
-    selected: set[str] = set(wanted) | {"core"} if wanted else set(fetched)
+    # The kernel is never fetched (§9.11): no implicit entry, no legacy path.
+    selected: set[str] = set(wanted) if wanted else set(fetched)
     # When only --without is given, `selected` starts as every fetched module.
     # Explicit --modules names already auto-fetched above, so they are in fetched.
     selected -= set(excluded)
@@ -991,6 +998,8 @@ def apply_module_selection(
             continue
         for req in (*manifest.requirements, *manifest.optional_requirements):
             dep = req.name
+            if dep == "core":
+                continue  # implicit kernel dependency (§9.11).
             is_required = any(dep == r.name for r in manifest.requirements)
             if dep not in fetched:
                 if repo_root is not None and (Path(repo_root) / "modules" / dep).is_dir():
@@ -1345,7 +1354,7 @@ def render_backend_requirements(
     package is installed here from the module path (a wheel is built from
     that path during the image build, exactly like ``path`` sources).
     Builtins without a ``pyproject.toml`` need nothing: their code is the
-    platform itself (``core`` lives in ``erp-core``).
+    platform itself.
     """
     lines: list[str] = []
     for name in order:
@@ -1358,7 +1367,7 @@ def render_backend_requirements(
                 lines.append(f"./modules/{name}/backend")
             elif (source_dir / "pyproject.toml").is_file():
                 lines.append(f"./modules/{name}")
-            # else: platform-provided backend (e.g. core's erp_core).
+            # else: platform-provided backend.
             continue
         if fetched_module.kind == "package":
             artifact = fetched_module.pin.get("artifact", "")
@@ -2054,7 +2063,7 @@ def build(
     Resolution order: named distribution (``extends:`` or ``--distribution``),
     then deploy ``modules:``, then ``--modules``, then ``--without``;
     dependencies and auto-install bridges are added last. The kernel is never
-    listed: ``core`` is implicit, and a legacy explicit entry is accepted.
+    listed: naming ``core`` anywhere is an error (§9.11).
     """
     try:
         written = run_build(
