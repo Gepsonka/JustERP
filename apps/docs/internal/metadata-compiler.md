@@ -157,7 +157,7 @@ restores the target, the flag clears and the customization applies again.
 
 ### User preferences (layer 4)
 
-`core.user_view_settings` (kernel entity, platform migration `0048`) stores
+`core.user_view_settings` (kernel entity, platform migration `0049`) stores
 one row per `(tenant, user, entity, view)`: visible column order, named
 saved filters (filter DSL, validated against the compiled entity's
 fields), and default sort. API: `GET` and `PUT`

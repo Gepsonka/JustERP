@@ -102,6 +102,25 @@ def _qualified(compiled: CompiledRequest) -> str:
     return f'"{compiled.schema}"."{compiled.table}"'
 
 
+def reject_ledger_write(entity_key: str, compiled: CompiledEntity, *, action: str) -> None:
+    """Refuse a generic write on an append-only ledger entity (issue #46).
+
+    Ledger tables take entries only through ``erp_core.ledger.post_entries``
+    (and corrections through ``reverse_entries``); the generic create /
+    update / delete / lifecycle routes would bypass dimension validation,
+    the negative-balance check and the balance cache, so they fail here
+    with a 400 that names the right path instead of reaching the trigger.
+    Reads stay open: auditors list and inspect ledger rows normally.
+    """
+    if compiled.ledger is not None:
+        raise errors.ValidationError(
+            f"{entity_key} is an append-only ledger: {action} through the generic"
+            " API is refused; post entries through the source document and cancel"
+            " to append reversals",
+            field_errors=[{"field": "ledger", "message": "entity is append-only"}],
+        )
+
+
 # ---------------------------------------------------------------------------
 # Permissions (issue #26, ``ARCHITECTURE.md`` §15)
 # ---------------------------------------------------------------------------

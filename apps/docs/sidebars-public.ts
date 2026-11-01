@@ -29,13 +29,19 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/crm" },
-      items: ["modules/crm", "modules/masterdata", "modules/optional-modules"],
+      items: [
+        "modules/crm",
+        "modules/masterdata",
+        "modules/inventory",
+        "modules/printing",
+        "modules/optional-modules",
+      ],
     },
     {
       type: "category",
       label: "Module authoring",
       link: { type: "doc", id: "authoring/index" },
-      items: ["authoring/index", "authoring/definition", "authoring/features"],
+      items: ["authoring/index", "authoring/definition", "authoring/features", "authoring/ledgers"],
     },
     {
       type: "category",

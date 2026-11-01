@@ -1,6 +1,6 @@
 -- pgTAP: core.Comment collaboration table (issue #35, ARCHITECTURE.md §20).
 -- Runs in a rolled-back transaction: nothing created here reaches the
--- shared database. Platform migration 0048 owns the table (the kernel,
+-- shared database. Platform migration 0049 owns the table (the kernel,
 -- ARCHITECTURE.md §9.11); it exists here after migrations run.
 begin;
 select plan(20);

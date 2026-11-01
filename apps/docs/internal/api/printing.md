@@ -1,0 +1,156 @@
+---
+title: "Printing in the worker"
+---
+
+# Printing: Jinja HTML to PDF (`ARCHITECTURE.md` §17.6, §20)
+
+The `printing` module owns document templates end to end: the
+`printing.print_format` / `printing.print_job` entities and their
+metadata, the sandboxed Jinja renderer, the `printing.render_pdf`
+worker handler, the `/api/v1/m/printing` routes, and the editor
+frontend. The kernel never imports it; both sides meet through the
+`printing.render` feature and the transactional outbox.
+
+## Data model
+
+Both tables are created through `core.create_entity_table` (tenant
+`name` unique, forced RLS, audit trigger) in
+`modules/printing/migrations/0001_init.sql`, with a follow-up
+(`0002_index_names.sql`) that keeps custom index names out of the
+engine-managed `ix_<table>_tenant_id_<column>` shape the metadata sync
+owns — read that file before adding an index.
+
+- `printing.print_format`: `entity_key`, `title`, `template`,
+  `header_html`, `footer_html`, paper geometry
+  (`paper_size`, `orientation`, four margins in mm), `is_default`,
+  `disabled`, `is_system`, `template_version`. Unique per
+  `(tenant, entity, title)`; sizes and geometry are check-constrained,
+  and the template columns carry byte caps.
+- `printing.print_job`: `format_id`, `entity_key`, `document_id`,
+  pinned `document_version` / `format_version`, the permission-filtered
+  `document_snapshot` (256 KiB cap), `status`
+  (`queued → rendering → done|failed`), `requested_by`, `pdf_key`,
+  `pdf_size`, `error`, `finished_at`. A partial unique index over the
+  `(document, format, document version, template version)` triple in
+  live statuses makes renders idempotent: a retried request reuses the
+  running or finished job, and a failed row falls outside the index so
+  the next attempt starts fresh.
+
+Module formats ship as data, not migrations: `on_install` /
+`on_upgrade` call `ensure_default_formats`, which inserts a default per
+entity the tenant actually has (checked against `meta.entity` — the
+kernel catalog any module may read) and never touches tenant rows.
+Enabling CRM later does not retro-seed; the docs point at the template
+to paste.
+
+## Request flow
+
+1. `POST .../formats/{id}/render` (needs `read` on the format and
+   `read` on the document entity) loads the format and the document
+   through the single read path (`read_document`: record rules, field
+   permissions, 404 for hidden or foreign rows), pins the snapshot,
+   and reuses or inserts the job row.
+2. The same transaction emits `printing.render_requested` to
+   `events.outbox` — the API runs as `erp_engine`, which cannot
+   `pgmq.send` (only `erp_worker` may), so the outbox is the handoff
+   by design, not by accident.
+3. The dispatcher moves the event to the `default` queue; the runner
+   dedupes by `event_id` and invokes `render_pdf(event, ctx)` with a
+   300 s timeout inside the job's tenant transaction.
+4. The handler claims the row (`queued → rendering`; a redelivery finds
+   no `queued` row and renders nothing twice), renders HTML through
+   the sandbox, converts it with the PDF backend, PUTs the bytes to
+   `t/{tenant}/printing/{job}/document.pdf`, and marks the row `done`.
+
+Failure policy: deterministic failures (hostile template, missing
+format or PDF backend) are recorded on the row and _returned_ — the
+runner would roll back a raise along with the `failed` update, then
+retry something that can never succeed. Transient failures (S3 blips)
+propagate so the claim rolls back to `queued` and the runner retries
+with backoff.
+
+`GET .../jobs/{id}` serves the status; when done it includes a
+presigned GET URL (one hour). Non-admins see only their own
+(`requested_by`) jobs.
+
+## Sandbox rules (`erp_printing.sandbox`, `_render_child.py`)
+
+Templates are hostile. Every compile and render runs in a killable
+child process (`sys.executable -I _render_child.py`, JSON over stdio):
+the child imports nothing but the standard library, jinja2, and the
+sibling `sandbox.py` loaded by path — the `erp_printing` package
+(`__init__`, the API, the engine, settings) never loads in it, and
+there is no DB, network, engine, or settings access. A `sandbox.py`
+with relative or `erp_*` imports would silently re-enter the package;
+`test_sandbox.py` pins the absence with an AST check. Limits in the
+child: 512 MiB address space, CPU budget of wall timeout + 10 s, small
+file-write cap; the parent additionally kills the whole process group past
+`RENDER_TIMEOUT_SECONDS` (10 s) and maps kills, OOM, and crashes to
+`TemplateRenderError`. Save-time checks compile in the same child.
+
+Inside the child, defence in depth (`_HardenedEnvironment`): constant
+folding disabled (`optimized=False`, so `9**(9**9)` cannot evaluate at
+compile time), `**`/`*`/`%` intercepted before allocating (exponent,
+base, repetition, and printf width/precision caps), `str.format` and
+`str.format_map` refused, width-capped string padding methods
+(`center`/`ljust`/`rjust`/`zfill`/`expandtabs`) and width-capped
+`format`/`indent` filters — plus the pre-existing allowlists,
+`StrictUndefined`, autoescape, capped `range`, and the output cap.
+Every failure surfaces as `PrintTemplateError`. `test_sandbox.py` pins
+the payload battery (`__class__` walks, `cycler` globals, includes,
+allocation bombs, killed triple-nested loops with pid-gone and
+over/under-cap outputs); extend it with any new vector before
+widening anything.
+
+## Preview (`erp_printing.sanitize`)
+
+The preview endpoint returns HTML, never bytes. It is scrubbed with a
+stdlib allowlist sanitizer (no `bleach` dependency) and served with a
+restrictive `Content-Security-Policy` meta tag; the editor additionally
+confines it to `<iframe sandbox="">`.
+
+The PDF path sanitizes separately (`sanitize_pdf_html`, applied by
+both backends before typesetting): `meta`/`link`/`base` go entirely,
+`@font-face` and non-`data:` `url()` are stripped from style blocks,
+and `img src` keeps only `data:` URIs. WeasyPrint additionally
+resolves URLs through a deny-all fetcher (`print_url_fetcher`:
+`data:` images up to 2 MiB only, everything else raises; `base_url`
+is always `None` and `attachments` are never passed), so even
+sanitizer misses degrade to skipped resources with zero requests
+leaving the worker — pinned by the counting-server integration test.
+There is deliberately no attachment-inlining helper: it would need
+storage access inside a sandbox that must stay offline, so logos are
+pasted `data:` URIs instead.
+
+## PDF backends (`erp_printing.pdf`)
+
+Rendering goes through the `PdfRenderer` protocol. WeasyPrint
+(BSD-3-Clause) is the production backend, imported lazily so a machine
+without Pango fails with an actionable `PdfUnavailableError` instead of
+at import time. `TestDoublePdfRenderer` emits deterministic, parseable
+PDF bytes with correct xref offsets and no timestamps — the default in
+tests and Pango-less environments via
+`PRINTING_PDF_BACKEND=test-double`. Never add a GPL/AGPL renderer and
+never shell out to a browser. Page geometry travels as `@page` CSS in
+the wrapped HTML, so backends need no extra configuration.
+
+## Feature and permissions
+
+`provides.features: [printing.render]`, with an availability probe on
+S3 configuration (no file store, no finished PDFs). The API returns
+503 with the feature id when it is unavailable. Permissions ship in
+`metadata/permissions.yaml`: Tenant Admin manages formats and sees all
+jobs; `Sales User`/`Sales Manager`/`All` read formats and jobs, and
+rendering additionally requires the document's own `read` grant per
+request — format grants never widen document access.
+
+## Frontend and shell mounting
+
+The editor (`@justerp/module-printing`) contributes
+`/printing/formats` and `/printing/formats/:formatId` plus a Print
+Formats navigation entry. The shell mounts module routes generically
+(`useModuleRoutes` in `apps/web/src/App.tsx`, subscribed to the
+frontend registry): before navigation verdicts land every registered
+module reads as enabled; a disabled module's pages unmount to the
+`*` route. Module pages must keep working under that rule — never
+assume enablement in the component, let the API 404.

@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Stock Ledger Entry: the append-only stock ledger (issue #50,
+# ARCHITECTURE.md §20, `apps/docs/public/authoring/ledgers.md`). One row
+# per posting, never updated or deleted — corrections append reversals.
+# Rows are written only by `erp_core.ledger.post_entries` from the Stock
+# Entry submit path, never by the generic API (which refuses ledger
+# writes with a 400); reads stay open so auditors can list and inspect
+# entries. `inventory.Bin` is the generated `<table>_balance` cache of
+# this ledger, keyed by (warehouse, item) and summing qty.
+entity: StockLedgerEntry
+module: inventory
+table: inventory.stock_ledger_entry
+label: Stock Ledger Entry
+ledger:
+  dimensions: [warehouse, item]
+  amounts: [qty]
+  allow_negative: false
+fields:
+  - name: warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Warehouse
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+    in_list_view: true

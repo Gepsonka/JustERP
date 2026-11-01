@@ -30,6 +30,7 @@ const sidebars: SidebarsConfig = {
         "runbooks/incidents",
         "runbooks/audit",
         "runbooks/naming",
+        "runbooks/ledgers",
       ],
     },
     {
@@ -39,6 +40,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "api/generic-api",
         "api/openapi-contract",
+        "api/printing",
         "api/module-routes",
         "api/modules",
         "api/settings",
@@ -57,7 +59,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/crm" },
-      items: ["modules/crm"],
+      items: ["modules/crm", "modules/inventory"],
     },
     {
       type: "category",

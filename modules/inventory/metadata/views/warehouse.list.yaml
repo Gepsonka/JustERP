@@ -1,0 +1,14 @@
+# Warehouse list view (ARCHITECTURE.md §7.4).
+view: Warehouse.list
+entity: inventory.Warehouse
+type: list
+layout:
+  - table:
+      id: tbl_warehouses
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_warehouse_name, field: warehouse_name }
+      - column: { id: c_parent_warehouse, field: parent_warehouse }
+      - column: { id: c_company, field: company }
+      - column: { id: c_disabled, field: disabled }

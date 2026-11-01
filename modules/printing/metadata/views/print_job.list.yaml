@@ -1,0 +1,15 @@
+# Print Job list view (ARCHITECTURE.md §7.4): read-only status rows, one
+# per render request. Jobs are created through the render endpoint, never
+# by hand.
+view: PrintJob.list
+entity: printing.PrintJob
+type: list
+layout:
+  - table:
+      id: tbl_print_jobs
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_name, field: name }
+      - column: { id: c_entity_key, field: entity_key }
+      - column: { id: c_status, field: status }

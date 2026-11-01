@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: PrintJob
+module: printing
+table: printing.print_job
+label: Print Job
+submittable: false
+naming:
+  series: "PRINTJOB-.#####"
+title_field: name
+search_fields: [name, entity_key]
+fields:
+  - name: entity_key
+    type: data
+    label: Entity
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: document_id
+    type: data
+    label: Document ID
+    required: true
+    read_only: true
+
+  - name: document_version
+    type: int
+    label: Document version
+    read_only: true
+
+  - name: format_version
+    type: int
+    label: Template version
+    read_only: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [queued, rendering, done, failed] }
+    default: queued
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: error
+    type: text
+    label: Error
+    read_only: true

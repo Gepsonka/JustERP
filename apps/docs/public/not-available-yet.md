@@ -34,8 +34,9 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 ## Data in and out
 
-- **Reports** (#53) and **print formats** (#51) — there is no report
-  builder or print rendering yet.
+- **Reports** (#53) — there is no report builder yet. Print formats
+  ([#51](modules/printing.md)) render Jinja HTML templates to PDF in the
+  worker, with an editor and live preview.
 
 ## Modules
 

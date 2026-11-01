@@ -1,0 +1,41 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Stock Entry: the submittable stock document (issue #50, ARCHITECTURE.md
+# §20). Submitting posts one `inventory.StockLedgerEntry` row per line
+# through `erp_core.ledger.post_entries` in the same transaction (receipt
+# +qty to the target, issue -qty from the source, transfer both
+# atomically); cancelling appends reversals via `reverse_entries`. The
+# per-type warehouse rules live in the submit path (`erp_inventory`), so
+# drafts may hold anything the write model allows but only valid
+# documents ever post.
+entity: StockEntry
+module: inventory
+table: inventory.stock_entry
+label: Stock Entry
+submittable: true
+naming:
+  series: "STE-.YYYY.-.#####"
+search_fields: [name, remarks]
+fields:
+  - name: entry_type
+    type: select
+    label: Entry type
+    options: { choices: [Receipt, Issue, Transfer] }
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: remarks
+    type: text
+    label: Remarks
+
+  - name: lines
+    type: table
+    target: inventory.StockEntryLine
+    label: Lines

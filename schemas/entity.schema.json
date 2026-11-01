@@ -9,6 +9,30 @@
     "label": { "type": "string" },
     "submittable": { "type": "boolean" },
     "singleton": { "type": "boolean" },
+    "ledger": {
+      "type": "object",
+      "description": "Append-only ledger declaration (ARCHITECTURE.md §20): the table holds entries, never balances; corrections append reversals",
+      "properties": {
+        "dimensions": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "description": "Column fields the balance cache is keyed by"
+        },
+        "amounts": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "minItems": 1,
+          "description": "Numeric column fields summed into the balance cache"
+        },
+        "allow_negative": {
+          "type": "boolean",
+          "description": "When false (default) a posting that would drive any balance below zero is rejected"
+        }
+      },
+      "required": ["dimensions", "amounts"],
+      "additionalProperties": false
+    },
     "attachments": {
       "type": "boolean",
       "description": "Show the attachments section on the document form (§20). Files are stored in core.attachment on RustFS/S3, never on the document row."
