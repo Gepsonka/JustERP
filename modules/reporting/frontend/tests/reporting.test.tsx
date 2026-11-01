@@ -7,6 +7,9 @@ import { describe, expect, it } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { I18nProvider } from "@justerp/engine";
 import { toChartData, toNumberFigure, type ReportPayload } from "../src/reportingApi.js";
+// Side-effect import: registers the module catalog loaders, so these
+// tests prove the real load path, not a stubbed one.
+import "../src/index.js";
 import { NumberCard, ReportChart } from "../src/ReportChart.js";
 import { ReportResultTable } from "../src/ReportResultTable.js";
 
@@ -98,5 +101,21 @@ describe("ReportChart", () => {
   it("returns null without groups", () => {
     const { container } = render(<ReportChart payload={TABLE} kind="bar" title="Widgets" />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("ReportingHomeWidget", () => {
+  it("links to reports and dashboards", async () => {
+    const { MemoryRouter } = await import("react-router-dom");
+    const { ReportingHomeWidget } = await import("../src/ReportingHomeWidget.js");
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter>
+          <ReportingHomeWidget />
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByRole("button", { name: "Reports" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Dashboards" })).toBeInTheDocument();
   });
 });

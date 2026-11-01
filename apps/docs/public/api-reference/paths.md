@@ -2106,6 +2106,176 @@ Request body: `MakeReceiptRequest`
 | `409` | Order already fully received |
 | `422` | Validation Error |
 
+## `/api/v1/reporting/dashboards/{dashboard_id}`
+
+### `GET /api/v1/reporting/dashboards/{dashboard_id}`
+
+Get Dashboard
+
+Operation ID: `get_dashboard_api_v1_reporting_dashboards__dashboard_id__get`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `dashboard_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/reporting/dashboards/{dashboard_id}/run`
+
+### `POST /api/v1/reporting/dashboards/{dashboard_id}/run`
+
+Run Dashboard
+
+Operation ID: `run_dashboard_api_v1_reporting_dashboards__dashboard_id__run_post`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `dashboard_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/reporting/reports/query`
+
+### `GET /api/v1/reporting/reports/query`
+
+List Query Reports
+
+Operation ID: `list_query_reports_api_v1_reporting_reports_query_get`
+
+Tags: `reporting`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/reporting/reports/validate`
+
+### `POST /api/v1/reporting/reports/validate`
+
+Validate Report Definition
+
+Operation ID: `validate_report_definition_api_v1_reporting_reports_validate_post`
+
+Tags: `reporting`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/reporting/run/builder`
+
+### `POST /api/v1/reporting/run/builder`
+
+Run Builder Report
+
+Operation ID: `run_builder_report_api_v1_reporting_run_builder_post`
+
+Tags: `reporting`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/reporting/run/query/{key}`
+
+### `POST /api/v1/reporting/run/query/{key}`
+
+Run Query Report
+
+Operation ID: `run_query_report_api_v1_reporting_run_query__key__post`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/reporting/run/report/{report_id}`
+
+### `POST /api/v1/reporting/run/report/{report_id}`
+
+Run Saved Report
+
+Operation ID: `run_saved_report_api_v1_reporting_run_report__report_id__post`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `report_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/reporting/runs`
+
+### `POST /api/v1/reporting/runs`
+
+Create Report Run
+
+Operation ID: `create_report_run_api_v1_reporting_runs_post`
+
+Tags: `reporting`
+
+| Status | Description |
+| --- | --- |
+| `202` | Successful Response |
+
+## `/api/v1/reporting/runs/{run_id}`
+
+### `GET /api/v1/reporting/runs/{run_id}`
+
+Report Run Status
+
+Operation ID: `report_run_status_api_v1_reporting_runs__run_id__get`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `run_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/reporting/runs/{run_id}/download`
+
+### `GET /api/v1/reporting/runs/{run_id}/download`
+
+Download Report Run
+
+Operation ID: `download_report_run_api_v1_reporting_runs__run_id__download_get`
+
+Tags: `reporting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `run_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`

@@ -174,9 +174,7 @@ async def test_dashboard_allowed_roles_gate(seed: dict[str, Any]) -> None:
             await _request(seller_app, "GET", f"/api/v1/reporting/dashboards/{dashboard_id}")
         ).status_code == 404
         assert (
-            await _request(
-                seller_app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run"
-            )
+            await _request(seller_app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run")
         ).status_code == 404
     finally:
         await admin.close()

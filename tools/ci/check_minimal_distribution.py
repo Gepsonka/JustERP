@@ -317,9 +317,7 @@ def check_build(
                 )
             reporting = REPORTING_RE.search(req_text)
             if reporting:
-                failures.append(
-                    f"backend requirements mention reporting ({reporting.group(0)!r})"
-                )
+                failures.append(f"backend requirements mention reporting ({reporting.group(0)!r})")
             if re.search(r"(?i)openpyxl", req_text):
                 failures.append(
                     "backend requirements mention openpyxl: the XLSX dependency is"

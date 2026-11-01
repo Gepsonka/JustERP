@@ -1,0 +1,72 @@
+---
+title: Reporting
+sidebar_position: 5
+---
+
+The reporting module (`reporting`) turns the records you can already
+read into tables, charts and files — with your permissions applied
+every time. Open **Reporting / Reports** for saved reports and the
+query catalog, **Reporting / Dashboards** for dashboards. Reports never
+carry their own access rules: everything a report shows is what _you_
+may read, exactly as in the list view (record rules, permission levels
+and hidden fields all apply).
+
+## Saved reports
+
+A saved report belongs to one entity and is either a **builder**
+report (a no-code definition) or a **query** report (a pointer at a
+module-shipped parameterized query, see
+[Authoring query reports](../authoring/query-reports.md)). Reports are
+tenant-owned and shareable like any record; **Allowed roles** narrows
+who may run the report without ever widening the rows it returns.
+
+## The report builder
+
+Pick an entity, then choose:
+
+- **Fields** — readable columns, including one-level link fields such
+  as `customer.customer_name`. Rows hidden on the linked side come back
+  empty, exactly as if you could not read them.
+- **Filters** — the same filter language as the list (including tree
+  filters).
+- **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
+  `max` over the visible rows (dates bucket by day, week, month or
+  year).
+- **Sort** and **limit** — bounded server-side (at most 1000 rows and
+  50 groups per run, 10 seconds per statement).
+
+**Preview** runs the definition live with your permissions; **Save**
+stores it as a `reporting.Report` row you can re-run and share.
+
+## Running reports
+
+The viewer shows the table plus a **table / chart toggle** (bar, line,
+pie) and a **number card** for single totals. Every chart ships with
+its data table, so screen readers and exports get the same numbers.
+For query reports a parameter form renders from the declared types
+before the run.
+
+## Long reports and exports
+
+Small runs answer inline. Anything larger — and every export (CSV,
+XLSX) — becomes a **job**: the viewer polls its status while the worker
+renders the file into storage, then downloads it from a short-lived
+link. Only the requester (or a Tenant Admin) can download a finished
+run; everyone else reads the id as not found. PDF exports render
+through the printing module when it is enabled, and are refused with a
+clear error when it is not.
+
+A completion notice is sent through the notifications module when it is
+installed; without it the run still works, only the notice is skipped.
+Results are never cached across viewers: a shared dashboard shows each
+viewer only the rows they may read.
+
+## Dashboards
+
+A dashboard is a titled layout of widgets. Each widget binds a saved
+report (or a query report, or an ad-hoc definition) to a number card
+or a chart, and renders from a live run with the _viewer's_
+permissions. Widgets edit in place: reorder them, remove them, and the
+layout saves back to the `reporting.Dashboard` row. A widget whose
+source you cannot read fails on its own card without hiding the other
+widgets.

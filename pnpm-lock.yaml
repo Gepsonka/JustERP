@@ -71,6 +71,9 @@ importers:
       '@justerp/module-printing':
         specifier: workspace:*
         version: link:../../modules/printing/frontend
+      '@justerp/module-reporting':
+        specifier: workspace:*
+        version: link:../../modules/reporting/frontend
       '@justerp/module-webhooks':
         specifier: workspace:*
         version: link:../../modules/webhooks/frontend

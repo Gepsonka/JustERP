@@ -29,7 +29,9 @@ async def _admin() -> asyncpg.Connection:
     return await asyncpg.connect(ADMIN_DSN)
 
 
-async def _request(app: Any, method: str, path: str, payload: dict[str, Any] | None = None) -> httpx.Response:
+async def _request(
+    app: Any, method: str, path: str, payload: dict[str, Any] | None = None
+) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         if method == "POST":
@@ -59,7 +61,8 @@ async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
         assert status.json()["status"] == "pending"
         # The outbox wake-up row rides in the same transaction.
         pending = await admin.fetchval(
-            "SELECT COUNT(*) FROM events.outbox WHERE tenant_id = $1 AND event_type = 'reporting.export_requested'",
+            "SELECT COUNT(*) FROM events.outbox WHERE tenant_id = $1"
+            " AND event_type = 'reporting.export_requested'",
             seed["tenant_a"]["tenant_id"],
         )
         assert pending == 1

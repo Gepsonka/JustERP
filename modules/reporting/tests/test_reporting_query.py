@@ -108,9 +108,7 @@ def test_registration_rejects_missing_tenant_scope() -> None:
 
 def test_registration_rejects_undeclared_parameter() -> None:
     with pytest.raises(reports.QueryReportError):
-        _validate(
-            sql="SELECT id FROM t99.widget WHERE tenant_id = :tenant_id AND status = :other"
-        )
+        _validate(sql="SELECT id FROM t99.widget WHERE tenant_id = :tenant_id AND status = :other")
 
 
 def test_registration_rejects_bad_shapes() -> None:
@@ -175,9 +173,7 @@ async def test_query_run_applies_record_rule_wrapper(
             filter={"field": "owner_id", "op": "=", "value": "$user.id"},
         )
         seller_app = app_for(seed["seller"], ("Sales User",))
-        response = await _post(
-            seller_app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}}
-        )
+        response = await _post(seller_app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}})
         assert response.status_code == 200, response.text
         names = {row["widget_name"] for row in response.json()["rows"]}
         assert names == {"Mine"}

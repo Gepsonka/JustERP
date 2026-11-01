@@ -4,6 +4,7 @@
  * catalogs load only with the module; kernel strings stay untouched.
  */
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
+import { ReportingHomeWidget } from "./ReportingHomeWidget.js";
 import { DashboardsPage, DashboardPage } from "./DashboardsPage.js";
 import { ReportBuilderPage } from "./ReportBuilderPage.js";
 import { ReportsPage } from "./ReportsPage.js";
@@ -18,6 +19,7 @@ export { ReportsPage } from "./ReportsPage.js";
 export { ReportBuilderPage } from "./ReportBuilderPage.js";
 export { ReportViewerPage } from "./ReportViewerPage.js";
 export { DashboardsPage, DashboardPage } from "./DashboardsPage.js";
+export { ReportingHomeWidget } from "./ReportingHomeWidget.js";
 export { ReportChart, NumberCard } from "./ReportChart.js";
 export { ReportResultTable } from "./ReportResultTable.js";
 export {
@@ -46,7 +48,9 @@ export type {
 export default defineFrontendModule({
   name: "reporting",
   widgets: {},
-  slots: {},
+  slots: {
+    "app.dashboard.widgets": ReportingHomeWidget,
+  },
   routes: [
     {
       path: "/reporting",
