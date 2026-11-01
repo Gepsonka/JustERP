@@ -60,6 +60,7 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 | `singleton`     | boolean  | At most one row; edited via the settings endpoints                                                                                            |
 | `attachments`   | boolean  | Show the plain **Attachments** section on the document form (§20); files live in `core.attachment`, never on the document row                 |
 | `ledger`        | object   | Append-only ledger declaration (see [Ledgers](ledgers.md)): `{dimensions, amounts, allow_negative?}`; the table holds entries, never balances |
+| `tree`          | object   | Hierarchical declaration (see [Tree entities](trees.md)): `{parent, max_depth?}`; the table is a guarded tree, queried with `descendant_of` / `ancestor_of` |
 | `naming`        | object   | `{series, gap_free?}`: series with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date tokens, `{field}` interpolation           |
 | `title_field`   | string   | Field shown as the document title                                                                                                             |
 | `search_fields` | string[] | Fields the search endpoint matches                                                                                                            |

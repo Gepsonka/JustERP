@@ -255,9 +255,7 @@ def test_compiler_absent_tree_is_none() -> None:
         ),
     ],
 )
-def test_compiler_rejects_bad_tree_blocks(
-    label: str, tree: dict[str, Any], match: str
-) -> None:
+def test_compiler_rejects_bad_tree_blocks(label: str, tree: dict[str, Any], match: str) -> None:
     """A tree block outside the final field list fails with entity + layer."""
     with pytest.raises(MetadataCompileError, match=match) as exc_info:
         compile_entity_document(**_compile_tree_entity(_node_definition(tree)))
@@ -277,9 +275,7 @@ def test_compiler_rejects_non_column_parent() -> None:
     """A parent that stops being a stored column fails the compile."""
     with pytest.raises(MetadataCompileError, match="must be a stored link"):
         compile_entity_document(
-            **_compile_tree_entity(
-                _node_definition({"parent": "parent"}), parent_storage="custom"
-            )
+            **_compile_tree_entity(_node_definition({"parent": "parent"}), parent_storage="custom")
         )
 
 

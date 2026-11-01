@@ -14,9 +14,11 @@ cross-tenant ids, and rows hidden by record rules all return `404` (never
 | Method & path                                                 | Purpose                                | Success                      | Notes                                                                                                                                                                          |
 | ------------------------------------------------------------- | -------------------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `GET /api/v1/resource/{entity}`                               | List with keyset pagination            | `200` `{items, next_cursor}` | `filters` (DSL below), `fields`, `order_by`, `limit` (default 20, max 200), `cursor`; `ETag` + `304` on `If-None-Match` (#104)                                                 |
-| `GET /api/v1/resource/{entity}/search?q=`                     | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50                                                                                                                                                     |
+| `GET /api/v1/resource/{entity}/search?q=`                     | Autocomplete over label fields         | `200`                        | `limit` default 10, max 50; accepts the same `filters` DSL as list (including `descendant_of`)                                                                                |
 | `GET /api/v1/resource/{entity}/aggregate`                     | Grouped counts/sums for dashboards     | `200` `{groups, total}`      | `group_by`, `measure`, `field`, `bucket`, `limit` (default 10, max 50; date buckets keep the newest, value groups fold the rest into `__other__`); see [Aggregate](#aggregate) |
 | `GET /api/v1/resource/{entity}/{id}`                          | Read one document                      | `200`                        | Includes custom fields and `version`; `?fields=a,b`, `ETag: "<version>"` + `304` on `If-None-Match` (#104)                                                                     |
+| `GET /api/v1/resource/{entity}/{id}/children`                 | Direct children of a tree document     | `200` `{items, next_cursor}` | Tree entities only (`400` otherwise); permission-checked like a read (`403`/`404`); list semantics (`fields`, `order_by`, `limit`, `cursor`); issue #263                        |
+| `GET /api/v1/resource/{entity}/{id}/ancestors`                | Path from a tree document to the root  | `200` `{items}`              | Tree entities only; root-first full reads; hidden ancestors omitted like filtered rows; issue #263                                                                             |
 | `POST /api/v1/resource/{entity}`                              | Create                                 | `201`                        | Validated against the write spec (custom fields included); `Idempotency-Key` supported (#104)                                                                                  |
 | `PATCH /api/v1/resource/{entity}/{id}`                        | Update; body carries `version`         | `200`                        | Stale `version` returns `409`; `If-Match` aliases the body `version`, response carries the new `ETag` (#104)                                                                   |
 | `DELETE /api/v1/resource/{entity}/{id}`                       | Delete; body carries `version`         | `204` / `200`                | Drafts hard-delete (`204`); submitted docs reject (`400`); cancelled docs soft-delete via `deleted_at` (`200`)                                                                 |
@@ -49,9 +51,13 @@ cross-tenant ids, and rows hidden by record rules all return `404` (never
 | Reports / import / export                                     | `POST` reports/run, import/export jobs | Planned                      | Separate tickets; bulk above is not the large-set path                                                                                                                         |
 
 Filter DSL (`filters` query/body): operators `=`, `!=`, `<`, `<=`, `>`,
-`>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`, with
-dot paths up to two joins (`customer.territory`, ...). Pagination is keyset
-(`order_by` + `limit` + `cursor`); mismatched cursors return `400`.
+`>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`,
+`ancestor_of`, with dot paths up to two joins (`customer.territory`, ...).
+Tree operators walk the tree's parent link (issue #263): the value is a
+document id or a tenant-scoped name (`include_self` keeps the anchor),
+compiled to one tenant-scoped, depth-bounded, cycle-safe recursive CTE;
+unknown anchors answer an empty result, never an existence leak. Pagination
+is keyset (`order_by` + `limit` + `cursor`); mismatched cursors return `400`.
 
 Every write passes through the same path: validation, permissions, record
 rules, hooks, naming, audit and outbox. Optimistic locking is mandatory on
