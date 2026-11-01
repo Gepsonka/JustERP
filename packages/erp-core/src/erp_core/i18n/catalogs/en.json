@@ -772,7 +772,7 @@
   "theme.save": "Save theme",
   "theme.save_failed": "Could not save the theme.",
   "theme.saved": "Theme saved — every user of this tenant gets it on reload.",
-  "theme.shadow_label": "Shadow presets",
+  "theme.elevation_label": "Shadow presets",
   "theme.title": "Theme",
   "theme.unavailable": "Theme editing is limited to Tenant Admins.",
   "theme.unavailable_label": "Theme editor unavailable",

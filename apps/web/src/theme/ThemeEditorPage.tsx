@@ -637,7 +637,7 @@ export function ThemeEditorPage(): JSX.Element {
             <h2 id="theme-elevation" className="text-sm font-semibold">
               Shadows
             </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.shadow_label")}>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.elevation_label")}>
               {SHADOW_PRESETS.map((preset) => (
                 <Button
                   key={preset.label}
