@@ -17,9 +17,9 @@ freeze validation are the registry's job (``ARCHITECTURE.md`` section
 10.3).
 
 Per-tenant enablement (``meta.tenant_module``) is intentionally out of
-scope here: it needs the database tables from issue #7. ``on_install`` /
-``on_upgrade`` exist on the base class so modules can implement them, but
-nothing calls them yet.
+scope here: it lives in :mod:`erp_core.modules.lifecycle`, which applies
+``EnablePlan`` / ``DisablePlan`` and runs ``on_install`` / ``on_upgrade``
+inside a tenant-scoped :class:`TenantContext`.
 """
 
 from __future__ import annotations
@@ -38,6 +38,7 @@ from erp_core.controllers import (
     ControllerRegistryError,
     global_controller_registrations,
 )
+from erp_core.db import EngineConnection
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec
 from erp_core.hooks import (
     HookEvent,
@@ -84,13 +85,17 @@ _warned_orphan_keys: set[tuple[str, str]] = set()
 
 @runtime_checkable
 class TenantContext(Protocol):
-    """Minimal tenant scope for ``on_install`` / ``on_upgrade``.
+    """Tenant scope for ``on_install`` / ``on_upgrade`` (``ARCHITECTURE.md`` §9.7).
 
-    Placeholder until issue #7 adds the tenant tables; the full context
-    will satisfy this protocol (tenant-first, like ``RequestContext``).
+    The activation service (:mod:`erp_core.modules.lifecycle`) builds a
+    concrete value per tenant inside the enable/upgrade transaction: the
+    transaction's connection (tenant-scoped like ``RequestContext``) plus
+    the tenant id. Hooks must be idempotent and tenant-scoped: they only
+    ever see their own ``tenant_id`` and must filter every write by it.
     """
 
     tenant_id: UUID
+    connection: EngineConnection
 
 
 class Module:
@@ -102,6 +107,7 @@ class Module:
     """
 
     name: ClassVar[str] = ""
+    reinstall_on_enable: ClassVar[bool] = False
 
     def register(self, ctx: RegistrationContext) -> Awaitable[None] | None:
         """Wire this module's extensions into ``ctx`` (dependency order).
@@ -112,11 +118,24 @@ class Module:
         return None
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
-        """Seed fixtures and defaults when a tenant enables the module."""
+        """Seed fixtures and defaults when a tenant enables the module.
+
+        Runs once per tenant on first enable, inside the same transaction
+        that inserts the ``meta.tenant_module`` rows (``ARCHITECTURE.md``
+        §9.7). Must be idempotent and tenant-scoped: filter every write
+        by ``tenant_ctx.tenant_id``. Re-enabling a disabled module keeps
+        its data and does not run again unless ``reinstall_on_enable`` is
+        True.
+        """
         return None
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
-        """Migrate tenant data from ``from_version`` to the running version."""
+        """Migrate tenant data from ``from_version`` to the running version.
+
+        Runs once per enabled tenant after a module version move, one
+        transaction per tenant. Must be idempotent: a retried upgrade
+        re-runs it safely.
+        """
         return None
 
 

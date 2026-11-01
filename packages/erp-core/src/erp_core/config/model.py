@@ -124,6 +124,7 @@ class ApplyContext:
     tenant_id: UUID
     secrets: Mapping[str, str] = field(default_factory=dict)
     actor: UUID | None = None
+    modules: Mapping[str, Any] | None = None
 
 
 #: One pluggable configuration layer (issue #106 §"registry").

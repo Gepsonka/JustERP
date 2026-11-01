@@ -196,23 +196,39 @@ async def _installed_names(conn: asyncpg.Connection) -> set[str]:
     return {str(r["name"]) for r in rows}
 
 
+def _module_instances() -> dict[str, object]:
+    """Installed ``Module`` objects for lifecycle hooks (empty when unavailable)."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
+
+
 async def _enable_modules(
     conn: asyncpg.Connection, tenant_id: UUID, modules: list[str]
 ) -> list[str]:
-    """Mark modules enabled (idempotent); returns the newly enabled ones."""
-    newly: list[str] = []
-    for name in modules:
-        applied = await conn.fetchval(
-            "insert into meta.tenant_module (tenant_id, module, state)"
-            " values ($1, $2, 'enabled')"
-            " on conflict (tenant_id, module) do update set state = 'enabled',"
-            " updated_at = now() returning (xmax = 0)",
-            tenant_id,
-            name,
+    """Enable modules via the activation service, running ``on_install`` once.
+
+    Inserts or re-enables the ``meta.tenant_module`` rows in order and runs
+    ``on_install`` for first-time modules in the same transaction; a hook
+    failure rolls everything back naming the module.
+    """
+    from erp_core.modules.activation import EnablePlan
+    from erp_core.modules.errors import ModuleActivationError
+    from erp_core.modules.lifecycle import apply_enable_plan
+
+    try:
+        outcome = await apply_enable_plan(
+            conn,
+            tenant_id=tenant_id,
+            plan=EnablePlan(to_enable=tuple(modules), already_enabled=()),
+            modules=_module_instances(),  # type: ignore[arg-type]
         )
-        if bool(applied):
-            newly.append(name)
-    return newly
+    except ModuleActivationError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    return list(outcome.installed_first_time)
 
 
 def _quote_ident(name: str, what: str) -> str:
@@ -629,13 +645,9 @@ async def _disable_flow(url: str, slug: str, module: str, *, preview: bool, forc
                 f"refusing to disable {module!r} while {', '.join(extra)} need it;"
                 " re-run with --force to disable them too (data is kept)"
             )
-        for name in plan.to_disable:
-            await conn.execute(
-                "update meta.tenant_module set state = 'disabled', updated_at = now()"
-                " where tenant_id = $1 and module = $2",
-                tenant_id,
-                name,
-            )
+        from erp_core.modules.lifecycle import apply_disable_plan
+
+        await apply_disable_plan(conn, tenant_id=tenant_id, plan=plan)
         typer.echo(f"tenant {slug!r}: module {module} disabled (data kept)")
         for name in extra:
             typer.echo(f"tenant {slug!r}: module {name} disabled (needed {module})")

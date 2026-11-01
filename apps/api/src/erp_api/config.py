@@ -55,6 +55,16 @@ def _require_admin(ctx: CurrentContext) -> None:
         raise errors.PermissionDenied("Configuration export and apply need the Tenant Admin role")
 
 
+def _load_module_instances() -> dict[str, object]:
+    """Installed ``Module`` objects for the ``modules`` kind hooks."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
+
+
 def _schema_path() -> Path:
     """Locate ``schemas/config.schema.json`` (same search as the modules dir)."""
     repo_dir = Path(__file__).resolve().parents[4] / "schemas" / "config.schema.json"
@@ -220,6 +230,7 @@ async def apply_config(
         plan=plan,
         prune=prune,
         actor=_actor_for(ctx),
+        modules=_load_module_instances(),
     )
     content = _report_to_json(report)
     content["plan"] = _plan_to_json(plan)
