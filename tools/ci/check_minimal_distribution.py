@@ -59,6 +59,15 @@ CONFIG_RE = re.compile(
     r"|/api/v1/config\b|config\.schema\.json"
 )
 
+#: The reporting module (issue #53): a minimal boot has no report table,
+#: route, job, entity, navigation entry or dashboard. The pattern names
+#: the module (not bare "report": the kernel's error and audit paths
+#: say "report" for problem+json reports, which a minimal build keeps).
+REPORTING_RE = re.compile(
+    r"(?i)erp_reporting|module-reporting|reporting\.report"
+    r"|reporting\.dashboard|/api/v1/reporting"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -241,6 +250,13 @@ def check_build(
                     "the optional config_as_code module must leave no trace"
                     " in a minimal build"
                 )
+            reporting = REPORTING_RE.search(text)
+            if reporting:
+                failures.append(
+                    f"{label} mentions reporting ({reporting.group(0)!r}): "
+                    "the optional reporting module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -299,6 +315,11 @@ def check_build(
                 failures.append(
                     f"backend requirements mention notifications ({notification.group(0)!r})"
                 )
+            reporting = REPORTING_RE.search(req_text)
+            if reporting:
+                failures.append(
+                    f"backend requirements mention reporting ({reporting.group(0)!r})"
+                )
             if re.search(r"(?i)openpyxl", req_text):
                 failures.append(
                     "backend requirements mention openpyxl: the XLSX dependency is"
@@ -321,6 +342,8 @@ def check_build(
             failures.append("helm values mention notifications")
         if CONFIG_RE.search(helm_text):
             failures.append("helm values mention config as code")
+        if REPORTING_RE.search(helm_text):
+            failures.append("helm values mention reporting")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):
