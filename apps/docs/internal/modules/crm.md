@@ -73,7 +73,7 @@ changes must keep.
   in the web app only).
 - `apps/web/e2e/crm-convert.spec.ts` — hermetic convert and
   already-converted states at 1280/375 px in light and dark.
-- `supabase/tests/030_crm_test.sql` — pgTAP: forced RLS, tenant
+- `supabase/tests/031_crm_test.sql` — pgTAP: forced RLS, tenant
   isolation, primary-contact uniqueness and the enum/range checks per
   table.
 
