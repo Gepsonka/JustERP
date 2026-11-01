@@ -371,3 +371,25 @@ async def test_sync_persists_singleton_flag(tmp_path: Path) -> None:
         await conn.execute("delete from meta.entity where module = $1", module)
         await conn.execute("delete from meta.installed_module where name = $1", module)
         await conn.close()
+
+
+@pytest.mark.db
+async def test_sync_is_idempotent_with_an_explicit_empty_search_fields(tmp_path: Path) -> None:
+    """``search_fields: []`` is stored and compared as an empty list, not as unset (found in #50)."""
+    module = "sync50mod"
+    module_dir = _make_module(tmp_path, module)
+    (module_dir / "metadata" / "entities" / "bin.yaml").write_text(
+        f"entity: Bin\nmodule: {module}\ntable: {module}.bin\nlabel: Bin\nsearch_fields: []\n"
+        "fields:\n  - name: qty\n    type: quantity\n"
+    )
+    conn = await _connect()
+    try:
+        first = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert first.changed is True
+        second = await sync_module_metadata(module, conn=conn, repo_root=tmp_path)
+        assert second.changed is False
+    finally:
+        await conn.execute("delete from meta.field where module = $1", module)
+        await conn.execute("delete from meta.entity where module = $1", module)
+        await conn.execute("delete from meta.installed_module where name = $1", module)
+        await conn.close()

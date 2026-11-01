@@ -1014,7 +1014,7 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
                 and bool(record["is_singleton"]) == entity.is_singleton
                 and _db_json(record["naming_rule"]) == entity.naming_rule
                 and record["title_field"] == entity.title_field
-                and (list(record["search_fields"]) if record["search_fields"] else None)
+                and (None if record["search_fields"] is None else list(record["search_fields"]))
                 == entity.search_fields
                 and bool(record["track_changes"]) == entity.track_changes
                 and _db_json(record["definition"]) == entity.definition
