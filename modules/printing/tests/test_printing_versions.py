@@ -1,0 +1,267 @@
+"""Format versioning (issue #91, slice 1).
+
+Every save pins an immutable ``printing.print_format_version`` row; each
+job records the format id AND version; the editor lists versions and
+restores one as a new version (history is never mutated).
+"""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import httpx
+import pytest
+import pytest_asyncio
+from erp_api.main import create_app
+from erp_api.module_routers import clear_module_enabled_cache
+from erp_core.db import close_pool
+from erp_core.deps import RequestContext, get_request_context
+from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.modules.features import invalidate_feature_cache
+from fastapi import FastAPI
+
+ADMIN_DSN = os.environ.get(
+    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+)
+
+pytestmark = pytest.mark.db
+
+CUSTOMER = "crm.Customer"
+FORMATS = "/api/v1/m/printing/formats"
+TEMPLATE_V1 = "<h1>{{ doc.customer_name }} v1</h1>"
+TEMPLATE_V2 = "<h1>{{ doc.customer_name }} v2</h1>"
+
+
+async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
+    tenant_id = uuid.uuid4()
+    user_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
+        user_id,
+        f"pver-{tag}-{user_id.hex}@test.example",
+    )
+    await admin.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
+        tenant_id,
+        f"Print Ver {tag}",
+        f"pver-{tag}-{tenant_id.hex[:12]}",
+    )
+    await admin.execute(
+        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+    )
+    await admin.execute(
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
+        uuid.uuid4(),
+        tenant_id,
+    )
+    role_id = await admin.fetchval(
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'", tenant_id
+    )
+    await admin.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+        tenant_id,
+        user_id,
+        role_id,
+    )
+    for module in ("core", "crm", "printing"):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
+            tenant_id,
+            module,
+        )
+    return {"tenant_id": tenant_id, "user_id": user_id}
+
+
+@pytest_asyncio.fixture
+async def member() -> AsyncIterator[dict[str, Any]]:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    created = await _make_member(admin, "a")
+    try:
+        yield created
+    finally:
+        try:
+            tenant_id = created["tenant_id"]
+            await admin.execute("DELETE FROM printing.print_batch WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM printing.print_log WHERE tenant_id = $1", tenant_id)
+            await admin.execute(
+                "DELETE FROM printing.print_format_version WHERE tenant_id = $1", tenant_id
+            )
+            await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
+            await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
+            await admin.execute('DELETE FROM core."user" WHERE id = $1', created["user_id"])
+            await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
+            await admin.execute("DELETE FROM auth.users WHERE id = $1", created["user_id"])
+        finally:
+            clear_module_enabled_cache()
+            invalidate_all_cached()
+            invalidate_feature_cache()
+            await admin.close()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _close_engine_pool() -> AsyncIterator[None]:
+    yield
+    await close_pool()
+
+
+def _app_for(member: dict[str, Any]) -> FastAPI:
+    app = create_app()
+
+    def _override() -> RequestContext:
+        return RequestContext(
+            user_id=str(member["user_id"]),
+            tenant_id=str(member["tenant_id"]),
+            roles=("Tenant Admin",),
+            platform_admin=False,
+            principal_type="user",
+            scopes=(),
+        )
+
+    app.dependency_overrides[get_request_context] = _override
+    return app
+
+
+async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.request(method, path, **kwargs)
+
+
+async def test_every_save_pins_a_version(member: dict[str, Any]) -> None:
+    app = _app_for(member)
+    created = await _request(
+        app, "POST", FORMATS, json={"entity": CUSTOMER, "title": "Ver", "template": TEMPLATE_V1}
+    )
+    assert created.status_code == 201, created.text
+    format_id = created.json()["id"]
+    assert created.json()["template_version"] == 1
+
+    versions = await _request(app, "GET", f"{FORMATS}/{format_id}/versions")
+    assert versions.status_code == 200, versions.text
+    assert [row["version"] for row in versions.json()] == [1]
+    assert versions.json()[0]["template"] == TEMPLATE_V1
+
+    # A non-template patch does not bump the version.
+    untouched = await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"disabled": False})
+    assert untouched.json()["template_version"] == 1
+    assert len((await _request(app, "GET", f"{FORMATS}/{format_id}/versions")).json()) == 1
+
+    # A template edit bumps and pins v2.
+    updated = await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": TEMPLATE_V2})
+    assert updated.json()["template_version"] == 2
+    listed = (await _request(app, "GET", f"{FORMATS}/{format_id}/versions")).json()
+    assert [row["version"] for row in listed] == [2, 1]
+    assert listed[0]["template"] == TEMPLATE_V2
+
+
+async def test_restore_creates_a_new_version(member: dict[str, Any]) -> None:
+    app = _app_for(member)
+    created = await _request(
+        app, "POST", FORMATS, json={"entity": CUSTOMER, "title": "Hist", "template": TEMPLATE_V1}
+    )
+    format_id = created.json()["id"]
+    await _request(app, "PATCH", f"{FORMATS}/{format_id}", json={"template": TEMPLATE_V2})
+    restored = await _request(app, "POST", f"{FORMATS}/{format_id}/restore", json={"version": 1})
+    assert restored.status_code == 200, restored.text
+    assert restored.json()["template_version"] == 3
+    assert restored.json()["template"] == TEMPLATE_V1
+    listed = (await _request(app, "GET", f"{FORMATS}/{format_id}/versions")).json()
+    assert [row["version"] for row in listed] == [3, 2, 1]
+    # History is immutable: v1 still holds the original template.
+    by_version = {row["version"]: row for row in listed}
+    assert by_version[1]["template"] == TEMPLATE_V1
+    assert by_version[3]["template"] == TEMPLATE_V1
+
+    unknown = await _request(app, "POST", f"{FORMATS}/{format_id}/restore", json={"version": 99})
+    assert unknown.status_code == 404
+
+
+async def test_job_pins_format_id_and_version(
+    member: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "test-double")
+    app = _app_for(member)
+    customer = (
+        await _request(
+            app, "POST", "/api/v1/resource/crm.Customer", json={"customer_name": "Pinned Co"}
+        )
+    ).json()
+    created = (
+        await _request(
+            app, "POST", FORMATS, json={"entity": CUSTOMER, "title": "Pin", "template": TEMPLATE_V1}
+        )
+    ).json()
+    first = (
+        await _request(
+            app,
+            "POST",
+            f"{FORMATS}/{created['id']}/render",
+            json={"entity": CUSTOMER, "document_id": customer["id"]},
+        )
+    ).json()
+    assert first["format_version"] == 1
+    await _request(app, "PATCH", f"{FORMATS}/{created['id']}", json={"template": TEMPLATE_V2})
+    second = (
+        await _request(
+            app,
+            "POST",
+            f"{FORMATS}/{created['id']}/render",
+            json={"entity": CUSTOMER, "document_id": customer["id"]},
+        )
+    ).json()
+    assert second["format_version"] == 2
+    assert second["job_id"] != first["job_id"]
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        row = await admin.fetchrow(
+            "SELECT format_id, format_version FROM printing.print_job WHERE id = $1",
+            UUID(second["job_id"]),
+        )
+        assert str(row["format_id"]) == created["id"]
+        assert row["format_version"] == 2
+    finally:
+        await admin.close()
+
+
+async def test_format_survives_module_upgrade(member: dict[str, Any]) -> None:
+    """Tenant edits survive ``ensure_default_formats`` (upgrade reseeds only)."""
+    from erp_printing.fixtures import ensure_default_formats
+
+    app = _app_for(member)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await ensure_default_formats(admin, tenant_id=member["tenant_id"])
+        listed = (await _request(app, "GET", FORMATS, params={"entity": CUSTOMER})).json()
+        system = next(row for row in listed if row["is_system"])
+        # Tenant disables the module format and saves their own copy.
+        await _request(app, "PATCH", f"{FORMATS}/{system['id']}", json={"disabled": True})
+        copy = (
+            await _request(
+                app,
+                "POST",
+                FORMATS,
+                json={"entity": CUSTOMER, "title": "Mine", "template": "<p>mine</p>"},
+            )
+        ).json()
+        # A module upgrade (re-run) never touches tenant rows.
+        await ensure_default_formats(admin, tenant_id=member["tenant_id"])
+        after = (await _request(app, "GET", f"{FORMATS}/{copy['id']}")).json()
+        assert after["template"] == "<p>mine</p>"
+        assert after["is_system"] is False
+        system_after = (await _request(app, "GET", f"{FORMATS}/{system['id']}")).json()
+        assert system_after["disabled"] is True
+    finally:
+        await admin.close()
