@@ -21,9 +21,11 @@ Two routes:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +35,6 @@ from erp_core.frontend import (
     SHARED_DEPENDENCIES,
     BundleError,
     bundle_store_dir,
-    fetch_bundle_row,
 )
 from erp_core.frontend import (
     signing_public_key_jwk as _signing_public_key_jwk,
@@ -238,6 +239,71 @@ def _safe_request_path(raw: str) -> str | None:
     return normalized
 
 
+#: How long the installed-bundle index is reused. The file route is anonymous, so a request must
+#: never cost a database connection: an unauthenticated client could otherwise exhaust Postgres'
+#: connections and take every tenant down. The database is read at most once per interval, for ALL
+#: bundles at once, whatever the number of requests or distinct URLs. Installs and removals made by
+#: this process invalidate it at once; other replicas see them within the interval.
+BUNDLE_INDEX_TTL_SECONDS = 15.0
+
+#: ``module -> (version, {path: sha384})`` for installed modules with a published bundle.
+_BundleIndex = dict[str, tuple[str, dict[str, str]]]
+
+_bundle_index_cache: tuple[float, _BundleIndex] | None = None
+_bundle_index_lock: asyncio.Lock | None = None
+
+
+def invalidate_bundle_index() -> None:
+    """Forget the cached index (called after a bundle is published or removed)."""
+    global _bundle_index_cache
+    _bundle_index_cache = None
+
+
+def _index_from_rows(rows: list[Any]) -> _BundleIndex:
+    index: _BundleIndex = {}
+    for row in rows:
+        files = row["files"]
+        if isinstance(files, str):
+            try:
+                files = json.loads(files)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(files, list):
+            continue
+        hashes = {
+            str(item["path"]): str(item.get("sha384") or "")
+            for item in files
+            if isinstance(item, dict) and isinstance(item.get("path"), str)
+        }
+        index[str(row["module"])] = (str(row["version"]), hashes)
+    return index
+
+
+async def _bundle_index() -> _BundleIndex:
+    """The installed-bundle index, refreshed at most once per interval (single flight)."""
+    global _bundle_index_cache, _bundle_index_lock
+    cached = _bundle_index_cache
+    if cached is not None and cached[0] > time.monotonic():
+        return cached[1]
+    if _bundle_index_lock is None:
+        _bundle_index_lock = asyncio.Lock()
+    async with _bundle_index_lock:
+        cached = _bundle_index_cache
+        if cached is not None and cached[0] > time.monotonic():
+            return cached[1]
+        conn = await asyncpg.connect(_owner_dsn())
+        try:
+            rows = await conn.fetch(
+                "select b.module, b.version, b.files from meta.frontend_bundle b"
+                " join meta.installed_module i on i.name = b.module and i.state = 'installed'"
+            )
+        finally:
+            await conn.close()
+        index = _index_from_rows(list(rows))
+        _bundle_index_cache = (time.monotonic() + BUNDLE_INDEX_TTL_SECONDS, index)
+        return index
+
+
 @router.get("/api/v1/frontend-modules/{module}/{version}/{path:path}")
 async def read_frontend_module_file(
     module: str, version: str, path: str, request: Request
@@ -252,53 +318,31 @@ async def read_frontend_module_file(
     wanted = _safe_request_path(path)
     if wanted is None:
         return _not_found()
-    conn = await asyncpg.connect(_owner_dsn())
+    entry = (await _bundle_index()).get(module)
+    if entry is None or entry[0] != version:
+        return _not_found()
+    integrity = entry[1].get(wanted)
+    if integrity is None:
+        return _not_found()
+    disk_path = bundle_store_dir() / module / version / wanted
     try:
-        installed = await conn.fetchval(
-            "select 1 from meta.installed_module where name = $1 and state = 'installed'",
-            module,
-        )
-        if installed is None:
-            return _not_found()
-        row = await fetch_bundle_row(conn, module)
-        if row is None or str(row["version"]) != version:
-            return _not_found()
-        files = row["files"]
-        if isinstance(files, str):
-            try:
-                files = json.loads(files)
-            except json.JSONDecodeError:
-                return _not_found()
-        wanted_file: dict[str, Any] | None = None
-        if isinstance(files, list):
-            for item in files:
-                if isinstance(item, dict) and item.get("path") == wanted:
-                    wanted_file = item
-                    break
-        if wanted_file is None:
-            return _not_found()
-        disk_path = bundle_store_dir() / module / version / wanted
-        try:
-            data = disk_path.read_bytes()
-        except OSError:
-            return _not_found()
-        integrity = str(wanted_file.get("sha384") or "")
-        etag = f'"{integrity}"' if integrity else None
-        if etag is not None and request.headers.get("if-none-match") == etag:
-            return Response(status_code=304, headers={"ETag": etag})
-        headers = {
-            "Cache-Control": _IMMUTABLE_CACHE,
-            "X-Content-Type-Options": "nosniff",
-        }
-        if etag is not None:
-            headers["ETag"] = etag
-        return Response(
-            content=data,
-            media_type=_CONTENT_TYPES.get(Path(wanted).suffix.lower(), "application/octet-stream"),
-            headers=headers,
-        )
-    finally:
-        await conn.close()
+        data = disk_path.read_bytes()
+    except OSError:
+        return _not_found()
+    etag = f'"{integrity}"' if integrity else None
+    if etag is not None and request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
+    headers = {
+        "Cache-Control": _IMMUTABLE_CACHE,
+        "X-Content-Type-Options": "nosniff",
+    }
+    if etag is not None:
+        headers["ETag"] = etag
+    return Response(
+        content=data,
+        media_type=_CONTENT_TYPES.get(Path(wanted).suffix.lower(), "application/octet-stream"),
+        headers=headers,
+    )
 
 
 def shared_dependency_versions() -> dict[str, str]:

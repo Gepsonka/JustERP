@@ -1363,6 +1363,9 @@ async def _sync_frontend_bundle(
         raise PlatformModuleError(
             f"frontend bundle for {module!r} could not be recorded: {exc}"
         ) from exc
+    from erp_api.frontend_modules import invalidate_bundle_index
+
+    invalidate_bundle_index()
     return f"{module}: frontend bundle {manifest.version} published ({len(manifest.files)} file(s))"
 
 
@@ -1370,8 +1373,11 @@ async def _remove_frontend_bundle(conn: asyncpg.Connection, module: str) -> str:
     """Drop the runtime frontend bundle (uninstall removes the files)."""
     from erp_core.frontend import bundle_store_dir, delete_bundle_row, remove_bundle_files
 
+    from erp_api.frontend_modules import invalidate_bundle_index
+
     remove_bundle_files(bundle_store_dir(), module)
     await delete_bundle_row(conn, module)
+    invalidate_bundle_index()
     return f"{module}: frontend bundle removed"
 
 

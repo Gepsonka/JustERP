@@ -21,6 +21,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_api.frontend_modules import invalidate_bundle_index
 from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
@@ -66,6 +67,7 @@ async def bundle_env(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> AsyncIterator[dict[str, Any]]:
     """Validated bundle in an isolated store, installed for one tenant."""
+    invalidate_bundle_index()
     store = tmp_path_factory.mktemp("frontend-bundles")
     source = tmp_path_factory.mktemp("frontend-source")
     (source / "bundle.json").write_text(json.dumps(_manifest()), encoding="utf-8")
@@ -125,6 +127,7 @@ async def bundle_env(
         await upsert_bundle_row(admin, manifest)
         yield {"tenant_id": tenant_id, "user_id": user_id}
     finally:
+        invalidate_bundle_index()
         try:
             await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             await delete_bundle_row(admin, MODULE)
@@ -219,6 +222,7 @@ async def test_serving_refuses_uninstalled_module(bundle_env: dict[str, Any]) ->
             "UPDATE meta.installed_module SET state = 'to_remove' WHERE name = $1",
             MODULE,
         )
+        invalidate_bundle_index()
         response = await _get(create_app(), f"/api/v1/frontend-modules/{MODULE}/{VERSION}/{ENTRY}")
         assert response.status_code == 404
     finally:
@@ -226,7 +230,36 @@ async def test_serving_refuses_uninstalled_module(bundle_env: dict[str, Any]) ->
             "UPDATE meta.installed_module SET state = 'installed' WHERE name = $1",
             MODULE,
         )
+        invalidate_bundle_index()
         await admin.close()
+
+
+async def test_serving_never_costs_a_database_connection_per_request(
+    bundle_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The anonymous file route reads the database once per interval, not once per request."""
+    invalidate_bundle_index()
+    real_connect = asyncpg.connect
+    connects: list[int] = []
+
+    async def counting_connect(*args: Any, **kwargs: Any) -> Any:
+        connects.append(1)
+        return await real_connect(*args, **kwargs)
+
+    monkeypatch.setattr(asyncpg, "connect", counting_connect)
+    app = create_app()
+    url = f"/api/v1/frontend-modules/{MODULE}/{VERSION}/{ENTRY}"
+    for _ in range(30):
+        assert (await _get(app, url)).status_code == 200
+    # Unknown modules, versions and files, valid-looking and distinct, cost nothing either.
+    for index in range(30):
+        assert (
+            await _get(app, f"/api/v1/frontend-modules/nomod{index}/1.0.{index}/a.js")
+        ).status_code == 404
+        assert (
+            await _get(app, f"/api/v1/frontend-modules/{MODULE}/{VERSION}/x{index}.js")
+        ).status_code == 404
+    assert len(connects) == 1
 
 
 async def test_list_returns_enabled_runtime_module(bundle_env: dict[str, Any]) -> None:
