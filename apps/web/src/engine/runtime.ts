@@ -36,7 +36,9 @@ export function ensureRuntimeStylesheet(href: string, integrity: string): void {
   const link = document.createElement("link");
   link.rel = "stylesheet";
   link.href = href;
-  link.integrity = integrity;
+  // setAttribute (not the IDL property): jsdom does not reflect
+  // `integrity`, and the attribute is what the browser verifies.
+  link.setAttribute("integrity", integrity);
   link.crossOrigin = "anonymous";
   link.dataset["runtimeModule"] = "true";
   document.head.appendChild(link);

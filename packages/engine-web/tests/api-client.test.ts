@@ -221,6 +221,62 @@ describe("createApiClient", () => {
     expect((error as ApiError).isNotFound()).toBe(true);
   });
 
+  it("returns no runtime modules on a 404 (older backend)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ title: "not found" }, { status: 404 })),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getFrontendModules()).resolves.toEqual({
+      modules: [],
+      signing: { required: false, key_id: null, public_key: null },
+    });
+  });
+
+  it("returns no runtime modules on an invalid shape instead of breaking", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ modules: [{ module: "xrt" }] })),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getFrontendModules()).resolves.toEqual({
+      modules: [],
+      signing: { required: false, key_id: null, public_key: null },
+    });
+  });
+
+  it("parses the enabled runtime modules with their trust config", async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse({
+        modules: [
+          {
+            module: "xrt",
+            version: "0.1.0",
+            entry: "/api/v1/frontend-modules/xrt/0.1.0/index.js",
+            integrity: "sha384-AAAA",
+            shared: { react: "19.0.0" },
+            depends: [],
+            signature: null,
+            files: [],
+          },
+        ],
+        signing: { required: true, key_id: "2026-11", public_key: null },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const response = await api.getFrontendModules();
+
+    expect(response.modules).toHaveLength(1);
+    expect(response.modules[0]?.entry).toBe("/api/v1/frontend-modules/xrt/0.1.0/index.js");
+    expect(response.signing.required).toBe(true);
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("/api/v1/meta/frontend-modules");
+  });
+
   it("rejects an invalid navigation shape instead of rendering empty", async () => {
     vi.stubGlobal(
       "fetch",

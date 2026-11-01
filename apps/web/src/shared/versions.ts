@@ -10,7 +10,7 @@ export const SHARED_VERSIONS: Record<string, string> = {
   "@tanstack/react-table": "8.21.3",
   "@tanstack/react-virtual": "3.14.24",
   "lucide-react": "1.65.0",
-  "react": "19.3.1",
+  react: "19.3.1",
   "react-dom": "19.3.1",
   "react-dom/client": "19.3.1",
   "react-router": "7.18.5",

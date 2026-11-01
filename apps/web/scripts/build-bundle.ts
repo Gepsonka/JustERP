@@ -84,8 +84,14 @@ function parseDepends(manifest: string): string[] {
 /** Module name and version from `modules/<name>/module.yaml`. */
 function readModuleYaml(moduleDir: string): { name: string; version: string; depends: string[] } {
   const text = readFileSync(join(moduleDir, "module.yaml"), "utf8");
-  const name = /^name:\s*(.+)$/m.exec(text)?.[1]?.trim().replace(/^["']|["']$/g, "");
-  const version = /^version:\s*(.+)$/m.exec(text)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  const name = /^name:\s*(.+)$/m
+    .exec(text)?.[1]
+    ?.trim()
+    .replace(/^["']|["']$/g, "");
+  const version = /^version:\s*(.+)$/m
+    .exec(text)?.[1]
+    ?.trim()
+    .replace(/^["']|["']$/g, "");
   if (typeof name !== "string" || name.length === 0) {
     throw new Error(`${moduleDir}/module.yaml needs a non-empty name.`);
   }

@@ -188,9 +188,7 @@ export function orderRuntimeModules(
 ): { ordered: RuntimeModuleInfo[]; missing: { module: string; missing: string }[] } {
   const available = new Set<string>(bundledNames);
   for (const info of modules) available.add(info.module);
-  const loadable = modules.filter((info) =>
-    info.depends.every((dep) => available.has(dep)),
-  );
+  const loadable = modules.filter((info) => info.depends.every((dep) => available.has(dep)));
   const missing = modules
     .filter((info) => !info.depends.every((dep) => available.has(dep)))
     .map((info) => ({
@@ -274,7 +272,9 @@ export interface SriIntegrity {
 export function parseSri(integrity: string): SriIntegrity {
   const match = /^sha384-([A-Za-z0-9+/]+={0,2})$/.exec(integrity);
   if (match === null) {
-    throw new Error(`unsupported integrity value ${JSON.stringify(integrity)} (want sha384-<base64>)`);
+    throw new Error(
+      `unsupported integrity value ${JSON.stringify(integrity)} (want sha384-<base64>)`,
+    );
   }
   const raw = match[1] as string;
   const binary = atob(raw);
@@ -307,7 +307,9 @@ export async function verifySriBytes(data: Uint8Array, integrity: string): Promi
   if (crypto.subtle === undefined) {
     throw new Error("cannot verify bundle integrity: WebCrypto subtle is unavailable");
   }
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-384", data as Uint8Array<ArrayBuffer>));
+  const digest = new Uint8Array(
+    await crypto.subtle.digest("SHA-384", data as Uint8Array<ArrayBuffer>),
+  );
   if (digest.length !== expected.digest.length) {
     throw new Error("bundle integrity mismatch (tampered bundle refused)");
   }

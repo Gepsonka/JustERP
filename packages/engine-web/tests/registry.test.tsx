@@ -294,3 +294,39 @@ describe("cross-module extension without touching core", () => {
     ]);
   });
 });
+
+describe("unregisterModule", () => {
+  it("removes the module and every ownership claim it holds", () => {
+    registry.registerModule(defineFrontendModule({ name: "core" }));
+    registry.registerModule(
+      defineFrontendModule({
+        name: "loyalty",
+        widgets: { "crm.Customer.loyalty_tier": TextWidget },
+        routes: [{ path: "/loyalty", component: SidebarB }],
+        navigation: [{ section: "Sales", label: "Loyalty", path: "/loyalty" }],
+      }),
+    );
+    expect(registry.hasModule("loyalty")).toBe(true);
+
+    expect(registry.unregisterModule("loyalty")).toBe(true);
+
+    expect(registry.hasModule("loyalty")).toBe(false);
+    expect(registry.getModuleNames()).toEqual(["core"]);
+    // Freed keys register again without duplicate errors.
+    expect(registry.resolveWidget("crm.Customer", "loyalty_tier", "select")).toBeUndefined();
+    expect(registry.getRoutes()).toEqual([]);
+    expect(registry.getNavigation()).toEqual([]);
+    registry.registerModule(
+      defineFrontendModule({
+        name: "loyalty",
+        widgets: { "crm.Customer.loyalty_tier": OtherWidget },
+        routes: [{ path: "/loyalty", component: SidebarB }],
+      }),
+    );
+    expect(registry.resolveWidget("crm.Customer", "loyalty_tier", "select")).toBe(OtherWidget);
+  });
+
+  it("returns false when nothing was registered under the name", () => {
+    expect(registry.unregisterModule("ghost")).toBe(false);
+  });
+});

@@ -93,19 +93,14 @@ export function wrapRuntimeModule(mod: FrontendModule): FrontendModule {
   if (mod.routes !== undefined) {
     wrapped.routes = mod.routes.map((route) => ({
       ...route,
-      component: withBoundary(
-        mod.name,
-        route.component as ComponentType<Record<string, unknown>>,
-      ),
+      component: withBoundary(mod.name, route.component as ComponentType<Record<string, unknown>>),
     }));
   }
   if (mod.slots !== undefined) {
     const slots: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(mod.slots)) {
       const multiple = Array.isArray(value);
-      const components = (multiple ? value : [value]) as ComponentType<
-        Record<string, unknown>
-      >[];
+      const components = (multiple ? value : [value]) as ComponentType<Record<string, unknown>>[];
       const wrappedComponents = components.map((component) => withBoundary(mod.name, component));
       slots[name] = multiple ? wrappedComponents : wrappedComponents[0];
     }

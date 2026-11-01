@@ -138,9 +138,9 @@ describe("SRI verification", () => {
   it("refuses tampered bytes without breaking", async () => {
     const data = encoder.encode("original bundle source");
     const integrity = await sha384Sri(data);
-    await expect(verifySriBytes(encoder.encode("original bundle sourcE"), integrity)).rejects.toThrow(
-      /integrity mismatch/,
-    );
+    await expect(
+      verifySriBytes(encoder.encode("original bundle sourcE"), integrity),
+    ).rejects.toThrow(/integrity mismatch/);
   });
 
   it("rejects malformed integrity values", () => {
@@ -151,13 +151,23 @@ describe("SRI verification", () => {
 });
 
 describe("signature verification", () => {
-  async function keypair(): Promise<{ publicJwk: Record<string, unknown>; sign: (data: Uint8Array) => Promise<string> }> {
+  async function keypair(): Promise<{
+    publicJwk: Record<string, unknown>;
+    sign: (data: Uint8Array) => Promise<string>;
+  }> {
     const pair = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-    const publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<string, unknown>;
+    const publicJwk = (await crypto.subtle.exportKey("jwk", pair.publicKey)) as Record<
+      string,
+      unknown
+    >;
     return {
       publicJwk,
       sign: async (data: Uint8Array) => {
-        const signature = await crypto.subtle.sign({ name: "Ed25519" }, pair.privateKey, data as Uint8Array<ArrayBuffer>);
+        const signature = await crypto.subtle.sign(
+          { name: "Ed25519" },
+          pair.privateKey,
+          data as Uint8Array<ArrayBuffer>,
+        );
         const bytes = new Uint8Array(signature);
         let binary = "";
         for (const byte of bytes) binary += String.fromCharCode(byte);

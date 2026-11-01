@@ -190,7 +190,11 @@ test("disabling a runtime module for the tenant hides it", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = collectConsoleErrors(page);
   const { bytes, integrity } = await buildFixture();
-  const backend: RuntimeBackend = { entryBytes: bytes, advertisedIntegrity: integrity, enabled: true };
+  const backend: RuntimeBackend = {
+    entryBytes: bytes,
+    advertisedIntegrity: integrity,
+    enabled: true,
+  };
   await installRuntimeBackend(page, backend);
   await signIn(page);
 
