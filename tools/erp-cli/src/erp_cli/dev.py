@@ -20,6 +20,30 @@ from erp_cli.build import flatten_module_args, resolve_named_chain
 from erp_cli.common import manifests_or_error, ordered_for, repo_root
 
 
+def _ensure_kernel_for_dev() -> None:
+    """Best-effort kernel sync before starting services (§9.11).
+
+    ``erp dev`` boots the API/worker against the local database; a fresh
+    checkout needs the kernel entities present. Failures warn instead of
+    aborting (the services surface the real error)."""
+    import os as _os
+
+    url = _os.environ.get("DATABASE_URL", "")
+    if not url:
+        return
+    try:
+        from erp_core.kernel.sync import sync_kernel_metadata
+
+        result = asyncio.run(sync_kernel_metadata(database_url=url, repo_root=repo_root()))
+        if result.changed:
+            typer.echo(
+                f"kernel: synced ({result.entities} entities,"
+                f" {result.fields} fields, version {result.version})"
+            )
+    except Exception as exc:
+        typer.echo(f"warning: kernel sync skipped ({exc})")
+
+
 async def _pump(stream: asyncio.StreamReader, prefix: str) -> None:
     while True:
         line = await stream.readline()
@@ -219,6 +243,7 @@ def dev(
     if dev_modules is not None:
         os.environ["JUSTERP_DEV_MODULES"] = ",".join(dev_modules)
         typer.echo(f"dev modules: {', '.join(dev_modules)}")
+    _ensure_kernel_for_dev()
     services: list[tuple[str, list[str], Path]] = []
     if api:
         services.append(
