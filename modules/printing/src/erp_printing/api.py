@@ -251,7 +251,7 @@ class BatchRenderRequest(BaseModel):
     """Batch print many documents (one PDF or a ZIP, as a worker job)."""
 
     entity: str = Field(min_length=1, max_length=300)
-    document_ids: list[UUID] = Field(min_length=1, max_length=MAX_BATCH_DOCUMENTS)
+    document_ids: list[UUID] = Field(min_length=1, max_length=2000)
     mode: str = Field(default="combined")
 
 
@@ -262,7 +262,7 @@ class ListRenderRequest(BaseModel):
     filters: str | None = Field(default=None, max_length=20_000)
     order_by: str | None = Field(default=None, max_length=1_000)
     columns: list[str] | None = Field(default=None, max_length=50)
-    limit: int = Field(default=200, ge=1, le=MAX_LIST_ROWS)
+    limit: int = Field(default=200, ge=1, le=2000)
     title: str | None = Field(default=None, max_length=200)
 
 
