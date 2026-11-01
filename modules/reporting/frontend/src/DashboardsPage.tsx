@@ -76,7 +76,11 @@ export function DashboardsPage(): JSX.Element {
       <h1 id="dashboards-title" className="text-2xl font-semibold">
         {t("reporting.dashboards.title")}
       </h1>
-      {error !== null && <p role="alert" className="text-destructive">{error}</p>}
+      {error !== null && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
       <form
         className="flex gap-2"
         onSubmit={(event) => {
@@ -146,10 +150,10 @@ export function DashboardPage(): JSX.Element {
     if (!response.ok) throw new Error(`dashboard: HTTP ${response.status}`);
     const body = (await response.json()) as Dashboard;
     setDashboard(body);
-    const run = await apiFetch(
-      `/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`,
-      { method: "POST", body: JSON.stringify({}) },
-    );
+    const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    });
     if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
     const payload = (await run.json()) as { widgets?: RenderedWidget[] };
     setRendered(Array.isArray(payload.widgets) ? payload.widgets : []);
@@ -177,13 +181,10 @@ export function DashboardPage(): JSX.Element {
     setSaving(true);
     setError(null);
     try {
-      const response = await apiFetch(
-        `/api/v1/resource/reporting.Dashboard/${dashboard.id}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
-        },
-      );
+      const response = await apiFetch(`/api/v1/resource/reporting.Dashboard/${dashboard.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
+      });
       if (response.status === 409) {
         setError("Dashboard changed elsewhere — reloading.");
         await load(dashboard.id);
@@ -221,9 +222,7 @@ export function DashboardPage(): JSX.Element {
       id: `w-${Date.now()}`,
       title: newTitle.trim(),
       kind: newKind,
-      ...(newSource === "report_id"
-        ? { report_id: newRef.trim() }
-        : { query_name: newRef.trim() }),
+      ...(newSource === "report_id" ? { report_id: newRef.trim() } : { query_name: newRef.trim() }),
       params: {},
     };
     setNewTitle("");
@@ -236,7 +235,11 @@ export function DashboardPage(): JSX.Element {
       <h1 id="dashboard-title" className="text-2xl font-semibold">
         {dashboard?.title ?? "Dashboard"}
       </h1>
-      {error !== null && <p role="alert" className="text-destructive">{error}</p>}
+      {error !== null && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
       <form
         aria-label={t("reporting.dashboard.add_widget")}
         className="grid gap-2 md:grid-cols-5"
@@ -309,7 +312,9 @@ export function DashboardPage(): JSX.Element {
             </CardHeader>
             <CardContent className="space-y-2">
               {widget.error !== null && (
-                <p role="alert" className="text-destructive">{widget.error}</p>
+                <p role="alert" className="text-destructive">
+                  {widget.error}
+                </p>
               )}
               {widget.result !== null && <WidgetBody widget={widget} />}
               <div className="flex gap-2" role="toolbar" aria-label={widget.title}>

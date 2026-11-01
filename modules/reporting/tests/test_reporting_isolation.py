@@ -80,9 +80,7 @@ async def test_inline_runs_are_tenant_scoped(seed: dict[str, Any]) -> None:
                 },
             )
             assert created.status_code == 201, (prefix, created.text)
-            saved = await _request(
-                app_a, "POST", f"{prefix}/run/report/{created.json()['id']}", {}
-            )
+            saved = await _request(app_a, "POST", f"{prefix}/run/report/{created.json()['id']}", {})
             assert saved.status_code == 200, (prefix, saved.text)
             assert saved.json()["rows"] == []
             app_b = app_for(seed["tenant_b"])
@@ -182,6 +180,7 @@ async def test_catalog_routes_carry_no_tenant_rows(seed: dict[str, Any]) -> None
         )
         assert checked.status_code == 200, (prefix, checked.text)
 
+
 async def test_catalog_hides_unrunnable_reports(
     seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
 ) -> None:
@@ -189,7 +188,8 @@ async def test_catalog_hides_unrunnable_reports(
     from erp_reporting import query_reports as _queries
 
     write_query_repo(
-        tmp_path, "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id",
+        tmp_path,
+        "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id",
         columns=["id"],
         allowed_roles=["Tenant Admin"],
     )

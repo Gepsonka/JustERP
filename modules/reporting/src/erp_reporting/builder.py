@@ -243,7 +243,7 @@ async def _run_table(
     # NOTE: the base table is aliased so dot-path subqueries correlate
     # to the outer row; unqualified base predicates stay unambiguous
     # because no join adds a second table to the FROM clause.
-    from_clause = f"{_qualified(bundle)} AS \"_base\"{joins.sql}"
+    from_clause = f'{_qualified(bundle)} AS "_base"{joins.sql}'
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
@@ -375,10 +375,7 @@ async def _dot_joins(
         # NOTE: the base table is aliased ``_base`` by the caller, so
         # the correlated reference binds to the outer row even for
         # self-joins (a bare table name would bind to the inner scan).
-        where = (
-            f'"id" = "_base"."{link_column}"'
-            " AND \"tenant_id\" = $1 AND \"deleted_at\" IS NULL"
-        )
+        where = f'"id" = "_base"."{link_column}" AND "tenant_id" = $1 AND "deleted_at" IS NULL'
         target_clause, target_extra = await _record_clause(
             engine,
             target_grants,
@@ -418,7 +415,7 @@ async def _dot_joins(
                 column = _check_identifier("column", leaf)
                 leaf_expr = f'"{column}"'
             result.selects[select_alias] = (
-                f"(SELECT {leaf_expr} FROM \"{schema}\".\"{table}\" WHERE {where})"
+                f'(SELECT {leaf_expr} FROM "{schema}"."{table}" WHERE {where})'
             )
             result.aliases[select_alias.strip('"')] = full
     return result, extra

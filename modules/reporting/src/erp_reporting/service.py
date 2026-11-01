@@ -188,8 +188,7 @@ def validate_dashboard_layout(layout: Any) -> list[dict[str, Any]]:
     widgets = layout.get("widgets", [])
     if not isinstance(widgets, list) or len(widgets) > DASHBOARD_MAX_WIDGETS:
         raise errors.ValidationError(
-            "Dashboard layout needs a 'widgets' list of at most"
-            f" {DASHBOARD_MAX_WIDGETS}",
+            f"Dashboard layout needs a 'widgets' list of at most {DASHBOARD_MAX_WIDGETS}",
             field_errors=[{"field": "layout", "message": "at most 24 widgets"}],
         )
     seen: set[str] = set()
@@ -222,9 +221,7 @@ def validate_dashboard_layout(layout: Any) -> list[dict[str, Any]]:
                 "A widget binds exactly one of report_id, query_name or definition",
                 field_errors=[{"field": "layout", "message": "exactly one widget source"}],
             )
-        if widget.get("definition") is not None and not isinstance(
-            widget.get("entity_key"), str
-        ):
+        if widget.get("definition") is not None and not isinstance(widget.get("entity_key"), str):
             raise errors.ValidationError(
                 "Ad-hoc widgets need an 'entity_key'",
                 field_errors=[{"field": "layout", "message": "entity_key is required"}],
@@ -238,9 +235,7 @@ def validate_dashboard_layout(layout: Any) -> list[dict[str, Any]]:
                 "query_name": widget.get("query_name"),
                 "entity_key": widget.get("entity_key", ""),
                 "definition": widget.get("definition"),
-                "params": widget.get("params")
-                if isinstance(widget.get("params"), dict)
-                else {},
+                "params": widget.get("params") if isinstance(widget.get("params"), dict) else {},
                 "label_column": widget.get("label_column", "label"),
                 "value_column": widget.get("value_column", "value"),
                 "x": widget.get("x", 0),
@@ -263,9 +258,7 @@ def _parse_report_id(raw: Any) -> UUID:
         ) from exc
 
 
-async def run_dashboard_widgets(
-    engine: Any, dashboard: dict[str, Any]
-) -> list[dict[str, Any]]:
+async def run_dashboard_widgets(engine: Any, dashboard: dict[str, Any]) -> list[dict[str, Any]]:
     """Render every widget with the VIEWER's permissions (live runs).
 
     Each widget executes through the same run path as the report viewer,

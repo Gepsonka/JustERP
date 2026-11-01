@@ -240,8 +240,7 @@ async def test_expired_run_hides_results(seed: dict[str, Any]) -> None:
         assert created.status_code == 202, created.text
         run_id = UUID(created.json()["run_id"])
         await admin.execute(
-            "UPDATE reporting.report_run SET expires_at = now() - interval '1 day'"
-            " WHERE id = $1",
+            "UPDATE reporting.report_run SET expires_at = now() - interval '1 day' WHERE id = $1",
             run_id,
         )
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
@@ -275,9 +274,7 @@ def test_xlsx_neutralizes_formulas() -> None:
     from openpyxl import load_workbook
 
     values = ["=1+1", "+2", "-3", "@x", "\t=cmd|' /C calc'!A0", "\r=1+1", "Acme", None]
-    rendered = reporting_exports.render_xlsx(
-        ["name"], [{"name": value} for value in values]
-    )
+    rendered = reporting_exports.render_xlsx(["name"], [{"name": value} for value in values])
     import io as _io
 
     workbook = load_workbook(filename=_io.BytesIO(rendered.data))
@@ -321,9 +318,7 @@ async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
             tx = EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"])
             engine = EngineHandle(
                 tx=tx,
-                registries=EngineRegistries(
-                    controllers=ControllerRegistry(), hooks=HookRegistry()
-                ),
+                registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
                 tenant_id=seed["tenant_a"]["tenant_id"],
                 user_id=seed["seller"]["user_id"],
                 roles=("Sales User",),
@@ -403,9 +398,7 @@ async def _create_saved_report(app: Any, body: dict[str, Any]) -> UUID:
     return UUID(response.json()["id"])
 
 
-async def test_export_by_query_name(
-    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
-) -> None:
+async def test_export_by_query_name(seed: dict[str, Any], tmp_path: Any, monkeypatch: Any) -> None:
     """A job that names only ``query_name`` resolves the entity (no 500)."""
     from erp_reporting import query_reports as _queries
 

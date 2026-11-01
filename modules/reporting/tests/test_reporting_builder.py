@@ -185,11 +185,11 @@ async def _ensure_ref_link(admin: asyncpg.Connection, tenant_id: Any) -> str:
     import json as _json
 
     await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS ref uuid")
-    original = await admin.fetchval("SELECT definition::text FROM meta.entity WHERE key = 't99.Widget'")
-    definition = _json.loads(original)
-    definition["fields"].append(
-        {"name": "ref", "type": "link", "label": "Ref", "target": WIDGET}
+    original = await admin.fetchval(
+        "SELECT definition::text FROM meta.entity WHERE key = 't99.Widget'"
     )
+    definition = _json.loads(original)
+    definition["fields"].append({"name": "ref", "type": "link", "label": "Ref", "target": WIDGET})
     await admin.execute(
         "UPDATE meta.entity SET definition = $1::jsonb WHERE key = 't99.Widget'",
         _json.dumps(definition),
@@ -206,8 +206,12 @@ async def _ensure_ref_link(admin: asyncpg.Connection, tenant_id: Any) -> str:
 
 
 async def _drop_ref_link(admin: asyncpg.Connection, original: str) -> None:
-    await admin.execute("UPDATE meta.entity SET definition = $1::jsonb WHERE key = 't99.Widget'", original)
-    await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'ref'")
+    await admin.execute(
+        "UPDATE meta.entity SET definition = $1::jsonb WHERE key = 't99.Widget'", original
+    )
+    await admin.execute(
+        "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'ref'"
+    )
     await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS ref")
     from erp_core.metadata.compiler import invalidate_all_cached
 
@@ -271,10 +275,14 @@ async def test_builder_group_by_unreadable_field_rejected(seed: dict[str, Any]) 
                 measures=[{"measure": "sum", "field": "secret_note"}],
             ),
         ):
-            response = await _post(visitor_app, BUILDER, {"entity": WIDGET, "definition": definition})
+            response = await _post(
+                visitor_app, BUILDER, {"entity": WIDGET, "definition": definition}
+            )
             assert response.status_code == 400, (definition, response.text)
     finally:
-        await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'")
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
+        )
         await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
         from erp_core.metadata.compiler import invalidate_all_cached
 
@@ -404,7 +412,9 @@ async def test_builder_filter_on_hidden_field_matches_list(seed: dict[str, Any])
         assert [row["widget_name"] for row in rows] == ["Acme"]
         assert all("secret_note" not in row for row in rows)
     finally:
-        await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'")
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
+        )
         await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
         from erp_core.metadata.compiler import invalidate_all_cached
 

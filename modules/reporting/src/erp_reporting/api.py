@@ -321,7 +321,9 @@ async def download_report_run(
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )
-    filename, content_type = CONTENT_TYPES.get(str(row["format"]), ("report", "application/octet-stream"))
+    filename, content_type = CONTENT_TYPES.get(
+        str(row["format"]), ("report", "application/octet-stream")
+    )
     url = download_url_for_run(
         s3_settings_from_env(),
         str(row["result_key"]),

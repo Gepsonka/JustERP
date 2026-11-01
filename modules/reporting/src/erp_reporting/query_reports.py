@@ -678,9 +678,7 @@ def _validate_sql(
             if isinstance(node, _exp.Anonymous):
                 name = _func_call_name(node)
             else:
-                name = _AST_FUNC_ALIASES.get(
-                    node.sql_name().lower(), node.sql_name().lower()
-                )
+                name = _AST_FUNC_ALIASES.get(node.sql_name().lower(), node.sql_name().lower())
             if name not in _ALLOWED_FUNCTIONS:
                 raise _fail(f"{source}: sql calls forbidden function {name!r}")
         if isinstance(node, _exp.Table):
@@ -731,9 +729,7 @@ def _check_produced_columns(
         produced = {name.lower() for name in branch.named_selects}
         if "*" in produced:
             continue
-        missing = [
-            column for column in expected_columns if column.lower() not in produced
-        ]
+        missing = [column for column in expected_columns if column.lower() not in produced]
         if missing:
             raise _fail(
                 f"{source}: sql does not produce column {missing[0]!r}"

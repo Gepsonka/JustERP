@@ -66,7 +66,9 @@ function ParamInput({
     id,
     value,
     onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
-    placeholder: parameter.required ? t("reporting.viewer.required") : t("reporting.viewer.optional"),
+    placeholder: parameter.required
+      ? t("reporting.viewer.required")
+      : t("reporting.viewer.optional"),
     "aria-required": parameter.required,
   };
   if (parameter.type === "boolean") {
@@ -156,9 +158,7 @@ export function ReportViewerPage(): JSX.Element {
       .then((reports) => {
         if (!cancelled) {
           const found = reports.find((item) => item.key === key) ?? null;
-          setCatalog(
-            found === null ? null : { title: found.title, parameters: found.parameters },
-          );
+          setCatalog(found === null ? null : { title: found.title, parameters: found.parameters });
         }
       })
       .catch(() => undefined);
@@ -241,7 +241,9 @@ export function ReportViewerPage(): JSX.Element {
   }
 
   const title =
-    catalog?.title ?? savedTitle ?? (reportId !== undefined ? t("reporting.viewer.title") : (key ?? t("reporting.viewer.title")));
+    catalog?.title ??
+    savedTitle ??
+    (reportId !== undefined ? t("reporting.viewer.title") : (key ?? t("reporting.viewer.title")));
   const hasGroups = (payload?.groups ?? []).length > 0;
   const chartKind: ReportChartKind | null = view === "table" || !hasGroups ? null : view;
   const singleFigure =
@@ -255,11 +257,7 @@ export function ReportViewerPage(): JSX.Element {
         {title}
       </h1>
       <p role="status" aria-live="polite" className="sr-only">
-        {running
-          ? t("reporting.runs.running")
-          : exporting
-            ? t("reporting.viewer.exporting")
-            : ""}
+        {running ? t("reporting.runs.running") : exporting ? t("reporting.viewer.exporting") : ""}
       </p>
       {catalog !== null && catalog.parameters.length > 0 && (
         <form
@@ -350,13 +348,19 @@ export function ReportViewerPage(): JSX.Element {
         </p>
       )}
       {payload !== null && chartKind === null && (
-        <ReportResultTable payload={payload} title={title} measureLabels={measureLabelsOf(payload)} />
+        <ReportResultTable
+          payload={payload}
+          title={title}
+          measureLabels={measureLabelsOf(payload)}
+        />
       )}
       {payload !== null && chartKind !== null && (
         <ReportChart payload={payload} kind={chartKind} title={title} />
       )}
       {typeof singleFigure === "number" ||
-      (typeof singleFigure === "string" && singleFigure.trim() !== "" && !Number.isNaN(Number(singleFigure))) ? (
+      (typeof singleFigure === "string" &&
+        singleFigure.trim() !== "" &&
+        !Number.isNaN(Number(singleFigure))) ? (
         <NumberCard title={title} figure={singleFigure} />
       ) : null}
     </div>

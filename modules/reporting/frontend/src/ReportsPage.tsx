@@ -9,12 +9,7 @@ import { useNavigate } from "react-router-dom";
 import { BarChart3, FilePlus2, Play } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
-import {
-  apiFetch,
-  fetchQueryReports,
-  type QueryReport,
-  type SavedReport,
-} from "./reportingApi.js";
+import { apiFetch, fetchQueryReports, type QueryReport, type SavedReport } from "./reportingApi.js";
 
 async function fetchSavedReports(): Promise<SavedReport[]> {
   const response = await apiFetch("/api/v1/resource/reporting.Report?limit=100");

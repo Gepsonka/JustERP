@@ -78,16 +78,13 @@ export function ReportBuilderPage(): JSX.Element {
       .map((row) => ({
         field: row.field.trim(),
         op: row.op,
-        value:
-          row.op === "in" ? parseList(row.value).map(parseScalar) : parseScalar(row.value),
+        value: row.op === "in" ? parseList(row.value).map(parseScalar) : parseScalar(row.value),
       }));
     if (conditions.length === 1) body.filters = conditions[0];
     else if (conditions.length > 1) body.filters = { and: conditions };
     if (groupBy.trim() !== "") {
       body.group_by = groupBy.trim();
-      body.measures = [
-        measure === "count" ? { measure } : { measure, field: measureField.trim() },
-      ];
+      body.measures = [measure === "count" ? { measure } : { measure, field: measureField.trim() }];
     }
     return body;
   }
@@ -121,7 +118,8 @@ export function ReportBuilderPage(): JSX.Element {
           allowed_roles: [],
         }),
       });
-      if (!response.ok) throw new Error(`${t("reporting.builder.save_failed")}: HTTP ${response.status}`);
+      if (!response.ok)
+        throw new Error(`${t("reporting.builder.save_failed")}: HTTP ${response.status}`);
       const created = (await response.json()) as { id?: string };
       if (typeof created.id === "string")
         navigate(`/reporting/view/${encodeURIComponent(created.id)}`);
@@ -225,10 +223,7 @@ export function ReportBuilderPage(): JSX.Element {
         <div className="space-y-2">
           <Label htmlFor="builder-measure">{t("reporting.builder.measures")}</Label>
           <div className="flex gap-2">
-            <Select
-              value={measure}
-              onValueChange={(value) => setMeasure(value as typeof measure)}
-            >
+            <Select value={measure} onValueChange={(value) => setMeasure(value as typeof measure)}>
               <SelectTrigger id="builder-measure">
                 <SelectValue />
               </SelectTrigger>
@@ -259,7 +254,11 @@ export function ReportBuilderPage(): JSX.Element {
         </div>
         <div className="space-y-2">
           <Label htmlFor="builder-title">{t("reporting.builder.report_title")}</Label>
-          <Input id="builder-title" value={title} onChange={(event) => setTitle(event.target.value)} />
+          <Input
+            id="builder-title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+          />
         </div>
       </div>
       <div className="flex gap-2">
@@ -277,7 +276,13 @@ export function ReportBuilderPage(): JSX.Element {
           {error}
         </p>
       )}
-      {payload !== null && <ReportResultTable payload={payload} title={title} measureLabels={measureLabelsOf(payload)} />}
+      {payload !== null && (
+        <ReportResultTable
+          payload={payload}
+          title={title}
+          measureLabels={measureLabelsOf(payload)}
+        />
+      )}
     </div>
   );
 }

@@ -224,7 +224,6 @@ export function toNumberFigure(payload: ReportPayload): number | string | null {
   return typeof value === "number" || typeof value === "string" ? value : null;
 }
 
-
 /** Human labels for grouped measure columns (`sum(total)` over bare `Value 1`). */
 export function measureLabelsOf(payload: ReportPayload): string[] | undefined {
   if (!payload.measures || payload.measures.length === 0) return undefined;

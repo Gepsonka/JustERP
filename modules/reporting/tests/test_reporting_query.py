@@ -735,9 +735,7 @@ def test_allowlisted_functions_validate(repo: Any) -> None:
         ("jsonb_build_object", "jsonb_build_object('a', 1)"),
     ],
 )
-def test_every_allowlisted_function_validates(
-    function: str, call: str, repo: Any
-) -> None:
+def test_every_allowlisted_function_validates(function: str, call: str, repo: Any) -> None:
     """Every allowlisted name validates with a realistic call.
 
     sqlglot parses several of these to its own canonical node names;
@@ -770,8 +768,6 @@ async def test_readonly_transaction_rejects_writes(
     """A report that writes fails in the read-only transaction (proves it)."""
     import dataclasses
 
-    from erp_reporting import query_reports as _reports
-
     admin = await _admin()
     try:
         # A volatile function that writes: the call survives the wrapper
@@ -790,7 +786,7 @@ async def test_readonly_transaction_rejects_writes(
             sql="SELECT r53_bump(CAST(:tenant_id AS uuid)) AS id",
         )
         async with admin.transaction():
-            with pytest.raises(Exception, match="(?i)read.only"):
+            with pytest.raises(Exception, match=r"(?i)read.only"):
                 await run_report_direct(
                     admin,
                     write,
@@ -800,9 +796,7 @@ async def test_readonly_transaction_rejects_writes(
                 )
         # The failed report wrote no row.
         assert (
-            await admin.fetchval(
-                "SELECT COUNT(*) FROM t99.widget WHERE widget_name = 'Sneaky'"
-            )
+            await admin.fetchval("SELECT COUNT(*) FROM t99.widget WHERE widget_name = 'Sneaky'")
             == 0
         )
     finally:
@@ -816,8 +810,6 @@ async def test_statement_timeout_aborts_slow_reports(
     """A report slower than the statement timeout is aborted (proves it)."""
     import dataclasses
 
-    from erp_reporting import query_reports as _reports
-
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Slow")
@@ -826,9 +818,9 @@ async def test_statement_timeout_aborts_slow_reports(
             base,
             sql="SELECT id, pg_sleep(1) FROM t99.widget WHERE tenant_id = :tenant_id",
         )
-        monkeypatch.setattr(_reports, "QUERY_TIMEOUT_MS", 50)
+        monkeypatch.setattr(reports, "QUERY_TIMEOUT_MS", 50)
         async with admin.transaction():
-            with pytest.raises(Exception, match="(?i)cancel|timeout|statement"):
+            with pytest.raises(Exception, match=r"(?i)cancel|timeout|statement"):
                 await run_report_direct(
                     admin,
                     slow,
@@ -844,13 +836,11 @@ async def test_row_cap_truncates_large_reports(
     seed: dict[str, Any], repo: Any, monkeypatch: Any
 ) -> None:
     """More rows than the cap come back truncated (proves the row cap)."""
-    from erp_reporting import query_reports as _reports
-
     admin = await _admin()
     try:
         for index in range(7):
             await make_widget(admin, seed["tenant_a"]["tenant_id"], f"W-{index}")
-        monkeypatch.setattr(_reports, "QUERY_MAX_ROWS", 5)
+        monkeypatch.setattr(reports, "QUERY_MAX_ROWS", 5)
         report = _validate()
         async with admin.transaction():
             payload = await run_report_direct(
@@ -876,8 +866,7 @@ def test_allowlist_gates_calls(repo: Any, monkeypatch: Any) -> None:
         _validate(
             columns=["id", "n"],
             record_id_column="id",
-            sql="SELECT id, count(*) AS n FROM t99.widget"
-            " WHERE tenant_id = :tenant_id GROUP BY id",
+            sql="SELECT id, count(*) AS n FROM t99.widget WHERE tenant_id = :tenant_id GROUP BY id",
         )
 
 
@@ -937,7 +926,9 @@ async def test_nul_byte_param_rejected(
         write_query_repo(tmp_path, WIDGET_SQL)
         monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
         app = app_for(seed["tenant_a"])
-        nul = await _post(app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {"status": "a\x00b"}})
+        nul = await _post(
+            app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {"status": "a\x00b"}}
+        )
         assert nul.status_code == 400, nul.text
         assert "NUL" in nul.text
     finally:
