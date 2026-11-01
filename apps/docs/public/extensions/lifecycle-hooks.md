@@ -113,5 +113,12 @@ submitted.
 Workflow transitions whose target state moves `docstatus` run the same
 submit/cancel hooks, and the form lists every transition the caller may
 take from the current state next to the lifecycle actions — no frontend
-code needed. Buttons beyond the lifecycle (module-contributed actions)
+code needed. Transitions run immediately (only ones needing a comment
+open a dialog); buttons beyond the lifecycle (module-contributed actions)
 are a separate planned extension point (ticket #273).
+
+Submit and Cancel act purely on `docstatus`: they never consult a
+workflow. A workflow whose states carry `docstatus` moves it only
+through its own transitions — plain `submit` on such an entity would
+bypass the approval flow, so gate it with transition roles instead of
+relying on the lifecycle buttons.

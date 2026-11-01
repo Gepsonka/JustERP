@@ -121,21 +121,24 @@ delivery and receipt style documents use the lifecycle.
 
 - **State badge.** The form header shows the document state — _Draft_,
   _Submitted_ or _Cancelled_ — next to any approval-flow stage. The
-  badge refreshes with every action, so it never goes stale. An amended
-draft links back with _Amended from …_.
-- **Submit.** The primary action on a saved draft. A confirmation dialog
+  badge refreshes with every action, so it never goes stale. (An
+  "amended from" link back to the cancelled original is planned.)
+- **Submit.** The primary action on a saved draft, shown only when the
+  document's metadata grants you the submit right. A confirmation dialog
   states what submitting will post; unsaved changes are saved first as
   one explicit step. While the form has validation errors, Submit stays
   disabled with the reason.
-- **Cancel.** Offered on submitted documents behind a destructive
-  confirmation. A reason is optional and is stored as a comment with the
-  record.
-- **Amend.** Offered on cancelled documents; it creates the amended
-  draft and opens it. The cancelled original stays read-only.
+- **Cancel.** Offered on submitted documents with the cancel right,
+  behind a destructive confirmation. A reason is optional and is stored
+  as a comment with the record.
+- **Amend.** Offered on cancelled documents with the create right; it
+  creates the amended draft and opens it. The cancelled original stays
+  read-only.
 - **Read-only presentation.** Submitted and cancelled documents render
   read-only except the fields the document type allows to change after
-  submit. Only the actions the document state and your permissions allow
-  are shown.
+  submit. The server re-checks every action, so anything the metadata
+  cannot promise (record rules, shares) is refused with a message when
+  clicked instead of showing.
 - **Conflicts.** If someone else changed the record first, the action
   changes nothing and the banner **This record was changed by someone
   else.** appears — reload, then try again. A failed network request
