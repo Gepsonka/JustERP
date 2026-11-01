@@ -62,6 +62,9 @@ importers:
       '@justerp/module-core':
         specifier: workspace:*
         version: link:../../modules/core/frontend
+      '@justerp/module-printing':
+        specifier: workspace:*
+        version: link:../../modules/printing/frontend
       '@justerp/ui':
         specifier: workspace:*
         version: link:../../packages/ui
