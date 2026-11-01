@@ -275,7 +275,14 @@ export function AppRoutes(): JSX.Element {
  */
 export function App(): JSX.Element {
   if (import.meta.env.DEV && window.location.search.includes("gallery")) {
-    return <WidgetGallery />;
+    // The gallery's labels go through the i18n API like every screen.
+    return (
+      <AuthProvider>
+        <I18nSetup>
+          <WidgetGallery />
+        </I18nSetup>
+      </AuthProvider>
+    );
   }
   // Last resort: the whole app crashed. The fallback offers a Reload —
   // per-route boundaries above handle everything below this line.
