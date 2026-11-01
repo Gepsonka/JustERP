@@ -1,0 +1,29 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Dashboard (issue #53): a titled layout of widgets. Each widget binds a
+# saved report (or a query report) plus a column mapping to a number card
+# or a chart (bar, line, pie via Recharts). Widgets render from live
+# report runs with the VIEWER's permissions: a shared dashboard shows
+# each viewer only the rows they may read.
+entity: Dashboard
+module: reporting
+table: reporting.dashboard
+label: Dashboard
+submittable: false
+naming:
+  series: "DSH-.#####"
+title_field: title
+search_fields: [name, title]
+fields:
+  - name: title
+    type: data
+    label: Title
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: layout
+    type: json
+    label: Layout
+    required: true
+  - name: allowed_roles
+    type: json
+    label: Allowed roles

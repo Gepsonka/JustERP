@@ -1,0 +1,14 @@
+# yaml-language-server: $schema=../../../../schemas/view.schema.json
+# Reports list view (ARCHITECTURE.md §7.4).
+view: Report.list
+entity: reporting.Report
+type: list
+layout:
+  - table:
+      id: tbl_reports
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_title, field: title }
+      - column: { id: c_kind, field: kind }
+      - column: { id: c_entity_key, field: entity_key }

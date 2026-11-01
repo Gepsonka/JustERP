@@ -25,6 +25,7 @@ members = [
     "justerp-module-notifications",
     "justerp-module-printing",
     "justerp-module-purchasing",
+    "justerp-module-reporting",
     "justerp-module-sales",
     "justerp-module-webhooks",
 ]
@@ -1338,6 +1339,17 @@ source = { editable = "modules/printing" }
 name = "justerp-module-purchasing"
 version = "0.1.0"
 source = { editable = "modules/purchasing" }
+
+[[package]]
+name = "justerp-module-reporting"
+version = "0.1.0"
+source = { editable = "modules/reporting" }
+dependencies = [
+    { name = "openpyxl" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "openpyxl", specifier = ">=3.1.5" }]
 
 [[package]]
 name = "justerp-module-sales"
