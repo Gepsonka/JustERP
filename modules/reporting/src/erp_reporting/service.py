@@ -153,6 +153,162 @@ def check_dashboard_visible(engine: Any, dashboard: dict[str, Any]) -> None:
     _check_allowed_roles(engine, dashboard)
 
 
+#: Widget kinds a dashboard may bind (bar/line/pie render via Recharts).
+WIDGET_KINDS: frozenset[str] = frozenset({"number", "bar", "line", "pie"})
+
+#: Most widgets on one dashboard (server-side bound, §18 performance).
+DASHBOARD_MAX_WIDGETS = 24
+
+
+def validate_dashboard_layout(layout: Any) -> list[dict[str, Any]]:
+    """Validate a dashboard layout (widget ids unique, sources exclusive)."""
+    if not isinstance(layout, dict):
+        raise errors.ValidationError(
+            "Dashboard layout must be an object",
+            field_errors=[{"field": "layout", "message": "layout must be an object"}],
+        )
+    widgets = layout.get("widgets", [])
+    if not isinstance(widgets, list) or len(widgets) > DASHBOARD_MAX_WIDGETS:
+        raise errors.ValidationError(
+            "Dashboard layout needs a 'widgets' list of at most"
+            f" {DASHBOARD_MAX_WIDGETS}",
+            field_errors=[{"field": "layout", "message": "at most 24 widgets"}],
+        )
+    seen: set[str] = set()
+    cleaned: list[dict[str, Any]] = []
+    for widget in widgets:
+        if not isinstance(widget, dict):
+            raise errors.ValidationError(
+                "Dashboard widgets must be objects",
+                field_errors=[{"field": "layout", "message": "widgets must be objects"}],
+            )
+        wid = widget.get("id")
+        if not isinstance(wid, str) or not wid or wid in seen:
+            raise errors.ValidationError(
+                "Dashboard widgets need unique string ids",
+                field_errors=[{"field": "layout", "message": "widget ids must be unique"}],
+            )
+        seen.add(wid)
+        if widget.get("kind") not in WIDGET_KINDS:
+            raise errors.ValidationError(
+                f"Invalid widget kind {widget.get('kind')!r}: must be number, bar, line or pie",
+                field_errors=[{"field": "layout", "message": "unknown widget kind"}],
+            )
+        sources = [
+            bool(widget.get("report_id")),
+            bool(widget.get("query_name")),
+            bool(widget.get("definition")),
+        ]
+        if sum(sources) != 1:
+            raise errors.ValidationError(
+                "A widget binds exactly one of report_id, query_name or definition",
+                field_errors=[{"field": "layout", "message": "exactly one widget source"}],
+            )
+        if widget.get("definition") is not None and not isinstance(
+            widget.get("entity_key"), str
+        ):
+            raise errors.ValidationError(
+                "Ad-hoc widgets need an 'entity_key'",
+                field_errors=[{"field": "layout", "message": "entity_key is required"}],
+            )
+        cleaned.append(
+            {
+                "id": wid,
+                "title": str(widget.get("title", "")),
+                "kind": widget.get("kind"),
+                "report_id": widget.get("report_id"),
+                "query_name": widget.get("query_name"),
+                "entity_key": widget.get("entity_key", ""),
+                "definition": widget.get("definition"),
+                "params": widget.get("params")
+                if isinstance(widget.get("params"), dict)
+                else {},
+                "label_column": widget.get("label_column", "label"),
+                "value_column": widget.get("value_column", "value"),
+                "x": widget.get("x", 0),
+                "y": widget.get("y", 0),
+                "w": widget.get("w", 6),
+                "h": widget.get("h", 4),
+            }
+        )
+    return cleaned
+
+
+def _parse_report_id(raw: Any) -> UUID:
+    """Parse a widget's ``report_id`` (malformed ids are 400, never 500)."""
+    try:
+        return UUID(str(raw))
+    except (ValueError, AttributeError, TypeError) as exc:
+        raise errors.ValidationError(
+            f"Invalid report_id {raw!r}: must be a UUID",
+            field_errors=[{"field": "layout", "message": "report_id must be a UUID"}],
+        ) from exc
+
+
+async def run_dashboard_widgets(
+    engine: Any, dashboard: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Render every widget with the VIEWER's permissions (live runs).
+
+    Each widget executes through the same run path as the report viewer,
+    so a dashboard shared with someone shows only what that viewer may
+    read; a widget whose source the viewer cannot read fails
+    individually (``{"error": ...}``) without hiding the other widgets.
+    Every widget runs inside its own savepoint: a database error in one
+    widget rolls back only that widget, never its siblings.
+    """
+    import json as _json
+
+    check_dashboard_visible(engine, dashboard)
+    layout = dashboard.get("layout") or {}
+    if isinstance(layout, str):
+        layout = _json.loads(layout)
+    rendered: list[dict[str, Any]] = []
+    for widget in validate_dashboard_layout(layout):
+        try:
+            async with engine.tx.connection.transaction():
+                if widget["report_id"] is not None:
+                    payload = await run_now(
+                        engine,
+                        report_id=_parse_report_id(widget["report_id"]),
+                        params=dict(widget["params"]),
+                    )
+                elif widget["query_name"] is not None:
+                    payload = await run_now(
+                        engine,
+                        query_name=str(widget["query_name"]),
+                        params=dict(widget["params"]),
+                    )
+                else:
+                    payload = await run_now(
+                        engine,
+                        entity_key=str(widget["entity_key"]),
+                        definition=dict(widget["definition"] or {}),
+                        params=dict(widget["params"]),
+                    )
+        except (errors.NotFound, errors.PermissionDenied, errors.ValidationError) as exc:
+            rendered.append(
+                {
+                    "id": widget["id"],
+                    "title": widget["title"],
+                    "kind": widget["kind"],
+                    "result": None,
+                    "error": str(exc),
+                }
+            )
+        else:
+            rendered.append(
+                {
+                    "id": widget["id"],
+                    "title": widget["title"],
+                    "kind": widget["kind"],
+                    "result": payload,
+                    "error": None,
+                }
+            )
+    return rendered
+
+
 async def create_run(
     engine: Any,
     *,

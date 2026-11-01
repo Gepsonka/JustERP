@@ -50,7 +50,7 @@ export function ReportsPage(): JSX.Element {
   }, []);
 
   return (
-    <main aria-labelledby="reports-title" className="space-y-6 p-6">
+    <div aria-labelledby="reports-title" className="space-y-6 p-6">
       <div className="flex items-center justify-between">
         <h1 id="reports-title" className="text-2xl font-semibold">
           {t("reporting.reports.title")}
@@ -111,6 +111,6 @@ export function ReportsPage(): JSX.Element {
           ))}
         </ul>
       </section>
-    </main>
+    </div>
   );
 }

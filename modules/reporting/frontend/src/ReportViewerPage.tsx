@@ -1,13 +1,13 @@
 /**
  * Report viewer page (issue #53): runs a saved report or a query report
  * with the viewer's permissions, toggles table and chart, and exports
- * through the run-job endpoints (CSV, XLSX; PDF is gated server-side on
- * the printing feature). Query parameters render as a small form from
- * the report's declared types.
+ * through the run-job endpoints (CSV, XLSX). Query parameters render as
+ * a typed form from the report's declared types; runs fire on submit
+ * (never per keystroke) with the previous run aborted.
  */
-import { useCallback, useEffect, useState, type JSX } from "react";
+import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
-import { BarChart3, Download, Table2 } from "lucide-react";
+import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
 import {
@@ -17,7 +17,7 @@ import {
   runQueryReport,
   runSavedReport,
   startRun,
-  type QueryReport,
+  type QueryParameter,
   type ReportPayload,
 } from "./reportingApi.js";
 import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
@@ -32,25 +32,115 @@ function downloadHref(url: string): void {
   anchor.remove();
 }
 
+function coerceParam(parameter: QueryParameter, raw: string): unknown {
+  if (raw === "") return null;
+  if (parameter.type === "int") {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isSafeInteger(parsed) || String(parsed) !== raw.trim()) {
+      throw new Error(`Parameter ${parameter.name} must be an integer`);
+    }
+    return parsed;
+  }
+  if (parameter.type === "decimal") {
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) throw new Error(`Parameter ${parameter.name} must be a number`);
+    return raw;
+  }
+  if (parameter.type === "boolean") return raw === "true";
+  return raw;
+}
+
+function ParamInput({
+  parameter,
+  value,
+  onChange,
+}: {
+  parameter: QueryParameter;
+  value: string;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  const { t } = useI18n();
+  const id = `param-${parameter.name}`;
+  const shared = {
+    id,
+    value,
+    onChange: (event: React.ChangeEvent<HTMLInputElement>) => onChange(event.target.value),
+    placeholder: parameter.required ? t("reporting.viewer.required") : t("reporting.viewer.optional"),
+    "aria-required": parameter.required,
+  };
+  if (parameter.type === "boolean") {
+    return (
+      <div className="flex items-center gap-2">
+        <input
+          id={id}
+          type="checkbox"
+          checked={value === "true"}
+          onChange={(event) => onChange(event.target.checked ? "true" : "false")}
+          aria-required={parameter.required}
+        />
+        <Label htmlFor={id}>{parameter.name}</Label>
+      </div>
+    );
+  }
+  if (parameter.type === "int" || parameter.type === "decimal") {
+    return (
+      <div className="space-y-1">
+        <Label htmlFor={id}>{parameter.name}</Label>
+        <Input {...shared} inputMode="decimal" />
+      </div>
+    );
+  }
+  if (parameter.type === "date") {
+    return (
+      <div className="space-y-1">
+        <Label htmlFor={id}>{parameter.name}</Label>
+        <Input {...shared} type="date" />
+      </div>
+    );
+  }
+  if (parameter.type === "datetime") {
+    return (
+      <div className="space-y-1">
+        <Label htmlFor={id}>{parameter.name}</Label>
+        <Input {...shared} type="datetime-local" />
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      <Label htmlFor={id}>{parameter.name}</Label>
+      <Input {...shared} type="text" />
+    </div>
+  );
+}
+
 export function ReportViewerPage(): JSX.Element {
   const { t } = useI18n();
   const params = useParams();
   const reportId = params.id;
   const key = params.key;
-  const [catalog, setCatalog] = useState<QueryReport | null>(null);
+  const [catalog, setCatalog] = useState<{ title: string; parameters: QueryParameter[] } | null>(
+    null,
+  );
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [payload, setPayload] = useState<ReportPayload | null>(null);
   const [view, setView] = useState<"table" | ReportChartKind>("table");
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     if (key === undefined) return;
     let cancelled = false;
     fetchQueryReports()
       .then((reports) => {
-        if (!cancelled) setCatalog(reports.find((item) => item.key === key) ?? null);
+        if (!cancelled) {
+          const found = reports.find((item) => item.key === key) ?? null;
+          setCatalog(
+            found === null ? null : { title: found.title, parameters: found.parameters },
+          );
+        }
       })
       .catch(() => undefined);
     return () => {
@@ -59,40 +149,56 @@ export function ReportViewerPage(): JSX.Element {
   }, [key]);
 
   const run = useCallback(async () => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
     setRunning(true);
     setError(null);
     try {
       const parsed: Record<string, unknown> = {};
-      for (const [name, raw] of Object.entries(paramValues)) {
-        parsed[name] = raw === "" ? null : raw;
+      for (const parameter of catalog?.parameters ?? []) {
+        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "");
       }
-      if (reportId !== undefined) {
-        setPayload(await runSavedReport(reportId, parsed));
-      } else if (key !== undefined) {
-        setPayload(await runQueryReport(key, parsed));
-      }
+      const result =
+        reportId !== undefined
+          ? await runSavedReport(reportId, parsed, controller.signal)
+          : key !== undefined
+            ? await runQueryReport(key, parsed, controller.signal)
+            : null;
+      if (!controller.signal.aborted) setPayload(result);
     } catch (err) {
-      setPayload(null);
-      setError(err instanceof Error ? err.message : "Run failed");
+      if (!controller.signal.aborted) {
+        setPayload(null);
+        setError(err instanceof Error ? err.message : t("reporting.viewer.run_failed"));
+      }
     } finally {
-      setRunning(false);
+      if (!controller.signal.aborted) setRunning(false);
     }
-  }, [reportId, key, paramValues]);
+  }, [reportId, key, paramValues, catalog, t]);
 
+  // Initial load only: later runs fire from the form submit.
+  const initialKey = `${reportId ?? ""}:${key ?? ""}`;
   useEffect(() => {
     void run();
-  }, [run]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialKey]);
 
-  async function exportFile(format: "csv" | "xlsx" | "pdf"): Promise<void> {
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  async function exportFile(format: "csv" | "xlsx"): Promise<void> {
     setExporting(true);
     setError(null);
     try {
+      const parsed: Record<string, unknown> = {};
+      for (const parameter of catalog?.parameters ?? []) {
+        parsed[parameter.name] = coerceParam(parameter, paramValues[parameter.name] ?? "");
+      }
       const started = await startRun({
         kind: "export",
         format,
         report_id: reportId,
         query_name: key,
-        params: paramValues,
+        params: parsed,
       });
       for (let attempt = 0; attempt < 60; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -103,27 +209,38 @@ export function ReportViewerPage(): JSX.Element {
           return;
         }
         if (status.status === "failed") {
-          setError(status.error ?? "Export failed");
+          setError(status.error ?? t("reporting.viewer.export_failed"));
           return;
         }
       }
-      setError("Export timed out — check the run status later.");
+      setError(t("reporting.viewer.export_timeout"));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Export failed");
+      setError(err instanceof Error ? err.message : t("reporting.viewer.export_failed"));
     } finally {
       setExporting(false);
     }
   }
 
-  const title = catalog?.title ?? (reportId !== undefined ? "Report" : (key ?? "Report"));
-  const chartKind: ReportChartKind | null =
-    view === "table" || (payload?.groups ?? []).length === 0 ? null : view;
+  const title = catalog?.title ?? (reportId !== undefined ? t("reporting.viewer.title") : (key ?? t("reporting.viewer.title")));
+  const hasGroups = (payload?.groups ?? []).length > 0;
+  const chartKind: ReportChartKind | null = view === "table" || !hasGroups ? null : view;
+  const singleFigure =
+    payload !== null && !hasGroups && payload.rows.length === 1 && payload.columns.length === 1
+      ? payload.rows[0]?.[payload.columns[0]?.name ?? ""]
+      : null;
 
   return (
-    <main aria-labelledby="viewer-title" className="space-y-4 p-6">
+    <div aria-labelledby="viewer-title" className="space-y-4 p-6">
       <h1 id="viewer-title" className="text-2xl font-semibold">
         {title}
       </h1>
+      <p role="status" aria-live="polite" className="sr-only">
+        {running
+          ? t("reporting.runs.running")
+          : exporting
+            ? t("reporting.viewer.exporting")
+            : ""}
+      </p>
       {catalog !== null && catalog.parameters.length > 0 && (
         <form
           aria-label={t("reporting.viewer.parameters")}
@@ -134,21 +251,20 @@ export function ReportViewerPage(): JSX.Element {
           }}
         >
           {catalog.parameters.map((parameter) => (
-            <div key={parameter.name} className="space-y-1">
-              <Label htmlFor={`param-${parameter.name}`}>{parameter.name}</Label>
-              <Input
-                id={`param-${parameter.name}`}
-                value={paramValues[parameter.name] ?? ""}
-                onChange={(event) =>
-                  setParamValues((previous) => ({
-                    ...previous,
-                    [parameter.name]: event.target.value,
-                  }))
-                }
-                placeholder={parameter.required ? "required" : "optional"}
-              />
-            </div>
+            <ParamInput
+              key={parameter.name}
+              parameter={parameter}
+              value={paramValues[parameter.name] ?? (parameter.type === "boolean" ? "false" : "")}
+              onChange={(value) =>
+                setParamValues((previous) => ({ ...previous, [parameter.name]: value }))
+              }
+            />
           ))}
+          <div className="flex items-end">
+            <Button type="submit" disabled={running}>
+              {t("reporting.viewer.run")}
+            </Button>
+          </div>
         </form>
       )}
       <div
@@ -156,21 +272,41 @@ export function ReportViewerPage(): JSX.Element {
         role="toolbar"
         aria-label={t("reporting.viewer.actions")}
       >
-        <Button variant={view === "table" ? "default" : "outline"} onClick={() => setView("table")}>
+        <Button
+          variant={view === "table" ? "default" : "outline"}
+          aria-pressed={view === "table"}
+          onClick={() => setView("table")}
+        >
           <Table2 className="size-4" aria-hidden />
           {t("reporting.viewer.table")}
         </Button>
-        {(["bar", "line", "pie"] as const).map((kind) => (
-          <Button
-            key={kind}
-            variant={view === kind ? "default" : "outline"}
-            onClick={() => setView(kind)}
-            disabled={(payload?.groups ?? []).length === 0}
-          >
-            <BarChart3 className="size-4" aria-hidden />
-            {t(`reporting.viewer.${kind}`)}
-          </Button>
-        ))}
+        <Button
+          variant={view === "bar" ? "default" : "outline"}
+          aria-pressed={view === "bar"}
+          onClick={() => setView("bar")}
+          disabled={!hasGroups}
+        >
+          <BarChart3 className="size-4" aria-hidden />
+          {t("reporting.viewer.bar")}
+        </Button>
+        <Button
+          variant={view === "line" ? "default" : "outline"}
+          aria-pressed={view === "line"}
+          onClick={() => setView("line")}
+          disabled={!hasGroups}
+        >
+          <LineChart className="size-4" aria-hidden />
+          {t("reporting.viewer.line")}
+        </Button>
+        <Button
+          variant={view === "pie" ? "default" : "outline"}
+          aria-pressed={view === "pie"}
+          onClick={() => setView("pie")}
+          disabled={!hasGroups}
+        >
+          <PieChart className="size-4" aria-hidden />
+          {t("reporting.viewer.pie")}
+        </Button>
         <Button
           variant="outline"
           onClick={() => void exportFile("csv")}
@@ -199,17 +335,10 @@ export function ReportViewerPage(): JSX.Element {
       {payload !== null && chartKind !== null && (
         <ReportChart payload={payload} kind={chartKind} title={title} />
       )}
-      {payload !== null && (payload.groups ?? []).length === 0 && payload.rows.length > 0 && (
-        <NumberCard title={title} figure={totalOf(payload)} />
-      )}
-    </main>
+      {typeof singleFigure === "number" ||
+      (typeof singleFigure === "string" && singleFigure.trim() !== "" && !Number.isNaN(Number(singleFigure))) ? (
+        <NumberCard title={title} figure={singleFigure} />
+      ) : null}
+    </div>
   );
-}
-
-function totalOf(payload: ReportPayload): number | string | null {
-  const row = payload.rows[0];
-  const firstColumn = payload.columns[0]?.name;
-  if (row === undefined || firstColumn === undefined) return null;
-  const value = row[firstColumn];
-  return typeof value === "number" || typeof value === "string" ? value : null;
 }

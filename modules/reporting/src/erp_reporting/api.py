@@ -342,78 +342,6 @@ async def download_report_run(
 # ---------------------------------------------------------------------------
 
 
-_WIDGET_KINDS: frozenset[str] = frozenset({"number", "bar", "line", "pie"})
-
-
-def _validate_dashboard_layout(layout: Any) -> list[dict[str, Any]]:
-    """Validate a dashboard layout (widget ids unique, sources exclusive)."""
-    if not isinstance(layout, dict):
-        raise errors.ValidationError(
-            "Dashboard layout must be an object",
-            field_errors=[{"field": "layout", "message": "layout must be an object"}],
-        )
-    widgets = layout.get("widgets", [])
-    if not isinstance(widgets, list) or len(widgets) > 24:
-        raise errors.ValidationError(
-            "Dashboard layout needs a 'widgets' list of at most 24",
-            field_errors=[{"field": "layout", "message": "at most 24 widgets"}],
-        )
-    seen: set[str] = set()
-    cleaned: list[dict[str, Any]] = []
-    for widget in widgets:
-        if not isinstance(widget, dict):
-            raise errors.ValidationError(
-                "Dashboard widgets must be objects",
-                field_errors=[{"field": "layout", "message": "widgets must be objects"}],
-            )
-        wid = widget.get("id")
-        if not isinstance(wid, str) or not wid or wid in seen:
-            raise errors.ValidationError(
-                "Dashboard widgets need unique string ids",
-                field_errors=[{"field": "layout", "message": "widget ids must be unique"}],
-            )
-        seen.add(wid)
-        if widget.get("kind") not in _WIDGET_KINDS:
-            raise errors.ValidationError(
-                f"Invalid widget kind {widget.get('kind')!r}: must be number, bar, line or pie",
-                field_errors=[{"field": "layout", "message": "unknown widget kind"}],
-            )
-        sources = [
-            bool(widget.get("report_id")),
-            bool(widget.get("query_name")),
-            bool(widget.get("definition")),
-        ]
-        if sum(sources) != 1:
-            raise errors.ValidationError(
-                "A widget binds exactly one of report_id, query_name or definition",
-                field_errors=[{"field": "layout", "message": "exactly one widget source"}],
-            )
-        if widget.get("definition") is not None and not isinstance(widget.get("entity_key"), str):
-            raise errors.ValidationError(
-                "Ad-hoc widgets need an 'entity_key'",
-                field_errors=[{"field": "layout", "message": "entity_key is required"}],
-            )
-        cleaned.append(
-            {
-                "id": wid,
-                "title": str(widget.get("title", "")),
-                "kind": widget.get("kind"),
-                "report_id": widget.get("report_id"),
-                "query_name": widget.get("query_name"),
-                "entity_key": widget.get("entity_key", ""),
-                "definition": widget.get("definition"),
-                "params": widget.get("params") if isinstance(widget.get("params"), dict) else {},
-                "label_column": widget.get("label_column", "label"),
-                "value_column": widget.get("value_column", "value"),
-                "x": widget.get("x", 0),
-                "y": widget.get("y", 0),
-                "w": widget.get("w", 6),
-                "h": widget.get("h", 4),
-            }
-        )
-    return cleaned
-
-
 @router.get("/dashboards/{dashboard_id}")
 async def get_dashboard(
     dashboard_id: UUID,
@@ -433,7 +361,6 @@ async def get_dashboard(
 @router.post("/dashboards/{dashboard_id}/run")
 async def run_dashboard(
     dashboard_id: UUID,
-    request: Request,
     ctx: ReadDashboard,
     tx: TransactionContext,
     registries: RegistriesContext,
@@ -447,54 +374,7 @@ async def run_dashboard(
     """
     from erp_api.resource.read import read_document
 
-    body = await _json_body(request)
-    _ = body
     engine = _engine(ctx, tx, registries)
     dashboard = await read_document(engine, DASHBOARD, dashboard_id)
-    _service.check_dashboard_visible(engine, dashboard)
-    layout = dashboard.get("layout") or {}
-    if isinstance(layout, str):
-        layout = json.loads(layout)
-    widgets = _validate_dashboard_layout(layout)
-    rendered: list[dict[str, Any]] = []
-    for widget in widgets:
-        try:
-            if widget["report_id"] is not None:
-                payload = await _service.run_now(
-                    engine,
-                    report_id=UUID(str(widget["report_id"])),
-                    params=dict(widget["params"]),
-                )
-            elif widget["query_name"] is not None:
-                payload = await _service.run_now(
-                    engine,
-                    query_name=str(widget["query_name"]),
-                    params=dict(widget["params"]),
-                )
-            else:
-                payload = await _service.run_now(
-                    engine,
-                    entity_key=str(widget["entity_key"]),
-                    definition=dict(widget["definition"] or {}),
-                    params=dict(widget["params"]),
-                )
-            rendered.append(
-                {
-                    "id": widget["id"],
-                    "title": widget["title"],
-                    "kind": widget["kind"],
-                    "result": payload,
-                    "error": None,
-                }
-            )
-        except (errors.NotFound, errors.PermissionDenied, errors.ValidationError) as exc:
-            rendered.append(
-                {
-                    "id": widget["id"],
-                    "title": widget["title"],
-                    "kind": widget["kind"],
-                    "result": None,
-                    "error": str(exc),
-                }
-            )
+    rendered = await _service.run_dashboard_widgets(engine, dashboard)
     return JSONResponse(content={"dashboard_id": str(dashboard_id), "widgets": rendered})

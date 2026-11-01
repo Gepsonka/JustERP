@@ -16,7 +16,14 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
-from reporting_helpers import ADMIN_DSN, WIDGET, add_record_rule, app_for, make_widget
+from reporting_helpers import (
+    ADMIN_DSN,
+    WIDGET,
+    WIDGET_SQL,
+    add_record_rule,
+    app_for,
+    make_widget,
+)
 
 pytestmark = pytest.mark.db
 
@@ -36,6 +43,8 @@ async def _request(
             return await client.post(path, json=payload or {})
         if method == "GET":
             return await client.get(path)
+        if method == "PATCH":
+            return await client.patch(path, json=payload or {})
         raise AssertionError(method)
 
 
@@ -72,6 +81,127 @@ async def test_dashboard_renders_widgets_live(seed: dict[str, Any]) -> None:
         widgets = rendered.json()["widgets"]
         assert len(widgets) == 1
         assert widgets[0]["error"] is None
+        assert {row["widget_name"] for row in widgets[0]["result"]["rows"]} == {"Acme"}
+    finally:
+        await admin.close()
+
+
+async def test_dashboard_save_through_api(seed: dict[str, Any]) -> None:
+    """Layout edits save through the generic API with the document version."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            f"{RESOURCE}/reporting.Dashboard",
+            {"title": "Ops", "layout": {"widgets": []}, "allowed_roles": []},
+        )
+        assert created.status_code == 201, created.text
+        dashboard_id = created.json()["id"]
+        version = created.json()["version"]
+        widget = {
+            "id": "w1",
+            "title": "Widgets",
+            "kind": "number",
+            "entity_key": WIDGET,
+            "definition": {"fields": ["widget_name"], "limit": 5},
+            "params": {},
+        }
+        saved = await _request(
+            app,
+            "PATCH",
+            f"{RESOURCE}/reporting.Dashboard/{dashboard_id}",
+            {"layout": {"widgets": [widget]}, "version": version},
+        )
+        assert saved.status_code == 200, saved.text
+        layout = saved.json()["layout"]
+        if isinstance(layout, str):
+            import json as _json
+
+            layout = _json.loads(layout)
+        assert layout["widgets"][0]["id"] == "w1"
+        # Without the version the write is refused (optimistic locking).
+        stale = await _request(
+            app,
+            "PATCH",
+            f"{RESOURCE}/reporting.Dashboard/{dashboard_id}",
+            {"layout": {"widgets": []}},
+        )
+        assert stale.status_code == 400, stale.text
+        # A stale version conflicts instead of silently overwriting.
+        conflict = await _request(
+            app,
+            "PATCH",
+            f"{RESOURCE}/reporting.Dashboard/{dashboard_id}",
+            {"layout": {"widgets": []}, "version": version},
+        )
+        assert conflict.status_code == 409, conflict.text
+    finally:
+        await admin.close()
+
+
+async def test_dashboard_widget_bound_to_saved_report(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            f"{RESOURCE}/reporting.Report",
+            {
+                "title": "Widgets",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": {"fields": ["widget_name"], "limit": 50},
+                "allowed_roles": [],
+            },
+        )
+        assert created.status_code == 201, created.text
+        report_id = created.json()["id"]
+        dashboard_id = await _create_dashboard(
+            app, [{"id": "w1", "title": "W", "kind": "number", "report_id": report_id}]
+        )
+        rendered = await _request(app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run")
+        assert rendered.status_code == 200, rendered.text
+        widgets = rendered.json()["widgets"]
+        assert widgets[0]["error"] is None
+        assert {row["widget_name"] for row in widgets[0]["result"]["rows"]} == {"Acme"}
+    finally:
+        await admin.close()
+
+
+async def test_dashboard_widget_bound_to_query_name(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    from erp_reporting import query_reports as _queries
+    from reporting_helpers import write_query_repo
+
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        write_query_repo(tmp_path, WIDGET_SQL)
+        monkeypatch.setattr(_queries, "_repo_root", lambda: tmp_path)
+        import erp_reporting.service as _service
+
+        monkeypatch.setattr(_service._queries, "_repo_root", lambda: tmp_path)
+        app = app_for(seed["tenant_a"])
+        dashboard_id = await _create_dashboard(
+            app,
+            [
+                {
+                    "id": "w1",
+                    "title": "W",
+                    "kind": "number",
+                    "query_name": "t99.widgets_by_status",
+                }
+            ],
+        )
+        rendered = await _request(app, "POST", f"/api/v1/reporting/dashboards/{dashboard_id}/run")
+        assert rendered.status_code == 200, rendered.text
+        widgets = rendered.json()["widgets"]
+        assert widgets[0]["error"] is None, widgets[0]
         assert {row["widget_name"] for row in widgets[0]["result"]["rows"]} == {"Acme"}
     finally:
         await admin.close()
