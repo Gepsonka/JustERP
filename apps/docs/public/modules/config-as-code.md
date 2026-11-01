@@ -1,6 +1,6 @@
 ---
 title: Moving configuration between environments
-sidebar_position: 6
+sidebar_position: 7
 ---
 
 Tenant configuration — custom fields, form layouts, roles and profiles,
@@ -9,6 +9,11 @@ settings, webhooks and enabled modules — moves between deployments
 `erp` command. Export from staging, review the diff, apply to
 production: setups become repeatable instead of click-ops that nobody
 wrote down.
+
+Configuration as code ships in the optional `config_as_code` module
+(`standard` includes it; `minimal` has no `erp config` commands and no
+config endpoints). A tenant that has not enabled the module has no
+config routes — they answer `404` exactly like an unknown path.
 
 Only **Tenant Admins** can export or apply: the tenant always comes from
 your login, so you can never export or overwrite another tenant.

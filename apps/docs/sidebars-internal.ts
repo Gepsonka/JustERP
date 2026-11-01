@@ -17,6 +17,7 @@ const sidebars: SidebarsConfig = {
         "contributing/error-boundaries",
         "contributing/upgrade-tests",
         "contributing/adding-a-config-kind",
+        "contributing/adding-a-cli-command",
       ],
     },
     {

@@ -1,11 +1,11 @@
 ---
 title: Configuration format reference
-sidebar_position: 7
+sidebar_position: 8
 ---
 
 Reference for the configuration-as-code directory that `erp config
 export` writes and `erp config apply` reads (see [Moving configuration
-between environments](./moving-configuration.md)). The format version
+between environments](./config-as-code.md)). The format version
 today is `1`; documents carrying another `format_version` are rejected.
 
 ## Layout

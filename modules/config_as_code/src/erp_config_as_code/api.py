@@ -51,7 +51,7 @@ from erp_config_as_code.files import to_document
 #: §10.6): authentication, tenant scoping, rate limits and the per-tenant
 #: enablement guard come from the mount itself, so routes only declare
 #: their own permission grants.
-router = APIRouter(tags=["config"], dependencies=[Depends(require_rate_limit)])
+router = APIRouter(dependencies=[Depends(require_rate_limit)])
 
 _ADMIN_ROLE: Final = "Tenant Admin"
 
