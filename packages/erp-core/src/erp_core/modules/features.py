@@ -33,6 +33,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -47,6 +48,7 @@ from erp_core.modules.manifest import (
 )
 
 __all__ = [
+    "FEATURE_CACHE_TTL_SECONDS",
     "AvailabilityProbe",
     "DegradationEntry",
     "EnabledLoader",
@@ -84,8 +86,14 @@ _warned_log_features: set[tuple[str | None, str]] = set()
 _process_registry: FeatureRegistry | None = None
 _process_manifests: dict[str, ModuleManifest] | None = None
 
-#: Availability cache: ``(tenant_id, feature) -> (generation, status)``.
-_status_cache: dict[tuple[str, str], tuple[int, FeatureStatus]] = {}
+#: How long a cached verdict stays valid. A module enabled, disabled or reconfigured by another
+#: process (the CLI, another API replica, a worker) cannot invalidate this process's cache, so the
+#: TTL bounds how stale a verdict gets; in-process changes still invalidate at once
+#: (:func:`invalidate_feature_cache`).
+FEATURE_CACHE_TTL_SECONDS: float = 15.0
+
+#: Availability cache: ``(tenant_id, feature) -> (generation, expires_at, status)``.
+_status_cache: dict[tuple[str, str], tuple[int, float, FeatureStatus]] = {}
 _cache_generation: int = 0
 
 #: Provider of a feature: ``fn`` runs the capability (``None`` for
@@ -337,7 +345,8 @@ async def resolve_feature_status(
     tenant (the kernel always is), and its ``available_when`` checks plus
     its Python probe all pass. Results are cached per process and tenant;
     call :func:`invalidate_feature_cache` when enablement or
-    configuration changes.
+    configuration changes in this process; changes made by other processes
+    show up after ``FEATURE_CACHE_TTL_SECONDS``.
 
     :raises errors.ValidationError: ``feature`` is not a well-formed id.
     """
@@ -350,8 +359,8 @@ async def resolve_feature_status(
     cache_key = (tenant_id, feature)
     if enabled is None:
         cached = _status_cache.get(cache_key)
-        if cached is not None and cached[0] == _cache_generation:
-            return cached[1]
+        if cached is not None and cached[0] == _cache_generation and cached[1] > time.monotonic():
+            return cached[2]
     record = active.provider_of(feature)
     if record is None:
         return _store(
@@ -447,7 +456,11 @@ async def resolve_feature_status(
 
 def _store(key: tuple[str, str], cacheable: bool, status: FeatureStatus) -> FeatureStatus:
     if cacheable:
-        _status_cache[key] = (_cache_generation, status)
+        _status_cache[key] = (
+            _cache_generation,
+            time.monotonic() + FEATURE_CACHE_TTL_SECONDS,
+            status,
+        )
     return status
 
 
