@@ -17,6 +17,7 @@ members = [
   "modules/inventory",
   "modules/masterdata",
   "modules/printing",
+  "modules/purchasing",
   "modules/webhooks",
   "packages/erp-core",
   "packages/erp-remote-sdk",

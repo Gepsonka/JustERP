@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Order: what we asked a supplier for (issue #49,
+# ARCHITECTURE.md §16). Submittable through the approval workflow
+# (`metadata/workflows/purchase_order_approval.yaml`): Draft, Pending
+# Approval, Approved (docstatus 1), Rejected, Cancelled (docstatus 2).
+# Money is server-side only: `subtotal`, `tax_total`, `grand_total` and
+# the per-line `amount` are recomputed from the lines by the module's
+# `after_insert`/`after_update` hooks on every write, so values the
+# client sends never survive. `approval_cents` is the grand total in
+# minor units for the workflow threshold (workflow conditions see
+# serialized documents where decimals arrive as strings, which the safe
+# expression language never coerces — see the workflow file). `status`
+# is the fulfillment state the receipt flow maintains (Draft, then
+# To Receive on approval, Completed once fully received).
+entity: PurchaseOrder
+module: purchasing
+table: purchasing.purchase_order
+label: Purchase Order
+submittable: true
+naming:
+  series: "PUR-ORD-.#####"
+search_fields: [name]
+fields:
+  - name: supplier
+    type: link
+    target: purchasing.Supplier
+    label: Supplier
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: order_date
+    type: date
+    label: Order date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: required_by_date
+    type: date
+    label: Required by date
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, To Receive, Completed, Cancelled] }
+    default: Draft
+    in_list_view: true
+    in_filter: true
+
+  - name: subtotal
+    type: decimal
+    label: Subtotal
+    default: 0
+    in_list_view: true
+
+  - name: tax_total
+    type: decimal
+    label: Tax total
+    default: 0
+
+  - name: grand_total
+    type: decimal
+    label: Grand total
+    default: 0
+    in_list_view: true
+
+  - name: approval_cents
+    type: int
+    label: Approval value (cents)
+
+  - name: lines
+    type: table
+    target: purchasing.PurchaseOrderLine
+    label: Lines

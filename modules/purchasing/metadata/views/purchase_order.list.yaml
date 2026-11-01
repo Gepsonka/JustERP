@@ -1,0 +1,14 @@
+# Purchase Order list view (ARCHITECTURE.md §7.4).
+view: PurchaseOrder.list
+entity: purchasing.PurchaseOrder
+type: list
+layout:
+  - table:
+      id: tbl_purchase_orders
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_supplier, field: supplier }
+      - column: { id: c_order_date, field: order_date }
+      - column: { id: c_status, field: status }
+      - column: { id: c_grand_total, field: grand_total }

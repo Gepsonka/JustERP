@@ -1,0 +1,35 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Receipt Line: one received quantity of one order line
+# (issue #49). A child table (`is_child`): rows are written only
+# through the parent receipt's `lines` field, never directly.
+# `purchase_order_line` is the source order line's id as plain text —
+# links may not target child entities (the write path refuses them), so
+# the receipt submit hook checks it against the receipt's order instead:
+# the referenced line must belong to that order and carry the same item,
+# and the quantity must fit what is still unreceived.
+entity: PurchaseReceiptLine
+module: purchasing
+table: purchasing.purchase_receipt_line
+label: Purchase Receipt Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: purchase_order_line
+    type: data
+    label: Purchase order line
+    required: true
+
+  - name: rate
+    type: decimal
+    label: Rate
+    default: 0

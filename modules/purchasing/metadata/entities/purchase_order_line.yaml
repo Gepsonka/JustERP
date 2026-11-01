@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Order Line: one item on a purchase order (issue #49). A
+# child table (`is_child`): rows are written only through the parent
+# order's `lines` field, never directly. `amount` (qty × rate plus tax)
+# and `received_qty` are engine-managed: the module's order hooks
+# recompute `amount` from qty/rate/tax_rate on every order write, and
+# the receipt submit/cancel hooks move `received_qty` — values the
+# client sends are overwritten, never trusted.
+entity: PurchaseOrderLine
+module: purchasing
+table: purchasing.purchase_order_line
+label: Purchase Order Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: decimal
+    label: Rate
+    default: 0
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate (%)
+    default: 0
+
+  - name: amount
+    type: decimal
+    label: Amount
+    default: 0
+
+  - name: received_qty
+    type: quantity
+    label: Received quantity
+    default: 0
