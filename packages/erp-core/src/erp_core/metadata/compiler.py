@@ -1272,11 +1272,14 @@ async def _enabled_patch_modules(
 
     Explicit ``meta.tenant_module`` ``enabled`` rows win (a tenant with
     any enabled module gets exactly those); without any, every installed
-    module applies. This mirrors the navigation rule in
+    module applies. The kernel (``core``) always applies on top (§9.11).
+    This mirrors the navigation rule in
     ``apps/api/src/erp_api/navigation.py`` — one enablement contract for
     routes and patches — and returns ``None`` when unscoped so callers can
     fall back to the installed set.
     """
+    from erp_core.kernel import KERNEL_NAME
+
     enabled = {
         str(row["module"])
         for row in await connection.fetch(
@@ -1284,8 +1287,9 @@ async def _enabled_patch_modules(
             tenant_id,
         )
     }
+    enabled.discard(KERNEL_NAME)  # legacy rows: the kernel needs no enablement.
     if enabled:
-        return enabled
+        return enabled | {KERNEL_NAME}
     return None
 
 
@@ -1412,6 +1416,10 @@ async def get_compiled_entity(
                 "select name from meta.installed_module where state = 'installed'"
             )
         }
+        # The kernel is never installed (§9.11): its patches always apply.
+        from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
+
+        enabled_modules.add(_KERNEL_NAME)
     patch_rows = [row for row in patch_rows if str(row.get("module")) in enabled_modules]
     view_patch_rows = [row for row in view_patch_rows if str(row.get("module")) in enabled_modules]
     order = resolve_patch_order(

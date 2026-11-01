@@ -118,18 +118,25 @@ def _manifest_for(name: str) -> ModuleManifest | None:
 
 
 async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[str]:
-    """Modules enabled for the tenant; all installed when none are flagged."""
+    """Modules enabled for the tenant; all installed when none are flagged.
+
+    The kernel (``core``) is never listed (§9.11): legacy ``core`` rows are
+    filtered out. Kernel entities render regardless (see
+    :func:`build_navigation`).
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     rows = await tx.connection.fetch(
         "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
         tenant_id,
     )
-    enabled = sorted({str(row["module"]) for row in rows})
+    enabled = sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
     if enabled:
         return enabled
     installed = await tx.connection.fetch(
         "SELECT name FROM meta.installed_module WHERE state = 'installed'"
     )
-    return sorted({str(row["name"]) for row in installed})
+    return sorted({str(row["name"]) for row in installed} - {KERNEL_NAME})
 
 
 async def build_navigation(
@@ -140,6 +147,9 @@ async def build_navigation(
     user_id: UUID,
 ) -> NavigationResponse:
     """Assemble the tenant- and role-scoped menu (no HTTP concerns)."""
+    from erp_core.kernel import KERNEL_NAME
+    from erp_core.kernel.navigation import KERNEL_NAVIGATION
+
     enabled = await enabled_modules_for(tx, tenant_id)
     entity_rows = await tx.connection.fetch(
         "SELECT key, module, label, is_singleton FROM meta.entity WHERE is_active AND NOT is_child"
@@ -186,6 +196,43 @@ async def build_navigation(
 
     staged: list[tuple[str, NavigationEntryOut]] = []
     listed: set[str] = set()
+
+    # The kernel first (§9.11): curated entries, then automatic rows for
+    # kernel entities without a curated entry. Kernel entities need no
+    # enablement; they render for every tenant with a read grant.
+    kernel_by_entity = {entry.entity: entry for entry in KERNEL_NAVIGATION if entry.entity}
+    for entry in KERNEL_NAVIGATION:
+        section = entry.section or "Core"
+        if entry.entity is not None:
+            row = by_key.get(entry.entity)
+            if row is None or str(row["module"]) != KERNEL_NAME:
+                continue
+            if not readable(entry.entity):
+                continue
+            listed.add(entry.entity)
+            staged.append((KERNEL_NAME, entity_entry(section=section, label=entry.label, entity_key=entry.entity, icon=entry.icon)))
+        elif entry.path is not None:
+            staged.append((KERNEL_NAME, NavigationEntryOut(section=section, label=entry.label, path=entry.path, icon=entry.icon)))
+    kernel_auto = sorted(
+        (key for key, row in by_key.items() if str(row["module"]) == KERNEL_NAME),
+        key=lambda key: str(by_key[key]["label"]),
+    )
+    for key in kernel_auto:
+        if key in listed or not readable(key):
+            continue
+        entry = kernel_by_entity.get(key)
+        staged.append(
+            (
+                KERNEL_NAME,
+                entity_entry(
+                    section=(entry.section if entry and entry.section else "Core"),
+                    label=(entry.label if entry else str(by_key[key]["label"])),
+                    entity_key=key,
+                    icon=(entry.icon if entry else None),
+                ),
+            )
+        )
+        listed.add(key)
 
     for module in enabled:
         manifest = _manifest_for(module)
@@ -244,10 +291,13 @@ async def build_navigation(
             )
 
     # Only modules with at least one visible item appear above, and
-    # enabled_modules reports exactly those modules: callers with no grant
-    # anywhere (or a tenant with nothing visible) see an empty list.
+    # enabled_modules reports exactly those modules (the kernel excluded:
+    # it needs no enablement and has no frontend module). Callers with no
+    # grant anywhere (or a tenant with nothing visible) see an empty list.
+    from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
+
     items = [entry for _, entry in staged]
-    visible_modules = sorted({module for module, _ in staged})
+    visible_modules = sorted({module for module, _ in staged} - {_KERNEL_NAME})
     return NavigationResponse(navigation=items, enabled_modules=visible_modules)
 
 
