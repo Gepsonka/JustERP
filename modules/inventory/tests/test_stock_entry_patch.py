@@ -58,6 +58,6 @@ async def test_stock_entry_patch_date_field(inventory_tenants: dict[str, Any]) -
         json={"version": remarked.json()["version"], "posting_date": "not-a-date"},
     )
     assert malformed.status_code == 400, malformed.text
-    assert any(
-        error["field"] == "posting_date" for error in malformed.json()["errors"]
-    ), malformed.text
+    assert any(error["field"] == "posting_date" for error in malformed.json()["errors"]), (
+        malformed.text
+    )

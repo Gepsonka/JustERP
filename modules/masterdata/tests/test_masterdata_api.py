@@ -361,9 +361,9 @@ async def test_rate_patch_date_and_unrelated_field(tenants: dict[str, Any]) -> N
         json={"version": relabeled.json()["version"], "rate_date": "not-a-date"},
     )
     assert malformed.status_code == 400, malformed.text
-    assert any(
-        error["field"] == "rate_date" for error in malformed.json()["errors"]
-    ), malformed.text
+    assert any(error["field"] == "rate_date" for error in malformed.json()["errors"]), (
+        malformed.text
+    )
 
 
 def test_module_registers_named_services() -> None:

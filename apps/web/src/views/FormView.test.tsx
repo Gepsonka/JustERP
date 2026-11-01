@@ -326,10 +326,7 @@ describe("<FormView>", () => {
     // widget must keep sending `YYYY-MM-DD`, never a Date or locale text.
     const meta = {
       ...customerMeta,
-      fields: [
-        ...customerMeta.fields,
-        { name: "since", type: "date" as const, label: "Since" },
-      ],
+      fields: [...customerMeta.fields, { name: "since", type: "date" as const, label: "Since" }],
     };
     const formView = {
       ...customerFormView,
@@ -366,10 +363,9 @@ describe("<FormView>", () => {
     await user.click(await screen.findByRole("button", { name: "Since" }));
     const now = new Date();
     const month = now.toLocaleDateString("en-US", { month: "long" });
-    const weekday = new Date(now.getFullYear(), now.getMonth(), 15).toLocaleDateString(
-      "en-US",
-      { weekday: "long" },
-    );
+    const weekday = new Date(now.getFullYear(), now.getMonth(), 15).toLocaleDateString("en-US", {
+      weekday: "long",
+    });
     const dayButton = await screen.findByRole("button", {
       name: new RegExp(`${weekday}, ${month} 15th, ${now.getFullYear()}`),
     });

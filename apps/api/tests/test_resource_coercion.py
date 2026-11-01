@@ -20,6 +20,8 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -27,8 +29,6 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from datetime import date
-from decimal import Decimal
 from erp_api.main import create_app
 from erp_api.models import WriteSpec
 from erp_api.resource.errors import coerce_column_values
@@ -266,7 +266,8 @@ async def _create_full(app: FastAPI, **overrides: Any) -> dict[str, Any]:
     body = {**_FULL_BODY, **overrides}
     response = await _request(app, "POST", f"/api/v1/resource/{ENTITY}", json=body)
     assert response.status_code == 201, response.text
-    return response.json()
+    document: dict[str, Any] = response.json()
+    return document
 
 
 async def test_create_coerces_typed_values(seed: dict[str, Any]) -> None:
@@ -397,9 +398,7 @@ async def test_patch_date_only_value_for_timestamp_matches_create(
         ("status", "Bogus"),
     ],
 )
-async def test_patch_malformed_values_are_400(
-    seed: dict[str, Any], field: str, value: str
-) -> None:
+async def test_patch_malformed_values_are_400(seed: dict[str, Any], field: str, value: str) -> None:
     app = _app_for(seed["member"])
     document = await _create_full(app)
     response = await _request(
