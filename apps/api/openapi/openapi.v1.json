@@ -882,6 +882,144 @@
         "title": "FeaturesResponse",
         "type": "object"
       },
+      "FrontendBundleSignatureOut": {
+        "description": "Ed25519 signature over the raw entry bytes (``bundle.json``).",
+        "properties": {
+          "key_id": {
+            "minLength": 1,
+            "title": "Key Id",
+            "type": "string"
+          },
+          "value": {
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key_id",
+          "value"
+        ],
+        "title": "FrontendBundleSignatureOut",
+        "type": "object"
+      },
+      "FrontendModuleEntryOut": {
+        "description": "One enabled runtime module: where to load it and what to check.",
+        "properties": {
+          "depends": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Depends",
+            "type": "array"
+          },
+          "entry": {
+            "minLength": 1,
+            "title": "Entry",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "integrity": {
+            "minLength": 1,
+            "title": "Integrity",
+            "type": "string"
+          },
+          "module": {
+            "minLength": 1,
+            "title": "Module",
+            "type": "string"
+          },
+          "shared": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Shared",
+            "type": "object"
+          },
+          "signature": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FrontendBundleSignatureOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "version": {
+            "minLength": 1,
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "module",
+          "version",
+          "entry",
+          "integrity"
+        ],
+        "title": "FrontendModuleEntryOut",
+        "type": "object"
+      },
+      "FrontendModulesResponse": {
+        "description": "Enabled runtime modules for the caller's tenant plus trust config.",
+        "properties": {
+          "modules": {
+            "items": {
+              "$ref": "#/components/schemas/FrontendModuleEntryOut"
+            },
+            "title": "Modules",
+            "type": "array"
+          },
+          "signing": {
+            "$ref": "#/components/schemas/FrontendSigningOut"
+          }
+        },
+        "title": "FrontendModulesResponse",
+        "type": "object"
+      },
+      "FrontendSigningOut": {
+        "description": "Bundle trust on this deployment (§9.15).\n\nSelf-hosted defaults to trusting installed bundles (``required`` is\nfalse, signatures optional); the hosted service sets\n``JUSTERP_FRONTEND_SIGNING_REQUIRED=1`` so the loader refuses\nunsigned bundles. ``publicKey`` is the JWK the loader verifies\nagainst; ``None`` while no key is configured.",
+        "properties": {
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "public_key": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Public Key"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          }
+        },
+        "title": "FrontendSigningOut",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -5414,6 +5552,65 @@
         ]
       }
     },
+    "/api/v1/frontend-modules/{module}/{version}/{path}": {
+      "get": {
+        "description": "Serve one validated bundle file (public, immutable, installed only).",
+        "operationId": "read_frontend_module_file_api_v1_frontend_modules__module___version___path__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read Frontend Module File",
+        "tags": [
+          "frontend-modules"
+        ]
+      }
+    },
     "/api/v1/import_export/export/{entity}": {
       "post": {
         "description": "Export the list's current view as a finished-file job (§18).",
@@ -6232,6 +6429,36 @@
           }
         ],
         "summary": "Read Features",
+        "tags": [
+          "meta"
+        ]
+      }
+    },
+    "/api/v1/meta/frontend-modules": {
+      "get": {
+        "description": "Return the tenant's enabled runtime frontend modules (§17.5).",
+        "operationId": "read_frontend_modules_api_v1_meta_frontend_modules_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FrontendModulesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Enabled bundles unchanged (ETag match)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Frontend Modules",
         "tags": [
           "meta"
         ]

@@ -1,0 +1,57 @@
+import { screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { defineFrontendModule, frontendRegistry } from "@justerp/engine";
+import { renderWithProviders } from "../test/render.js";
+import { wrapRuntimeModule } from "./RuntimeModuleBoundary.js";
+
+function Exploding(): never {
+  throw new Error("slot blew up");
+}
+
+function Fine(): React.JSX.Element {
+  return <p>Sibling module content</p>;
+}
+
+afterEach(() => {
+  frontendRegistry.unregisterModule("xrt");
+  vi.unstubAllEnvs();
+});
+
+describe("wrapRuntimeModule", () => {
+  it("disables a crashing runtime module without breaking siblings", async () => {
+    vi.stubEnv("DEV", false);
+    const wrapped = wrapRuntimeModule(
+      defineFrontendModule({
+        name: "xrt",
+        routes: [{ path: "/xrt", component: Exploding }],
+        slots: { "app.dashboard.widgets": Exploding },
+      }),
+    );
+    frontendRegistry.registerModule(wrapped);
+    frontendRegistry.registerModule(defineFrontendModule({ name: "fine" }));
+
+    const RouteComponent = wrapped.routes?.[0]?.component as () => React.JSX.Element;
+    const SlotComponent = (
+      Array.isArray(wrapped.slots?.["app.dashboard.widgets"])
+        ? (wrapped.slots?.["app.dashboard.widgets"] as unknown[])
+        : [wrapped.slots?.["app.dashboard.widgets"]]
+    )[0] as () => React.JSX.Element;
+    renderWithProviders(
+      <>
+        <RouteComponent />
+        <SlotComponent />
+        <Fine />
+      </>,
+    );
+
+    // Both crashing surfaces degrade to the visible module fallback…
+    const fallbacks = await screen.findAllByRole("alert");
+    expect(fallbacks.length).toBeGreaterThanOrEqual(1);
+    expect(fallbacks[0]).toHaveTextContent("Module xrt was disabled");
+    // …the module unregisters itself…
+    expect(frontendRegistry.hasModule("xrt")).toBe(false);
+    expect(frontendRegistry.getModuleNames()).toEqual(["fine"]);
+    // …and the sibling keeps working.
+    expect(screen.getByText("Sibling module content")).toBeInTheDocument();
+  });
+});
