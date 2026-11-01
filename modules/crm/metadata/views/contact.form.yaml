@@ -1,0 +1,19 @@
+# Contact form view (ARCHITECTURE.md §7.4). Every layout element carries a
+# stable id so other modules and tenant customizations can target it.
+view: Contact.form
+entity: crm.Contact
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_contact_name, field: contact_name }
+          - field: { id: f_customer, field: customer }
+          - field: { id: f_role, field: role }
+          - field: { id: f_is_primary, field: is_primary }
+          - field: { id: f_email, field: email }
+          - field: { id: f_phone, field: phone }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_notes, field: notes }

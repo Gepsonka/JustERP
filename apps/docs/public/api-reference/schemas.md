@@ -68,6 +68,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `is_submittable` | `boolean` |
 | `key` | `string` |
 | `label` | `string` |
+| `ledger` | `LedgerConfig \| null` |
 | `metadata_version` | `integer` |
 | `module` | `string` |
 | `naming` | `object \| null` |
@@ -76,6 +77,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `table` | `string` |
 | `title_field` | `string \| null` |
 | `views` | `object` |
+| `workflow` | `object \| null` |
 
 ## `CompiledField`
 
@@ -192,6 +194,7 @@ Required: `kind`
 | `property` | `string \| null` |
 | `value` | `object` |
 | `view` | `string \| null` |
+| `workflow` | `object \| null` |
 
 ## `DisableRequest`
 
@@ -386,6 +389,18 @@ Required: `id`, `operation`, `module`, `state`
 ## `JsonValue`
 
 Type: `string | integer | number | boolean | array[JsonValue] | object | null`
+
+## `LedgerConfig`
+
+Type: `object`
+
+Required: `dimensions`, `amounts`
+
+| Property | Type |
+| --- | --- |
+| `allow_negative` | `boolean` |
+| `amounts` | `array[string]` |
+| `dimensions` | `array[string]` |
 
 ## `MatrixCellSave`
 
@@ -1113,3 +1128,30 @@ Required: `operations`
 | Property | Type |
 | --- | --- |
 | `operations` | `array[object]` |
+
+## `WorkflowPutRequest`
+
+Type: `object`
+
+Required: `states`, `transitions`
+
+| Property | Type |
+| --- | --- |
+| `states` | `array[object]` |
+| `transitions` | `array[object]` |
+| `workflow` | `string \| null` |
+
+## `WorkflowResponse`
+
+Type: `object`
+
+Required: `entity`, `workflow`, `base`
+
+| Property | Type |
+| --- | --- |
+| `base` | `object \| null` |
+| `customized` | `boolean` |
+| `entity` | `string` |
+| `orphan_reason` | `string \| null` |
+| `orphaned` | `boolean` |
+| `workflow` | `object \| null` |

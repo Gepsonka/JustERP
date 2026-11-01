@@ -31,7 +31,6 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from cryptography.fernet import Fernet
 from erp_api.main import create_app
 from erp_api.resource.attachments import attachment_store
 from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
@@ -41,8 +40,8 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
-from erp_core.webhooks.config import get_webhook_settings
 from fastapi import FastAPI
+from fastapi.routing import APIRoute
 from scratch import (
     delete_widget_rows,
     disable_modules,
@@ -173,6 +172,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/meta/{entity}/custom-fields/{field_name}": (
         "test_custom_field_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/{entity}/workflow": ("test_workflow_routes_are_tenant_scoped",),
     "GET /api/v1/meta/{entity}/customizations": ("test_layout_routes_are_tenant_scoped",),
     "POST /api/v1/meta/{entity}/view-patches": ("test_layout_routes_are_tenant_scoped",),
     "PATCH /api/v1/meta/{entity}/view-patches/{view}": ("test_layout_routes_are_tenant_scoped",),
@@ -209,21 +211,6 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/settings/{entity}": ("test_settings_get_never_leaks_across_tenants",),
     "PATCH /api/v1/settings/{entity}": ("test_settings_patch_never_leaks_across_tenants",),
-    "POST /api/v1/webhooks/subscriptions": (
-        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
-    ),
-    "GET /api/v1/webhooks/subscriptions/{subscription_id}/deliveries": (
-        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
-    ),
-    "POST /api/v1/webhooks/subscriptions/{subscription_id}/test": (
-        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
-    ),
-    "POST /api/v1/webhooks/subscriptions/{subscription_id}/secret/rotate": (
-        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
-    ),
-    "POST /api/v1/webhooks/deliveries/{delivery_id}/redeliver": (
-        "test_webhook_subscription_cross_tenant_is_404_and_unchanged",
-    ),
     "GET /api/v1/modules": (
         "test_module_catalog_is_tenant_scoped",
         "test_module_enable_disable_are_tenant_scoped",
@@ -304,10 +291,6 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "GET /api/v1/session/tenants": (
         "returns only the caller's own memberships (id/name/slug), like /me"
     ),
-    "GET /api/v1/webhooks/event-types": (
-        "tenant-independent event-type catalog (standard kinds over the "
-        "caller's own installed entities); no stored tenant rows"
-    ),
     # Platform API (issue #104, slice 2): operator-only routes guarded by
     # the platform_admin claim; owner-level connections, never tenant
     # transactions, and responses carry only platform-level facts (names,
@@ -335,18 +318,36 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
 
 
-def _openapi_routes() -> set[str]:
-    """Every "METHOD path" the app serves, from its own OpenAPI schema."""
-    spec = create_app().openapi()
-    routes: set[str] = set()
-    paths = spec["paths"]
-    assert isinstance(paths, dict)
-    for path, operations in paths.items():
-        assert isinstance(operations, dict)
-        for method in operations:
+def _served_routes() -> tuple[set[str], set[str]]:
+    """``(kernel_routes, module_routes)`` the app serves (issue #222).
+
+    Enumerated from the mounted routes — not the OpenAPI schema — so
+    module mounts (which stay out of the static schema) are found whenever
+    their module is installed in this environment. Module routes are
+    attributed via ``app.state.module_route_paths`` (recorded by
+    :func:`erp_api.module_routers.mount_module_routers`, both the default
+    ``/api/v1/m/{module}`` mounts and stable ``api_prefix`` aliases); the
+    kernel gate below covers kernel routes, and each module's own
+    isolation suite (e.g. ``modules/webhooks/tests/test_isolation.py``)
+    covers its module routes. A route that is neither kernel-covered nor
+    module-attributed still fails loudly: no route ships without an owner.
+    """
+    app = create_app()
+    module_paths = set(getattr(app.state, "module_route_paths", frozenset()))
+    served: set[str] = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute):
+            continue
+        for method in route.methods or ():
             if method.lower() in _HTTP_METHODS:
-                routes.add(f"{method.upper()} {path}")
-    return routes
+                served.add(f"{method.upper()} {route.path}")
+    return served - module_paths, served & module_paths
+
+
+def _openapi_routes() -> set[str]:
+    """Every kernel "METHOD path" the app serves (see :func:`_served_routes`)."""
+    kernel_routes, _module_routes = _served_routes()
+    return kernel_routes
 
 
 def test_every_route_has_isolation_coverage() -> None:
@@ -355,6 +356,9 @@ def test_every_route_has_isolation_coverage() -> None:
     When adding an endpoint, add its isolation scenario to
     :data:`ISOLATION_SCENARIOS` (and write the scenario), or a one-line
     reason to :data:`ISOLATION_ALLOWLIST` if it carries no tenant data.
+    Module routes (webhooks, CRM, ...) are covered by their owning
+    module's own isolation suite instead — they are found here (the gate
+    fails when a served route has no owner at all) but asserted there.
     """
     missing = [
         name
@@ -366,7 +370,8 @@ def test_every_route_has_isolation_coverage() -> None:
         f"ISOLATION_SCENARIOS names missing test functions: {missing}; "
         "a route can never stay covered by a deleted test"
     )
-    uncovered = sorted(_openapi_routes() - set(ISOLATION_SCENARIOS) - set(ISOLATION_ALLOWLIST))
+    kernel_routes, _module_routes = _served_routes()
+    uncovered = sorted(kernel_routes - set(ISOLATION_SCENARIOS) - set(ISOLATION_ALLOWLIST))
     assert not uncovered, (
         f"routes without isolation coverage: {uncovered}; add an isolation scenario "
         "to ISOLATION_SCENARIOS in apps/api/tests/test_isolation.py (and write it), "
@@ -450,16 +455,6 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await delete_widget_rows(admin, tenant["tenant_id"])
-                await admin.execute(
-                    "DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant["tenant_id"]
-                )
-                await admin.execute(
-                    "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
-                )
-                await admin.execute(
-                    "DELETE FROM core.webhook_subscription WHERE tenant_id = $1",
-                    tenant["tenant_id"],
-                )
                 await admin.execute(
                     "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
                 )
@@ -1179,6 +1174,68 @@ async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
         assert (
             await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/customizations/{override_id}")
         ).status_code == 204
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE tenant_id = $1",
+                tenant["tenant_id"],
+            )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_workflow_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B can neither see nor touch tenant A's workflow row (issue #44)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    payload = {
+        "workflow": "Widget Approval",
+        "states": [
+            {"name": "Draft", "docstatus": 0},
+            {"name": "Approved", "docstatus": 1},
+        ],
+        "transitions": [
+            {
+                "name": "Approve",
+                "from": "Draft",
+                "to": "Approved",
+                "roles": ["Tenant Admin"],
+            }
+        ],
+    }
+    try:
+        saved = await _request(app_a, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["customized"] is True
+
+        # B sees the module default (no tenant row of its own).
+        other = await _request(app_b, "GET", f"/api/v1/meta/{WIDGET}/workflow")
+        assert other.status_code == 200, other.text
+        assert other.json()["customized"] is False
+
+        # B's own PUT lands in B's scope; A's row is unchanged.
+        other_put = await _request(app_b, "PUT", f"/api/v1/meta/{WIDGET}/workflow", json=payload)
+        assert other_put.status_code == 200, other_put.text
+        reread_a = await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")
+        assert reread_a.status_code == 200, reread_a.text
+        assert reread_a.json()["customized"] is True
+
+        # B's DELETE removes B's row only: B resets, A stays customized.
+        assert (
+            await _request(app_b, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 204
+        assert (await _request(app_a, "GET", f"/api/v1/meta/{WIDGET}/workflow")).json()[
+            "customized"
+        ] is True
+
+        # A resets; deleting again is 404 (nothing of A's left to remove).
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 204
+        assert (
+            await _request(app_a, "DELETE", f"/api/v1/meta/{WIDGET}/workflow")
+        ).status_code == 404
     finally:
         for tenant in (seed["tenant_a"], seed["tenant_b"]):
             await admin.execute(
@@ -2477,69 +2534,6 @@ async def test_settings_patch_never_leaks_across_tenants(
         assert (mode_a, mode_b) == ("auto", "manual")
     finally:
         await _drop_settings_scratch(admin, seed)
-
-
-async def test_webhook_subscription_cross_tenant_is_404_and_unchanged(
-    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Tenant B can neither see nor touch tenant A's subscriptions or deliveries."""
-    monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
-    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HTTP", "true")
-    monkeypatch.setenv("JUSTERP_WEBHOOK_ALLOW_HOSTS", "127.0.0.1, localhost")
-    get_webhook_settings.cache_clear()
-    app_a = _app_for(seed["tenant_a"])
-    app_b = _app_for(seed["tenant_b"])
-
-    created = await _request(
-        app_a,
-        "POST",
-        "/api/v1/webhooks/subscriptions",
-        json={
-            "title": "Iso hook",
-            "target_url": "http://127.0.0.1:9/hook",
-            "event_types": ["*"],
-            "active": True,
-        },
-    )
-    assert created.status_code == 201, created.text
-    sub_id = created.json()["id"]
-    assert created.json()["secret"]
-
-    foreign = [
-        ("GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries"),
-        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/test"),
-        ("POST", f"/api/v1/webhooks/subscriptions/{sub_id}/secret/rotate"),
-        ("POST", f"/api/v1/webhooks/deliveries/{uuid.uuid4()}/redeliver"),
-    ]
-    for method, path in foreign:
-        response = await _request(app_b, method, path)
-        assert response.status_code == 404, (method, path, response.text)
-
-    # Tenant B's own subscription works and starts with an empty log.
-    mine = await _request(
-        app_b,
-        "POST",
-        "/api/v1/webhooks/subscriptions",
-        json={
-            "title": "B hook",
-            "target_url": "http://127.0.0.1:9/hook",
-            "event_types": ["*"],
-            "active": True,
-        },
-    )
-    assert mine.status_code == 201, mine.text
-    log_b = await _request(
-        app_b, "GET", f"/api/v1/webhooks/subscriptions/{mine.json()['id']}/deliveries"
-    )
-    assert log_b.status_code == 200, log_b.text
-    assert log_b.json()["deliveries"] == []
-    assert log_b.json()["secret_configured"] is True
-
-    # Tenant A's subscription and secret are unchanged.
-    log_a = await _request(app_a, "GET", f"/api/v1/webhooks/subscriptions/{sub_id}/deliveries")
-    assert log_a.status_code == 200, log_a.text
-    assert log_a.json()["deliveries"] == []
-    assert log_a.json()["secret_configured"] is True
 
 
 class _FakeAdminClient:

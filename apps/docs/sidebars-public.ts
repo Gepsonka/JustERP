@@ -15,6 +15,7 @@ const sidebars: SidebarsConfig = {
         "administration/custom-fields",
         "administration/themes",
         "administration/customizing-forms",
+        "administration/workflows",
         "administration/permissions",
         "administration/users-and-invitations",
         "administration/modules",
@@ -34,7 +35,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Module authoring",
       link: { type: "doc", id: "authoring/index" },
-      items: ["authoring/index", "authoring/definition", "authoring/features"],
+      items: ["authoring/index", "authoring/definition", "authoring/features", "authoring/ledgers"],
     },
     {
       type: "category",

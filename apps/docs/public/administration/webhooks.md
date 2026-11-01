@@ -8,8 +8,10 @@ Tenants can subscribe to business events (for example
 HMAC-SHA256, retried with exponential backoff, and listed in a
 per-subscription delivery log.
 
-Only **Tenant Admins** can manage subscriptions: the Webhooks entry in
-Core navigation opens the `core.WebhookSubscription` list.
+Only **Tenant Admins** can manage subscriptions: the feature is the
+optional `webhooks` module (install it with `erp modules install
+webhooks` and enable it for the tenant), and its Webhooks entry in
+Core navigation opens the `webhooks.WebhookSubscription` list.
 
 ## Creating a subscription
 

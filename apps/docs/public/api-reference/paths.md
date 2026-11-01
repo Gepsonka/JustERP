@@ -1390,6 +1390,68 @@ Request body: `PreferencesPut`
 | `404` | Unknown entity or view type. |
 | `422` | Validation Error |
 
+## `/api/v1/meta/{entity}/workflow`
+
+### `GET /api/v1/meta/{entity}/workflow`
+
+Read the effective workflow for one entity
+
+Operation ID: `get_workflow_api_v1_meta__entity__workflow_get`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the entity read grant. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+### `PUT /api/v1/meta/{entity}/workflow`
+
+Replace the tenant's workflow for one entity
+
+Operation ID: `put_workflow_api_v1_meta__entity__workflow_put`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+Request body: `WorkflowPutRequest`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid workflow or a ceiling violation. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/{entity}/workflow`
+
+Reset the workflow to the module default
+
+Operation ID: `delete_workflow_api_v1_meta__entity__workflow_delete`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity or workflow. |
+| `422` | Validation Error |
+
 ## `/api/v1/modules`
 
 ### `GET /api/v1/modules`

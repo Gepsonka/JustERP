@@ -21,9 +21,10 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
@@ -136,6 +137,16 @@ class RecordRuleRow:
 
 
 @dataclass(frozen=True, slots=True)
+class WorkflowRow:
+    """Normalized workflow ready for meta.workflow (definition as JSON text)."""
+
+    entity_key: str
+    module: str
+    name: str
+    definition: str
+
+
+@dataclass(frozen=True, slots=True)
 class ModuleMetadata:
     """Pure load result: everything a module declares, before any SQL."""
 
@@ -144,6 +155,7 @@ class ModuleMetadata:
     entities: tuple[EntityRow, ...]
     fields: tuple[FieldRow, ...]
     views: tuple[ViewRow, ...]
+    workflows: tuple[WorkflowRow, ...] = ()
     permissions: tuple[PermissionRow, ...] = ()
     record_rules: tuple[RecordRuleRow, ...] = ()
 
@@ -161,6 +173,8 @@ class SyncResult:
     deactivated_entities: int
     deactivated_fields: int
     deactivated_views: int
+    workflows: int = 0
+    deactivated_workflows: int = 0
     permissions: int = 0
     record_rules: int = 0
     deactivated_permissions: int = 0
@@ -259,6 +273,112 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                     f"{source}: fields[{index}] type 'table' stores its rows in the"
                     " child table, so 'storage' must be 'virtual'"
                 )
+    if data.get("ledger") is not None:
+        _validate_ledger(data["ledger"], fields, data, source)
+
+
+#: Columns the posting service manages on every ledger table (migration
+#: 0048 adds them): entity metadata must not declare fields under these names.
+_LEDGER_RESERVED_FIELDS: Final = frozenset(
+    {"source_entity", "source_id", "reversal_of", "is_reversal"}
+)
+
+#: Field types a ledger amount may sum: the balance cache stores numerics.
+_LEDGER_AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
+
+#: Field types that can never be a ledger dimension (no stored column).
+_LEDGER_NON_DIMENSION_TYPES: Final = frozenset({"table", "computed"})
+
+
+def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], source: str) -> None:
+    """Validate the ``ledger`` block of one entity (issue #46, ARCHITECTURE.md §20).
+
+    Dimensions and amounts must name declared column fields (amounts must
+    be numeric); a field cannot serve as both; the service-managed link
+    columns are reserved; and a ledger is never submittable, a singleton,
+    or a child table (ledger rows are inserted by ``post_entries`` and
+    carry no docstatus lifecycle of their own).
+    """
+    entity_name = data.get("entity", "?")
+    if not isinstance(ledger, dict):
+        raise MetadataValidationError(f"{source}: 'ledger' must be a mapping")
+    unknown = sorted(set(ledger) - {"dimensions", "amounts", "allow_negative"})
+    if unknown:
+        raise MetadataValidationError(f"{source}: unknown ledger option(s): {', '.join(unknown)}")
+    for lifecycle in ("submittable", "singleton", "is_child"):
+        if bool(data.get(lifecycle, False)):
+            raise MetadataValidationError(
+                f"{source}: entity {entity_name!r} declares 'ledger' and"
+                f" {lifecycle!r}: ledger rows are append-only entries written"
+                " by the posting service, never lifecycle documents"
+            )
+    by_name: dict[str, Any] = {
+        item["name"]: item
+        for item in fields
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    reserved = sorted(set(by_name) & _LEDGER_RESERVED_FIELDS)
+    if reserved:
+        raise MetadataValidationError(
+            f"{source}: field(s) {', '.join(reserved)} are reserved for the"
+            " ledger posting links (source_entity, source_id, reversal_of,"
+            " is_reversal) and cannot be declared on a ledger entity"
+        )
+    dimensions = ledger.get("dimensions")
+    amounts = ledger.get("amounts")
+    for key, value in (("dimensions", dimensions), ("amounts", amounts)):
+        if not isinstance(value, list) or not value:
+            raise MetadataValidationError(
+                f"{source}: 'ledger.{key}' must be a non-empty list of field names"
+            )
+        for name in value:
+            if not isinstance(name, str) or not name.strip():
+                raise MetadataValidationError(
+                    f"{source}: 'ledger.{key}' must be a non-empty list of field names"
+                )
+        duplicates = sorted({name for name in value if value.count(name) > 1})
+        if duplicates:
+            raise MetadataValidationError(
+                f"{source}: 'ledger.{key}' lists {', '.join(duplicates)} more than once"
+            )
+    assert isinstance(dimensions, list) and isinstance(amounts, list)
+    overlap = sorted(set(dimensions) & set(amounts))
+    if overlap:
+        raise MetadataValidationError(
+            f"{source}: field(s) {', '.join(overlap)} cannot be both a"
+            " ledger dimension and a ledger amount"
+        )
+    for name in dimensions:
+        field = by_name.get(name)
+        if field is None:
+            raise MetadataValidationError(
+                f"{source}: ledger dimension {name!r} is not a field of entity {entity_name!r}"
+            )
+        if (
+            field.get("type") in _LEDGER_NON_DIMENSION_TYPES
+            or field.get("storage", "column") != "column"
+        ):
+            raise MetadataValidationError(
+                f"{source}: ledger dimension {name!r} must be a stored column"
+                " field (no table, computed, or custom/virtual field)"
+            )
+    for name in amounts:
+        field = by_name.get(name)
+        if field is None:
+            raise MetadataValidationError(
+                f"{source}: ledger amount {name!r} is not a field of entity {entity_name!r}"
+            )
+        if (
+            field.get("type") not in _LEDGER_AMOUNT_TYPES
+            or field.get("storage", "column") != "column"
+        ):
+            raise MetadataValidationError(
+                f"{source}: ledger amount {name!r} must be a numeric column"
+                f" field (one of {sorted(_LEDGER_AMOUNT_TYPES)})"
+            )
+    allow_negative = ledger.get("allow_negative", False)
+    if type(allow_negative) is not bool:
+        raise MetadataValidationError(f"{source}: 'ledger.allow_negative' must be true or false")
 
 
 def _validate_fixed_naming(naming: Any, source: str) -> None:
@@ -366,6 +486,39 @@ def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
         view_type=view_type,
         module=module,
         layout=normalized_layout,
+    )
+
+
+def _normalize_workflow(
+    module: str,
+    data: dict[str, Any],
+    source: str,
+    entity_keys: set[str],
+    repo_root: Path,
+) -> WorkflowRow:
+    """Validate one workflow file against the schema plus the semantic rules."""
+    from erp_core.metadata.workflows import normalize_workflow
+
+    _validate_with_schema(data, _load_schema(repo_root, "workflow.schema.json"), source)
+    entity_ref = data.get("entity")
+    if not isinstance(entity_ref, str) or not entity_ref.strip():
+        raise MetadataValidationError(f"{source}: 'entity' must be a non-empty string")
+    entity_key = entity_ref if "." in entity_ref else f"{module}.{entity_ref}"
+    if entity_key not in entity_keys:
+        raise MetadataValidationError(
+            f"workflow {data.get('workflow', '?')!r}: unknown entity {entity_key!r}"
+        )
+    try:
+        normalized = normalize_workflow({**data, "entity": entity_key}, source=source)
+    except ValidationError as exc:
+        raise MetadataValidationError(str(exc)) from exc
+    definition = _normalize_json(normalized)
+    assert definition is not None
+    return WorkflowRow(
+        entity_key=entity_key,
+        module=module,
+        name=str(normalized["workflow"]),
+        definition=definition,
     )
 
 
@@ -520,6 +673,13 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     for view in views:
         if view.entity_key not in entity_keys:
             raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    workflows: list[WorkflowRow] = []
+    workflows_dir = module_dir / "metadata" / "workflows"
+    if workflows_dir.is_dir():
+        for path in sorted(workflows_dir.glob("*.yaml")):
+            workflows.append(
+                _normalize_workflow(module, _read_yaml(path), str(path), entity_keys, root)
+            )
     permission_rows, record_rule_rows = _load_permission_rows(
         module,
         module_dir,
@@ -535,6 +695,7 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
         entities=tuple(entities),
         fields=tuple(fields),
         views=tuple(views),
+        workflows=tuple(workflows),
         permissions=tuple(permission_rows),
         record_rules=tuple(record_rule_rows),
     )
@@ -805,6 +966,19 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
             metadata.module,
         )
     }
+    try:
+        existing_workflows = {
+            record["entity_key"]: record
+            for record in await conn.fetch(
+                "select entity_key, module, name, definition, is_active"
+                " from meta.workflow where module = $1",
+                metadata.module,
+            )
+        }
+        has_workflow_table = True
+    except asyncpg.UndefinedTableError:
+        existing_workflows = {}
+        has_workflow_table = False
 
     changed = False
 
@@ -1014,6 +1188,52 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         )
         changed = True
 
+    desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
+    deactivated_workflows: list[str] = []
+    if has_workflow_table:
+        for wflow in metadata.workflows:
+            record = existing_workflows.get(wflow.entity_key)
+            if record is None:
+                await conn.execute(
+                    "insert into meta.workflow (entity_key, module, name, definition,"
+                    " is_active) values ($1, $2, $3, $4::jsonb, true)",
+                    wflow.entity_key,
+                    wflow.module,
+                    wflow.name,
+                    wflow.definition,
+                )
+                changed = True
+            else:
+                same = (
+                    record["module"] == wflow.module
+                    and record["name"] == wflow.name
+                    and _db_json(record["definition"]) == wflow.definition
+                    and bool(record["is_active"])
+                )
+                if not same:
+                    await conn.execute(
+                        "update meta.workflow set module = $2, name = $3,"
+                        " definition = $4::jsonb, is_active = true, updated_at = now()"
+                        " where entity_key = $1",
+                        wflow.entity_key,
+                        wflow.module,
+                        wflow.name,
+                        wflow.definition,
+                    )
+                    changed = True
+        deactivated_workflows = [
+            key
+            for key, record in existing_workflows.items()
+            if key not in desired_workflows and bool(record["is_active"])
+        ]
+        if deactivated_workflows:
+            await conn.execute(
+                "update meta.workflow set is_active = false, updated_at = now()"
+                " where entity_key = any($1::text[])",
+                deactivated_workflows,
+            )
+            changed = True
+
     permission_count, deactivated_permissions, permissions_changed = await _sync_permissions(
         conn, metadata
     )
@@ -1056,9 +1276,11 @@ async def _sync_in_transaction(conn: asyncpg.Connection, metadata: ModuleMetadat
         entities=len(metadata.entities),
         fields=len(metadata.fields),
         views=len(metadata.views),
+        workflows=len(metadata.workflows),
         deactivated_entities=len(deactivated_entities),
         deactivated_fields=len(deactivated_fields),
         deactivated_views=len(deactivated_views),
+        deactivated_workflows=len(deactivated_workflows),
         permissions=permission_count,
         record_rules=record_rule_count,
         deactivated_permissions=deactivated_permissions,

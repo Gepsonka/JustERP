@@ -26,7 +26,6 @@ from erp_api.main import create_app
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -123,10 +122,10 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     "DELETE FROM meta.customization WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
-                    "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
+                    "DELETE FROM webhooks.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
-                    "DELETE FROM core.webhook_subscription WHERE tenant_id = $1",
+                    "DELETE FROM webhooks.webhook_subscription WHERE tenant_id = $1",
                     tenant["tenant_id"],
                 )
                 await delete_widget_rows(admin, tenant["tenant_id"])
@@ -291,7 +290,6 @@ async def test_unresolvable_secret_fails_apply(
     """A webhook whose env reference is missing fails the plan and the apply."""
     monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
     monkeypatch.delenv(SECRET_VAR, raising=False)
-    get_webhook_settings.cache_clear()
     document = _config_doc()
     document["kinds"]["webhooks"] = [
         {

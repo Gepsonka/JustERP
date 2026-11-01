@@ -23,6 +23,10 @@ class CrmModule(Module):
 
     def register(self, ctx: RegistrationContext) -> None:
         """Collect the CRM routers for mounting under ``/api/v1/m/crm``."""
+        # Availability-only feature flag (ARCHITECTURE.md §9.12): the
+        # manifest declares ``crm.lead_conversion``; merging here keeps
+        # the provider visible to ``erp modules check`` and the shell.
+        ctx.features.provide("crm.lead_conversion")
         ctx.routers.add(router)
 
 

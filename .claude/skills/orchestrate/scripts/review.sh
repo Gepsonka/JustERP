@@ -93,8 +93,12 @@ if [[ "$DB" == "--db" ]]; then
     done < "$STATE/stack.env"
   fi
 fi
-# Every module's own tests too (CI runs them per module): a module test broken by a core change must not slip through.
-check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests apps/worker/tests tools/erp-cli/tests tools/ci $(ls -d modules/*/tests 2>/dev/null) -q
+check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests apps/worker/tests tools/erp-cli/tests tools/ci -q
+# Every module's own tests too, one run per module like CI (test file names repeat across modules, so a single
+# run cannot collect them): a module test broken by a core change must not slip through.
+for module_tests in $(ls -d modules/*/tests 2>/dev/null); do
+  check "pytest ($module_tests)" uv run --all-packages --all-groups pytest "$module_tests" -q
+done
 check "typecheck" pnpm typecheck
 check "unit tests" pnpm test:unit
 check "theme up to date" pnpm --filter @justerp/ui build:theme --check

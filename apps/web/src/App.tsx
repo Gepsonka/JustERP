@@ -15,6 +15,7 @@ import { AcceptInvitationPage } from "./users/AcceptInvitationPage.js";
 import { ProfilePage } from "./users/ProfilePage.js";
 import { UserDetailPage } from "./users/UserDetailPage.js";
 import { UsersPage } from "./users/UsersPage.js";
+import { WorkflowDesignerPage } from "./workflow/WorkflowDesignerPage.js";
 import { AccessLayout } from "./access/AccessLayout.js";
 import { InspectorPage } from "./access/InspectorPage.js";
 import { MatrixPage } from "./access/MatrixPage.js";
@@ -112,6 +113,22 @@ export function AppRoutes(): JSX.Element {
           element={
             <RouteBoundary name="route:theme">
               <ThemeEditorPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/workflows"
+          element={
+            <RouteBoundary name="route:workflows">
+              <WorkflowDesignerPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/workflows/:entity"
+          element={
+            <RouteBoundary name="route:workflow-detail">
+              <WorkflowDesignerPage />
             </RouteBoundary>
           }
         />

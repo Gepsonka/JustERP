@@ -90,6 +90,11 @@
       "type": "string",
       "minLength": 1,
       "description": "PEP 440 range for the platform (installed erp-core); checked by `erp build`."
+    },
+    "api_prefix": {
+      "type": "string",
+      "pattern": "^/api/v1/.+",
+      "description": "Stable top-level API prefix (ARCHITECTURE.md 9.11, issue #222; ticket #221 formalizes it with collision checks and per-module snapshots). The module's routers mount here in addition to /api/v1/m/<module>."
     }
   },
   "required": ["name", "version"],

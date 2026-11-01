@@ -1,0 +1,69 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP workflow definition",
+  "description": "modules/<m>/metadata/workflows/*.yaml: configurable approval flows on any entity (ARCHITECTURE.md §16, issue #44).",
+  "type": "object",
+  "required": ["workflow", "entity", "states", "transitions"],
+  "properties": {
+    "workflow": { "type": "string", "minLength": 1 },
+    "entity": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*\\.[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "state_field": { "type": "string", "minLength": 1, "default": "workflow_state" },
+    "states": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "docstatus": { "type": "integer", "enum": [0, 1, 2], "default": 0 },
+          "style": {
+            "type": "string",
+            "enum": ["neutral", "info", "success", "warning", "danger"],
+            "default": "neutral"
+          },
+          "edit_roles": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "read_only": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "sla_hours": { "type": "number", "exclusiveMinimum": 0 },
+          "notify_roles": {
+            "type": "array",
+            "items": { "type": "string", "minLength": 1 }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    "transitions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "from", "to", "roles"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "from": { "type": "string", "minLength": 1 },
+          "to": { "type": "string", "minLength": 1 },
+          "roles": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "condition": { "type": "string", "minLength": 1 },
+          "require_comment": { "type": "boolean", "default": false },
+          "on_success": { "type": "string", "minLength": 1 }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  "additionalProperties": false
+}

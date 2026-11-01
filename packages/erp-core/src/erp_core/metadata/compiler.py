@@ -17,17 +17,18 @@ silently ignored):
 3. **Tenant customizations**: ``meta.customization`` rows for this tenant
    and target in creation order — ``custom_field`` rows first (they add
    ``storage: custom`` fields that also join stored layouts), then
-   ``property_override`` rows (tightening-only, applied through the same
-   patch engine), then ``view_patch`` rows (layout operations). A bad row
+   ``property_override`` rows (tightening-only), then ``workflow`` rows
+   (the tenant's replacement workflow, ceiling-checked), then
+   ``view_patch`` rows (layout operations). A bad row
    raises :class:`MetadataCompileError` naming the entity and the layer.
 
 The result is one JSON document per entity: properties, ordered fields,
-the form and list views, and the naming rule. Permissions are *not* part
+the form and list views, the naming rule, and the effective workflow
+(module ``meta.workflow`` row plus the tenant's ``workflow``
+customization, §16). Permissions are *not* part
 of the document: the effective grants stay resolved per request by
 ``PermissionStore.for_entity`` (module rows plus the tenant's
-``permission_rule``/``record_rule`` customizations, tighten-only), and
-there is no workflow metadata table today — the compiled document only
-carries ``is_submittable`` plus the ``workflow_state`` field. Derived
+``permission_rule``/``record_rule`` customizations, tighten-only). Derived
 artifacts all read the compiled document and nothing else: the Pydantic
 write model (``apps/api/src/erp_api/models.py``), the SQL column map
 (:func:`sql_column_map`), and the Zod-ready schema description the web
@@ -88,6 +89,7 @@ __all__ = [
     "CompiledEntity",
     "CompiledField",
     "CompiledView",
+    "LedgerConfig",
     "MetadataCompileError",
     "compile_entity_document",
     "compute_etag",
@@ -115,6 +117,7 @@ _VIEW_PATCH_CUSTOMIZATION_KIND: Final = "view_patch"
 #: into the document.
 _PERMISSION_RULE_KIND: Final = "permission_rule"
 _RECORD_RULE_KIND: Final = "record_rule"
+_WORKFLOW_KIND: Final = "workflow"
 
 #: Patch kind read from ``meta.patch`` for the entity layer (§10.1).
 _ENTITY_PATCH_KIND: Final = "entity_patch"
@@ -281,6 +284,25 @@ class CompiledView(BaseModel):
     layout: list[dict[str, JsonValue]]
 
 
+class LedgerConfig(BaseModel):
+    """The compiled ``ledger`` block of an append-only entity (§20, issue #46).
+
+    ``dimensions`` key the generated ``<table>_balance`` cache, ``amounts``
+    are the numeric fields summed into it, and ``allow_negative`` decides
+    whether a posting may drive a cached balance below zero. Compiled
+    from the entity ``definition`` and validated against the final field
+    list, so a module patch or tenant customization that removes a
+    dimension fails here with the entity and layer instead of corrupting
+    postings later.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    dimensions: list[str] = Field(min_length=1)
+    amounts: list[str] = Field(min_length=1)
+    allow_negative: bool = False
+
+
 class CompiledEntity(BaseModel):
     """The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5)."""
 
@@ -298,8 +320,10 @@ class CompiledEntity(BaseModel):
     search_fields: list[str] = Field(default_factory=list)
     metadata_version: int
     has_attachments: bool = False
+    ledger: LedgerConfig | None = None
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
+    workflow: dict[str, JsonValue] | None = None
 
 
 def _coerce_json(value: Any) -> Any:
@@ -703,6 +727,7 @@ def compile_entity_document(
     view_patches: Sequence[Mapping[str, Any]] | None = None,
     module_order: Sequence[str] | None = None,
     skip_customization_ids: Sequence[Any] | None = None,
+    workflow: Mapping[str, Any] | None = None,
 ) -> CompiledEntity:
     """Compile one entity from raw ``meta`` rows (pure: no I/O).
 
@@ -933,6 +958,12 @@ def compile_entity_document(
             layer="entity",
         )
     field_names = {field.name for field in compiled_fields}
+    ledger = _compile_ledger(
+        definition.get("ledger") if isinstance(definition, Mapping) else None,
+        compiled_fields,
+        entity,
+        entity_key=entity_key,
+    )
     try:
         naming = (
             _compile_singleton_naming(
@@ -954,6 +985,9 @@ def compile_entity_document(
     has_attachments = (
         bool(definition.get("attachments", False)) if isinstance(definition, Mapping) else False
     )
+    compiled_workflow = _compile_workflow(
+        workflow, customizations, entity_key=entity_key, field_names=field_names
+    )
     return CompiledEntity(
         key=entity_key,
         module=str(entity["module"]),
@@ -969,8 +1003,10 @@ def compile_entity_document(
         search_fields=[str(item) for item in search_fields],
         metadata_version=version,
         has_attachments=has_attachments,
+        ledger=ledger,
         fields=compiled_fields,
         views=stored_views,
+        workflow=compiled_workflow,
     )
 
 
@@ -1093,6 +1129,190 @@ def _compile_naming(
     if effective is None:
         return None
     return {"series": effective.series, "gap_free": effective.gap_free}
+
+
+#: Ledger amount field types: the balance cache sums numerics (issue #46).
+_LEDGER_AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
+
+#: Ledger dimensions need a stored column to group and index on.
+_LEDGER_NON_DIMENSION_TYPES: Final = frozenset({"table", "computed"})
+
+
+def _compile_ledger(
+    raw: Any,
+    fields: Sequence[CompiledField],
+    entity: Mapping[str, Any],
+    *,
+    entity_key: str,
+) -> LedgerConfig | None:
+    """Compile the ``ledger`` block from the entity definition (issue #46).
+
+    ``None`` when the entity declares no ledger. Otherwise dimensions and
+    amounts must resolve to final column fields (amounts numeric), no
+    field may serve as both, and a ledger is never submittable, a
+    singleton, or a child table. Row catalogs written by hand (or a patch
+    that drops a dimension) fail here with the entity and layer instead
+    of corrupting postings later.
+    """
+    if raw is None:
+        return None
+    layer = "ledger"
+    if not isinstance(raw, Mapping):
+        raise MetadataCompileError(
+            f"ledger block of {entity_key!r} must be a mapping",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    for lifecycle in ("is_submittable", "is_singleton", "is_child"):
+        if bool(entity.get(lifecycle, False)):
+            raise MetadataCompileError(
+                f"ledger entity {entity_key!r} cannot set {lifecycle}: ledger rows"
+                " are append-only entries written by the posting service",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    by_name = {field.name: field for field in fields}
+    dimensions = raw.get("dimensions")
+    amounts = raw.get("amounts")
+    for key, value in (("dimensions", dimensions), ("amounts", amounts)):
+        if (
+            not isinstance(value, list)
+            or not value
+            or any(not isinstance(name, str) or not name for name in value)
+        ):
+            raise MetadataCompileError(
+                f"ledger.{key} of {entity_key!r} must be a non-empty list of field names",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    assert isinstance(dimensions, list) and isinstance(amounts, list)
+    overlap = sorted(set(dimensions) & set(amounts))
+    if overlap:
+        raise MetadataCompileError(
+            f"ledger field(s) {', '.join(overlap)} of {entity_key!r} cannot be"
+            " both a dimension and an amount",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    for name in dimensions:
+        field = by_name.get(str(name))
+        if field is None:
+            raise MetadataCompileError(
+                f"ledger dimension {name!r} of {entity_key!r} is not a field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if field.type in _LEDGER_NON_DIMENSION_TYPES or field.storage != "column":
+            raise MetadataCompileError(
+                f"ledger dimension {name!r} of {entity_key!r} must be a stored column field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    for name in amounts:
+        field = by_name.get(str(name))
+        if field is None:
+            raise MetadataCompileError(
+                f"ledger amount {name!r} of {entity_key!r} is not a field",
+                entity_key=entity_key,
+                layer=layer,
+            )
+        if field.type not in _LEDGER_AMOUNT_TYPES or field.storage != "column":
+            raise MetadataCompileError(
+                f"ledger amount {name!r} of {entity_key!r} must be a numeric"
+                f" column field (one of {sorted(_LEDGER_AMOUNT_TYPES)})",
+                entity_key=entity_key,
+                layer=layer,
+            )
+    allow_negative = raw.get("allow_negative", False)
+    if type(allow_negative) is not bool:
+        raise MetadataCompileError(
+            f"ledger.allow_negative of {entity_key!r} must be true or false",
+            entity_key=entity_key,
+            layer=layer,
+        )
+    return LedgerConfig(
+        dimensions=[str(name) for name in dimensions],
+        amounts=[str(name) for name in amounts],
+        allow_negative=allow_negative,
+    )
+
+
+def _compile_workflow(
+    module_workflow: Mapping[str, Any] | None,
+    customizations: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+    field_names: set[str],
+) -> dict[str, Any] | None:
+    """Resolve the effective workflow: module definition plus tenant override.
+
+    The module row (``meta.workflow``) is validated like any module YAML;
+    the tenant's latest ``workflow`` customization replaces it outright
+    (validated with the same rules plus the permission ceiling, §8). A
+    ``read_only`` entry naming an unknown field fails the compile with
+    the field name, so a module upgrade that drops a field surfaces
+    instead of silently unlocking it.
+    """
+    from erp_core.metadata.workflows import (
+        check_workflow_ceiling,
+        normalize_workflow,
+    )
+
+    base: dict[str, Any] | None = None
+    if module_workflow is not None:
+        raw_definition = _coerce_json(module_workflow.get("definition"))
+        if isinstance(raw_definition, Mapping) and raw_definition:
+            try:
+                base = normalize_workflow(
+                    {**dict(raw_definition), "entity": entity_key},
+                    source=f"module:{module_workflow.get('module', '?')} workflow",
+                )
+            except errors.ValidationError as exc:
+                raise MetadataCompileError(
+                    str(exc), entity_key=entity_key, layer="workflow"
+                ) from exc
+    override: dict[str, Any] | None = None
+    override_id: Any = None
+    for customization in customizations:
+        if customization.get("kind") != _WORKFLOW_KIND:
+            continue
+        override_id = customization.get("id", "?")
+        source = f"tenant customization {override_id} (workflow)"
+        try:
+            payload = validate_customization_payload(
+                _WORKFLOW_KIND,
+                _coerce_json(customization.get("payload")) or {},
+                source=source,
+            )
+            assert isinstance(payload, dict)
+            override = normalize_workflow({**dict(payload), "entity": entity_key}, source=source)
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer="customization:workflow"
+            ) from exc
+    effective = override if override is not None else base
+    if effective is None:
+        return None
+    if override is not None and base is not None:
+        try:
+            check_workflow_ceiling(
+                base, override, source=f"tenant customization {override_id} (workflow)"
+            )
+        except errors.ValidationError as exc:
+            raise MetadataCompileError(
+                str(exc), entity_key=entity_key, layer="customization:workflow"
+            ) from exc
+    for state in effective.get("states", []):
+        assert isinstance(state, dict)
+        for field_name in state.get("read_only", []) or []:
+            if field_name not in field_names:
+                raise MetadataCompileError(
+                    f"workflow state {state.get('name')!r} locks unknown field"
+                    f" {field_name!r} on {entity_key!r}",
+                    entity_key=entity_key,
+                    layer="customization:workflow" if override is not None else "workflow",
+                )
+    return dict(effective)
 
 
 def _row_dict(row: asyncpg.Record) -> dict[str, Any]:
@@ -1352,6 +1572,14 @@ async def get_compiled_entity(
         entity_patches=patch_rows,
         customizations=customization_rows,
     )
+    try:
+        workflow_row = await connection.fetchrow(
+            "select entity_key, module, name, definition, is_active from meta.workflow"
+            " where entity_key = $1 and is_active",
+            entity_key,
+        )
+    except asyncpg.UndefinedTableError:
+        workflow_row = None
     document = compile_entity_document(
         entity=_row_dict(entity_row),
         fields=field_rows,
@@ -1362,6 +1590,7 @@ async def get_compiled_entity(
         version=version,
         child_columns=child_columns,
         module_order=order,
+        workflow=_row_dict(workflow_row) if workflow_row is not None else None,
     )
     etag = compute_etag(version=version, fingerprint=fingerprint)
     with _cache_lock:
