@@ -96,3 +96,24 @@ def test_webhook_trace_is_reported(tmp_path: Path) -> None:
     )
     failures = check.check_build(build)
     assert any("webhooks" in failure for failure in failures)
+
+
+def test_import_export_trace_is_reported(tmp_path: Path) -> None:
+    """The optional import_export module leaves no trace in a minimal build."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/import_export ./modules/import_export\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("import" in failure and "minimal" in failure for failure in failures)
+
+
+def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
+    """openpyxl is module-level (issue #223): minimal requirements stay clean."""
+    build = _clean_build(tmp_path)
+    (build / "backend-requirements.txt").write_text("openpyxl==3.1.5\n", encoding="utf-8")
+    failures = check.check_build(build)
+    assert any("openpyxl" in failure for failure in failures)
