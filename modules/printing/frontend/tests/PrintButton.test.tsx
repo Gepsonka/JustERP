@@ -71,6 +71,7 @@ describe("PrintButton", () => {
       </MemoryRouter>,
     );
     await user.click(await screen.findByRole("button", { name: "Print crm.Customer" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("boom");
+    // The component polls the job on a timer: allow for a slow machine like the sibling test does.
+    expect(await screen.findByRole("alert", {}, { timeout: 5000 })).toHaveTextContent("boom");
   });
 });
