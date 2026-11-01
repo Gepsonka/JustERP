@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "@justerp/engine";
 import { ExportList } from "../src/ExportList.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
@@ -51,13 +51,18 @@ const JOBS = [
   },
 ];
 
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
 beforeEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe("ExportList", () => {
   it("lists exports and downloads the finished file", async () => {
-    mockFetch((url) => {
+    const calls = mockFetch((url) => {
       if (url === "/api/v1/m/compliance/exports") return JOBS;
       if (url === "/api/v1/m/compliance/exports/job-1/download") {
         return { url: "https://files.example/job-1.zip", expires_in: 900 };
@@ -69,14 +74,57 @@ describe("ExportList", () => {
       renderList(<ExportList />);
       fireEvent.click(await screen.findByRole("button", { name: "Download" }));
       await waitFor(() => expect(click).toHaveBeenCalled());
+      expect(calls).toContain("GET /api/v1/m/compliance/exports");
     } finally {
       click.mockRestore();
     }
+  });
+
+  it("stages and runs a new export, then deletes it", async () => {
+    let listed: unknown = [];
+    const calls = mockFetch((url, init) => {
+      const method = init?.method ?? "GET";
+      if (url === "/api/v1/m/compliance/exports" && method === "GET") return listed;
+      if (url === "/api/v1/m/compliance/exports") return { ...JOBS[0], status: "queued" };
+      if (url === "/api/v1/m/compliance/exports/job-1/run") {
+        listed = [{ ...JOBS[0], status: "done" }];
+        return { ...JOBS[0], status: "done" };
+      }
+      if (url === "/api/v1/m/compliance/exports/job-1") {
+        listed = [];
+        return { ...JOBS[0], status: "expired" };
+      }
+      return 404;
+    });
+    renderList(<ExportList />);
+    expect(await screen.findByText("No exports yet.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "New full export" }));
+    await waitFor(() =>
+      expect(calls).toContain("POST /api/v1/m/compliance/exports/job-1/run"),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Delete file" }));
+    await waitFor(() => expect(calls).toContain("DELETE /api/v1/m/compliance/exports/job-1"));
   });
 
   it("shows the empty state when there are no exports", async () => {
     mockFetch(() => []);
     renderList(<ExportList />);
     expect(await screen.findByText("No exports yet.")).toBeInTheDocument();
+  });
+
+  it("surfaces a forbidden backend as an error, not an unhandled rejection", async () => {
+    const errors: unknown[] = [];
+    const onUnhandled = (event: PromiseRejectionEvent): void => {
+      errors.push(event.reason);
+    };
+    window.addEventListener("unhandledrejection", onUnhandled);
+    try {
+      mockFetch(() => 403);
+      renderList(<ExportList />);
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      await waitFor(() => expect(errors).toEqual([]));
+    } finally {
+      window.removeEventListener("unhandledrejection", onUnhandled);
+    }
   });
 });

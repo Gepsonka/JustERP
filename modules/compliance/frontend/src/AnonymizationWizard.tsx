@@ -1,8 +1,31 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
 import { ShieldAlert } from "lucide-react";
 import { useI18n } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Checkbox,
+  Input,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@justerp/ui";
 import {
   createComplianceClient,
   type AnonymizationRun,
@@ -12,15 +35,17 @@ import {
 /**
  * Anonymization wizard for Administration / Compliance (issue #71).
  *
- * Scope, then dry-run preview (counts per entity and field), then execute
- * behind the typed confirmation shown with the preview. Execute is
- * irreversible: the service replaces every previewed value with a fixed
- * marker and scrubs the audit diffs, and every run is audited.
+ * Three steps — scope, dry-run preview (counts per entity and field),
+ * execute behind the typed confirmation shown with the preview. Execute
+ * is irreversible: the service replaces every previewed value with a
+ * fixed marker and scrubs the audit diffs, and every run is audited.
+ * The preview step moves focus to itself and a live region announces
+ * progress from the start, so assistive technology follows along.
  */
 export function AnonymizationWizard(): JSX.Element {
   const { t } = useI18n();
   const [kind, setKind] = useState<AnonymizationScope["kind"]>("document");
-  const [entity, setEntity] = useState("crm.Contact");
+  const [entity, setEntity] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [filters, setFilters] = useState("");
   const [includeAttachments, setIncludeAttachments] = useState(false);
@@ -29,13 +54,21 @@ export function AnonymizationWizard(): JSX.Element {
   const [result, setResult] = useState<AnonymizationRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const previewRef = useRef<HTMLDivElement>(null);
+
+  const step = result !== null ? 3 : run !== null ? 2 : 1;
+  const phraseMatches = run !== null && confirmation === (run.confirmation ?? "");
+
+  useEffect(() => {
+    if (run !== null) previewRef.current?.focus();
+  }, [run]);
 
   async function preview(): Promise<void> {
     setBusy(true);
     setError(null);
     setResult(null);
     try {
-      const scope: AnonymizationScope = { kind, entity, include_attachments: includeAttachments };
+      const scope: AnonymizationScope = { kind, entity: entity.trim(), include_attachments: includeAttachments };
       if (documentId.trim().length > 0) scope.document_id = documentId.trim();
       if (filters.trim().length > 0) scope.filters = filters.trim();
       const created = await createComplianceClient().previewAnonymization(scope);
@@ -71,100 +104,165 @@ export function AnonymizationWizard(): JSX.Element {
         </CardTitle>
       </CardHeader>
       <CardContent>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm">
-            {t("compliance.anonymization.scope")}
-            <select
-              aria-label={t("compliance.anonymization.scope")}
-              className="mt-1 block w-full rounded border p-2"
-              value={kind}
-              onChange={(event) => setKind(event.target.value as AnonymizationScope["kind"])}
+        <div aria-live="polite" role="status" className="sr-only">
+          {error ?? result?.status ?? run?.status ?? ""}
+        </div>
+        <ol className="mb-4 flex gap-4 text-sm" aria-label={t("compliance.wizard.steps")}>
+          {[1, 2, 3].map((number) => (
+            <li
+              key={number}
+              aria-current={step === number ? "step" : undefined}
+              className={step === number ? "font-semibold" : "text-muted-foreground"}
             >
-              <option value="document">{t("compliance.anonymization.scope.document")}</option>
-              <option value="entity">{t("compliance.anonymization.scope.entity")}</option>
-              <option value="subject">{t("compliance.anonymization.scope.subject")}</option>
-            </select>
-          </label>
-          <label className="text-sm">
-            Entity
-            <input
-              aria-label="Entity"
-              className="mt-1 block w-full rounded border p-2"
+              {t(`compliance.wizard.step${number}` as "compliance.wizard.step1")}
+            </li>
+          ))}
+        </ol>
+        {error ? (
+          <p role="alert" className="mb-2 text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="compliance-scope">{t("compliance.anonymization.scope")}</Label>
+            <Select
+              value={kind}
+              onValueChange={(value) => setKind(value as AnonymizationScope["kind"])}
+            >
+              <SelectTrigger id="compliance-scope">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="document">
+                  {t("compliance.anonymization.scope.document")}
+                </SelectItem>
+                <SelectItem value="entity">{t("compliance.anonymization.scope.entity")}</SelectItem>
+                <SelectItem value="subject">
+                  {t("compliance.anonymization.scope.subject")}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div>
+            <Label htmlFor="compliance-entity">{t("compliance.anonymization.entity")}</Label>
+            <Input
+              id="compliance-entity"
               value={entity}
+              placeholder={t("compliance.anonymization.entity_placeholder")}
               onChange={(event) => setEntity(event.target.value)}
             />
-          </label>
-          <label className="text-sm">
-            Document ID
-            <input
-              aria-label="Document ID"
-              className="mt-1 block w-full rounded border p-2"
+          </div>
+          <div>
+            <Label htmlFor="compliance-document">{t("compliance.anonymization.document_id")}</Label>
+            <Input
+              id="compliance-document"
               value={documentId}
+              placeholder={t("compliance.anonymization.document_id_placeholder")}
               onChange={(event) => setDocumentId(event.target.value)}
             />
-          </label>
-          <label className="text-sm">
-            Filters
-            <input
-              aria-label="Filters"
-              className="mt-1 block w-full rounded border p-2"
+          </div>
+          <div>
+            <Label htmlFor="compliance-filters">{t("compliance.anonymization.filters")}</Label>
+            <Input
+              id="compliance-filters"
               value={filters}
+              placeholder={t("compliance.anonymization.filters_placeholder")}
               onChange={(event) => setFilters(event.target.value)}
             />
-          </label>
+          </div>
         </div>
-        <label className="mt-3 flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
+        <Label className="mt-3 flex items-center gap-2 text-sm font-normal">
+          <Checkbox
             checked={includeAttachments}
-            onChange={(event) => setIncludeAttachments(event.target.checked)}
+            onCheckedChange={(checked) => setIncludeAttachments(checked === true)}
           />
           {t("compliance.anonymization.include_attachments")}
-        </label>
+        </Label>
         <div className="mt-3">
           <Button disabled={busy} onClick={() => void preview()}>
             {t("compliance.anonymization.preview")}
           </Button>
         </div>
-        {error ? (
-          <p role="alert" className="mt-2 text-sm text-destructive">
-            {error}
-          </p>
-        ) : null}
         {run !== null ? (
-          <div className="mt-4 rounded border p-3">
+          <div
+            ref={previewRef}
+            tabIndex={-1}
+            className="mt-4 rounded border p-3 outline-none"
+            aria-label={t("compliance.anonymization.preview_result")}
+          >
             <p className="text-sm">
-              {run.preview.total_rows} rows in {Object.keys(run.preview.entities).length} entities
+              {t("compliance.anonymization.preview_summary", {
+                rows: run.preview.total_rows,
+                entities: Object.keys(run.preview.entities).length,
+              })}
             </p>
-            <ul className="mt-1 list-disc pl-5 text-sm">
+            <ul className="mt-1 list-disc ps-5 text-sm">
               {Object.entries(run.preview.entities).map(([name, counts]) => (
                 <li key={name}>
-                  {name}: {counts.rows} rows, {Object.keys(counts.fields).length} fields
+                  {t("compliance.anonymization.preview_row", {
+                    entity: name,
+                    rows: counts.rows,
+                    fields: Object.keys(counts.fields).length,
+                  })}
                 </li>
               ))}
             </ul>
-            <label className="mt-3 block text-sm">
-              {t("compliance.anonymization.confirmation", { phrase: run.confirmation ?? "" })}
-              <input
-                aria-label={t("compliance.anonymization.confirmation", {
-                  phrase: run.confirmation ?? "",
-                })}
-                className="mt-1 block w-full rounded border p-2"
+            <div className="mt-3">
+              <Label htmlFor="compliance-confirmation">
+                {t("compliance.anonymization.confirmation", { phrase: run.confirmation ?? "" })}
+              </Label>
+              <Input
+                id="compliance-confirmation"
                 value={confirmation}
+                autoComplete="off"
                 onChange={(event) => setConfirmation(event.target.value)}
               />
-            </label>
+            </div>
             <div className="mt-3">
-              <Button disabled={busy} variant="destructive" onClick={() => void execute()}>
-                {t("compliance.anonymization.execute")}
-              </Button>
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button variant="destructive" disabled={busy || !phraseMatches}>
+                    {t("compliance.anonymization.execute")}
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>
+                      {t("compliance.anonymization.execute_title")}
+                    </AlertDialogTitle>
+                    <AlertDialogDescription>
+                      {t("compliance.anonymization.execute_description", {
+                        rows: run.preview.total_rows,
+                      })}
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>{t("compliance.dialog.cancel")}</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => void execute()}>
+                      {t("compliance.anonymization.execute_confirm")}
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           </div>
         ) : null}
         {result !== null ? (
-          <p role="status" className="mt-2 text-sm">
-            {result.status}: {JSON.stringify(result.result)}
-          </p>
+          <div className="mt-4 rounded border p-3 text-sm" aria-label={t("compliance.anonymization.result")}>
+            <p>
+              {t("compliance.anonymization.result_status", { status: result.status })}
+            </p>
+            <ul className="mt-1 list-disc ps-5">
+              {Object.entries(
+                (result.result as { entities?: Record<string, { rows: number }> }).entities ?? {},
+              ).map(([name, counts]) => (
+                <li key={name}>
+                  {t("compliance.anonymization.result_row", { entity: name, rows: counts.rows })}
+                </li>
+              ))}
+            </ul>
+          </div>
         ) : null}
       </CardContent>
     </Card>

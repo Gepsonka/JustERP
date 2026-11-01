@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { FileJson } from "lucide-react";
 import { useI18n } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
 import { createComplianceClient } from "./complianceApi.js";
 
 /**
@@ -12,7 +12,7 @@ import { createComplianceClient } from "./complianceApi.js";
  */
 export function SubjectRequest(): JSX.Element {
   const { t } = useI18n();
-  const [entity, setEntity] = useState("crm.Contact");
+  const [entity, setEntity] = useState("");
   const [documentId, setDocumentId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,29 +47,34 @@ export function SubjectRequest(): JSX.Element {
         </CardTitle>
       </CardHeader>
       <CardContent>
+        <div aria-live="polite" role="status" className="sr-only">
+          {error ?? done ?? ""}
+        </div>
         <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm">
-            Entity
-            <input
-              aria-label="Entity"
-              className="mt-1 block w-full rounded border p-2"
+          <div>
+            <Label htmlFor="compliance-subject-entity">{t("compliance.subject.entity")}</Label>
+            <Input
+              id="compliance-subject-entity"
               value={entity}
+              placeholder={t("compliance.subject.entity_placeholder")}
               onChange={(event) => setEntity(event.target.value)}
             />
-          </label>
-          <label className="text-sm">
-            Document ID
-            <input
-              aria-label="Document ID"
-              className="mt-1 block w-full rounded border p-2"
+          </div>
+          <div>
+            <Label htmlFor="compliance-subject-document">
+              {t("compliance.subject.document_id")}
+            </Label>
+            <Input
+              id="compliance-subject-document"
               value={documentId}
+              placeholder={t("compliance.subject.document_id_placeholder")}
               onChange={(event) => setDocumentId(event.target.value)}
             />
-          </label>
+          </div>
         </div>
         <div className="mt-3">
           <Button
-            disabled={busy || documentId.trim().length === 0}
+            disabled={busy || documentId.trim().length === 0 || entity.trim().length === 0}
             onClick={() => void exportSubject()}
           >
             {t("compliance.subject.export")}
@@ -81,9 +86,7 @@ export function SubjectRequest(): JSX.Element {
           </p>
         ) : null}
         {done !== null ? (
-          <p role="status" className="mt-2 text-sm">
-            {done}
-          </p>
+          <p className="mt-2 text-sm">{t("compliance.subject.done", { id: done })}</p>
         ) : null}
       </CardContent>
     </Card>

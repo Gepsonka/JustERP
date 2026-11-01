@@ -8,6 +8,20 @@ path) and personal data anonymization. Optional module: without it
 there is no export route, anonymization wizard, or retention job
 (ARCHITECTURE.md §9.11, §9.12).
 
+## What it exports (and what it leaves out)
+
+The full export contains every row of every enabled module's tables
+plus the non-entity tenant tables (customizations, module enablement,
+roles and memberships, counters, invitations, notifications, print logs,
+transfer jobs, webhook deliveries), the tenant row itself and its member
+users. Deliberately NOT exported (listed in the manifest under
+`excluded` with reasons, and pinned by test):
+
+- `auth.users` (Supabase Auth owns identities and credentials),
+- `webhooks.webhook_subscription` (may carry signing secrets),
+- `events.outbox` / `events.schedule_state` (transient queue state),
+- `core.platform_job`, `meta.installed_module` (platform-global, not tenant data).
+
 ## What it provides
 
 - `compliance.export` — full-tenant ZIP exports and data-subject JSON

@@ -329,16 +329,21 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             # Scratch tables first: TRUNCATE bypasses the lifecycle delete
             # guard (non-draft scratch rows cannot be hard-deleted); they
             # exist only for these tests, and tenants here are per-test.
-            # The anonymization log truncates for the same reason (its
-            # append-only trigger rejects every DELETE, cascaded or not).
-            for table in (
-                "t71.line",
-                "t71.note",
-                "t71.person",
-                "compliance.anonymization_log",
-            ):
+            for table in ("t71.line", "t71.note", "t71.person"):
                 with contextlib.suppress(asyncpg.UndefinedTableError):
                     await admin.execute("TRUNCATE " + table)
+            # The append-only log rejects every DELETE (cascaded or not), so
+            # clean it with replication-role bypass, tenant-scoped, restored
+            # immediately afterwards.
+            await admin.execute("SET session_replication_role = replica")
+            try:
+                for tenant in tenants:
+                    await admin.execute(
+                        "DELETE FROM compliance.anonymization_log WHERE tenant_id = $1",
+                        tenant["tenant_id"],
+                    )
+            finally:
+                await admin.execute("SET session_replication_role = DEFAULT")
             for tenant in tenants:
                 for table in (
                     "core.company",

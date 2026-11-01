@@ -23,6 +23,7 @@ import pytest
 from conftest import (
     ADMIN_DSN,
     FakeS3,
+    _add_user,
     app_for,
     request,
     storage_key_for,
@@ -33,6 +34,21 @@ pytestmark = pytest.mark.db
 
 async def _admin() -> asyncpg.Connection:
     return await asyncpg.connect(ADMIN_DSN)
+
+
+async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
+    assert response.status_code == 201, response.text
+    return response.status_code, response.json()
+
+
+async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
+    return await request(
+        app,
+        "POST",
+        "/api/v1/compliance/anonymizations/execute",
+        json={"run_id": run_id, "confirmation": confirmation},
+    )
 
 
 async def _insert_person(
@@ -371,33 +387,384 @@ async def test_module_less_tenant_export_works(seed: dict[str, Any]) -> None:
     assert "README.txt" in zf.namelist()
 
 
-async def test_non_admin_gets_403_everywhere(seed: dict[str, Any]) -> None:
-    """Without Tenant Admin every compliance route is forbidden."""
+async def test_requester_isolation(seed: dict[str, Any]) -> None:
+    """One admin cannot see a colleague's exports or runs."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-RI", "ri@example.com", "+31-6-873")
+        app_a = app_for(tenant_a, FakeS3())
+        created = await request(app_a, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        _, run = await _preview(app_a, {"kind": "entity", "entity": "t71.Person"})
+        run_id = run["id"]
+        other = await _add_user(admin, tenant_a["tenant_id"], "a-second-admin", "Tenant Admin")
+        app_b = app_for(dict(other, tenant_id=tenant_a["tenant_id"]), FakeS3())
+        assert (await request(app_b, "GET", "/api/v1/compliance/exports")).json() == []
+        for method, path in [
+            ("GET", "/api/v1/compliance/exports/" + job_id),
+            ("POST", "/api/v1/compliance/exports/" + job_id + "/run"),
+            ("POST", "/api/v1/compliance/exports/" + job_id + "/cancel"),
+            ("GET", "/api/v1/compliance/exports/" + job_id + "/download"),
+            ("DELETE", "/api/v1/compliance/exports/" + job_id),
+            ("GET", "/api/v1/compliance/anonymizations/" + run_id),
+            ("POST", "/api/v1/compliance/anonymizations/" + run_id + "/cancel"),
+        ]:
+            response = await request(app_b, method, path)
+            assert response.status_code == 404, (method, path, response.text)
+        assert (await request(app_b, "GET", "/api/v1/compliance/anonymizations")).json() == []
+    finally:
+        await admin.close()
+
+
+async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
+    """Concurrent first uses: exactly one download, the rest conflict."""
+    import asyncio as _asyncio
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-1T", "ot@example.com", "+31-6-874")
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(
+            app, "POST", "/api/v1/compliance/exports", json={"kind": "full", "one_time_use": True}
+        )
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+        results = await _asyncio.gather(
+            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
+            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
+            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
+        )
+        codes = sorted(response.status_code for response in results)
+        assert codes == [200, 409, 409], [response.text for response in results]
+    finally:
+        await admin.close()
+
+
+async def test_export_failed_on_missing_storage(seed: dict[str, Any]) -> None:
+    """Without a file backend the run fails closed on the job row."""
+    from erp_core.storage import S3Settings
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-FS", "fs@example.com", "+31-6-875")
+        empty = S3Settings(endpoint_url="", access_key="", secret_key="", bucket="", region="")
+        app = app_for(tenant_a, FakeS3())
+
+        def _override_store() -> tuple[None, S3Settings]:
+            return None, empty
+
+        from erp_api.main import create_app as _create_app  # noqa: F401
+        from erp_compliance.api import compliance_store
+
+        app.dependency_overrides[compliance_store] = _override_store
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code in (200, 500), ran.text
+        job = await request(app, "GET", "/api/v1/compliance/exports/" + created.json()["id"])
+        assert job.json()["status"] == "failed", job.text
+        assert "storage" in (job.json()["error"] or "").lower()
+    finally:
+        await admin.close()
+
+
+async def test_export_without_config_as_code_skips_cleanly(seed: dict[str, Any]) -> None:
+    """Without the module the export degrades with a documented reason."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-NC", "nc@example.com", "+31-6-876")
+        app = app_for(tenant_a, FakeS3())
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        manifest = ran.json()["manifest"]
+        assert manifest["config_as_code"]["included"] is False
+        assert "skipped" in manifest["config_as_code"]["reason"]
+    finally:
+        await admin.close()
+
+
+async def test_export_with_config_as_code_embeds_config(seed: dict[str, Any]) -> None:
+    """With the module enabled the export embeds the tenant configuration."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-CC", "cc@example.com", "+31-6-877")
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'config_as_code', 'enabled')"
+            " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled'",
+            tenant_a["tenant_id"],
+        )
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        manifest = ran.json()["manifest"]
+        assert manifest["config_as_code"]["included"] is True
+        import io as _io
+        import zipfile as _zipfile
+
+        zf = _zipfile.ZipFile(_io.BytesIO(fake.objects[manifest["file"]]))
+        assert "meta/config-as-code.json" in zf.namelist()
+    finally:
+        await admin.close()
+
+
+async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> None:
+    """Rows the caller may not read are left out, not failed."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-SU", "su@example.com", "+31-6-878"
+        )
+        note_id = await _insert_note(admin, tenant_a["tenant_id"], person_id)
+        sales = await _add_user(admin, tenant_a["tenant_id"], "a-seller", "Sales User")
+        await admin.execute(
+            "DELETE FROM meta.permission WHERE entity_key = 't71.Note' AND role = 'Sales User'"
+        )
+        app = app_for(dict(sales, tenant_id=tenant_a["tenant_id"]), FakeS3(), roles=("Sales User",))
+        created = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/exports",
+            json={"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)},
+        )
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        assert ran.json()["status"] == "done", ran.json()
+        downloaded = await request(
+            app, "GET", "/api/v1/compliance/exports/" + created.json()["id"] + "/download"
+        )
+        assert downloaded.status_code == 200, downloaded.text
+        payload = json.loads(downloaded.content.decode())
+        assert payload["document"]["id"] == str(person_id)
+        assert payload.get("linked", {}) == {}
+        assert str(note_id) not in downloaded.text
+    finally:
+        await admin.close()
+
+
+async def test_memory_bound_streaming_and_caps(seed: dict[str, Any]) -> None:
+    """Blobs above the stream chunk stream through; caps refuse oversized work."""
+    import erp_compliance.limits as compliance_limits
+
+    admin = await _admin()
+    real_max = compliance_limits.MAX_ATTACHMENT_BYTES
+    real_subject = compliance_limits.SUBJECT_INLINE_MAX_BYTES
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-MB", "mb@example.com", "+31-6-879"
+        )
+        fake = FakeS3()
+        big = b"x" * (3 * 65536 + 123)
+        key = storage_key_for(tenant_a["tenant_id"], "t71.Person", person_id, "big.bin")
+        fake.objects[key] = big
+        await admin.execute(
+            "INSERT INTO core.attachment"
+            " (id, tenant_id, parent_entity, parent_id, storage_key, filename,"
+            "  content_type, size_bytes, status, attached_at)"
+            " VALUES ($1, $2, 't71.Person', $3, $4, 'big.bin',"
+            "  'application/octet-stream', $5, 'attached', now())",
+            uuid.uuid4(),
+            tenant_a["tenant_id"],
+            person_id,
+            key,
+            len(big),
+        )
+        compliance_limits.MAX_ATTACHMENT_BYTES = 64 * 1024 + 1
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        manifest = ran.json()["manifest"]
+        assert manifest["entities"]["core.attachment"]["blob_bytes"] == len(big)
+        import hashlib as _hashlib
+        import io as _io
+        import zipfile as _zipfile
+
+        zf = _zipfile.ZipFile(_io.BytesIO(fake.objects[manifest["file"]]))
+        names = [name for name in zf.namelist() if name.endswith("big.bin")]
+        assert len(names) == 1 and zf.read(names[0]) == big
+        assert (
+            _hashlib.sha256(big).hexdigest()
+            == manifest["entities"]["core.attachment"]["blob_sha256"][
+                next(iter(manifest["entities"]["core.attachment"]["blob_sha256"]))
+            ]
+        )
+        # A cap below the blob refuses it by policy instead of streaming.
+        compliance_limits.MAX_ATTACHMENT_BYTES = 100
+        created2 = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        ran2 = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created2.json()["id"] + "/run"
+        )
+        assert ran2.status_code == 200, ran2.text
+        assert ran2.json()["manifest"]["attachments_skipped"] != []
+        # The subject cap aborts oversized histories before storing them.
+        compliance_limits.SUBJECT_INLINE_MAX_BYTES = 100
+        created3 = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/exports",
+            json={"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)},
+        )
+        ran3 = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created3.json()["id"] + "/run"
+        )
+        assert ran3.status_code == 400, ran3.text
+    finally:
+        compliance_limits.MAX_ATTACHMENT_BYTES = real_max
+        compliance_limits.SUBJECT_INLINE_MAX_BYTES = real_subject
+        await admin.close()
+
+
+async def test_completeness_pins(seed: dict[str, Any]) -> None:
+    """Extra tables ride along; exclusions are pinned in the manifest."""
+    from erp_compliance.service import EXCLUDED_TABLES
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(admin, tenant_a["tenant_id"], "PRS-CP", "cp@example.com", "+31-6-880")
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'ExtraRole')",
+            uuid.uuid4(),
+            tenant_a["tenant_id"],
+        )
+        app = app_for(tenant_a, FakeS3())
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        manifest = ran.json()["manifest"]
+        row_counts = manifest["row_counts"]
+        for key in (
+            "meta.customization",
+            "meta.tenant_module",
+            "core.role",
+            "core.user_role",
+            "core.tenant_member",
+            "core.naming_counter",
+            "core.tenant",
+            "core.user",
+        ):
+            assert key in row_counts, key
+        assert row_counts["core.role"]["rows"] >= 1
+        assert {entry["table"] for entry in manifest["excluded"]} == {
+            schema + "." + table for schema, table, _ in EXCLUDED_TABLES
+        }
+    finally:
+        await admin.close()
+
+
+async def test_metadata_api_serves_personal_data(seed: dict[str, Any]) -> None:
+    """GET entity metadata exposes the flag the wizard and jobs read."""
+    tenant_a = seed["tenant_a"]
+    app = app_for(tenant_a, FakeS3())
+    response = await request(app, "GET", "/api/v1/meta/t71.Person")
+    assert response.status_code == 200, response.text
+    fields = {item["name"]: item for item in response.json()["fields"]}
+    assert fields["email"]["personal_data"] is True
+    assert fields["phone"]["personal_data"] is True
+    assert fields["full_name"]["personal_data"] is False
+
+
+async def test_non_admin_forbidden_everywhere(seed: dict[str, Any]) -> None:
+    """Without Tenant Admin all thirteen compliance routes are forbidden."""
     fake = FakeS3()
     app = app_for(seed["tenant_a"], fake, roles=("Visitor",))
-    assert (await request(app, "GET", "/api/v1/compliance/exports")).status_code == 403
-    assert (
-        await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
-    ).status_code == 403
-    assert (
-        await request(
-            app,
-            "POST",
-            "/api/v1/compliance/anonymizations/preview",
-            json={"kind": "document", "entity": "t71.Person", "document_id": str(uuid.uuid4())},
+    probe_id = str(uuid.uuid4())
+    checks = [
+        ("GET", "/api/v1/compliance/exports"),
+        ("POST", "/api/v1/compliance/exports"),
+        ("GET", "/api/v1/compliance/exports/" + probe_id),
+        ("POST", "/api/v1/compliance/exports/" + probe_id + "/run"),
+        ("POST", "/api/v1/compliance/exports/" + probe_id + "/cancel"),
+        ("GET", "/api/v1/compliance/exports/" + probe_id + "/download"),
+        ("DELETE", "/api/v1/compliance/exports/" + probe_id),
+        ("POST", "/api/v1/compliance/anonymizations/preview"),
+        ("POST", "/api/v1/compliance/anonymizations/execute"),
+        ("GET", "/api/v1/compliance/anonymizations"),
+        ("GET", "/api/v1/compliance/anonymizations/" + probe_id),
+        ("POST", "/api/v1/compliance/anonymizations/" + probe_id + "/cancel"),
+        ("GET", "/api/v1/compliance/anonymizations/log/entries"),
+    ]
+    bodies: dict[str, dict[str, object]] = {
+        "/api/v1/compliance/exports": {"kind": "full"},
+        "/api/v1/compliance/anonymizations/preview": {"kind": "entity", "entity": "t71.Person"},
+        "/api/v1/compliance/anonymizations/execute": {
+            "run_id": probe_id,
+            "confirmation": "ANONYMIZE 1 ROW",
+        },
+    }
+    for method, path in checks:
+        response = await request(app, method, path, json=bodies.get(path))
+        assert response.status_code == 403, (method, path, response.text)
+
+
+async def test_delete_export_and_lists(seed: dict[str, Any]) -> None:
+    """Delete removes the file; lists show runs and the audit log."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-DL", "dl@example.com", "+31-6-881"
         )
-    ).status_code == 403
-    assert (
-        await request(
-            app,
-            "POST",
-            "/api/v1/compliance/anonymizations/execute",
-            json={"run_id": str(uuid.uuid4()), "confirmation": "ANONYMIZE 1 ROW"},
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+        key = ran.json()["manifest"]["file"]
+        assert key in fake.objects
+        listed = await request(app, "GET", "/api/v1/compliance/exports")
+        assert [job["id"] for job in listed.json()] == [job_id]
+        deleted = await request(app, "DELETE", "/api/v1/compliance/exports/" + job_id)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["status"] == "expired"
+        assert key not in fake.objects
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
         )
-    ).status_code == 403
-    assert (
-        await request(app, "GET", "/api/v1/compliance/anonymizations/log/entries")
-    ).status_code == 403
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        runs = await request(app, "GET", "/api/v1/compliance/anonymizations")
+        assert [item["id"] for item in runs.json()] == [run["id"]]
+        one = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
+        assert one.json()["status"] == "done"
+        log = await request(app, "GET", "/api/v1/compliance/anonymizations/log/entries")
+        assert len(log.json()) == 1 and log.json()[0]["entity_key"] == "t71.Person"
+    finally:
+        await admin.close()
 
 
 async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:

@@ -117,6 +117,8 @@ def placeholder_for(
     the run reports those instead of breaking referential integrity.
     """
     options = options or {}
+    if field_type in ("table", "computed", "attachment", "image"):
+        return None, True
     if nullable:
         return None, False
     if field_type in ("data", "text", "long_text", "rich_text", "email"):
@@ -314,6 +316,8 @@ async def _resolve_ids(
     if kind == "entity":
         entity_key = str(scope.get("entity", ""))
         filters = scope.get("filters")
+        if filters is not None:
+            await _reject_personal_filter(engine, entity_key, filters)
         if filters is not None and not isinstance(filters, str):
             raise errors.ValidationError(
                 "Invalid filters for anonymization scope",
@@ -378,6 +382,52 @@ async def _resolve_ids(
     )
 
 
+def _filter_fields(node: Any) -> set[str]:
+    """Field names referenced by a filter DSL tree."""
+    found: set[str] = set()
+    if isinstance(node, list):
+        for item in node:
+            found |= _filter_fields(item)
+    elif isinstance(node, dict):
+        field = node.get("field")
+        if isinstance(field, str) and field:
+            found.add(field)
+        for key, item in node.items():
+            if key != "field":
+                found |= _filter_fields(item)
+    return found
+
+
+async def _reject_personal_filter(engine: Any, entity_key: str, filters: str) -> None:
+    """Refuse anonymization filters on personal data (fail closed, with guidance).
+
+    A personal value in the filter would otherwise sit in the run scope;
+    the shape-only store cannot re-enumerate it, and silently dropping the
+    value would change the meaning. Scope data-subject lookups by document
+    id or by non-personal fields instead.
+    """
+    try:
+        parsed = json.loads(filters)
+    except (json.JSONDecodeError, ValueError, TypeError) as exc:
+        raise errors.ValidationError(
+            "Invalid filters for anonymization scope",
+            field_errors=[{"field": "filters", "message": "must be a filter DSL string"}],
+        ) from exc
+    compiled = await _compiled(engine, entity_key)
+    personal = {fld.name for fld in compiled.fields if fld.personal_data}
+    flagged = sorted(set(_filter_fields(parsed)) & personal)
+    if flagged:
+        raise errors.ValidationError(
+            "Anonymization scope must not filter on personal data: "
+            + ", ".join(flagged)
+            + " (use a subject scope or non-personal fields)",
+            field_errors=[
+                {"field": name, "message": "personal fields cannot select anonymization scope"}
+                for name in flagged
+            ],
+        )
+
+
 async def _compiled(engine: Any, entity_key: str) -> Any:
     """Compiled metadata for one entity (404 for unknown entities)."""
     from erp_core.metadata.compiler import get_compiled_entity
@@ -438,34 +488,59 @@ async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
     closed instead of anonymizing something the admin never reviewed.
     """
     resolved, skipped = await _resolve_ids(engine, scope)
-    counts, ids_by_entity = await _count_preview(engine, resolved)
+    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
     counts["skipped_entities"] = skipped
+    # The hash binds the SANITIZED scope plus the identity set: execute
+    # replays the stored shape and recomputes the same identity, so
+    # preview and execute hash identically by construction.
+    clean = sanitize_scope(scope)
+    identity = {"ids": ids_by_entity, "fingerprints": fingerprints, "max_created": max_created}
     return {
         "counts": counts,
         "ids": ids_by_entity,
+        "identity": identity,
         "confirmation": _confirmation_phrase(counts["total_rows"]),
-        "hash": _preview_hash(scope, counts, ids_by_entity),
+        "hash": _preview_hash(clean, counts, identity),
     }
 
 
 async def _count_preview(
     engine: Any, resolved: dict[str, list[UUID]]
-) -> tuple[dict[str, Any], dict[str, list[str]]]:
-    """Count preview rows per entity/field plus the sorted id set."""
+) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, Any], dict[str, str]]:
+    """Count preview rows plus the identity set execute re-verifies.
+
+    Returns ``(counts, ids, fingerprints, max_created)``: per-entity
+    rows and non-null field counts, the sorted id set, per-row
+    ``(version, modified_at)`` fingerprints, and the newest ``created_at``
+    per entity. Execute recomputes all four from the stored ids: deleted
+    rows, edited rows and rows created after the preview all fail closed.
+    """
     connection = engine.tx.connection
     entities: dict[str, Any] = {}
     ids_by_entity: dict[str, list[str]] = {}
+    fingerprints: dict[str, Any] = {}
+    max_created: dict[str, str] = {}
     total = 0
     for entity_key in sorted(resolved):
         ids = resolved[entity_key]
         ids_by_entity[entity_key] = sorted(str(item) for item in ids)
         personals = await _personals(engine, entity_key)
+        table_max = await connection.fetchval(
+            "SELECT max(created_at) FROM " + common.qi(personals.schema) + "."
+            + common.qi(personals.table) + " WHERE tenant_id = $1",
+            engine.tenant_id,
+        )
+        if table_max is not None:
+            max_created[entity_key] = str(table_max)
         field_counts: dict[str, int] = {}
-        if ids and (personals.columns or personals.custom):
+        entity_fingerprints: dict[str, list[Any]] = {}
+        if ids:
             column_names = [col.name for col in personals.columns]
-            select_list = ", ".join([common.qi("id")] + [common.qi(name) for name in column_names])
-            if personals.custom:
-                select_list += ", custom"
+            select_list = ", ".join(
+                [common.qi("id"), common.qi("version"), common.qi("modified_at")]
+                + [common.qi(name) for name in column_names]
+                + ["custom", "created_at"]
+            )
             for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
                 chunk = ids[start : start + limits.SCOPE_PAGE_ROWS]
                 rows = await connection.fetch(
@@ -480,6 +555,10 @@ async def _count_preview(
                     chunk,
                 )
                 for row in rows:
+                    entity_fingerprints[str(row["id"])] = [
+                        int(row["version"]),
+                        str(row["modified_at"]),
+                    ]
                     for name in column_names:
                         if row[name] is not None:
                             field_counts[name] = field_counts.get(name, 0) + 1
@@ -495,6 +574,7 @@ async def _count_preview(
                         for custom in personals.custom:
                             if custom_doc.get(custom.name) is not None:
                                 field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
+        fingerprints[entity_key] = dict(sorted(entity_fingerprints.items()))
         entities[entity_key] = {
             "rows": len(ids),
             "fields": dict(sorted(field_counts.items())),
@@ -507,7 +587,7 @@ async def _count_preview(
         }
         total += len(ids)
     counts = {"entities": entities, "total_rows": total}
-    return counts, ids_by_entity
+    return counts, ids_by_entity, fingerprints, max_created
 
 
 async def execute_run(
@@ -537,7 +617,9 @@ async def execute_run(
     except compliance_tables.RunNotFound as exc:
         raise errors.NotFound("Unknown anonymization run " + str(run_id)) from exc
     if run["status"] == "cancelled":
-        raise AnonymizationCancelled(str(run_id))
+        raise errors.ConflictError(
+            "Anonymization run " + str(run_id) + " was cancelled before execute"
+        )
     if run["status"] != "preview":
         raise errors.ValidationError(
             "Anonymization run " + str(run_id) + " already executed",
@@ -564,15 +646,23 @@ async def execute_run(
     # Execute operates exactly on the previewed ids (stored in the run):
     # the hash binds the sorted id set, so swapped rows fail closed, and
     # new matching rows are never swept in unreviewed.
-    stored_ids = (run.get("preview") or {}).get("ids", {})
+    stored = run.get("preview") or {}
+    stored_ids = stored.get("ids", {})
     resolved: dict[str, list[UUID]] = {
         entity: [UUID(item) for item in ids] for entity, ids in stored_ids.items()
     }
     if not resolved:
-        raise errors.ConflictError("Preview has no stored id set: review and confirm a new preview")
-    await _verify_ids_present(engine, resolved)
-    counts, ids_by_entity = await _count_preview(engine, resolved)
-    if _preview_hash(scope, counts, ids_by_entity) != run["preview_hash"]:
+        raise errors.ConflictError(
+            "Preview has no stored id set: review and confirm a new preview"
+        )
+    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
+    counts["skipped_entities"] = stored.get("skipped_entities", [])
+    identity = {
+        "ids": ids_by_entity,
+        "fingerprints": fingerprints,
+        "max_created": max_created,
+    }
+    if _preview_hash(scope, counts, identity) != run["preview_hash"]:
         raise errors.ConflictError(
             "Dataset changed since the preview: review and confirm a new preview"
         )
@@ -674,26 +764,6 @@ async def execute_run(
         connection, tenant_id=tenant_id, run_id=run_id, result=result
     )
     return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
-
-
-async def _verify_ids_present(engine: Any, resolved: dict[str, list[UUID]]) -> None:
-    """Every previewed id must still exist (deleted rows fail closed, not silently)."""
-    connection = engine.tx.connection
-    for entity_key, ids in resolved.items():
-        personals = await _personals(engine, entity_key)
-        rows = await connection.fetch(
-            "SELECT id FROM "
-            + common.qi(personals.schema)
-            + "."
-            + common.qi(personals.table)
-            + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
-            engine.tenant_id,
-            ids,
-        )
-        if {row["id"] for row in rows} != set(ids):
-            raise errors.ConflictError(
-                "Dataset changed since the preview: review and confirm a new preview"
-            )
 
 
 async def _fetch_personal_rows(

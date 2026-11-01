@@ -11,7 +11,7 @@ import { createComplianceClient, type ExportJob } from "./complianceApi.js";
  * Tenant Admins stage full-tenant and data-subject exports, run them,
  * poll their progress, download the finished files and delete them.
  * Downloads mint short-lived links on demand; one-time links refuse
- * replays with a 410 that surfaces here as "already used".
+ * replays with a 409 that surfaces here as "already used".
  */
 export function ExportList(): JSX.Element {
   const { t } = useI18n();
@@ -72,6 +72,16 @@ export function ExportList(): JSX.Element {
     }
   }
 
+  async function run(job: ExportJob): Promise<void> {
+    setError(null);
+    try {
+      await createComplianceClient().runExport(job.id);
+      await refresh();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -84,11 +94,11 @@ export function ExportList(): JSX.Element {
         <div className="mb-4 flex flex-wrap gap-2">
           <Button disabled={busy} onClick={() => void create("full")}>
             <Plus aria-hidden className="size-4" />
-            {t("compliance.exports.full")}
+            {t("compliance.exports.create_full")}
           </Button>
           <Button disabled={busy} onClick={() => void refresh()} variant="outline">
             <RefreshCw aria-hidden className="size-4" />
-            <span className="sr-only">{t("compliance.exports.title")}</span>
+            {t("compliance.exports.refresh")}
           </Button>
         </div>
         {error ? (
@@ -97,14 +107,16 @@ export function ExportList(): JSX.Element {
           </p>
         ) : null}
         {jobs === null ? (
-          <p className="text-sm text-muted-foreground">…</p>
+          <p className="text-sm text-muted-foreground">{t("compliance.exports.loading")}</p>
         ) : jobs.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("compliance.exports.empty")}</p>
         ) : (
           <ul className="divide-y divide-border">
             {jobs.map((job) => (
               <li key={job.id} className="flex flex-wrap items-center gap-2 py-2">
-                <span className="text-sm font-medium">{job.kind}</span>
+                <span className="text-sm font-medium">
+                  {t(`compliance.exports.kind.${job.kind}` as "compliance.exports.kind.full")}
+                </span>
                 <span className="text-sm text-muted-foreground">
                   {t(`compliance.exports.status.${job.status}` as "compliance.exports.status.done")}{" "}
                   {job.done_entities}/{job.total_entities}
@@ -116,11 +128,7 @@ export function ExportList(): JSX.Element {
                   </Button>
                 ) : null}
                 {job.status === "queued" || job.status === "running" ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => void createComplianceClient().runExport(job.id).then(refresh)}
-                  >
+                  <Button size="sm" variant="outline" onClick={() => void run(job)}>
                     <Play aria-hidden className="size-4" />
                     {t("compliance.exports.run")}
                   </Button>

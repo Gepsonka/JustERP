@@ -12,9 +12,21 @@ describe("compliance frontend module", () => {
     expect(definition.navigation).toEqual([
       {
         section: "Administration",
-        label: "Compliance",
+        label: "Data exports",
         path: "/compliance/exports",
         icon: "ShieldCheck",
+      },
+      {
+        section: "Administration",
+        label: "Anonymization",
+        path: "/compliance/anonymization",
+        icon: "ShieldAlert",
+      },
+      {
+        section: "Administration",
+        label: "Subject request",
+        path: "/compliance/subject",
+        icon: "FileJson",
       },
     ]);
     expect(definition.actions ?? []).toEqual([]);

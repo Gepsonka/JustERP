@@ -25,12 +25,12 @@ export type {
   ExportJob,
 } from "./complianceApi.js";
 
+// No route `permission`: these pages are Tenant Admin only by server-side
+// enforcement (the API returns 403 otherwise). The shell has no
+// tenant-admin route predicate; inventing one would be misleading.
 export default defineFrontendModule({
   name: "compliance",
 
-  // No route `permission`: these pages are Tenant Admin only by server-side
-  // enforcement (the API returns 403 otherwise). The shell has no
-  // tenant-admin route predicate; inventing one would be misleading.
   routes: [
     {
       path: "/compliance/exports",
@@ -55,9 +55,21 @@ export default defineFrontendModule({
   navigation: [
     {
       section: "Administration",
-      label: "Compliance",
+      label: "Data exports",
       path: "/compliance/exports",
       icon: "ShieldCheck",
+    },
+    {
+      section: "Administration",
+      label: "Anonymization",
+      path: "/compliance/anonymization",
+      icon: "ShieldAlert",
+    },
+    {
+      section: "Administration",
+      label: "Subject request",
+      path: "/compliance/subject",
+      icon: "FileJson",
     },
   ],
 });
