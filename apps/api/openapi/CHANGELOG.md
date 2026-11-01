@@ -10,6 +10,16 @@ policy lives in the public API conventions page
 
 ## Unreleased (additive, no version bump)
 
+- User management and invitations (issue #215): 19 new paths under
+  `/api/v1/users`, `/api/v1/invitations` and `/api/v1/profile` (member
+  directory, invite/resend/revoke/accept lifecycle, deactivate/reactivate
+  with immediate effect, sessions, force password reset, self-service
+  profile) plus 15 new schemas. Purely additive: no existing path,
+  operation, or schema changed. Invitation creation, resend, pending
+  listing and acceptance refuse with `409
+invitations_unsafe_auth_configuration` while Supabase Auth allows open
+  sign-up with auto-confirm; pre-existing unconfirmed accounts additionally
+  need a confirmed email to accept.
 - Platform API (issue #104, slice 2): 10 new paths under
   `/api/v1/platform/...` (health, tenants + per-tenant module
   enable/disable, database module catalog, install/upgrade/uninstall as

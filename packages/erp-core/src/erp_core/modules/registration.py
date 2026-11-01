@@ -48,7 +48,8 @@ from erp_core.hooks import (
 )
 from erp_core.jobs import JobRegistry, JobSpec, ScheduleRegistry, ScheduleSpec
 from erp_core.modules.errors import ModuleDefinitionError, ModuleRegistrationError
-from erp_core.modules.manifest import ModuleManifest
+from erp_core.modules.features import FeatureRegistry
+from erp_core.modules.manifest import AvailableWhen, ModuleManifest
 from erp_core.modules.resolver import ResolvedModules, resolve
 from erp_core.modules.routers import RouterRegistration, RouterRegistry
 from erp_core.services import ServiceRegistry
@@ -56,6 +57,7 @@ from erp_core.services import ServiceRegistry
 __all__ = [
     "BoundControllers",
     "BoundEventHandlers",
+    "BoundFeatures",
     "BoundHooks",
     "BoundJobs",
     "BoundRouters",
@@ -212,6 +214,33 @@ class BoundServices:
     def override(self, name: str, impl: object) -> None:
         """Replace another module's service with ``impl`` for this module."""
         self._registry.override(name, impl, module=self._module)
+
+
+class BoundFeatures:
+    """Per-module view of the shared :class:`FeatureRegistry` (§9.12)."""
+
+    def __init__(self, module: str, registry: FeatureRegistry) -> None:
+        self._module = module
+        self._registry = registry
+
+    def provide(
+        self,
+        feature: str,
+        fn: Callable[..., object] | None = None,
+        *,
+        available_when: tuple[AvailableWhen, ...] = (),
+        check: Callable[[str], bool | Awaitable[bool]] | None = None,
+    ) -> None:
+        """Offer ``feature`` from this module (``ARCHITECTURE.md`` §9.12).
+
+        ``fn`` runs the capability when a caller uses ``ctx.features.call``
+        (``None`` for availability-only flags such as view renderers);
+        ``available_when`` adds declarative checks on top of the manifest's
+        own; ``check`` is an optional Python probe receiving the tenant id.
+        """
+        self._registry.provide(
+            feature, module=self._module, fn=fn, available_when=available_when, probe=check
+        )
 
 
 class BoundHooks:
@@ -441,6 +470,7 @@ class RegistrationContext:
     services: BoundServices
     routers: BoundRouters
     jobs: BoundJobs
+    features: BoundFeatures
 
 
 @dataclass(frozen=True, slots=True)
@@ -453,6 +483,7 @@ class RegistrationResult:
     controllers: ControllerRegistry
     services: ServiceRegistry
     hooks: HookRegistry
+    features: FeatureRegistry = field(default_factory=FeatureRegistry)
     jobs_registry: JobRegistry = field(default_factory=JobRegistry)
     schedules: ScheduleRegistry = field(default_factory=ScheduleRegistry)
     event_handlers: EventHandlerRegistry = field(default_factory=EventHandlerRegistry)
@@ -469,6 +500,7 @@ async def register_modules(
     controllers: ControllerRegistry | None = None,
     services: ServiceRegistry | None = None,
     hook_registry: HookRegistry | None = None,
+    feature_registry: FeatureRegistry | None = None,
     job_registry: JobRegistry | None = None,
     schedule_registry: ScheduleRegistry | None = None,
     event_handler_registry: EventHandlerRegistry | None = None,
@@ -490,6 +522,11 @@ async def register_modules(
     :param router_registry: Registry to collect routers on (a fresh one by
         default, kept on the result). Frozen with the resolved order; the
         ordered registrations are also returned as ``routers``.
+    :param feature_registry: Registry to register features on (a fresh one
+        by default, kept on the result). Manifest-declared
+        ``provides.features`` are pre-registered before any ``register``
+        runs, so a provider's ``ctx.features.provide`` call merges its
+        callable into its own manifest entry.
     :param strict_global_decorators: Turn the global-decorator orphan
         warning into a startup error (``STRICT_GLOBAL_DECORATORS``, off by
         default).
@@ -521,8 +558,16 @@ async def register_modules(
         event_handler_registry if event_handler_registry is not None else EventHandlerRegistry()
     )
     routers = router_registry if router_registry is not None else RouterRegistry()
+    features = feature_registry if feature_registry is not None else FeatureRegistry()
     for name in order:
         service_registry.register_module(name, resolved.dependencies[name])
+    # Manifest-declared features first, so ``Module.register`` merges its
+    # callable and probe into its own manifest entry (§9.12). A feature two
+    # manifests claim fails here with both module names, before any code runs.
+    for name in order:
+        manifest = manifests[name]
+        for feature in manifest.provides_features:
+            features.provide(feature, module=name, available_when=manifest.available_when)
 
     job_sink: list[JobRegistration] = []
     scheduled_sink: list[ScheduledRegistration] = []
@@ -533,6 +578,7 @@ async def register_modules(
             controllers=BoundControllers(name, controller_registry),
             hooks=BoundHooks(name, hooks),
             services=BoundServices(name, service_registry),
+            features=BoundFeatures(name, features),
             routers=BoundRouters(name, routers),
             jobs=BoundJobs(
                 name,
@@ -554,6 +600,7 @@ async def register_modules(
     hooks.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     controller_registry.freeze(module_order=order, dependencies=resolved.dependencies)
     service_registry.freeze()
+    features.freeze()
     jobs.freeze()
     schedules.freeze()
     handlers.freeze(module_order=order, dependencies=dict(resolved.dependencies))
@@ -566,6 +613,7 @@ async def register_modules(
         controllers=controller_registry,
         services=service_registry,
         hooks=hooks,
+        features=features,
         jobs_registry=jobs,
         schedules=schedules,
         event_handlers=handlers,

@@ -33,6 +33,7 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
+from erp_core.modules.features import build_degradation, invalidate_feature_cache
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.modules.registration import Module
 from erp_core.permissions import PermissionStore, forbidden
@@ -49,6 +50,27 @@ router = APIRouter(
 _ADMIN_ROLE: Final = "Tenant Admin"
 
 
+class UnmetUseOut(BaseModel):
+    """One ``uses`` entry with no provider in the build (read-only, §9.12).
+
+    The Apps catalog renders this as "works without X, feature Y off":
+    ``fallback`` says what the missing feature degrades to and
+    ``providers`` names the modules to add for full functionality.
+    """
+
+    feature: str = Field(min_length=1)
+    fallback: str = Field(min_length=1)
+    providers: list[str] = Field(default_factory=list)
+
+
+class FeatureUseOut(BaseModel):
+    """One declared feature dependency with its fallback contract."""
+
+    feature: str = Field(min_length=1)
+    fallback: str = Field(min_length=1)
+    reason: str | None = None
+
+
 class ModuleSummaryOut(BaseModel):
     """One catalog row: manifest display fields plus both states."""
 
@@ -61,6 +83,7 @@ class ModuleSummaryOut(BaseModel):
     installed: bool = False
     enabled: bool = False
     dependents: list[str] = Field(default_factory=list)
+    unmet_uses: list[UnmetUseOut] = Field(default_factory=list)
 
 
 class ProvidedEntityOut(BaseModel):
@@ -82,6 +105,8 @@ class ModuleDetailOut(ModuleSummaryOut):
     demo: list[str] = Field(default_factory=list)
     provides_entities: list[ProvidedEntityOut] = Field(default_factory=list)
     provides_roles: list[str] = Field(default_factory=list)
+    provides_features: list[str] = Field(default_factory=list)
+    uses: list[FeatureUseOut] = Field(default_factory=list)
 
 
 class EnableRequest(BaseModel):
@@ -166,6 +191,26 @@ def _dependents(name: str, enabled: set[str], manifests: dict[str, ModuleManifes
     return sorted(set(plan.to_disable) - {name})
 
 
+def _degradation_for(
+    manifests: dict[str, ModuleManifest],
+) -> dict[str, list[UnmetUseOut]]:
+    """Static degradation per module (duplicate providers degrade to empty)."""
+    try:
+        entries = build_degradation(manifests)
+    except Exception:
+        return {}
+    grouped: dict[str, list[UnmetUseOut]] = {}
+    for entry in entries:
+        grouped.setdefault(entry.module, []).append(
+            UnmetUseOut(
+                feature=entry.feature,
+                fallback=entry.fallback,
+                providers=list(entry.providers),
+            )
+        )
+    return grouped
+
+
 def _summarize(
     name: str,
     manifest: ModuleManifest,
@@ -173,6 +218,7 @@ def _summarize(
     installed: dict[str, str],
     enabled: set[str],
     manifests: dict[str, ModuleManifest],
+    degradation: dict[str, list[UnmetUseOut]] | None = None,
 ) -> ModuleSummaryOut:
     return ModuleSummaryOut(
         name=name,
@@ -184,6 +230,7 @@ def _summarize(
         installed=installed.get(name) == "installed",
         enabled=name in enabled,
         dependents=_dependents(name, enabled, manifests) if name in enabled else [],
+        unmet_uses=list((degradation or {}).get(name, [])),
     )
 
 
@@ -245,8 +292,16 @@ async def list_modules(ctx: CurrentContext, tx: TransactionContext) -> list[Modu
     tenant_id = UUID(ctx.tenant_id)
     installed = await _installed(tx)
     enabled = await _tenant_enabled(tx, tenant_id)
+    degradation = _degradation_for(manifests)
     return [
-        _summarize(name, manifest, installed=installed, enabled=enabled, manifests=manifests)
+        _summarize(
+            name,
+            manifest,
+            installed=installed,
+            enabled=enabled,
+            manifests=manifests,
+            degradation=degradation,
+        )
         for name, manifest in sorted(manifests.items())
     ]
 
@@ -261,7 +316,14 @@ async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) 
     tenant_id = UUID(ctx.tenant_id)
     installed = await _installed(tx)
     enabled = await _tenant_enabled(tx, tenant_id)
-    summary = _summarize(name, manifest, installed=installed, enabled=enabled, manifests=manifests)
+    summary = _summarize(
+        name,
+        manifest,
+        installed=installed,
+        enabled=enabled,
+        manifests=manifests,
+        degradation=_degradation_for(manifests),
+    )
     entities, roles = await _provides(
         name, manifest, tx=tx, tenant_id=tenant_id, roles=tuple(ctx.roles)
     )
@@ -278,6 +340,11 @@ async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) 
         demo=list(manifest.demo),
         provides_entities=entities,
         provides_roles=roles,
+        provides_features=list(manifest.provides_features),
+        uses=[
+            FeatureUseOut(feature=use.feature, fallback=use.fallback, reason=use.reason)
+            for use in manifest.uses
+        ],
     )
 
 
@@ -319,6 +386,8 @@ async def enable_module(
             )
         except ModuleActivationError as exc:
             raise errors.ValidationError(str(exc)) from exc
+        # Enablement feeds feature availability (§9.12): refresh the cache.
+        invalidate_feature_cache(str(tenant_id))
     return EnableResultOut(
         requested=name,
         to_enable=list(plan.to_enable),
@@ -370,6 +439,8 @@ async def disable_module(
     from erp_core.modules.lifecycle import apply_disable_plan
 
     await apply_disable_plan(tx.connection, tenant_id=tenant_id, plan=plan)
+    # Enablement feeds feature availability (§9.12): refresh the cache.
+    invalidate_feature_cache(str(tenant_id))
     return DisableResultOut(
         target=name,
         to_disable=list(plan.to_disable),

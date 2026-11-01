@@ -1,0 +1,51 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: Currency
+module: masterdata
+table: masterdata.currency
+label: Currency
+submittable: false
+naming:
+  series: CURR-.#####
+title_field: code
+search_fields: [code, currency_name]
+fields:
+  - name: code
+    type: data
+    label: Code
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: currency_name
+    type: data
+    label: Currency name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: symbol
+    type: data
+    label: Symbol
+    in_list_view: true
+
+  - name: decimal_places
+    type: int
+    label: Decimal places
+    required: true
+    default: 2
+    in_list_view: true
+
+  - name: rounding
+    type: select
+    label: Rounding rule
+    options: { choices: [half_up, half_even, up, down] }
+    default: half_up
+    in_list_view: true
+
+  - name: active
+    type: check
+    label: Active
+    default: true
+    in_list_view: true
+    in_filter: true

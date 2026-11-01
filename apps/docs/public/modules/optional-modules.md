@@ -61,3 +61,26 @@ erp build --manifest examples/core-only/justerp.deploy.yaml --modules mymodule
 Write tests against your own entities and fixtures. If a test needs
 another module's entity, that module belongs in your `depends:` — or the
 test belongs in the bridge module.
+
+## Example: depending on master data
+
+Master data (currencies, units, countries) is the one optional module
+many apps want but none may require — a build without it must still
+work. Declare an _optional_ dependency and degrade when it is absent:
+
+```yaml
+# modules/sales/module.yaml
+optional_depends: [masterdata >=0.1]
+```
+
+```python
+from erp_core.services import UnknownServiceError
+
+try:
+    currency = services.get("masterdata.currency")
+except UnknownServiceError:
+    currency = None  # no masterdata in this build: skip conversion
+```
+
+See [Master data](masterdata.md) ("For module developers") for the
+service names, the error hierarchy, and the fixture seeding tests use.

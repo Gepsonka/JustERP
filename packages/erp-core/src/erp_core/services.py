@@ -38,6 +38,8 @@ __all__ = [
     "ServiceRecord",
     "ServiceRegistry",
     "UnknownServiceError",
+    "get_service_registry",
+    "set_service_registry",
 ]
 
 _T = TypeVar("_T")
@@ -211,6 +213,29 @@ class ServiceRegistry:
             self._check_protocol(name, impl, protocol)
         return impl
 
+    def optional(self, name: str, protocol: type[Any] | None = None) -> Any | None:
+        """Return the active implementation of ``name``, or ``None`` when absent.
+
+        Never raises for an absent provider (``ARCHITECTURE.md`` §9.12:
+        ``ctx.services.optional(name)`` degrades instead of failing): an
+        unfrozen registry, an unknown service, or an implementation that
+        does not satisfy ``protocol`` all read as ``None``. Use :meth:`get`
+        when the service is a hard requirement and a startup-shaped error
+        is what the caller needs.
+        """
+        if not self._frozen:
+            return None
+        records = self._records.get(name)
+        if not records:
+            return None
+        impl: Any = records[-1].impl
+        if protocol is not None:
+            try:
+                self._check_protocol(name, impl, protocol)
+            except IncompatibleServiceError:
+                return None
+        return impl
+
     def history(self, name: str) -> tuple[str, ...]:
         """Return the module names behind ``name``: provider first, then overriders.
 
@@ -279,6 +304,28 @@ class ServiceRegistry:
             raise IncompatibleServiceError(
                 f"Service '{name}' implementation {type(impl).__name__} does not satisfy {label}."
             )
+
+
+_process_services: ServiceRegistry | None = None
+
+
+def get_service_registry() -> ServiceRegistry:
+    """The process-wide service registry (empty until startup sets it).
+
+    Reads through :meth:`ServiceRegistry.optional` never raise, so worker
+    and request code can use this before the engine finished booting and
+    simply see every service as absent.
+    """
+    global _process_services
+    if _process_services is None:
+        _process_services = ServiceRegistry()
+    return _process_services
+
+
+def set_service_registry(registry: ServiceRegistry | None) -> None:
+    """Override the process-wide service registry (startup, tests)."""
+    global _process_services
+    _process_services = registry
 
 
 def _contract_members(contract: object) -> dict[str, Any]:

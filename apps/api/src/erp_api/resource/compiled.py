@@ -40,6 +40,9 @@ from erp_api.resource.common import (
 )
 
 if TYPE_CHECKING:
+    from erp_core.modules.features import FeaturesView
+    from erp_core.services import ServiceRegistry
+
     from erp_api.resource.write import RequestHookContext
 
 
@@ -53,6 +56,16 @@ class EngineHandle:
     user_id: UUID
     roles: tuple[str, ...] = ()
     permissions: PermissionStore = field(default_factory=PermissionStore)
+
+    @property
+    def features(self) -> FeaturesView:
+        """Tenant-scoped feature facade for this request (§9.12)."""
+        return self.tx.features
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """Process-wide services; ``services.optional(name)`` never raises."""
+        return self.registries.services
 
 
 # ---------------------------------------------------------------------------
@@ -391,12 +404,23 @@ def _reject_unwritable_fields(
 
 
 def _build_controller(
-    registries: EngineRegistries, entity_key: str, doc: dict[str, Any]
+    registries: EngineRegistries,
+    entity_key: str,
+    doc: dict[str, Any],
+    *,
+    features: FeaturesView | None = None,
+    services: ServiceRegistry | None = None,
 ) -> Controller | None:
     controller_cls = registries.controllers.get(entity_key)
     if controller_cls is None:
         return None
     controller: Controller = controller_cls(doc)
+    # Controller contexts (§9.12): graceful feature and service access with
+    # the same never-raising contract as request and hook contexts. The
+    # base class defaults both to ``None`` (unbound); callers pass the
+    # request bindings when the engine handle is in scope.
+    controller.features = features
+    controller.services = services if services is not None else registries.services
     return controller
 
 

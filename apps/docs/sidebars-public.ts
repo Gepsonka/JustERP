@@ -6,6 +6,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "getting-started" },
     { type: "doc", id: "working-with-documents" },
     { type: "doc", id: "import-export" },
+    { type: "doc", id: "profile" },
     {
       type: "category",
       label: "Administration",
@@ -15,6 +16,7 @@ const sidebars: SidebarsConfig = {
         "administration/themes",
         "administration/customizing-forms",
         "administration/permissions",
+        "administration/users-and-invitations",
         "administration/modules",
         "administration/naming-and-audit",
         "administration/webhooks",
@@ -26,13 +28,13 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Modules",
       link: { type: "doc", id: "modules/crm" },
-      items: ["modules/crm", "modules/optional-modules"],
+      items: ["modules/crm", "modules/masterdata", "modules/optional-modules"],
     },
     {
       type: "category",
       label: "Module authoring",
       link: { type: "doc", id: "authoring/index" },
-      items: ["authoring/index", "authoring/definition"],
+      items: ["authoring/index", "authoring/definition", "authoring/features"],
     },
     {
       type: "category",

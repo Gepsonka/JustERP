@@ -32,7 +32,6 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import asyncpg
-import httpx
 from erp_core import errors
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.modules.activation import plan_disable
@@ -56,6 +55,8 @@ from fastapi import Depends, Query, Response
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
+
+from erp_api.supabase_admin import get_admin_client
 
 logger = logging.getLogger(__name__)
 
@@ -184,17 +185,9 @@ def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest
     return manifests
 
 
-def _supabase_settings() -> tuple[str, str]:
-    """Auth Admin API base URL and service key (never logged, never returned)."""
-    url = os.environ.get("SUPABASE_URL", "").rstrip("/")
-    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
-    if not url or not key:
-        raise RuntimeError("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY are not configured")
-    return url, key
-
-
 #: Injectable Supabase user creator: tests set a fake so no network or real
-#: credentials are involved; production calls the Auth Admin API.
+#: credentials are involved; production calls the Auth Admin API through
+#: :mod:`erp_api.supabase_admin` (shared with the users API, issue #215).
 AuthUserCreator = Callable[[str, str], Awaitable[str]]
 _auth_user_creator: AuthUserCreator | None = None
 
@@ -209,28 +202,7 @@ async def _create_auth_user(email: str, password: str) -> str:
     """Create a Supabase Auth user via the Admin API; return its id."""
     if _auth_user_creator is not None:
         return await _auth_user_creator(email, password)
-    base_url, key = _supabase_settings()
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            response = await client.post(
-                f"{base_url}/auth/v1/admin/users",
-                json={"email": email, "password": password, "email_confirm": True},
-                headers={"apikey": key, "Authorization": f"Bearer {key}"},
-            )
-    except httpx.HTTPError as exc:
-        raise errors.ValidationError(f"auth admin API is unreachable: {exc}") from exc
-    if response.status_code >= 400:
-        raise errors.ValidationError(
-            f"auth admin API rejected the admin email ({response.status_code})"
-        )
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise errors.ValidationError("auth admin API returned an unexpected response") from exc
-    user_id = payload.get("id") if isinstance(payload, dict) else None
-    if not isinstance(user_id, str) or not user_id:
-        raise errors.ValidationError("auth admin API did not return a user id")
-    return user_id
+    return await get_admin_client().create_user(email, password=password, email_confirm=True)
 
 
 async def _delete_auth_user(user_id: str) -> None:
@@ -238,17 +210,9 @@ async def _delete_auth_user(user_id: str) -> None:
     if _auth_user_creator is not None:
         return
     try:
-        base_url, key = _supabase_settings()
+        await get_admin_client().delete_user(user_id)
     except RuntimeError:
         return
-    try:
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            await client.delete(
-                f"{base_url}/auth/v1/admin/users/{user_id}",
-                headers={"apikey": key, "Authorization": f"Bearer {key}"},
-            )
-    except httpx.HTTPError as exc:
-        logger.warning("platform tenant cleanup could not delete auth user: %s", exc)
 
 
 # ---------------------------------------------------------------------------

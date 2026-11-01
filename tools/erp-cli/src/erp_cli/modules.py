@@ -226,6 +226,55 @@ async def _run_upgrade_hooks(
         await conn.close()
 
 
+@modules_app.command("check")
+def check(
+    modules_opt: str = typer.Option(
+        "",
+        "--modules",
+        help="Comma-separated modules to report on (default: every module).",
+    ),
+    strict_features: bool = typer.Option(
+        False,
+        "--strict-features",
+        help="Fail when any reported module uses a feature nobody in the build provides.",
+    ),
+    repo_root_opt: str = typer.Option(
+        "",
+        "--repo-root",
+        envvar="JUSTERP_REPO_ROOT",
+        help="Repo root holding modules/ (default: this checkout).",
+    ),
+) -> None:
+    """Print the feature degradation report (``ARCHITECTURE.md`` §9.12).
+
+    For every module in the resolved set, each ``uses`` entry whose
+    provider is absent, the fallback, and which module would provide it.
+    A ``uses`` of a feature nobody provides is allowed (that is the
+    point), so the default only reports; ``--strict-features`` turns any
+    unmet ``uses`` into an error.
+    """
+    from erp_core.modules.errors import DuplicateFeatureError
+    from erp_core.modules.features import build_degradation, format_degradation
+
+    root = _repo_root(repo_root_opt)
+    manifests = manifests_or_error(root)
+    wanted = [item.strip() for item in modules_opt.split(",") if item.strip()]
+    if wanted:
+        unknown = sorted(name for name in wanted if name not in manifests)
+        if unknown:
+            raise typer.BadParameter(f"unknown module(s): {', '.join(unknown)}")
+        selected = {name: manifests[name] for name in wanted}
+    else:
+        selected = dict(manifests)
+    try:
+        entries = build_degradation(selected, catalog=manifests)
+    except DuplicateFeatureError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(format_degradation(entries))
+    if strict_features and entries:
+        raise typer.Exit(code=1)
+
+
 @modules_app.command("list")
 def list_modules(
     database_url: str = typer.Option(

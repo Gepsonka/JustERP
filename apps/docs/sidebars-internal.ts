@@ -44,6 +44,7 @@ const sidebars: SidebarsConfig = {
         "api/settings",
         "api/comments",
         "api/attachments",
+        "api/users",
         "api/webhooks",
         "api/customization",
         "api/access",
@@ -63,6 +64,7 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "architecture" },
       items: [
         "architecture",
+        "feature-dependencies",
         "metadata-compiler",
         "adr/README",
         "adr/template",

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 __all__ = [
     "DependencyCycleError",
+    "DuplicateFeatureError",
     "ManifestError",
     "MissingModuleError",
     "ModuleActivationError",
@@ -70,6 +71,16 @@ class VersionConflictError(ModuleResolutionError):
 
 class DependencyCycleError(ModuleResolutionError):
     """The dependency graph contains a cycle; no valid registration order exists."""
+
+
+class DuplicateFeatureError(ModuleError):
+    """Two modules in the build provide the same feature id (§9.12).
+
+    Every feature has exactly one provider: the second ``provides.features``
+    entry (or ``ctx.features.provide`` call) for an id fails startup with
+    both module names, so the conflict is fixed in the manifests instead of
+    resolved by load order.
+    """
 
 
 class ModuleRegistrationError(ModuleError):

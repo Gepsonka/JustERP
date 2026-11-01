@@ -1,3 +1,5 @@
+import { parseFeaturesResponse } from "./features.js";
+import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
@@ -12,10 +14,23 @@ import type {
   Document,
   EntityMeta,
   FieldValidationError,
+  Invitation,
+  InvitationList,
+  InviteUserInput,
   ListResponse,
+  PendingInvitation,
   PropertyOverride,
   PropertyOverrideCreate,
   TenantMembership,
+  TenantUser,
+  UpdateProfileInput,
+  UpdateUserInput,
+  UserAssignables,
+  UserList,
+  UserListOptions,
+  UserProfile,
+  UserSession,
+  UserSessions,
   ViewPatch,
   ViewPatchCreate,
   ViewPatchUpdate,
@@ -85,6 +100,26 @@ export interface ListParams {
 }
 
 export interface RequestOptions {
+  signal?: AbortSignal;
+}
+
+/** Query string for the member directory (search, filters, paging). */
+function userListQuery(options?: UserListOptions): string {
+  const params = new URLSearchParams();
+  if (options?.search !== undefined && options.search !== "") {
+    params.set("search", options.search);
+  }
+  if (options?.status !== undefined) params.set("status", options.status);
+  if (options?.user_type !== undefined) params.set("user_type", options.user_type);
+  if (options?.limit !== undefined) params.set("limit", String(options.limit));
+  if (options?.offset !== undefined) params.set("offset", String(options.offset));
+  const query = params.toString();
+  return query === "" ? "" : `?${query}`;
+}
+
+/** Options for the invitation list. */
+export interface InvitationListOptions {
+  status?: "pending" | "accepted" | "revoked" | "expired";
   signal?: AbortSignal;
 }
 
@@ -627,6 +662,21 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: options?.signal,
       });
       return parseNavigationResponse(payload);
+    },
+
+    /**
+     * Per-tenant feature verdicts (`ARCHITECTURE.md` §9.12): every
+     * feature the build provides with its availability. The shell writes
+     * the available ids into the feature store and the registry's
+     * feature filter; `useFeature` / `<IfFeature>` read them. A 200
+     * with an invalid shape throws: silently gating everything off
+     * would hide that backend bug.
+     */
+    listFeatures: async (options?: RequestOptions): Promise<FeaturesResponse> => {
+      const payload = await request<unknown>("/api/v1/meta/features", {
+        signal: options?.signal,
+      });
+      return parseFeaturesResponse(payload);
     },
 
     /**
@@ -1274,6 +1324,130 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Download a finished export (the requester or a Tenant Admin only). */
     downloadExport: (entity: string, jobId: string): Promise<DownloadedFile> =>
       download(`/api/v1/export/${entity}/${jobId}/download`),
+
+    /**
+     * Member directory (issue 215, Tenant Admins only): id, email,
+     * display name, roles and profiles, last sign-in, active flag.
+     */
+    listUsers: (options?: UserListOptions): Promise<UserList> =>
+      request<UserList>(`/api/v1/users${userListQuery(options)}`, {
+        signal: options?.signal,
+      }),
+
+    /** Assignable roles and profiles for the invite dialog and editor. */
+    listAssignables: (options?: RequestOptions): Promise<UserAssignables> =>
+      request<UserAssignables>("/api/v1/users/assignables", { signal: options?.signal }),
+
+    /** One member of the caller's tenant (404 for foreign users). */
+    getUser: (userId: string, options?: RequestOptions): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}`, { signal: options?.signal }),
+
+    /** Edit a member's name, type, roles and profiles. */
+    updateUser: (userId: string, patch: UpdateUserInput): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /** Remove a membership (history is kept, sessions revoked). */
+    removeUser: (userId: string): Promise<void> =>
+      request<void>(`/api/v1/users/${userId}`, { method: "DELETE" }),
+
+    /** Deactivate with immediate effect (reversible). */
+    deactivateUser: (userId: string): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}/deactivate`, { method: "POST" }),
+
+    /** Reactivate a deactivated membership. */
+    reactivateUser: (userId: string): Promise<TenantUser> =>
+      request<TenantUser>(`/api/v1/users/${userId}/reactivate`, { method: "POST" }),
+
+    /** A member's sessions plus last sign-in (global sign-out only). */
+    listUserSessions: (userId: string, options?: RequestOptions): Promise<UserSessions> =>
+      request<UserSessions>(`/api/v1/users/${userId}/sessions`, {
+        signal: options?.signal,
+      }),
+
+    /** Sign a member out everywhere (sessions + refresh tokens). */
+    signOutUser: (userId: string): Promise<{ revoked: number }> =>
+      request<{ revoked: number }>(`/api/v1/users/${userId}/sign-out`, {
+        method: "POST",
+      }),
+
+    /** Trigger the password-recovery email for a member. */
+    forcePasswordReset: (userId: string): Promise<void> =>
+      request<void>(`/api/v1/users/${userId}/force-password-reset`, {
+        method: "POST",
+      }),
+
+    /** Invite a colleague by email (capped per tenant per hour). */
+    inviteUser: (input: InviteUserInput): Promise<Invitation> =>
+      request<Invitation>("/api/v1/users/invite", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+
+    /** The tenant's invitations (never tokens: none is stored). */
+    listInvitations: (options?: InvitationListOptions): Promise<InvitationList> =>
+      request<InvitationList>(
+        options?.status !== undefined
+          ? `/api/v1/invitations?status=${options.status}`
+          : "/api/v1/invitations",
+        { signal: options?.signal },
+      ),
+
+    /** Resend a pending invitation's email. */
+    resendInvitation: (invitationId: string): Promise<Invitation> =>
+      request<Invitation>(`/api/v1/invitations/${invitationId}/resend`, {
+        method: "POST",
+      }),
+
+    /** Revoke a pending invitation (it can never be accepted). */
+    revokeInvitation: (invitationId: string): Promise<Invitation> =>
+      request<Invitation>(`/api/v1/invitations/${invitationId}/revoke`, {
+        method: "POST",
+      }),
+
+    /**
+     * The caller's own pending invitations by verified email, whatever
+     * tenant they currently belong to (powers `/accept-invitation`).
+     */
+    listMyInvitations: (options?: RequestOptions): Promise<PendingInvitation[]> =>
+      request<PendingInvitation[]>("/api/v1/invitations/pending", {
+        signal: options?.signal,
+      }),
+
+    /**
+     * Accept an invitation: join its tenant with the invited roles. The
+     * caller then refreshes the Supabase session so the next token
+     * carries the new tenant.
+     */
+    acceptInvitation: (invitationId: string): Promise<{ tenant_id: string }> =>
+      request<{ tenant_id: string }>("/api/v1/invitations/accept", {
+        method: "POST",
+        body: JSON.stringify({ invitation_id: invitationId }),
+      }),
+
+    /** The caller's own profile and per-user settings. */
+    getProfile: (options?: RequestOptions): Promise<UserProfile> =>
+      request<UserProfile>("/api/v1/profile", { signal: options?.signal }),
+
+    /** Edit the caller's own display name, language and time zone. */
+    updateProfile: (patch: UpdateProfileInput): Promise<UserProfile> =>
+      request<UserProfile>("/api/v1/profile", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /**
+     * Sign the caller out everywhere through Supabase, then the caller
+     * signs out locally too. A 401 here means the token is already gone.
+     */
+    signOutEverywhere: (): Promise<void> =>
+      request<void>(
+        "/api/v1/profile/sign-out-everywhere",
+        { method: "POST" },
+        { silentUnauthorized: true },
+      ),
 
     /**
      * Tenant members with their roles (issue #92, slice 2): backs every

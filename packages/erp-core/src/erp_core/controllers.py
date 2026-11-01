@@ -31,7 +31,11 @@ import difflib
 import warnings
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
+
+if TYPE_CHECKING:
+    from erp_core.modules.features import FeaturesView
+    from erp_core.services import ServiceRegistry
 
 T = TypeVar("T", bound=type[Any])
 F = TypeVar("F", bound=Callable[..., Any])
@@ -59,10 +63,22 @@ class Controller:
     The owner holds the document and defines the leaf implementations of
     the business logic. ``validate`` and ``on_submit`` are no-ops here so
     that ``super()`` chains started by owners and mixins terminate.
+
+    ``features`` / ``services`` are bound by the request pipeline
+    (``ARCHITECTURE.md`` §9.12): ``await self.features.available("id")``
+    gates optional behavior and ``self.services.optional(name)`` returns
+    ``None`` for an absent provider. Both stay ``None`` (unbound) outside
+    a request — for example in unit tests that instantiate controllers
+    directly — so controllers must treat them as optional.
     """
+
+    features: FeaturesView | None
+    services: ServiceRegistry | None
 
     def __init__(self, doc: Any) -> None:
         self.doc = doc
+        self.features = None
+        self.services = None
 
     async def validate(self) -> None:
         """Check the document before writing. Owners and mixins chain via ``super()``."""

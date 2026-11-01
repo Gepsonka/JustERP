@@ -150,7 +150,9 @@ async def _transition_docstatus(
         engine=engine,
         document_id=document_id,
     )
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
@@ -337,7 +339,9 @@ async def amend_document(
         )
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
     ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
-    controller = _build_controller(engine.registries, entity_key, doc)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)

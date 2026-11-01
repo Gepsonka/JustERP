@@ -351,7 +351,7 @@ async def test_cli_enable_goes_through_service(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """``erp tenant enable`` applies via the activation service (hook runs)."""
-    from erp_cli import tenant as tenant_cli  # type: ignore[import-untyped]
+    from erp_cli import tenant as tenant_cli
 
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)

@@ -1,0 +1,67 @@
+# Standard unit set with their conversions. One direction is stored per
+# pair; the conversion service derives the inverse and chains within a
+# category. Symbols double as fixture keys.
+units:
+  - name: Unit
+    symbol: unit
+    category: Count
+  - name: Piece
+    symbol: pc
+    category: Count
+  - name: Dozen
+    symbol: dz
+    category: Count
+  - name: Kilogram
+    symbol: kg
+    category: Mass
+  - name: Gram
+    symbol: g
+    category: Mass
+  - name: Tonne
+    symbol: t
+    category: Mass
+  - name: Litre
+    symbol: l
+    category: Volume
+  - name: Millilitre
+    symbol: ml
+    category: Volume
+  - name: Metre
+    symbol: m
+    category: Length
+  - name: Centimetre
+    symbol: cm
+    category: Length
+  - name: Kilometre
+    symbol: km
+    category: Length
+  - name: Hour
+    symbol: h
+    category: Time
+  - name: Day
+    symbol: day
+    category: Time
+
+# factor multiplies a `from` quantity into `to`.
+conversions:
+  - from: dz
+    to: pc
+    factor: "12"
+  - from: kg
+    to: g
+    factor: "1000"
+  - from: t
+    to: kg
+    factor: "1000"
+  - from: l
+    to: ml
+    factor: "1000"
+  - from: m
+    to: cm
+    factor: "100"
+  - from: km
+    to: m
+    factor: "1000"
+  - from: day
+    to: h
+    factor: "24"

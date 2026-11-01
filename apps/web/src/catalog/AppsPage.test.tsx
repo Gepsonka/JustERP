@@ -18,6 +18,7 @@ const CATALOG: ModuleSummary[] = [
     installed: true,
     enabled: true,
     dependents: [],
+    unmet_uses: [],
   },
   {
     name: "stock",
@@ -29,6 +30,7 @@ const CATALOG: ModuleSummary[] = [
     installed: true,
     enabled: false,
     dependents: [],
+    unmet_uses: [],
   },
   {
     name: "base_bridge",
@@ -40,6 +42,7 @@ const CATALOG: ModuleSummary[] = [
     installed: true,
     enabled: false,
     dependents: [],
+    unmet_uses: [],
   },
 ];
 
