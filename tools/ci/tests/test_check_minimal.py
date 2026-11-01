@@ -21,9 +21,7 @@ def _clean_build(tmp_path: Path) -> Path:
     build = tmp_path / "build"
     (build / "frontend-modules").mkdir(parents=True)
     (build / "Dockerfile.backend").write_text(
-        "FROM python:slim AS builder\n"
-        "COPY modules ./modules\n"
-        "FROM python:slim AS runtime\n",
+        "FROM python:slim AS builder\nCOPY modules ./modules\nFROM python:slim AS runtime\n",
         encoding="utf-8",
     )
     (build / "Dockerfile.web").write_text(
