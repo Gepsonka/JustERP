@@ -76,6 +76,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `singleton` | `boolean` |
 | `table` | `string` |
 | `title_field` | `string \| null` |
+| `tree` | `TreeConfig \| null` |
 | `views` | `object` |
 | `workflow` | `object \| null` |
 
@@ -1140,6 +1141,17 @@ Required: `id`, `name`, `css`, `etag`
 | `id` | `string` |
 | `name` | `string` |
 | `override` | `object \| null` |
+
+## `TreeConfig`
+
+Type: `object`
+
+Required: `parent`
+
+| Property | Type |
+| --- | --- |
+| `max_depth` | `integer` |
+| `parent` | `string` |
 
 ## `UninstallPreviewOut`
 

@@ -2,7 +2,7 @@ import { http, HttpResponse } from "msw";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { FrontendRegistry } from "@justerp/engine";
+import { FrontendRegistry, type CompiledView, type EntityMeta } from "@justerp/engine";
 import importExportModule from "@justerp/module-import-export";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
@@ -180,6 +180,87 @@ describe("<ListView>", () => {
     } finally {
       window.matchMedia = originalMatchMedia;
     }
+  });
+});
+
+describe("<ListView> tree filters (issue #263)", () => {
+  const TREE = "test.Node";
+  const nodeMeta: EntityMeta = {
+    key: TREE,
+    module: "test",
+    table: "test.node",
+    label: "Node",
+    title_field: "title",
+    search_fields: ["title"],
+    metadata_version: 1,
+    fields: [
+      { name: "title", type: "data", label: "Title", in_list_view: true, in_filter: true },
+      { name: "parent", type: "link", label: "Parent", target: TREE },
+    ],
+    tree: { parent: "parent", max_depth: 32 },
+    views: {},
+  };
+  const nodeListView: CompiledView = {
+    key: "test.Node.list",
+    view_type: "list",
+    layout: [
+      {
+        table: { id: "tbl_nodes" },
+        children: [{ column: { id: "c_title", field: "title" } }],
+      },
+    ],
+  };
+  const nodeRecords: Record<string, unknown>[] = [
+    { id: "n-root", name: "N-ROOT", title: "root", parent: null },
+    { id: "n-a", name: "N-A", title: "alpha", parent: "n-root" },
+    { id: "n-g", name: "N-G", title: "gamma", parent: "n-a" },
+  ];
+
+  function useTreeBackend() {
+    server.use(
+      ...fakeBackend(TREE, { meta: nodeMeta, listView: nodeListView, records: nodeRecords }),
+    );
+  }
+
+  it("offers descendant_of for tree entities and filters the subtree", async () => {
+    useTreeBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={TREE} />);
+    await screen.findByText("root");
+
+    const subtree = screen.getByLabelText("Descendant of");
+    expect(subtree).toHaveAttribute("placeholder", "Ancestor name or ID");
+    await user.type(subtree, "N-A");
+
+    await waitFor(() => {
+      expect(screen.queryByText("root")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByText("alpha")).not.toBeInTheDocument();
+    expect(screen.getByText("gamma")).toBeInTheDocument();
+  });
+
+  it("includes the ancestor itself when checked", async () => {
+    useTreeBackend();
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={TREE} />);
+    await screen.findByText("root");
+
+    await user.type(screen.getByLabelText("Descendant of"), "N-A");
+    await user.click(screen.getByRole("checkbox", { name: "Include the ancestor itself" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("root")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText("alpha")).toBeInTheDocument();
+    expect(screen.getByText("gamma")).toBeInTheDocument();
+  });
+
+  it("hides the subtree filter for non-tree entities", async () => {
+    useBackend();
+    renderWithProviders(<ListView entity={ENTITY} />);
+    await screen.findByText("Acme");
+
+    expect(screen.queryByLabelText("Descendant of")).toBeNull();
   });
 });
 

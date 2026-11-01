@@ -43,10 +43,13 @@ from erp_core.storage import S3Settings
 from fastapi import FastAPI
 from fastapi.routing import APIRoute
 from scratch import (
+    delete_node_rows,
     delete_widget_rows,
     disable_modules,
+    drop_node,
     drop_widget,
     enable_modules,
+    ensure_node,
     ensure_widget,
 )
 from settings_scratch import (
@@ -111,6 +114,12 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     ),
     "GET /api/v1/resource/{entity}/{document_id}/timeline": (
         "test_timeline_cross_tenant_is_404_and_unchanged",
+    ),
+    "GET /api/v1/resource/{entity}/{document_id}/children": (
+        "test_tree_endpoints_cross_tenant_are_404",
+    ),
+    "GET /api/v1/resource/{entity}/{document_id}/ancestors": (
+        "test_tree_endpoints_cross_tenant_are_404",
     ),
     "GET /api/v1/resource/{entity}/{document_id}/comments": (
         "test_comments_cross_tenant_are_404_and_unchanged",
@@ -582,6 +591,56 @@ async def test_timeline_cross_tenant_is_404_and_unchanged(
         )
     finally:
         await admin.close()
+
+
+async def test_tree_endpoints_cross_tenant_are_404(seed: dict[str, Any]) -> None:
+    """Tenant B's token gets 404 on tenant A's tree endpoints (issue #263).
+
+    The scratch ``t99.Node`` stands in for every tree entity: the
+    children and ancestors endpoints answer 404 for foreign documents
+    exactly like reads, and the owner's own path keeps working.
+    """
+    admin = await _admin()
+    try:
+        await ensure_node(admin)
+        root = uuid.uuid4()
+        child = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO t99.node (id, tenant_id, name, title, parent) VALUES "
+            "($1, $2, 'ISO6-TROOT', 'troot', NULL),"
+            "($3, $2, 'ISO6-TKID', 'tkid', $1)",
+            root,
+            seed["tenant_a"]["tenant_id"],
+            child,
+        )
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+        try:
+            for path in (
+                f"/api/v1/resource/t99.Node/{root}/children",
+                f"/api/v1/resource/t99.Node/{child}/ancestors",
+            ):
+                foreign = await _request(app_b, "GET", path)
+                assert foreign.status_code == 404, (path, foreign.text)
+            own_children = await _request(
+                app_a, "GET", f"/api/v1/resource/t99.Node/{root}/children"
+            )
+            assert own_children.status_code == 200, own_children.text
+            assert [item["title"] for item in own_children.json()["items"]] == ["tkid"]
+            own_ancestors = await _request(
+                app_a, "GET", f"/api/v1/resource/t99.Node/{child}/ancestors"
+            )
+            assert own_ancestors.status_code == 200, own_ancestors.text
+            assert [item["title"] for item in own_ancestors.json()["items"]] == ["troot"]
+        finally:
+            await delete_node_rows(admin, seed["tenant_a"]["tenant_id"])
+            await delete_node_rows(admin, seed["tenant_b"]["tenant_id"])
+    finally:
+        try:
+            await drop_node(admin)
+        finally:
+            invalidate_all_cached()
+            await admin.close()
 
 
 @pytest.mark.parametrize("entity", ENTITIES)

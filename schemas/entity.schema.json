@@ -33,6 +33,25 @@
       "required": ["dimensions", "amounts"],
       "additionalProperties": false
     },
+    "tree": {
+      "type": "object",
+      "description": "Hierarchical declaration (ARCHITECTURE.md §7, issue #263): the table is a tree whose rows link to their parent through a self-link column; the engine guards cycles, cross-tenant parents and depth at the database level",
+      "properties": {
+        "parent": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Name of the link field to the same entity that holds the parent (a stored column)"
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "description": "Deepest allowed root-to-leaf chain, root counts as 1 (default 32)"
+        }
+      },
+      "required": ["parent"],
+      "additionalProperties": false
+    },
     "attachments": {
       "type": "boolean",
       "description": "Show the attachments section on the document form (§20). Files are stored in core.attachment on RustFS/S3, never on the document row."

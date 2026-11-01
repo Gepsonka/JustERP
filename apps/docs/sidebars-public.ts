@@ -50,6 +50,7 @@ const sidebars: SidebarsConfig = {
         "authoring/definition",
         "authoring/features",
         "authoring/ledgers",
+        "authoring/trees",
         "authoring/translations",
       ],
     },

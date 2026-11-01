@@ -163,6 +163,16 @@
             ],
             "title": "Title Field"
           },
+          "tree": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TreeConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "views": {
             "additionalProperties": {
               "$ref": "#/components/schemas/CompiledView"
@@ -3393,6 +3403,26 @@
           "etag"
         ],
         "title": "ThemeResponse",
+        "type": "object"
+      },
+      "TreeConfig": {
+        "additionalProperties": false,
+        "description": "The compiled ``tree`` block of a hierarchical entity (§7, issue #263).\n\n``parent`` names the self-link column field that holds the parent;\n``max_depth`` caps the root-to-leaf chain (the root counts as 1).\nCompiled from the entity ``definition`` and validated against the\nfinal field list, so a module patch or tenant customization that\ndrops or retargets the parent fails here with the entity and layer\ninstead of corrupting tree reads later.",
+        "properties": {
+          "max_depth": {
+            "default": 32,
+            "title": "Max Depth",
+            "type": "integer"
+          },
+          "parent": {
+            "title": "Parent",
+            "type": "string"
+          }
+        },
+        "required": [
+          "parent"
+        ],
+        "title": "TreeConfig",
         "type": "object"
       },
       "UninstallPreviewOut": {
@@ -9432,6 +9462,22 @@
               "title": "Limit",
               "type": "integer"
             }
+          },
+          {
+            "in": "query",
+            "name": "filters",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Filters"
+            }
           }
         ],
         "responses": {
@@ -9444,7 +9490,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Bad q, limit or unknown entity"
+            "description": "Bad q, filters, limit or unknown entity"
           },
           "404": {
             "description": "Unknown entity"
@@ -9770,6 +9816,67 @@
         ]
       }
     },
+    "/api/v1/resource/{entity}/{document_id}/ancestors": {
+      "get": {
+        "description": "List the path from one tree document to the root, root-first (issue #263).",
+        "operationId": "list_resource_ancestors_api_v1_resource__entity___document_id__ancestors_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not a tree entity"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Resource Ancestors",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
     "/api/v1/resource/{entity}/{document_id}/attachments": {
       "get": {
         "description": "A document's attached files with fresh download URLs (§20).",
@@ -9913,6 +10020,125 @@
           }
         ],
         "summary": "Request Document Attachment Upload",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/children": {
+      "get": {
+        "description": "List the direct children of one tree document (issue #263, §12).",
+        "operationId": "list_resource_children_api_v1_resource__entity___document_id__children_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "fields",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Fields"
+            }
+          },
+          {
+            "in": "query",
+            "name": "order_by",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Order By"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not a tree entity or bad paging"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Resource Children",
         "tags": [
           "resource"
         ]

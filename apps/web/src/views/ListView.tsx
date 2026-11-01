@@ -142,6 +142,7 @@ function choiceOptions(field: FieldDef): ChoiceOption[] {
 function buildFilters(
   meta: EntityMeta,
   inputs: Record<string, string>,
+  subtree?: { value: string; includeSelf: boolean },
 ): Record<string, unknown> | undefined {
   const conditions: Record<string, unknown>[] = [];
   for (const field of meta.fields) {
@@ -153,6 +154,18 @@ function buildFilters(
     } else {
       conditions.push({ field: field.name, op: "like", value: `%${raw}%` });
     }
+  }
+  // Tree entities: the filter builder offers `descendant_of`
+  // on the tree's parent link, matching a subtree by ancestor name or id.
+  const ancestor = (subtree?.value ?? "").trim();
+  if (ancestor !== "" && meta.tree != null) {
+    const leaf: Record<string, unknown> = {
+      field: meta.tree.parent,
+      op: "descendant_of",
+      value: ancestor,
+    };
+    if (subtree?.includeSelf === true) leaf["include_self"] = true;
+    conditions.push(leaf);
   }
   if (conditions.length === 0) return undefined;
   return conditions.length === 1 && conditions[0] !== undefined
@@ -217,8 +230,12 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
   // Live updates arrive as invalidation hints and refetch through the API.
   useRealtimeInvalidation({ entities: [entity] });
   const [inputs, setInputs] = useState<Record<string, string>>({});
+  const [subtreeOf, setSubtreeOf] = useState("");
+  const [includeSelf, setIncludeSelf] = useState(false);
   const [sorting, setSorting] = useState<SortingState>([]);
   const deferredInputs = useDeferredValue(inputs);
+  const deferredSubtreeOf = useDeferredValue(subtreeOf);
+  const deferredIncludeSelf = useDeferredValue(includeSelf);
   const deferredSorting = useDeferredValue(sorting);
 
   const meta = metaQuery.data?.data;
@@ -266,10 +283,14 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
     return undefined;
   }, [deferredSorting, tableNode]);
 
-  const filters = useMemo<Record<string, unknown> | undefined>(
-    () => (meta === undefined ? undefined : buildFilters(meta, deferredInputs)),
-    [meta, deferredInputs],
-  );
+  const filters = useMemo<Record<string, unknown> | undefined>(() => {
+    if (meta === undefined) return undefined;
+    const subtree =
+      meta.tree == null
+        ? undefined
+        : { value: deferredSubtreeOf, includeSelf: deferredIncludeSelf };
+    return buildFilters(meta, deferredInputs, subtree);
+  }, [meta, deferredInputs, deferredSubtreeOf, deferredIncludeSelf]);
 
   // NB: on query error `data` stays `undefined`, so the error branch must
   // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
@@ -382,6 +403,29 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
                 />
               </div>
             ),
+          )}
+          {meta.tree != null && (
+            <div className="flex w-80 max-w-full flex-col gap-1.5">
+              <Label htmlFor="filter-subtree">Descendant of</Label>
+              <Input
+                id="filter-subtree"
+                type="search"
+                value={subtreeOf}
+                placeholder="Ancestor name or ID"
+                onChange={(event) => setSubtreeOf(event.target.value)}
+              />
+              <label
+                htmlFor="filter-subtree-self"
+                className="flex items-center gap-2 text-sm text-muted-foreground"
+              >
+                <Checkbox
+                  id="filter-subtree-self"
+                  checked={includeSelf}
+                  onCheckedChange={(checked) => setIncludeSelf(checked === true)}
+                />
+                Include the ancestor itself
+              </label>
+            </div>
           )}
         </form>
       )}

@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=../../../schemas/workflow.schema.json
+# Purchase order approval (ARCHITECTURE.md §16, issue #49): the worked
+# example, shipped as module metadata. Submit for Approval moves a
+# Draft to Pending Approval; a Purchase Manager approves orders up to
+# 100000, a Director approves above it; either role may reject with a
+# comment; an approved order cancels through Purchase Manager.
+#
+# The threshold reads `approval_cents` (the grand total in minor units,
+# maintained by the order hooks) instead of the example's
+# `doc.grand_total`: workflow transitions evaluate their conditions
+# against the serialized document, where decimals arrive as strings,
+# and the safe expression language never coerces strings to numbers —
+# so a decimal comparison is always false at runtime. Integers survive
+# serialization, so the cents copy routes exactly like the example
+# (100000.00 = 10000000 cents; exactly 100000.00 still approves through
+# the Purchase Manager). Tenants may tighten this workflow through the
+# workflow customization; the ceiling rules stay the engine's job.
+workflow: PurchaseOrderApproval
+entity: purchasing.PurchaseOrder
+state_field: workflow_state
+states:
+  - { name: Draft, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Pending Approval, docstatus: 0, edit_roles: [] }
+  - { name: Approved, docstatus: 1 }
+  - { name: Rejected, docstatus: 0, edit_roles: [Purchase User] }
+  - { name: Cancelled, docstatus: 2 }
+transitions:
+  - { from: Draft, name: Submit for Approval, to: Pending Approval, roles: [Purchase User] }
+  - {
+      from: Pending Approval,
+      name: Approve,
+      to: Approved,
+      roles: [Purchase Manager],
+      condition: "doc.approval_cents <= 10000000",
+    }
+  - {
+      from: Pending Approval,
+      name: Approve (Director),
+      to: Approved,
+      roles: [Director],
+      condition: "doc.approval_cents > 10000000",
+    }
+  - {
+      from: Pending Approval,
+      name: Reject,
+      to: Rejected,
+      roles: [Purchase Manager, Director],
+      require_comment: true,
+    }
+  - { from: Approved, name: Cancel, to: Cancelled, roles: [Purchase Manager] }

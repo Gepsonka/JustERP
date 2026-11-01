@@ -1,0 +1,198 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the purchasing module (ARCHITECTURE.md §15.2,
+# issue #49). Tenant Admin holds everything. Purchase Manager is the
+# full purchasing role; Purchase User reads and creates everything but
+# writes only owned rows (`if_owner`); Director reads everything and
+# writes orders (to approve others' orders through the workflow —
+# transitions judge the `write` grant owner-blind). Workflow
+# transitions need the `write` grant, never `submit`: withholding
+# `submit` from Purchase User and Director keeps the approval workflow
+# the only path to Approved for them, while managers keep direct
+# submit/cancel for exceptional cases. Permissions stay module-owned:
+# ordering items and warehouses reads the inventory masters through
+# the stock roles, and posting stock stays behind the inventory
+# create/submit grants — a purchaser who receives goods holds a stock
+# role next to the purchase one (see the user guide).
+permissions:
+  - entity: purchasing.Supplier
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.Supplier
+    role: Purchase User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: purchasing.Supplier
+    role: Purchase User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: purchasing.Supplier
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: purchasing.Supplier
+    role: Director
+    permlevel: 0
+    read: true
+  - entity: purchasing.PurchaseOrder
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseOrder
+    role: Purchase User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: purchasing.PurchaseOrder
+    role: Purchase User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: purchasing.PurchaseOrder
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseOrder
+    role: Director
+    permlevel: 0
+    read: true
+    write: true
+  - entity: purchasing.PurchaseOrderLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseOrderLine
+    role: Purchase User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: purchasing.PurchaseOrderLine
+    role: Purchase User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: purchasing.PurchaseOrderLine
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseOrderLine
+    role: Director
+    permlevel: 0
+    read: true
+    write: true
+  - entity: purchasing.PurchaseReceipt
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseReceipt
+    role: Purchase User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: purchasing.PurchaseReceipt
+    role: Purchase User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: purchasing.PurchaseReceipt
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseReceipt
+    role: Director
+    permlevel: 0
+    read: true
+  - entity: purchasing.PurchaseReceiptLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseReceiptLine
+    role: Purchase User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: purchasing.PurchaseReceiptLine
+    role: Purchase User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: purchasing.PurchaseReceiptLine
+    role: Purchase Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: purchasing.PurchaseReceiptLine
+    role: Director
+    permlevel: 0
+    read: true

@@ -156,7 +156,7 @@ async def customer_summary(
     if node is not None:
         # Same compilation as ``compiled._record_clause``: hidden rows are
         # excluded before aggregation, not after.
-        predicate = compile_filter(node, fields=_filter_fields(bundle.spec))
+        predicate = compile_filter(node, fields=_filter_fields(bundle.spec), tenant_id=tenant_id)
         if predicate is not None:
             sql, bound = compile_to_sql(predicate)
             clauses.append(f"({_offset_placeholders(sql, len(params))})")

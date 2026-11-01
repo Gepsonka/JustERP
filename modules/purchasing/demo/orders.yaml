@@ -1,0 +1,10 @@
+# Demo purchase order loaded by `erp tenant create --with-sample-data`.
+# A draft shell (format: see `suppliers.yaml`): the loader inserts
+# parent rows only with no link resolution, so the supplier link and
+# the lines are added in the app — open the order, pick a demo
+# supplier, add lines against the demo items, then submit for approval
+# to run the purchase-to-receipt flow.
+entity: purchasing.PurchaseOrder
+rows:
+  - order_date: 2026-01-15
+    currency_code: USD

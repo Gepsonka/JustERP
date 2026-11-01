@@ -275,6 +275,71 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                 )
     if data.get("ledger") is not None:
         _validate_ledger(data["ledger"], fields, data, source)
+    if data.get("tree") is not None:
+        _validate_tree(data["tree"], fields, data, source)
+
+
+#: Depth cap applied when a tree block omits ``max_depth`` (issue #263).
+_TREE_DEFAULT_MAX_DEPTH: Final = 32
+
+#: Hard cap on a tree entity's depth (matches ``apply_tree_standards``).
+_TREE_MAX_DEPTH_LIMIT: Final = 1000
+
+
+def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source: str) -> None:
+    """Validate the ``tree`` block of one entity (issue #263, ARCHITECTURE.md §7).
+
+    The parent must name a stored ``link`` column field whose target is
+    the entity itself; a tree is never a child table or a singleton
+    (child rows carry their own parent linkage, a singleton row has no
+    siblings to order). The database trigger enforces the rest
+    (tenant-local parents, no cycles, depth) at write time.
+    """
+    entity_name = data.get("entity", "?")
+    entity_key = f"{data.get('module', '?')}.{entity_name}"
+    if not isinstance(tree, dict):
+        raise MetadataValidationError(f"{source}: 'tree' must be a mapping")
+    unknown = sorted(set(tree) - {"parent", "max_depth"})
+    if unknown:
+        raise MetadataValidationError(f"{source}: unknown tree option(s): {', '.join(unknown)}")
+    for lifecycle in ("is_child", "singleton"):
+        if bool(data.get(lifecycle, False)):
+            raise MetadataValidationError(
+                f"{source}: entity {entity_name!r} declares 'tree' and"
+                f" {lifecycle!r}: hierarchical data needs one row per node"
+            )
+    by_name: dict[str, Any] = {
+        item["name"]: item
+        for item in fields
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    parent = tree.get("parent")
+    if not isinstance(parent, str) or not parent.strip():
+        raise MetadataValidationError(f"{source}: 'tree.parent' must be a non-empty field name")
+    field = by_name.get(parent)
+    if field is None:
+        raise MetadataValidationError(
+            f"{source}: tree parent {parent!r} is not a field of entity {entity_name!r}"
+        )
+    if field.get("type") != "link" or field.get("storage", "column") != "column":
+        raise MetadataValidationError(
+            f"{source}: tree parent {parent!r} must be a stored link"
+            " (column) field to the entity itself"
+        )
+    if field.get("target") != entity_key:
+        raise MetadataValidationError(
+            f"{source}: tree parent {parent!r} must link to the entity"
+            f" itself ({entity_key!r}), got {field.get('target')!r}"
+        )
+    max_depth = tree.get("max_depth", _TREE_DEFAULT_MAX_DEPTH)
+    if (
+        isinstance(max_depth, bool)
+        or not isinstance(max_depth, int)
+        or not 1 <= max_depth <= _TREE_MAX_DEPTH_LIMIT
+    ):
+        raise MetadataValidationError(
+            f"{source}: 'tree.max_depth' must be an integer 1..{_TREE_MAX_DEPTH_LIMIT}"
+        )
 
 
 #: Columns the posting service manages on every ledger table (migration
@@ -943,6 +1008,87 @@ async def _sync_field_indexes(
             await drop_field_index(conn, location[0], location[1], fieldname)
 
 
+def _desired_tree(definition: str | None) -> tuple[str, int] | None:
+    """Parse the ``tree`` block of a stored entity definition (issue #263).
+
+    Returns ``(parent, max_depth)`` or ``None`` when the entity declares no
+    tree. Stored definitions passed sync validation, so a malformed block
+    here is a programmer error and fails fast instead of wiring a broken
+    trigger.
+    """
+    if not definition:
+        return None
+    try:
+        data = json.loads(definition)
+    except (ValueError, TypeError):
+        raise MetadataError(f"entity definition is not JSON: {definition!r}") from None
+    if not isinstance(data, dict):
+        return None
+    tree = data.get("tree")
+    if tree is None:
+        return None
+    if not isinstance(tree, dict) or not isinstance(tree.get("parent"), str):
+        raise MetadataError(f"entity definition has an invalid tree block: {tree!r}")
+    max_depth = tree.get("max_depth", _TREE_DEFAULT_MAX_DEPTH)
+    if (
+        isinstance(max_depth, bool)
+        or not isinstance(max_depth, int)
+        or not 1 <= max_depth <= _TREE_MAX_DEPTH_LIMIT
+    ):
+        raise MetadataError(f"entity definition has an invalid tree.max_depth: {max_depth!r}")
+    return tree["parent"], max_depth
+
+
+async def _sync_tree_standards(
+    conn: asyncpg.Connection,
+    metadata: ModuleMetadata,
+    existing_entities: dict[str, Any],
+) -> None:
+    """Wire ``core.apply_tree_standards`` for entities declaring ``tree`` (#263).
+
+    The engine's DDL path for tree entities: after module migrations add
+    the parent column, the sync installs the ``(tenant_id, parent)`` index
+    and the ``tree_integrity`` trigger (or unwires both when an entity
+    stops declaring ``tree``). Helpers are idempotent and validate
+    identifiers server-side. Tables that do not exist yet (metadata-only
+    sync callers) are skipped: the next sync with the table present
+    wires them.
+    """
+    for entity in metadata.entities:
+        location = entity.table_name.split(".")
+        if len(location) != 2:
+            continue
+        schema, table = location
+        desired = _desired_tree(entity.definition)
+        record = existing_entities.get(entity.key)
+        previous = _desired_tree(record["definition"] if record is not None else None)
+        if desired is None:
+            if previous is not None:
+                await conn.execute("select core.drop_tree_standards($1, $2)", schema, table)
+            continue
+        if desired == previous:
+            continue
+        exists = await conn.fetchval("select to_regclass($1)", f"{schema}.{table}")
+        if exists is None:
+            continue
+        parent, max_depth = desired
+        await conn.execute(
+            "select core.apply_tree_standards($1, $2, $3, $4)",
+            schema,
+            table,
+            parent,
+            max_depth,
+        )
+    desired_keys = {entity.key for entity in metadata.entities}
+    for key, record in existing_entities.items():
+        if key in desired_keys or _desired_tree(record["definition"]) is None:
+            continue
+        location = str(record["table_name"]).split(".")
+        if len(location) != 2:
+            continue
+        await conn.execute("select core.drop_tree_standards($1, $2)", location[0], location[1])
+
+
 async def _sync_in_transaction(
     conn: asyncpg.Connection, metadata: ModuleMetadata, *, update_installed: bool = True
 ) -> SyncResult:
@@ -1150,6 +1296,7 @@ async def _sync_in_transaction(
         changed = True
 
     await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
+    await _sync_tree_standards(conn, metadata, existing_entities)
 
     desired_views = {view.key: view for view in metadata.views}
     for view in metadata.views:
