@@ -28,6 +28,117 @@
         "title": "BalanceResponse",
         "type": "object"
       },
+      "FiscalPeriodStatus": {
+        "description": "One period with its closing state (read-only fields included).",
+        "properties": {
+          "end_date": {
+            "description": "End date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Period id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag",
+            "title": "Is Closed",
+            "type": "boolean"
+          },
+          "period_name": {
+            "description": "Period name",
+            "title": "Period Name",
+            "type": "string"
+          },
+          "start_date": {
+            "description": "Start date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "period_name",
+          "start_date",
+          "end_date",
+          "is_closed"
+        ],
+        "title": "FiscalPeriodStatus",
+        "type": "object"
+      },
+      "FiscalYearStatus": {
+        "description": "A fiscal year with its closing state and periods (read-only included).\n\nThe generic reads omit read-only fields, so the year list shows a\nblank Closed column; this route is the screens' source of closing\nstate (issue #59 review).",
+        "properties": {
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the year closed",
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who closed the year",
+            "title": "Closed By"
+          },
+          "end_date": {
+            "description": "End date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Fiscal year id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag",
+            "title": "Is Closed",
+            "type": "boolean"
+          },
+          "periods": {
+            "description": "Monthly periods in order",
+            "items": {
+              "$ref": "#/components/schemas/FiscalPeriodStatus"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "start_date": {
+            "description": "Start date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "year_name": {
+            "description": "Fiscal year",
+            "title": "Year Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "year_name",
+          "start_date",
+          "end_date",
+          "is_closed",
+          "periods"
+        ],
+        "title": "FiscalYearStatus",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -678,6 +789,61 @@
           }
         ],
         "summary": "Reopen a closed fiscal year",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/years/{year_id}/status": {
+      "get": {
+        "description": "Closing state of one year with its periods, read-only fields included.",
+        "operationId": "accounting_year_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "year_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Year Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FiscalYearStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on fiscal years"
+          },
+          "404": {
+            "description": "Unknown fiscal year in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fiscal year closing state with its periods",
         "tags": [
           "accounting"
         ]

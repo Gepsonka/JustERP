@@ -18,7 +18,6 @@ from erp_accounting import posting
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, JOURNAL_ENTRY
 
 __all__ = [
-    "guard_account_delete",
     "guard_fiscal_period_dates",
     "guard_journal_entry_draft_owner",
     "post_journal_entry_on_submit",
@@ -250,40 +249,6 @@ async def validate_account(doc: Any, ctx: Any) -> None:
             tenant_id,
         )
         current = UUID(str(current)) if current is not None else None
-
-
-async def guard_account_delete(doc: Any, ctx: Any) -> None:
-    """Refuse deleting an account with postings or children (issue #59 review).
-
-    Runs before delete with a clear error: posted accounts are disabled,
-    never deleted, and groups keep their children. The database trigger
-    re-checks whatever slips past here.
-    """
-    del doc
-    connection, tenant_id, document_id = _request_state(ctx)
-    if document_id is None:
-        return
-    posted = await connection.fetchval(
-        "SELECT 1 FROM accounting.gl_entry WHERE tenant_id = $1 AND account = $2 LIMIT 1",
-        tenant_id,
-        document_id,
-    )
-    if posted is not None:
-        raise errors.ValidationError(
-            f"Invalid {ACCOUNT} document: an account with postings cannot be deleted",
-            field_errors=[{"field": "account_code", "message": "disable it instead"}],
-        )
-    children = await connection.fetchval(
-        "SELECT 1 FROM accounting.account"
-        " WHERE tenant_id = $1 AND parent_account = $2 AND deleted_at IS NULL LIMIT 1",
-        tenant_id,
-        document_id,
-    )
-    if children is not None:
-        raise errors.ValidationError(
-            f"Invalid {ACCOUNT} document: an account with children cannot be deleted",
-            field_errors=[{"field": "parent_account", "message": "move the children first"}],
-        )
 
 
 async def guard_fiscal_period_dates(doc: Any, ctx: Any) -> None:

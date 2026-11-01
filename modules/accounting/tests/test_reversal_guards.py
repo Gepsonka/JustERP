@@ -1,0 +1,171 @@
+"""Reversal guard tests (issue #59 review, items 2 and 10).
+
+Reversals land in the voucher's own period, so cancelling a voucher of
+a closed period (or closed year) is refused with a clear error telling
+the user to reopen it first — the database guard holds the same rule.
+Disabling an account never strands history: posted vouchers stay
+reversible, and the refusal surfaces as a 400, never a raw 500.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+from accounting_helpers import ADMIN_DSN, api_request, app_for
+
+pytestmark = pytest.mark.db
+
+ACCOUNT = "accounting.Account"
+ENTRY = "accounting.JournalEntry"
+YEAR = "accounting.FiscalYear"
+
+
+async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
+    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _net(tenant_id: UUID, account_id: str) -> Decimal:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        row = await admin.fetchrow(
+            "SELECT debit, credit FROM accounting.gl_entry_balance"
+            " WHERE tenant_id = $1 AND account = $2",
+            tenant_id,
+            UUID(account_id),
+        )
+        if row is None:
+            return Decimal(0)
+        return Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
+    finally:
+        await admin.close()
+
+
+async def test_cancel_into_closed_period_is_refused(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    tenant_id = accounting_tenants["tenant_id"]
+    cash = await _create(
+        admin_app, ACCOUNT, {"account_code": "V-1000", "account_name": "Cash", "root_type": "Asset"}
+    )
+    income = await _create(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "V-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    year = await _create(
+        admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    generated = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    assert generated.status_code == 200, generated.text
+    entry = await _create(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-02-01",
+            "lines": [
+                {"account": cash["id"], "debit": "100", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "100"},
+            ],
+        },
+    )
+    submit = await api_request(
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
+        json={"version": 1},
+    )
+    assert submit.status_code == 200, submit.text
+
+    periods = await api_request(
+        admin_app, "GET", "/api/v1/resource/accounting.FiscalPeriod?limit=100&order_by=start_date"
+    )
+    jan_feb = sorted(periods.json()["items"], key=lambda row: row["start_date"])[:2]
+    for row in jan_feb:
+        closed = await api_request(
+            manager_app, "POST", f"/api/v1/accounting/periods/{row['id']}/close"
+        )
+        assert closed.status_code == 200, closed.text
+
+    cancel = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
+        json={"version": 2},
+    )
+    assert cancel.status_code == 400, cancel.text
+    assert "reopen" in cancel.text.lower()
+    assert await _net(tenant_id, cash["id"]) == Decimal(100)
+
+    reopened = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/{jan_feb[1]['id']}/reopen"
+    )
+    assert reopened.status_code == 200, reopened.text
+    cancel2 = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
+        json={"version": 2},
+    )
+    assert cancel2.status_code == 200, cancel2.text
+    assert await _net(tenant_id, cash["id"]) == Decimal(0)
+
+
+async def test_cancel_after_disabling_an_account_still_reverses(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = accounting_tenants["tenant_id"]
+    cash = await _create(
+        admin_app, ACCOUNT, {"account_code": "D-1000", "account_name": "Cash", "root_type": "Asset"}
+    )
+    income = await _create(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "D-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    entry = await _create(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-02-01",
+            "lines": [
+                {"account": cash["id"], "debit": "50", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "50"},
+            ],
+        },
+    )
+    submit = await api_request(
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
+        json={"version": 1},
+    )
+    assert submit.status_code == 200, submit.text
+
+    patched = await api_request(
+        admin_app,
+        "PATCH",
+        f"/api/v1/resource/{ACCOUNT}/{cash['id']}",
+        json={"version": cash["version"], "disabled": True},
+    )
+    assert patched.status_code == 200, patched.text
+
+    cancel = await api_request(
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
+        json={"version": 2},
+    )
+    assert cancel.status_code == 200, cancel.text
+    assert await _net(tenant_id, cash["id"]) == Decimal(0)
+    assert await _net(tenant_id, income["id"]) == Decimal(0)

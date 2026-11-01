@@ -52,7 +52,6 @@ class AccountingModule(Module):
             JOURNAL_ENTRY, "before_cancel", accounting_hooks.reverse_journal_entry_on_cancel
         )
         ctx.hooks.register(ACCOUNT, "validate", accounting_hooks.validate_account)
-        ctx.hooks.register(ACCOUNT, "before_delete", accounting_hooks.guard_account_delete)
         ctx.hooks.register(
             "accounting.FiscalPeriod", "validate", accounting_hooks.guard_fiscal_period_dates
         )

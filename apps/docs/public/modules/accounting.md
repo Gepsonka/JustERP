@@ -29,7 +29,10 @@ Enabling the module seeds a compact standard chart (groups `1000` to
 `5000` with cash, bank, receivable, stock, payable, tax, capital,
 retained earnings, sales and expense leaves). Rename it, extend it, or
 replace it — the seed only fills codes that do not exist yet, so your
-edits survive upgrades.
+edits survive upgrades. Children always hang under a group account;
+once an account has postings it keeps its shape (no deleting it, no
+flipping group state or root type) — disable it instead of deleting
+it.
 
 ## Journal entries
 
@@ -40,12 +43,17 @@ total credits). Lines may also carry a transaction currency with its
 amount and rate (when the money moved in another currency than base) and
 a party (`Customer`, `Supplier`, … with its id).
 
-Entries start as drafts: edit and delete freely. **Submit** posts one
+Entries start as drafts: edit and delete freely (your own drafts, or
+any draft if you are an Accounts Manager). **Submit** posts one
 general-ledger row per line and freezes the document — an unbalanced
-voucher is refused with a clear error and posts nothing, and the
+voucher, a voucher over 1000 lines, or a voucher dated outside every
+fiscal year is refused with a clear error and posts nothing, and the
 database itself rejects unbalanced commits, so the books can never hold
 half a voucher. **Cancel** appends reversing entries (never edits) and
-unfreezes nothing: amend the cancelled entry to try again.
+unfreezes nothing: amend the cancelled entry to try again. Cancelling
+a voucher of a closed period is refused — reopen the period first —
+but disabling an account never strands history: posted vouchers stay
+reversible.
 
 ## General ledger and trial balance
 
@@ -59,10 +67,16 @@ rebuilt from the ledger — never stored anywhere else, so they are
 always right. (Financial statements build on the trial balance in a
 later release.)
 
-Money is stored as exact decimals, never floats, and amounts travel
-through the API as strings. Rounding follows the currency's own decimal
-places and rounding rule from Master data when that module is enabled
-(`half_up` to 2 places otherwise).
+Money is stored as exact decimals, never floats — `NaN` and infinities
+are refused at the door and by the database — and amounts travel
+through the API as plain fixed-point strings (never exponent
+notation). Legs stay below 1e16 with at most 4 decimals; tighter, each
+amount fits its currency's own decimal places from Master data when
+that module is enabled (2 otherwise). A line in a foreign currency
+carries its amount and rate alongside the base leg, must convert to it
+within one smallest unit, and must match the account's currency when
+the account names one. Rounding follows the currency's own decimal
+places and rounding rule (`half_up` to 2 places otherwise).
 
 ## Closing
 

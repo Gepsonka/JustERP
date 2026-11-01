@@ -1,7 +1,18 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { ChartOfAccountsPage } from "./ChartOfAccountsPage.js";
+import { FiscalClosePanel } from "./FiscalClosePanel.js";
 import { TrialBalancePage } from "./TrialBalancePage.js";
-import { fetchBalance, fetchTrialBalance, listAccounts } from "./accountingApi.js";
+import {
+  closePeriod,
+  closeYear,
+  fetchBalance,
+  fetchTrialBalance,
+  fetchYearStatus,
+  generatePeriods,
+  listAccounts,
+  reopenPeriod,
+  reopenYear,
+} from "./accountingApi.js";
 import { accountKeys, buildAccountTree, useAccountBalance, useAccounts } from "./accounts.js";
 
 /**
@@ -15,12 +26,25 @@ registerModuleCatalogs(
 );
 
 export { ChartOfAccountsPage } from "./ChartOfAccountsPage.js";
+export { FiscalClosePanel } from "./FiscalClosePanel.js";
 export { TrialBalancePage } from "./TrialBalancePage.js";
-export { fetchBalance, fetchTrialBalance, listAccounts } from "./accountingApi.js";
+export {
+  closePeriod,
+  closeYear,
+  fetchBalance,
+  fetchTrialBalance,
+  fetchYearStatus,
+  generatePeriods,
+  listAccounts,
+  reopenPeriod,
+  reopenYear,
+} from "./accountingApi.js";
 export type {
   AccountDocument,
   AccountListResponse,
   BalanceResponse,
+  FiscalPeriodStatus,
+  FiscalYearStatus,
   TrialBalanceResponse,
   TrialBalanceRow,
 } from "./accountingApi.js";
@@ -29,7 +53,9 @@ export { accountKeys, buildAccountTree, useAccountBalance, useAccounts } from ".
 export default defineFrontendModule({
   name: "accounting",
   widgets: {},
-  slots: {},
+  slots: {
+    "accounting.FiscalYear.form.footer": FiscalClosePanel,
+  },
   routes: [
     {
       path: "/app/accounting/chart",

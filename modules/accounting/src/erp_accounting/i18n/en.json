@@ -69,5 +69,13 @@
   "accounting.tree.expand": "Expand",
   "accounting.tree.collapse": "Collapse",
   "accounting.close.title": "Close period",
+  "accounting.close.loading": "Loading closing state…",
+  "accounting.close.closed": "Closed",
+  "accounting.close.open": "Open",
+  "accounting.close.periods_closed": "periods closed",
+  "accounting.close.confirm": "Select the action again to confirm.",
+  "accounting.close.generate": "Generate periods",
+  "accounting.close.retained": "Retained-earnings account",
+  "accounting.close.retained_placeholder": "Retained-earnings account id",
   "accounting.reopen.title": "Reopen period"
 }

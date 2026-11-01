@@ -11,5 +11,8 @@ describe("accounting frontend module", () => {
     expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
     expect(definition.widgets ?? {}).toEqual({});
+    expect(Object.keys(definition.slots ?? {})).toEqual([
+      "accounting.FiscalYear.form.footer",
+    ]);
   });
 });

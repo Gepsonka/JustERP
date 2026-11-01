@@ -201,6 +201,28 @@ async def test_group_and_disabled_accounts_hold_no_postings(
     assert await _ledger_rows(tenant_id, entry2["id"]) == []
 
 
+async def test_voucher_line_cap_is_enforced(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = accounting_tenants["tenant_id"]
+    cash = await _seed_account(app, "L-1000", account_type="cash")
+    income = await _seed_account(app, "L-4000", root_type="Income")
+    lines = [
+        {
+            "account": cash["id"] if index % 2 == 0 else income["id"],
+            "debit": "1" if index % 2 == 0 else "0",
+            "credit": "0" if index % 2 == 0 else "1",
+        }
+        for index in range(1001)
+    ]
+    entry = await _seed_entry(app, lines)
+    submit = await _submit(app, entry["id"])
+    assert submit.status_code == 400, submit.text
+    assert "1000" in submit.text
+    assert await _ledger_rows(tenant_id, entry["id"]) == []
+
+
 async def test_one_sided_legs_are_refused(
     accounting_tenants: dict[str, Any],
 ) -> None:
