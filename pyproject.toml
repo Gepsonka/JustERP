@@ -15,6 +15,7 @@ members = [
   "apps/worker",
   "modules/crm",
   "modules/masterdata",
+  "modules/printing",
   "modules/webhooks",
   "packages/erp-core",
   "packages/erp-remote-sdk",

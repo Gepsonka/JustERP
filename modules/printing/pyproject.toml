@@ -1,0 +1,26 @@
+[project]
+name = "justerp-module-printing"
+version = "0.1.0"
+description = "JustERP print formats module: sandboxed Jinja templates rendered to PDF in the worker"
+requires-python = ">=3.12"
+# No runtime dependencies: a module backend always runs inside the
+# platform virtualenv (installed after `uv sync --package erp-api`, which
+# provides erp-core and fastapi, and `apps/worker`, which the job needs),
+# and `uv pip install <module path>` during image builds cannot resolve
+# workspace packages from an index. Jinja2 comes from the platform
+# packages (`apps/api`, `apps/worker` depend on it directly).
+dependencies = []
+
+[project.entry-points."erp.modules"]
+printing = "erp_printing:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_printing"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]

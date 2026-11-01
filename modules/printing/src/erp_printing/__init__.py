@@ -1,0 +1,53 @@
+"""Printing module: Jinja document templates rendered to PDF in the worker.
+
+``module`` is the ``erp.modules`` entry point (``ARCHITECTURE.md`` §9.3):
+installing this package plus ``erp modules install printing`` makes the
+module available to the API and the worker. The platform never imports
+this package (``ARCHITECTURE.md`` §9.11); the API discovers it through
+entry points, mounts its routers under ``/api/v1/m/printing``, and the
+worker discovers its ``printing.render_pdf`` job the same way.
+
+The module provides the ``printing.render`` feature (availability: S3
+file storage configured, so finished PDFs have somewhere to go) and
+seeds default formats for entities the tenant has (``on_install``).
+"""
+
+from __future__ import annotations
+
+from erp_core.modules.registration import Module, RegistrationContext, TenantContext
+from erp_core.storage import s3_settings_from_env
+
+from erp_printing import jobs as _jobs
+from erp_printing.api import router
+from erp_printing.fixtures import ensure_default_formats
+
+__all__ = ["PrintingModule", "ensure_default_formats", "module"]
+
+
+def _storage_configured(_tenant_id: str) -> bool:
+    """Availability probe for ``printing.render``: finished PDFs need S3."""
+    settings = s3_settings_from_env()
+    return bool(settings.endpoint_url and settings.bucket)
+
+
+class PrintingModule(Module):
+    """First-party printing module: routes, render job, and feature."""
+
+    name = "printing"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        """Mount the API router, expose the job, provide the feature."""
+        ctx.routers.add(router)
+        ctx.jobs.load(_jobs)
+        ctx.features.provide("printing.render", check=_storage_configured)
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        """Seed default formats for the tenant's entities (idempotent)."""
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        """Insert defaults a newer version ships (existing rows untouched)."""
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
+
+
+module = PrintingModule()

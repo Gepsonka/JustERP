@@ -38,6 +38,7 @@ ignore_packages = [
   "justerp", "erp-api", "erp-bench", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
   "justerp-module-crm",
   "justerp-module-masterdata",
+  "justerp-module-printing",
   "justerp-module-webhooks",
   "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]
