@@ -6,7 +6,7 @@
 -- ONLY writer the `core.enforce_lifecycle_immutable` guard lets touch
 -- submitted/cancelled rows — and then only for `personal_data` columns and
 -- custom keys, with `docstatus` pinned, after the service set the
--- transaction-local `compliance.anonymization` GUC to the entity key.
+-- transaction-local `app.anonymize_entity` GUC to the entity key.
 -- Every other column (ledger amounts included) stays immutable, deletes
 -- stay rejected, and client roles hold no grants on business tables, so a
 -- client cannot set the GUC through the API to bypass the guard.
@@ -82,7 +82,7 @@ select throws_ok(
 
 -- With the GUC set to the entity key, personal columns and personal
 -- custom keys may change on a submitted row.
-select set_config('compliance.anonymization', 't44.Doc', true);
+select set_config('app.anonymize_entity', 't44.Doc', true);
 update t44.doc set email = '[redacted]' where name = 'DOC-44-1';
 select is(
   (select email from t44.doc where name = 'DOC-44-1'), '[redacted]',
@@ -108,7 +108,7 @@ select is(
 select throws_ok(
   $$update t44.line set ssn = '[redacted]'$$,
   'P0001', null, 'child of submitted: personal column without the GUC is rejected');
-select set_config('compliance.anonymization', 't44.Line', true);
+select set_config('app.anonymize_entity', 't44.Line', true);
 update t44.line set ssn = '[redacted]';
 select is(
   (select ssn from t44.line), '[redacted]',
@@ -116,7 +116,7 @@ select is(
 select throws_ok(
   $$update t44.line set label = 'second'$$,
   'P0001', null, 'anonymization: child ordinary column stays immutable');
-select set_config('compliance.anonymization', '', true);
+select set_config('app.anonymize_entity', '', true);
 select throws_ok(
   $$update t44.doc set custom = '{"nickname": "x", "t_note": "y", "other": 1}' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: unflagged tenant custom key stays immutable');
@@ -138,18 +138,18 @@ select throws_ok(
 
 -- A GUC naming another entity, or a lifecycle transition alongside the
 -- write, does not open the exception.
-select set_config('compliance.anonymization', 'other.Entity', true);
+select set_config('app.anonymize_entity', 'other.Entity', true);
 select throws_ok(
   $$update t44.doc set phone = '[redacted]' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: GUC for another entity is ignored');
-select set_config('compliance.anonymization', 't44.Doc', true);
+select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set docstatus = 2, phone = '[redacted]' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: cancel cannot smuggle a data change');
 select throws_ok(
   $$delete from t44.doc where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: hard delete stays rejected');
-select set_config('compliance.anonymization', '', true);
+select set_config('app.anonymize_entity', '', true);
 
 -- Cancelled rows follow the same rule: personal only, with the GUC.
 update t44.doc set docstatus = 2 where name = 'DOC-44-1';
@@ -159,7 +159,7 @@ select is(
 select throws_ok(
   $$update t44.doc set phone = '[redacted]' where name = 'DOC-44-1'$$,
   'P0001', null, 'cancelled: personal column without the GUC is rejected');
-select set_config('compliance.anonymization', 't44.Doc', true);
+select set_config('app.anonymize_entity', 't44.Doc', true);
 update t44.doc set phone = '[redacted]' where name = 'DOC-44-1';
 select is(
   (select phone from t44.doc where name = 'DOC-44-1'), '[redacted]',
@@ -167,7 +167,7 @@ select is(
 select throws_ok(
   $$update t44.doc set amount = 0 where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: ledger amount stays immutable on cancelled rows');
-select set_config('compliance.anonymization', '', true);
+select set_config('app.anonymize_entity', '', true);
 
 -- Client roles hold no grants on business tables: even WITH the GUC set,
 -- the write fails on grants, so the setting is unreachable through the API
@@ -175,7 +175,7 @@ select set_config('compliance.anonymization', '', true);
 -- after the permission check, never as the client role).
 set local role authenticated;
 select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
-select set_config('compliance.anonymization', 't44.Doc', true);
+select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set email = 'mallory@example.com' where name = 'DOC-44-1'$$,
   '42501', null, 'client role cannot write business tables even with the GUC');

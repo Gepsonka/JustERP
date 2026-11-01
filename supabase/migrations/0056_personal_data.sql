@@ -1,16 +1,15 @@
 -- 0056: `personal_data` field flag and the anonymization exception (issue #71).
 --
 -- GDPR access/anonymization support (ARCHITECTURE.md §19) needs two small
--- kernel additions; everything else lives in the optional `compliance`
--- module, which the kernel never imports (§9.11):
+-- kernel additions; anonymization itself lives in an optional module, which the kernel never imports (§9.11):
 --
 -- * `meta.field.personal_data` flags the fields that hold personal data.
 --   The metadata sync carries it from `personal_data: true` in entity YAML
 --   (default false), and the metadata compiler serves it on the compiled
---   field (`GET /api/v1/meta/{entity}`), where the compliance anonymization
---   job reads it. Only the flag is kernel: no kernel code names the module.
+--   field (`GET /api/v1/meta/{entity}`), where the anonymization service reads
+--   it. Only the flag is kernel: no kernel code names any module.
 -- * `core.enforce_lifecycle_immutable` (migrations 0012, 0046) honours a
---   transaction-local `compliance.anonymization` setting as the ONLY
+--   transaction-local `app.anonymize_entity` setting as the ONLY
 --   exception to submitted/cancelled immutability: when the setting equals
 --   the entity key being updated, exactly the `personal_data` column/custom
 --   values — plus the engine bookkeeping the write path always stamps —
@@ -32,7 +31,7 @@ alter table meta.field
   add column if not exists personal_data boolean not null default false;
 
 comment on column meta.field.personal_data is
-  'GDPR flag (issue #71): the field holds personal data and is replaced by the compliance anonymization job.';
+  'GDPR flag (issue #71): the field holds personal data and is replaced by the anonymization service.';
 
 create or replace function core.enforce_lifecycle_immutable()
 returns trigger language plpgsql as $$
@@ -63,8 +62,8 @@ begin
   end if;
 
   -- Anonymization exception (§19, issue #71): the ONLY exception to
-  -- submitted/cancelled immutability. The compliance anonymization job
-  -- sets `compliance.anonymization` to the entity key transaction-locally
+  -- submitted/cancelled immutability. The anonymization service
+  -- sets `app.anonymize_entity` to the entity key transaction-locally
   -- after checking the explicit compliance permission; the guard then
   -- allows exactly the `personal_data` columns and custom keys (plus the
   -- bookkeeping the write path always stamps) to change, with `docstatus`
@@ -73,7 +72,7 @@ begin
   if tg_op = 'UPDATE'
     and old.docstatus in (1, 2)
     and new.docstatus = old.docstatus
-    and nullif(current_setting('compliance.anonymization', true), '') = v_entity_key
+    and nullif(current_setting('app.anonymize_entity', true), '') = v_entity_key
   then
     select coalesce(array_agg(fieldname) filter (where storage = 'column'), '{}'),
            coalesce(array_agg(fieldname) filter (where storage = 'custom'), '{}')
@@ -183,10 +182,10 @@ revoke all on function core.enforce_lifecycle_immutable() from public, anon, aut
 -- The child-table guard (`core.enforce_child_parent_lifecycle`,
 -- migration 0013) rejects every write to the rows of a submitted or
 -- cancelled parent. Anonymization must reach personal values on child
--- rows too, under the same rule: when `compliance.anonymization` names
+-- rows too, under the same rule: when `app.anonymize_entity` names
 -- the child entity itself, personal_data column/custom-only changes
 -- (plus engine bookkeeping) go through; everything else still needs a
--- draft parent. The compliance service sets the GUC per entity as it
+-- draft parent. The anonymization service sets the setting per entity as it
 -- walks the scope, so parents and children each pass their own guard.
 create or replace function core.enforce_child_parent_lifecycle()
 returns trigger language plpgsql as $$
@@ -255,13 +254,13 @@ begin
       hint = 'Write child rows through the parent document so the parent is saved first';
   end if;
 
-  -- Anonymization exception (§19, issue #71): the child-side half of the
-  -- ONLY trigger exception. The compliance service sets the GUC to the
+  -- Anonymization exception (§19, issue #71): the child-table half of the
+  -- ONLY trigger exception. The anonymization service sets the setting to the
   -- child entity key while it walks that entity, and the guard then
   -- allows exactly the `personal_data` columns and custom keys to change.
   if tg_op = 'UPDATE'
     and v_docstatus <> 0
-    and nullif(current_setting('compliance.anonymization', true), '') = v_child_key
+    and nullif(current_setting('app.anonymize_entity', true), '') = v_child_key
   then
     select coalesce(array_agg(fieldname) filter (where storage = 'column'), '{}'),
            coalesce(array_agg(fieldname) filter (where storage = 'custom'), '{}')

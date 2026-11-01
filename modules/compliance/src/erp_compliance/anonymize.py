@@ -14,12 +14,12 @@ and attachments unless explicitly requested.
 
 Immutability (section 19): submitted documents and ledger entries are
 protected by triggers; the anonymization path is the ONLY exception -- a
-transaction-local ``compliance.anonymization`` GUC the trigger honours
+transaction-local ``app.anonymize_entity`` GUC the trigger honours
 solely for ``personal_data`` columns and custom keys (platform migration
 0056), set here only after the Tenant Admin check in the API layer. Every
 other column of a submitted document stays immutable during the run
 (ledger amounts included), proven by the pgTAP suite. Every execution is
-audited in the append-only ``compliance.anonymization_log`` (who, when,
+audited in the append-only ``app.anonymize_entity_log`` (who, when,
 scope, entity, counts, field NAMES -- never values).
 
 Irreversible means irreversible: no soft-delete, no undo. The test suite
@@ -414,7 +414,7 @@ async def execute_run(
             # API layer sets it only after the Tenant Admin check, and the
             # setting is transaction-local: commit or rollback clears it.
             await connection.execute(
-                "SELECT set_config('compliance.anonymization', $1, true)", entity_key
+                "SELECT set_config('app.anonymize_entity', $1, true)", entity_key
             )
             try:
                 for start in range(0, len(ids), _SCOPE_PAGE):
@@ -433,7 +433,7 @@ async def execute_run(
                         rows_done += 1
                     await _report_run_progress(tenant_id, run_id=run_id)
             finally:
-                await connection.execute("SELECT set_config('compliance.anonymization', '', true)")
+                await connection.execute("SELECT set_config('app.anonymize_entity', '', true)")
             scrubbed = await _scrub_audit_diffs(
                 connection, tenant_id, affected.get(entity_key, []), columns, custom
             )

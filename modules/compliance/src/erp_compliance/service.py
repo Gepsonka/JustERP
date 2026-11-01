@@ -138,10 +138,16 @@ def _jsonable(value: Any) -> Any:
 
 
 def _row_to_json(row: Any) -> bytes:
-    """One NDJSON line for a table row (sorted keys: stable hashes)."""
-    return (json.dumps({key: _jsonable(row[key]) for key in row}, sort_keys=True) + "\n").encode(
-        "utf-8"
-    )
+    """One NDJSON line for a table row (sorted keys: stable hashes).
+
+    ``dict(row)`` is deliberate, not ``for key in row``: iterating an
+    asyncpg Record yields its VALUES, so indexing back by key raises
+    KeyError (ruff SIM118 suggests the broken form here; do not apply it).
+    """
+    mapping = dict(row)
+    return (
+        json.dumps({key: _jsonable(mapping[key]) for key in mapping}, sort_keys=True) + "\n"
+    ).encode("utf-8")
 
 
 def platform_version() -> str:
@@ -734,7 +740,9 @@ async def run_subject_export(
                 document_id,
                 field_name,
             )
-            children[str(child_key)] = [{key: _jsonable(row[key]) for key in row} for row in rows]
+            children[str(child_key)] = [
+                {key: _jsonable(value) for key, value in dict(child).items()} for child in rows
+            ]
         linked: dict[str, Any] = {}
         for target in await _link_targets(connection, tenant_id, entity_key):
             items: list[Any] = []
