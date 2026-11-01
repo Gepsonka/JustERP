@@ -16,6 +16,7 @@ import pytest
 from erp_core import errors
 from erp_core.modules.errors import DuplicateFeatureError, ModuleRegistrationError
 from erp_core.modules.features import (
+    FEATURE_CACHE_TTL_SECONDS,
     DegradationEntry,
     FeatureRegistry,
     FeatureSkipped,
@@ -316,6 +317,38 @@ async def test_status_cached_per_tenant_until_invalidated() -> None:
     assert third.available
     assert probes == ["t1", "t1"]
     assert loads == ["t1", "t1"]
+
+
+async def test_cached_verdict_expires_so_another_process_change_shows_up(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A module disabled by another process is seen after the TTL, with no invalidation."""
+    clock = [1000.0]
+    monkeypatch.setattr("erp_core.modules.features.time.monotonic", lambda: clock[0])
+    registry = FeatureRegistry()
+    registry.provide("post.send", module="courier")
+    enabled: set[str] = {"courier"}
+
+    async def loader() -> set[str]:
+        return set(enabled)
+
+    first = await resolve_feature_status(
+        "post.send", tenant_id="t1", registry=registry, enabled_loader=loader
+    )
+    assert first.available
+
+    enabled.clear()  # another process disables the module; nothing invalidates this process's cache
+    clock[0] += FEATURE_CACHE_TTL_SECONDS - 1
+    still_cached = await resolve_feature_status(
+        "post.send", tenant_id="t1", registry=registry, enabled_loader=loader
+    )
+    assert still_cached.available
+
+    clock[0] += 2  # past the TTL
+    refreshed = await resolve_feature_status(
+        "post.send", tenant_id="t1", registry=registry, enabled_loader=loader
+    )
+    assert not refreshed.available
 
 
 async def test_view_available_and_call_with_provider() -> None:
