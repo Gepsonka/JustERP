@@ -1,12 +1,13 @@
-"""Tenant configuration endpoints (issue #106, ``ARCHITECTURE.md`` §8, §12).
+"""Tenant configuration endpoints (issues #106, #224).
 
-``GET /api/v1/config/export`` and ``POST /api/v1/config/plan|apply``
-run against the shared local database with per-test tenants; everything
-seeded is deleted afterwards. The suite covers the Tenant Admin write
-gate, export/plan/apply round-trips across tenants, schema and size
-rejection of hostile documents, secret references that never leak, and
-tenant isolation (one tenant can never export or apply another's — the
-tenant always comes from the request context).
+Owned by the optional ``config_as_code`` module: ``GET /api/v1/config/export``
+and ``POST /api/v1/config/plan|apply`` run against the shared local database
+with per-test tenants (each with the module enabled); everything seeded is
+deleted afterwards. The suite covers the Tenant Admin write gate,
+export/plan/apply round-trips across tenants, schema and size rejection of
+hostile documents, secret references that never leak, and tenant isolation
+(one tenant can never export or apply another's — the tenant always comes
+from the request context).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_api.main import create_app
+from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -118,6 +120,13 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
     tenant_plain = await _make_member(admin, "c", role="Employee")
     await enable_modules(admin, tenant_a["tenant_id"])
     await enable_modules(admin, tenant_b["tenant_id"])
+    for tenant in (tenant_a, tenant_b, tenant_plain):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'config_as_code', 'enabled')",
+            tenant["tenant_id"],
+        )
+    clear_module_enabled_cache()
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b, "tenant_plain": tenant_plain}
     finally:

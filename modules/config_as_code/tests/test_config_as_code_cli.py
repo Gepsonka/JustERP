@@ -1,7 +1,9 @@
-"""Config as code operator path: export, diff, apply round-trips (issue #106).
+"""Config as code operator path: export, diff, apply round-trips (issues #106, #224).
 
-Every test seeds its own tenant (slug ``cfgcli-<hex>``) and deletes it
-afterwards. Nothing here resets the database or touches containers.
+Owned by the optional ``config_as_code`` module (the ``erp config`` group
+resolves through the ``erp.cli`` entry-point group): every test seeds its
+own tenant (slug ``cfgcli-<hex>``) and deletes it afterwards. Nothing here
+resets the database or touches containers.
 """
 
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Tenant configuration as code: export, diff, apply (issue #106).
+"""Tenant configuration as code: export, diff, apply (issues #106, #224).
 
 The platform operator path: move a tenant's configuration (customization
 layers, roles and profiles, settings, webhooks without secrets, enabled
@@ -6,8 +6,12 @@ modules) between deployments as reviewable YAML. ``diff`` is the dry run
 with a change plan and conflict detection; ``apply`` runs it
 transactionally per kind.
 
-The commands run on the engine library (:mod:`erp_core.config`) with
-operator database connections. The issue asks the CLI to use the public
+Contributed by the optional ``config_as_code`` module through the
+``erp.cli`` entry-point group: ``erp config ...`` only exists when the
+module is in the build.
+
+The commands run on the engine library (:mod:`erp_config_as_code.engine`)
+with operator database connections. The issue asks the CLI to use the public
 API instead, but API-client authentication does not exist yet (#104), so
 the library is designed for an API-backed backend to replace the direct
 one without changing the plan format — see ``ARCHITECTURE.md`` §12.
@@ -22,18 +26,17 @@ from uuid import UUID
 
 import asyncpg
 import typer
-from erp_core.config import (
-    apply_plan,
-    export_tenant,
-    export_to_dir,
-    load_from_dir,
-    plan_for_apply,
-)
-from erp_core.config.model import ApplyReport, ConfigPlan, TenantConfig
-from erp_core.config.safety import ConfigFileError
+from erp_cli.common import resolve_database_url
+from erp_core.config_kinds import ConfigFileError
 from erp_core.modules.registration import Module
 
-from erp_cli.common import resolve_database_url
+from erp_config_as_code.engine import (
+    apply_plan,
+    export_tenant,
+    plan_for_apply,
+)
+from erp_config_as_code.files import export_to_dir, load_from_dir
+from erp_config_as_code.model import ApplyReport, ConfigPlan, TenantConfig
 
 config_app = typer.Typer(
     name="config",

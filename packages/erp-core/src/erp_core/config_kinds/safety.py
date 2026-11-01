@@ -6,25 +6,33 @@ depth limits plus a ban on anchors and aliases (the classic billion-laughs
 bomb). Values are still validated by each kind's normal validators after
 loading — this module only makes parsing itself safe. Secret values are
 never part of any document handled here (webhooks carry ``secret_ref``
-references; see :mod:`erp_core.config.kinds`).
+references; see :mod:`erp_core.config_kinds.kinds`).
 """
 
 from __future__ import annotations
 
+import os
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
 import yaml
+
+from erp_core import errors
 
 __all__ = [
     "MAX_CONFIG_BYTES",
     "MAX_DEPTH",
     "MAX_FILE_BYTES",
     "MAX_NODES",
+    "SECRET_ENV_PREFIXES",
+    "SECRET_REF_PREFIX",
     "ConfigFileError",
     "dump_yaml",
     "load_yaml_document",
     "read_kind_dir",
+    "resolve_secret",
 ]
 
 #: Largest single YAML file accepted (per-file bomb guard).
@@ -35,6 +43,24 @@ MAX_CONFIG_BYTES: Final = 5_000_000
 
 #: Deepest nesting accepted in a loaded document.
 MAX_DEPTH: Final = 50
+
+#: Secret reference prefix. A webhook item carries e.g.
+#: ``secret_ref: "env:WEBHOOK_SECRET_ORDERS_HOOK"``: the name of an
+#: environment variable on the **target** that holds the signing secret.
+#: The value is resolved at plan time (missing or empty fails the plan)
+#: and never appears in any export, plan, report, log or error message.
+SECRET_REF_PREFIX: Final = "env:"
+
+_ENV_VAR: Final = re.compile(r"^[A-Z_][A-Z0-9_]*$")
+
+#: Environment variables a secret reference may name. The reference is resolved from the PROCESS
+#: environment, which on a hosted multi-tenant service holds platform secrets (the database URL,
+#: service keys, the Fernet key that encrypts every tenant's webhook secrets). A Tenant Admin
+#: applying a configuration must not be able to point a webhook's signing secret at one of them,
+#: since the HMAC signatures would let them guess a weak value offline. Only variables under these
+#: prefixes resolve; explicit values (the CLI ``--secret`` map, the API request body) are
+#: unrestricted because the caller supplies them. A kind with its own secrets passes its prefixes.
+SECRET_ENV_PREFIXES: Final = ("WEBHOOK_SECRET_",)
 
 #: Most nodes (mappings, lists, scalars) accepted in one document.
 MAX_NODES: Final = 100_000
@@ -96,6 +122,50 @@ def dump_yaml(document: Any) -> str:
         document, sort_keys=True, default_flow_style=False, allow_unicode=True
     )
     return rendered
+
+
+def _check_secret_ref_format(ref: Any, env_prefixes: tuple[str, ...]) -> str:
+    """Validate the reference syntax (``env:VAR_NAME``) and namespace; returns the variable."""
+    if not isinstance(ref, str) or not ref.startswith(SECRET_REF_PREFIX):
+        raise errors.ValidationError(
+            f"webhook secret_ref must look like 'env:VAR_NAME', got {ref!r}",
+            field_errors=[{"field": "secret_ref", "message": "expected 'env:VAR_NAME'"}],
+        )
+    variable = ref[len(SECRET_REF_PREFIX) :]
+    if _ENV_VAR.match(variable) is None:
+        raise errors.ValidationError(
+            f"webhook secret_ref names an invalid variable {variable!r}",
+            field_errors=[{"field": "secret_ref", "message": "must be a valid variable name"}],
+        )
+    if not variable.startswith(env_prefixes):
+        allowed = " or ".join(f"'{prefix}'" for prefix in env_prefixes)
+        raise errors.ValidationError(
+            f"secret_ref variable {variable!r} is not allowed: names must start with {allowed}",
+            field_errors=[
+                {"field": "secret_ref", "message": f"variable name must start with {allowed}"}
+            ],
+        )
+    return variable
+
+
+def resolve_secret(
+    ref: str,
+    explicit: Mapping[str, str] | None,
+    *,
+    env_prefixes: tuple[str, ...] = SECRET_ENV_PREFIXES,
+) -> str | None:
+    """Resolve a secret reference without ever logging the value.
+
+    The variable name must start with one of ``env_prefixes`` (platform secrets in the process
+    environment are out of reach). Explicit values (the CLI ``--secret`` map, the API caller) win
+    over the process environment. Returns ``None`` when the variable is missing or empty: the
+    planner turns that into a blocking error, so apply never runs with an unresolvable reference.
+    """
+    variable = _check_secret_ref_format(ref, env_prefixes)
+    if explicit is not None and variable in explicit and explicit[variable]:
+        return explicit[variable]
+    value = os.environ.get(variable)
+    return value if value else None
 
 
 def read_kind_dir(directory: Path, *, allowed: frozenset[str]) -> dict[str, Any]:

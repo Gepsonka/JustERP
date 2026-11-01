@@ -37,6 +37,18 @@ TRANSFER_RE = re.compile(
     r"|/api/v1/import_export|/api/v1/import\b|/api/v1/export\b"
 )
 
+#: Configuration as code (issue #224): a minimal boot has no ``erp config``
+#: CLI group, no ``/api/v1/config`` route, no ``config.schema.json`` and no
+#: engine library. The pattern names the module and its stable prefix
+#: (not bare "config": deployment configuration and ``configure`` are
+#: kernel vocabulary that a minimal build keeps). ``jsonschema`` is not
+#: listed: the kernel still needs it for manifests and metadata sync, so
+#: it legitimately ships in a minimal build.
+CONFIG_RE = re.compile(
+    r"(?i)config_as_code|erp_config_as_code|module-config-as-code"
+    r"|/api/v1/config\b|config\.schema\.json"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -205,6 +217,13 @@ def check_build(
                     "the optional import_export module must leave no trace"
                     " in a minimal build"
                 )
+            config = CONFIG_RE.search(text)
+            if config:
+                failures.append(
+                    f"{label} mentions config as code ({config.group(0)!r}): "
+                    "the optional config_as_code module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -276,6 +295,8 @@ def check_build(
             failures.append("helm values mention webhooks")
         if TRANSFER_RE.search(helm_text):
             failures.append("helm values mention import/export")
+        if CONFIG_RE.search(helm_text):
+            failures.append("helm values mention config as code")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):

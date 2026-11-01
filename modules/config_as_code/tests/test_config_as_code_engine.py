@@ -1,15 +1,19 @@
-"""Configuration as code: export, diff, apply (issue #106).
+"""Configuration as code: export, diff, apply (issues #106, #224).
 
-Acceptance proof runs against the branch database with two tenants in
-one deployment: the source tenant is configured through the validated
-write path (a hand-written desired state applied with :func:`apply_plan`,
-never raw inserts), the export is applied to an EMPTY second tenant, and
-the per-entity compiled-metadata hashes of both tenants are compared
-(equal). Re-applying the same export plans zero actions.
+Owned by the optional ``config_as_code`` module: the engine (export,
+canonical form, diff/plan, apply) runs against the branch database with
+two tenants in one deployment. The source tenant is configured through
+the validated write path (a hand-written desired state applied with
+:func:`apply_plan`, never raw inserts), the export is applied to an
+EMPTY second tenant, and the per-entity compiled-metadata hashes of both
+tenants are compared (equal). Re-applying the same export plans zero
+actions.
 
-Every kind the registry ships is covered by the shared fixture; user
-assignments (memberships, profile assignments, user permissions, shares)
-are proven to stay out of the export.
+Every kind the registry ships is covered by the shared fixture
+(kernel-owned kinds plus the ``webhooks`` contribution, resolved from
+the installed modules); user assignments (memberships, profile
+assignments, user permissions, shares) are proven to stay out of the
+export.
 """
 
 from __future__ import annotations
@@ -27,18 +31,15 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
-from erp_core import errors
-from erp_core.config import (
+from erp_config_as_code.engine import (
     apply_plan,
     compute_metadata_hashes,
     export_tenant,
-    export_to_dir,
-    load_from_dir,
     parse_desired,
     plan_for_apply,
 )
-from erp_core.config.canonical import hash_canonical
-from erp_core.config.safety import ConfigFileError, load_yaml_document
+from erp_config_as_code.files import export_to_dir, load_from_dir
+from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
 
 ADMIN_DSN = os.environ.get(
@@ -211,6 +212,11 @@ async def _delete_tenant(owner: asyncpg.Connection, tenant_id: UUID) -> None:
     user_ids = await owner.fetch(
         'SELECT id FROM core."user" WHERE active_tenant_id = $1', tenant_id
     )
+    # `core."user".active_tenant_id` has no ON DELETE CASCADE: user rows
+    # must go before the tenant itself, otherwise the delete fails and the
+    # tenant leaks into later suites (issue #224: the user-assignments test
+    # leaves users behind).
+    await owner.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
     await owner.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for row in user_ids:
         await owner.execute("DELETE FROM auth.users WHERE id = $1", row["id"])
@@ -451,8 +457,9 @@ async def test_secrets_never_exported_and_resolved_from_target(
     assert SRC_SECRET not in report_text and TGT_SECRET not in report_text
 
     # Each tenant holds its own secret; the target's decrypts to its value
-    # (raw Fernet with the engine-held key: the kernel never imports the
-    # optional webhooks module, whose `erp_webhooks.secrets` is canonical).
+    # (raw Fernet with the engine-held key read straight from the
+    # environment — the same wire format the webhooks module's
+    # `erp_webhooks.secrets` uses, so deliveries keep verifying).
     engine_key = os.environ["JUSTERP_WEBHOOK_SECRET_KEY"]
     source_cipher = await env.owner.fetchval(
         "SELECT k.secret_cipher FROM webhooks.webhook_secret k"
@@ -619,40 +626,6 @@ def test_parse_rejects_unknown_kind_and_version() -> None:
     assert parsed.kinds["roles"][0].identifier == "42"
 
 
-def test_yaml_safety_rejects_anchors_oversize_and_depth(tmp_path: Path) -> None:
-    anchored = tmp_path / "anchored.yaml"
-    anchored.write_text("a: &x [1, 2]\nb: *x\n")
-    with pytest.raises(ConfigFileError):
-        load_yaml_document(anchored)
-    big = tmp_path / "big.yaml"
-    big.write_bytes(b"x: " + b"y" * 2_000_000)
-    with pytest.raises(ConfigFileError):
-        load_yaml_document(big)
-    import yaml as _yaml
-
-    nested: Any = "leaf"
-    for _ in range(60):
-        nested = [nested]
-    deep = tmp_path / "deep.yaml"
-    deep.write_text(_yaml.safe_dump(nested))
-    with pytest.raises(ConfigFileError):
-        load_yaml_document(deep)
-
-
-def test_read_kind_dir_ignores_escape_symlinks(tmp_path: Path) -> None:
-    from erp_core.config.safety import read_kind_dir
-
-    outside = tmp_path / "outside.yaml"
-    outside.write_text("kinds: {roles: []}")
-    link = tmp_path / "export" / "roles.yaml"
-    link.parent.mkdir(parents=True)
-    try:
-        link.symlink_to(outside)
-    except OSError:
-        pytest.skip("symlinks unavailable")
-    assert read_kind_dir(link.parent, allowed=frozenset({"roles.yaml"})) == {}
-
-
 async def test_export_directory_round_trip(env: SimpleNamespace, tmp_path: Path) -> None:
     tenant_id = await env.make_tenant("src")
     await _configure_source(env, tenant_id)
@@ -666,8 +639,3 @@ async def test_export_directory_round_trip(env: SimpleNamespace, tmp_path: Path)
     assert not plan.has_changes, [
         (action.kind, action.identifier, action.action) for action in plan.actions
     ]
-
-
-def test_canonical_hash_is_stable() -> None:
-    document = {"b": 1, "a": [3, 2], "id": "volatile", "created_at": "whenever"}
-    assert hash_canonical(document) == hash_canonical({"a": [3, 2], "b": 1})

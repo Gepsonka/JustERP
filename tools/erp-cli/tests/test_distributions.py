@@ -112,7 +112,13 @@ def test_minimal_is_kernel_only() -> None:
 def test_crm_extends_standard() -> None:
     sources, origins, chain = resolve_named_chain("crm", repo_root())
     assert chain == ["standard", "crm"]
-    assert [s.name for s in sources] == ["masterdata", "webhooks", "import_export", "crm"]
+    assert [s.name for s in sources] == [
+        "masterdata",
+        "webhooks",
+        "import_export",
+        "config_as_code",
+        "crm",
+    ]
     assert origins["crm"] == "named distribution 'crm'"
 
 

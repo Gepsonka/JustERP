@@ -542,7 +542,7 @@ Apply a config document to the caller's tenant (transactional per kind)
 
 Operation ID: `apply_config_api_v1_config_apply_post`
 
-Tags: `config`
+Tags: `config_as_code`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
@@ -564,7 +564,7 @@ Export the caller's tenant configuration as one JSON document
 
 Operation ID: `export_config_api_v1_config_export_get`
 
-Tags: `config`
+Tags: `config_as_code`
 
 | Status | Description |
 | --- | --- |
@@ -579,7 +579,7 @@ Dry-run a config document against the caller's tenant (change plan)
 
 Operation ID: `plan_config_api_v1_config_plan_post`
 
-Tags: `config`
+Tags: `config_as_code`
 
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |

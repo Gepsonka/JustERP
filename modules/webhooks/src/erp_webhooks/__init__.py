@@ -13,6 +13,8 @@ from __future__ import annotations
 
 from erp_core.modules.registration import Module, RegistrationContext
 
+from erp_webhooks.config_kind import WEBHOOKS_KIND
+
 __all__ = ["WebhooksModule", "module"]
 
 
@@ -20,6 +22,12 @@ class WebhooksModule(Module):
     """Optional outbound-webhook module: registers routes, hooks and jobs."""
 
     name = "webhooks"
+
+    #: Subscriptions join configuration exports through the kernel kind
+    #: interface (issue #224): the config engine picks this up whenever
+    #: the ``config_as_code`` module is in the build, and simply ignores
+    #: it otherwise (``uses: [config.kinds]`` in the manifest).
+    config_kinds = (WEBHOOKS_KIND,)
 
     def register(self, ctx: RegistrationContext) -> None:
         from erp_webhooks import api as webhook_api
