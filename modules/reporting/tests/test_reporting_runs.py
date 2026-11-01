@@ -220,9 +220,44 @@ async def test_pdf_export_needs_printing_feature(seed: dict[str, Any]) -> None:
 
 
 def test_csv_neutralizes_formulas() -> None:
-    rendered = reporting_exports.render_csv(["name"], [{"name": "=1+1"}, {"name": "@x"}])
+    rendered = reporting_exports.render_csv(
+        ["name"],
+        [
+            {"name": "=1+1"},
+            {"name": "+2"},
+            {"name": "-3"},
+            {"name": "@x"},
+            {"name": "\t=1+1"},
+            {"name": "\r=1+1"},
+            {"name": " =1+1"},
+            {"name": "Acme"},
+        ],
+    )
     text = rendered.data.decode("utf-8-sig")
-    assert "'=1+1" in text and "'@x" in text
+    for formula in ("'=1+1", "'+2", "'-3", "'@x", "'\t=1+1", "'\r=1+1", "' =1+1"):
+        assert formula in text, formula
+    assert "\nAcme\n" in text or text.endswith("\nAcme\r\n") or ",Acme" in text
+
+
+def test_xlsx_neutralizes_formulas() -> None:
+    from openpyxl import load_workbook
+
+    values = ["=1+1", "+2", "-3", "@x", "\t=cmd|' /C calc'!A0", "\r=1+1", "Acme", None]
+    rendered = reporting_exports.render_xlsx(
+        ["name"], [{"name": value} for value in values]
+    )
+    import io as _io
+
+    workbook = load_workbook(filename=_io.BytesIO(rendered.data))
+    sheet = workbook.active
+    assert sheet is not None
+    cells = [sheet.cell(row=index, column=1).value for index in range(2, 2 + len(values))]
+    kinds = [sheet.cell(row=index, column=1).data_type for index in range(2, 2 + len(values))]
+    assert "f" not in kinds, kinds
+    assert cells[0] == "'=1+1"
+    assert cells[4] == "'\t=cmd|' /C calc'!A0"
+    assert cells[6] == "Acme"
+    assert cells[7] is None
 
 
 def test_xlsx_renders_header_and_rows() -> None:
