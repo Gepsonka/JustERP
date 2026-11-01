@@ -16,6 +16,9 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import close_pool
+from erp_core.modules.activation import EnablePlan
+from erp_core.modules.lifecycle import apply_enable_plan
+from erp_masterdata import module as masterdata_module
 from erp_masterdata.fixtures import ensure_fixtures, load_fixture_data
 
 ADMIN_DSN = os.environ.get(
@@ -163,3 +166,46 @@ async def test_ensure_fixtures_keeps_tenant_edits(
     )
     assert row is not None
     assert (row["currency_name"], row["active"]) == ("Local dollar", False)
+
+
+async def test_enabling_the_module_seeds_the_tenant_through_on_install(
+    tenant: tuple[asyncpg.Connection, UUID, UUID],
+) -> None:
+    """The activation service runs on_install: USD, EUR, units and countries appear, once."""
+    conn, tenant_id, _ = tenant
+    plan = EnablePlan(to_enable=("masterdata",), already_enabled=())
+    modules = {"masterdata": masterdata_module}
+
+    outcome = await apply_enable_plan(conn, tenant_id=tenant_id, plan=plan, modules=modules)
+
+    assert outcome.installed_first_time == ("masterdata",)
+    codes = {
+        row["code"]
+        for row in await conn.fetch(
+            "select code from masterdata.currency where tenant_id = $1", tenant_id
+        )
+    }
+    assert {"USD", "EUR", "JPY"} <= codes
+    assert (
+        await conn.fetchval("select count(*) from masterdata.uom where tenant_id = $1", tenant_id)
+        == 13
+    )
+    assert (
+        await conn.fetchval(
+            "select count(*) from masterdata.country where tenant_id = $1", tenant_id
+        )
+        >= 240
+    )
+
+    # Enabling again changes nothing: no second install, no duplicate rows.
+    before = await conn.fetchval(
+        "select count(*) from masterdata.currency where tenant_id = $1", tenant_id
+    )
+    again = await apply_enable_plan(conn, tenant_id=tenant_id, plan=plan, modules=modules)
+    assert again.installed_first_time == ()
+    assert (
+        await conn.fetchval(
+            "select count(*) from masterdata.currency where tenant_id = $1", tenant_id
+        )
+        == before
+    )

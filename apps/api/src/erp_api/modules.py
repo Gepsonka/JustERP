@@ -35,6 +35,7 @@ from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.features import build_degradation, invalidate_feature_cache
 from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.registration import Module
 from erp_core.permissions import PermissionStore, forbidden
 from fastapi import Depends
 from fastapi.routing import APIRouter
@@ -238,6 +239,16 @@ def _require_admin(ctx: CurrentContext, name: str, right: str) -> None:
         raise forbidden(f"module:{name}", right)
 
 
+def _load_module_instances() -> dict[str, Module]:
+    """Installed ``Module`` objects for ``on_install`` hooks (tests override)."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
+
+
 async def _provides(
     name: str,
     manifest: ModuleManifest,
@@ -364,15 +375,17 @@ async def enable_module(
             raise errors.ValidationError(
                 f"module(s) not installed (run `erp modules install` first): {', '.join(missing)}"
             )
-        for item in plan.to_enable:
-            await tx.connection.execute(
-                "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-                " VALUES ($1, $2, 'enabled')"
-                " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled',"
-                " updated_at = now()",
-                tenant_id,
-                item,
+        from erp_core.modules.lifecycle import apply_enable_plan
+
+        try:
+            await apply_enable_plan(
+                tx.connection,
+                tenant_id=tenant_id,
+                plan=plan,
+                modules=_load_module_instances(),
             )
+        except ModuleActivationError as exc:
+            raise errors.ValidationError(str(exc)) from exc
         # Enablement feeds feature availability (§9.12): refresh the cache.
         invalidate_feature_cache(str(tenant_id))
     return EnableResultOut(
@@ -423,13 +436,9 @@ async def disable_module(
         conflict.details["to_disable"] = list(plan.to_disable)
         conflict.details["unaffected"] = list(plan.unaffected)
         raise conflict
-    for item in plan.to_disable:
-        await tx.connection.execute(
-            "UPDATE meta.tenant_module SET state = 'disabled', updated_at = now()"
-            " WHERE tenant_id = $1 AND module = $2",
-            tenant_id,
-            item,
-        )
+    from erp_core.modules.lifecycle import apply_disable_plan
+
+    await apply_disable_plan(tx.connection, tenant_id=tenant_id, plan=plan)
     # Enablement feeds feature availability (§9.12): refresh the cache.
     invalidate_feature_cache(str(tenant_id))
     return DisableResultOut(

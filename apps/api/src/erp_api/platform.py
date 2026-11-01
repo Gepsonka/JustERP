@@ -37,6 +37,7 @@ from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.modules.activation import plan_disable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.registration import Module
 from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
 from erp_core.platform.modules import (
     PlatformModuleError,
@@ -370,6 +371,16 @@ def _check_module_name(name: str) -> None:
         raise errors.ValidationError(f"invalid module name: {name!r}")
 
 
+def _load_module_instances() -> dict[str, Module]:
+    """Installed ``Module`` objects for lifecycle hooks (tests override)."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
+
+
 async def _running_job(conn: asyncpg.Connection) -> asyncpg.Record | None:
     return await conn.fetchrow(
         "select id, operation, module from core.platform_job"
@@ -558,15 +569,22 @@ async def platform_create_tenant(
                 auth_uuid,
                 role_id,
             )
-            for name in plan:
-                await conn.execute(
-                    "insert into meta.tenant_module (tenant_id, module, state)"
-                    " values ($1, $2, 'enabled')"
-                    " on conflict (tenant_id, module) do update set state = 'enabled',"
-                    " updated_at = now()",
-                    tenant_id,
-                    name,
+            from erp_core.modules.activation import EnablePlan
+            from erp_core.modules.errors import ModuleActivationError
+            from erp_core.modules.lifecycle import apply_enable_plan
+
+            try:
+                await apply_enable_plan(
+                    conn,
+                    tenant_id=tenant_id,
+                    plan=EnablePlan(to_enable=tuple(plan), already_enabled=()),
+                    modules=_load_module_instances(),
                 )
+            except ModuleActivationError as exc:
+                raise errors.ValidationError(str(exc)) from exc
+    except errors.ValidationError:
+        await _delete_auth_user(auth_user_id)
+        raise
     except Exception:
         await _delete_auth_user(auth_user_id)
         raise
@@ -643,15 +661,19 @@ async def platform_enable_tenant_module(
             raise errors.ValidationError(str(exc)) from exc
         already = [module] if module in enabled else []
         if not body.preview and plan:
-            for name in plan:
-                await conn.execute(
-                    "insert into meta.tenant_module (tenant_id, module, state)"
-                    " values ($1, $2, 'enabled')"
-                    " on conflict (tenant_id, module) do update set state = 'enabled',"
-                    " updated_at = now()",
-                    tenant_id,
-                    name,
+            from erp_core.modules.activation import EnablePlan
+            from erp_core.modules.errors import ModuleActivationError
+            from erp_core.modules.lifecycle import apply_enable_plan
+
+            try:
+                await apply_enable_plan(
+                    conn,
+                    tenant_id=tenant_id,
+                    plan=EnablePlan(to_enable=tuple(plan), already_enabled=tuple(already)),
+                    modules=_load_module_instances(),
                 )
+            except ModuleActivationError as exc:
+                raise errors.ValidationError(str(exc)) from exc
         return TenantModuleEnableOut(
             requested=module, to_enable=plan, already_enabled=already, applied=not body.preview
         )
@@ -704,13 +726,9 @@ async def platform_disable_tenant_module(
             conflict.details["to_disable"] = list(plan.to_disable)
             conflict.details["unaffected"] = list(plan.unaffected)
             raise conflict
-        for name in plan.to_disable:
-            await conn.execute(
-                "update meta.tenant_module set state = 'disabled', updated_at = now()"
-                " where tenant_id = $1 and module = $2",
-                tenant_id,
-                name,
-            )
+        from erp_core.modules.lifecycle import apply_disable_plan
+
+        await apply_disable_plan(conn, tenant_id=tenant_id, plan=plan)
         return TenantModuleDisableOut(
             target=module,
             to_disable=list(plan.to_disable),
@@ -1117,6 +1135,15 @@ async def _run_ensure(
     if module not in manifests:
         raise PlatformModuleError(f"unknown module: {module!r}")
     ordered = ordered_closure([module], manifests)
+    old_versions: dict[str, str | None] = {}
+    try:
+        old_rows = await conn.fetch(
+            "select name, version from meta.installed_module where name = any($1)",
+            ordered,
+        )
+        old_versions = {str(r["name"]): str(r["version"]) for r in old_rows}
+    except asyncpg.UndefinedTableError:
+        old_versions = {}
     from erp_core.modules.migrations import migration_files, read_applied
 
     totals = {name: len(migration_files(modules_dir / name / "migrations")) for name in ordered}
@@ -1182,6 +1209,8 @@ async def _run_ensure(
                 "detail": f"metadata synced for {target}",
             },
         )
+    if operation == "upgrade":
+        await _run_upgrade_hooks(conn, job_id, ordered, old_versions, manifests)
     await _append_log(conn, job_id, f"{operation} {module}: done")
     await _set_job(
         conn,
@@ -1197,6 +1226,62 @@ async def _run_ensure(
         },
         finish=True,
     )
+
+
+async def _run_upgrade_hooks(
+    conn: asyncpg.Connection,
+    job_id: UUID,
+    ordered: list[str],
+    old_versions: dict[str, str | None],
+    manifests: dict[str, ModuleManifest],
+) -> None:
+    """Run ``on_upgrade`` for tenants of modules whose version moved.
+
+    One transaction per tenant; a failing tenant is logged and reported
+    while the others still run. Any failure fails the job naming the
+    tenants, so the operator retries (hooks are idempotent by contract).
+    """
+    from erp_core.modules.lifecycle import fetch_enabled_tenant_ids, run_upgrade_for_tenants
+
+    instances = _load_module_instances()
+    failures: list[str] = []
+    for name in ordered:
+        old = old_versions.get(name)
+        manifest = manifests.get(name)
+        new = str(manifest.version) if manifest is not None else None
+        if old is None or new is None or old == new:
+            continue
+        module = instances.get(name)
+        if module is None:
+            continue  # metadata-only or code not installed: no hook to run.
+        tenant_ids = await fetch_enabled_tenant_ids(conn, name)
+        if not tenant_ids:
+            continue
+        await _set_job(
+            conn,
+            job_id,
+            state="running",
+            progress={"step": "upgrade_hooks", "module": name, "detail": f"{old} -> {new}"},
+        )
+        outcomes = await run_upgrade_for_tenants(
+            conn, module=module, from_version=str(old), tenant_ids=tenant_ids
+        )
+        for outcome in outcomes:
+            slug = await conn.fetchval(
+                "select slug from core.tenant where id = $1", outcome.tenant_id
+            )
+            label = str(slug) if slug is not None else str(outcome.tenant_id)
+            if outcome.ok:
+                await _append_log(
+                    conn, job_id, f"{name}: tenant {label!r} upgraded ({old} -> {new})"
+                )
+            else:
+                await _append_log(
+                    conn, job_id, f"{name}: tenant {label!r} on_upgrade failed: {outcome.error}"
+                )
+                failures.append(f"{name}:{label}")
+    if failures:
+        raise PlatformModuleError(f"on_upgrade failed for {', '.join(failures)} (tenant data kept)")
 
 
 async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) -> None:

@@ -757,6 +757,44 @@ a tag, never a branch: a distribution must rebuild byte-identically.
 - `depends` ranges (`core >=0.1`) are resolved at install time; widen a
   range only after testing against the newer dependency.
 
+## Lifecycle hooks
+
+Seed per-tenant data with `on_install`, migrate it with `on_upgrade`.
+The activation service runs `on_install` once per tenant on first
+enable, inside the same transaction that inserts the
+`meta.tenant_module` rows: a failing hook rolls the whole enable back
+naming the module (problem+json on the API, non-zero exit on the CLI).
+`on_upgrade(tenant_ctx, from_version)` runs once per enabled tenant
+after `erp modules upgrade` moves the version, one transaction per
+tenant, reporting per-tenant success or failure.
+
+```python
+class QualityModule(Module):
+    name = "quality"
+    # Re-enabling a disabled module keeps its data and skips on_install.
+    # Set this to run the hook again when the tenant re-enables.
+    reinstall_on_enable = False
+
+    async def on_install(self, tenant_ctx):
+        # Idempotent and tenant-scoped: filter every write by tenant_ctx.tenant_id.
+        await tenant_ctx.connection.execute(
+            "insert into quality.uom (tenant_id, name) values ($1, 'piece') on conflict do nothing",
+            tenant_ctx.tenant_id,
+        )
+
+    async def on_upgrade(self, tenant_ctx, from_version: str):
+        if from_version < "0.2.0":
+            await tenant_ctx.connection.execute(
+                "update quality.check set result = 'pass' where tenant_id = $1 and result = 'ok'",
+                tenant_ctx.tenant_id,
+            )
+```
+
+Rules: hooks must be idempotent (a retried upgrade re-runs them) and
+tenant-scoped (never read or write another tenant's rows). The hook
+sees the enable/upgrade transaction's connection with `app.tenant_id`
+set, so `current_setting('app.tenant_id')` is its own tenant.
+
 ## Not yet supported
 
 Honest limits you will hit, so you can plan around them instead of

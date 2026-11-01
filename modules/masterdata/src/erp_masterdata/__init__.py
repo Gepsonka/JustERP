@@ -10,7 +10,7 @@ the module ships no custom routers, only services and write guards.
 
 from __future__ import annotations
 
-from erp_core.modules.registration import Module, RegistrationContext
+from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 
 from erp_masterdata import hooks
 from erp_masterdata.errors import (
@@ -59,8 +59,9 @@ class MasterdataModule(Module):
     ``register`` exposes the currency and UOM services for other modules
     (``ARCHITECTURE.md`` §10.7) and attaches the code normalization and
     conversion guards (``ARCHITECTURE.md`` §10.3). Reference rows come
-    from :func:`ensure_fixtures`, which tenant provisioning calls after
-    enabling the module.
+    from :func:`ensure_fixtures`, which the activation service runs through
+    ``on_install`` when a tenant first enables the module (and ``on_upgrade``
+    adds rows a newer version ships; both are idempotent and keep tenant edits).
     """
 
     name = "masterdata"
@@ -72,6 +73,14 @@ class MasterdataModule(Module):
         ctx.hooks.register("masterdata.Currency", "before_validate", hooks.normalize_codes)
         ctx.hooks.register("masterdata.Country", "before_validate", hooks.normalize_codes)
         ctx.hooks.register("masterdata.UomConversion", "validate", hooks.validate_conversion)
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        """Seed the tenant's currencies, units and countries on first enable."""
+        await ensure_fixtures(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        """Insert reference rows a newer version ships (existing rows are never updated)."""
+        await ensure_fixtures(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = MasterdataModule()

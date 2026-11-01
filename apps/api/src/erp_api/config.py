@@ -33,6 +33,7 @@ from erp_core.config import (
 )
 from erp_core.config.files import to_document
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.modules.registration import Module
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -53,6 +54,16 @@ MAX_CONFIG_BODY_BYTES: Final = 2_000_000
 def _require_admin(ctx: CurrentContext) -> None:
     if _ADMIN_ROLE not in ctx.roles:
         raise errors.PermissionDenied("Configuration export and apply need the Tenant Admin role")
+
+
+def _load_module_instances() -> dict[str, Module]:
+    """Installed ``Module`` objects for the ``modules`` kind hooks."""
+    try:
+        from erp_core.modules.discovery import discover_modules
+
+        return dict(discover_modules())
+    except Exception:
+        return {}
 
 
 def _schema_path() -> Path:
@@ -220,6 +231,7 @@ async def apply_config(
         plan=plan,
         prune=prune,
         actor=_actor_for(ctx),
+        modules=_load_module_instances(),
     )
     content = _report_to_json(report)
     content["plan"] = _plan_to_json(plan)
