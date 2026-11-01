@@ -1,0 +1,42 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Quotation Line: one priced item on a quotation (issue #48). A child
+# table (`is_child`): rows are written only through the parent's `lines`
+# field and freeze with the parent. `rate` may be left empty on write:
+# the module fills it from the `sales.pricing` service before computing
+# `amount` (qty x rate less the line discount plus the line tax, rounded
+# with the document currency's rule). Like the header totals, `amount`
+# is `read_only` — the client never supplies it.
+entity: QuotationLine
+module: sales
+table: sales.quotation_line
+label: Quotation Line
+is_child: true
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: currency
+    label: Rate
+
+  - name: discount_percent
+    type: percent
+    label: Discount %
+    default: 0
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate %
+    default: 0
+
+  - name: amount
+    type: currency
+    label: Amount

@@ -205,11 +205,13 @@ def test_outputs_are_matrices() -> None:
 
 
 def test_business_module_change_skips_platform_scopes() -> None:
-    # Issue #177: a business-module change runs only its own module scope
-    # (plus db for its migrations), never the platform test scopes. Issue
-    # #42 adds the upgrade suite: module metadata/migrations feed it.
+    # Issue #177: a business-module change runs only module scopes (its own
+    # and those of the modules that depend on it, such as sales) plus db for
+    # its migrations, never the platform test scopes. Issue #42 adds the
+    # upgrade suite: module metadata/migrations feed it.
     selected = run("modules/crm/backend/src/erp_crm/service.py")
-    assert selected == {"module-crm", "db", "upgrade"}
+    assert {"module-crm", "db", "upgrade"} <= selected
+    assert {scope for scope in selected if not scope.startswith("module-")} == {"db", "upgrade"}
     for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "standard", "mcp"):
         assert platform not in selected
 
