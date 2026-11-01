@@ -20,13 +20,14 @@ semantics:
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Any, Final, Mapping
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
-from erp_printing.pdf import PageOptions, PdfRenderer, PdfUnavailableError, get_pdf_renderer
+from erp_printing.pdf import PageOptions, PdfUnavailableError
 from erp_printing.sandbox import render_html_async
 
 __all__ = [
@@ -92,7 +93,7 @@ def wrap_document_html(
     page = options or PageOptions()
     safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     return (
-        "<!DOCTYPE html><html><head><meta charset=\"utf-8\">"
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
         f"<title>{safe_title}</title>"
         f"<style>{page.page_css}\n"
         "@media print { .print-header { position: running(header); }"
@@ -233,14 +234,10 @@ def upload_pdf_bytes(
             " the render cannot be stored."
         )
     client = get_s3_client(settings)
-    client.put_object(
-        Bucket=settings.bucket, Key=key, Body=pdf, ContentType=content_type
-    )
+    client.put_object(Bucket=settings.bucket, Key=key, Body=pdf, ContentType=content_type)
 
 
-def download_url_for_job(
-    settings: S3Settings, key: str, *, expires_in: int = 3600
-) -> str:
+def download_url_for_job(settings: S3Settings, key: str, *, expires_in: int = 3600) -> str:
     """Presigned GET URL for a finished PDF (the API returns it, never bytes)."""
     client = get_s3_client(settings)
     return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)

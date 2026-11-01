@@ -122,7 +122,11 @@ export function createPrintingClient(fetchImpl: typeof fetch = fetch, token: str
       )) as PrintFormat[];
     },
     async getFormat(id: string): Promise<PrintFormat> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}`)) as PrintFormat;
+      return (await request(
+        fetchImpl,
+        token,
+        `${BASE}/formats/${encodeURIComponent(id)}`,
+      )) as PrintFormat;
     },
     async updateFormat(id: string, patch: PrintFormatPatch): Promise<PrintFormat> {
       return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}`, {
@@ -146,7 +150,11 @@ export function createPrintingClient(fetchImpl: typeof fetch = fetch, token: str
       })) as PrintJob;
     },
     async getJob(jobId: string): Promise<PrintJob> {
-      return (await request(fetchImpl, token, `${BASE}/jobs/${encodeURIComponent(jobId)}`)) as PrintJob;
+      return (await request(
+        fetchImpl,
+        token,
+        `${BASE}/jobs/${encodeURIComponent(jobId)}`,
+      )) as PrintJob;
     },
     async formatFields(entity: string): Promise<FormatField[]> {
       const query = new URLSearchParams({ entity });

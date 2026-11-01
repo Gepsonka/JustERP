@@ -43,15 +43,11 @@ class PrintingModule(Module):
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         """Seed default formats for the tenant's entities (idempotent)."""
-        await ensure_default_formats(
-            tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id
-        )
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         """Insert defaults a newer version ships (existing rows untouched)."""
-        await ensure_default_formats(
-            tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id
-        )
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = PrintingModule()

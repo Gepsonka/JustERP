@@ -65,8 +65,7 @@ export function PrintButton({ entity, documentId, formatId }: PrintButtonProps):
         const usable = rows.filter((row) => !row.disabled);
         setFormats(usable);
         if (chosen === null) {
-          const fallback =
-            usable.find((row) => row.is_default) ?? usable[0] ?? null;
+          const fallback = usable.find((row) => row.is_default) ?? usable[0] ?? null;
           setChosen(fallback?.id ?? null);
         }
       } catch (caught) {
@@ -83,7 +82,10 @@ export function PrintButton({ entity, documentId, formatId }: PrintButtonProps):
     };
   }, [entity, chosen]);
 
-  async function pollUntilDone(client: ReturnType<typeof createPrintingClient>, id: string): Promise<PrintJob> {
+  async function pollUntilDone(
+    client: ReturnType<typeof createPrintingClient>,
+    id: string,
+  ): Promise<PrintJob> {
     for (let attempt = 0; attempt < 30; attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 1000));
       const current = await client.getJob(id);
@@ -129,7 +131,11 @@ export function PrintButton({ entity, documentId, formatId }: PrintButtonProps):
 
   const busy = phase === "working";
   const label =
-    phase === "failed" ? "Print failed — retry" : job !== null && busy ? `Printing… (${job.status})` : "Print";
+    phase === "failed"
+      ? "Print failed — retry"
+      : job !== null && busy
+        ? `Printing… (${job.status})`
+        : "Print";
 
   return (
     <span className="inline-flex flex-col gap-1">
@@ -145,7 +151,10 @@ export function PrintButton({ entity, documentId, formatId }: PrintButtonProps):
         {label}
       </Button>
       {message !== null ? (
-        <span role={phase === "failed" ? "alert" : "status"} className="text-xs text-muted-foreground">
+        <span
+          role={phase === "failed" ? "alert" : "status"}
+          className="text-xs text-muted-foreground"
+        >
           {message}
         </span>
       ) : null}

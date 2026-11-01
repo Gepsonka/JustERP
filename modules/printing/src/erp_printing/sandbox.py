@@ -34,9 +34,10 @@ callers (the API preview, the worker job) handle one hierarchy.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Final, Mapping
+from typing import Any, Final
 
 from jinja2 import StrictUndefined
 from jinja2.exceptions import (
@@ -128,8 +129,7 @@ def _capped_range(*args: int) -> range:
     result = range(*args)
     if len(result) > MAX_RANGE_ITERATIONS:
         raise TemplateRenderError(
-            f"range() over {len(result)} iterations is not allowed"
-            f" (at most {MAX_RANGE_ITERATIONS})"
+            f"range() over {len(result)} iterations is not allowed (at most {MAX_RANGE_ITERATIONS})"
         )
     return result
 
@@ -372,7 +372,7 @@ def render_html(
         raise TemplateRenderError(
             f"rendered output is {len(rendered)} characters (at most {max_output})"
         )
-    return rendered
+    return str(rendered)
 
 
 async def render_html_async(

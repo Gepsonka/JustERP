@@ -9,7 +9,6 @@ import json
 import uuid
 
 import pytest
-
 from erp_printing.pdf import PageOptions
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
@@ -95,7 +94,6 @@ def test_upload_without_storage_is_actionable() -> None:
     # Upload helpers fail with an actionable error (not an import error)
     # when storage is unconfigured.
     from erp_core.storage import S3Settings
-
     from erp_printing.service import upload_pdf_bytes
 
     settings = S3Settings(

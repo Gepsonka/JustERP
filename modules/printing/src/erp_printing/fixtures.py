@@ -31,7 +31,9 @@ DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 
 DEFAULT_CUSTOMER_HEADER: Final[str] = """<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"""
 
-DEFAULT_CUSTOMER_FOOTER: Final[str] = """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
+DEFAULT_CUSTOMER_FOOTER: Final[str] = (
+    """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
+)
 
 #: ``(entity_key, title, template, header, footer)`` module defaults.
 DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (

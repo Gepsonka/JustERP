@@ -95,7 +95,9 @@ async function installBackend(page: Page, state: EditorState): Promise<void> {
     { id: "views.calendar", available: true, provider: "core" },
     { id: "printing.render", available: true, provider: "printing" },
   ]);
-  await page.route("**/api/v1/meta/theme/mode", async (route) => json(route, 200, { mode: "system" }));
+  await page.route("**/api/v1/meta/theme/mode", async (route) =>
+    json(route, 200, { mode: "system" }),
+  );
   await page.route("**/api/v1/meta/theme", async (route) =>
     json(route, 200, {
       id: "justerp",
@@ -165,7 +167,9 @@ async function editorFlow(page: Page, state: EditorState): Promise<void> {
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(/Saved at/)).toBeVisible();
   expect(state.patched.length).toBeGreaterThanOrEqual(1);
-  expect(state.patched[state.patched.length - 1]?.["template"]).toContain("{{ doc.customer_name }}");
+  expect(state.patched[state.patched.length - 1]?.["template"]).toContain(
+    "{{ doc.customer_name }}",
+  );
 }
 
 test.describe("print format editor, desktop 1280", () => {

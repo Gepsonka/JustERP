@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Mapping
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -35,7 +36,6 @@ from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
-from erp_printing.pdf import PageOptions
 from erp_printing.sandbox import (
     MAX_TEMPLATE_SIZE,
     PrintTemplateError,
@@ -268,9 +268,7 @@ async def _sample_document(
 ) -> dict[str, Any]:
     """Sample data for previews without a document (never stored)."""
     try:
-        compiled, _etag = await get_compiled_entity(
-            tx, tenant_id=tenant_id, entity_key=entity_key
-        )
+        compiled, _etag = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity_key)
     except errors.NotFound as exc:
         raise errors.NotFound(f"unknown entity {entity_key!r}") from exc
     sample: dict[str, Any] = {"name": "SAMPLE-00001", "version": 1}
@@ -406,7 +404,9 @@ async def list_formats(
     summary="Create a print format",
     operation_id="printing_create_format",
 )
-async def create_format(ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate) -> PrintFormatOut:
+async def create_format(
+    ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
+) -> PrintFormatOut:
     """Create a tenant format (Tenant Admin; validates paper geometry)."""
     _ = ctx
     _check_paper(body.paper_size, body.orientation)
@@ -479,8 +479,7 @@ async def format_fields(
         FieldInfo(name="version", label="Version", type="int"),
     ]
     return standard + [
-        FieldInfo(name=field.name, label=field.label, type=field.type)
-        for field in compiled.fields
+        FieldInfo(name=field.name, label=field.label, type=field.type) for field in compiled.fields
     ]
 
 
@@ -490,9 +489,7 @@ async def format_fields(
     summary="Get a print format",
     operation_id="printing_get_format",
 )
-async def get_format(
-    ctx: ReadFormat, tx: TransactionContext, format_id: UUID
-) -> PrintFormatOut:
+async def get_format(ctx: ReadFormat, tx: TransactionContext, format_id: UUID) -> PrintFormatOut:
     """Get one format (404 for another tenant's row: RLS scopes the read)."""
     _ = ctx
     return _row_to_out(await _load_format_or_404(tx, ctx, format_id))
@@ -534,9 +531,7 @@ async def update_format(
         updates.get("paper_size") if "paper_size" in updates else None,
         updates.get("orientation") if "orientation" in updates else None,
     )
-    template_changed = any(
-        key in updates for key in ("template", "header_html", "footer_html")
-    )
+    template_changed = any(key in updates for key in ("template", "header_html", "footer_html"))
     set_clauses = [f"{column} = ${index + 1}" for index, column in enumerate(updates)]
     params: list[Any] = list(updates.values())
     if template_changed:
@@ -572,9 +567,7 @@ async def update_format(
     summary="Delete a print format",
     operation_id="printing_delete_format",
 )
-async def delete_format(
-    ctx: DeleteFormat, tx: TransactionContext, format_id: UUID
-) -> Response:
+async def delete_format(ctx: DeleteFormat, tx: TransactionContext, format_id: UUID) -> Response:
     """Delete a tenant format (module formats: disable or copy, never delete)."""
     _ = ctx
     row = await _load_format_or_404(tx, ctx, format_id)
@@ -620,9 +613,7 @@ async def preview_format(
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if body.entity != str(format_row["entity_key"]):
-        raise errors.ValidationError(
-            f"format is for {format_row['entity_key']}, not {body.entity}"
-        )
+        raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     if body.document_id is not None:
         document = await _read_document_snapshot(engine, body.entity, body.document_id)
     elif body.sample:
@@ -661,9 +652,7 @@ async def render_document(
     if format_row["disabled"]:
         raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
-        raise errors.ValidationError(
-            f"format is for {format_row['entity_key']}, not {body.entity}"
-        )
+        raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     if not snapshot_size_ok(document):
         raise errors.ValidationError(

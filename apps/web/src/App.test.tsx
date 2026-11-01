@@ -69,9 +69,7 @@ describe("useModuleRoutes", () => {
     });
     try {
       const { result } = renderHook(() => useModuleRoutes());
-      expect(result.current.map((route) => route.path)).toContain(
-        "/printing/formats/:formatId",
-      );
+      expect(result.current.map((route) => route.path)).toContain("/printing/formats/:formatId");
       act(() => {
         frontendRegistry.setEnabledModules(["core"]);
       });

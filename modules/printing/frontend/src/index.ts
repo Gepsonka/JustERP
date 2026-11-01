@@ -38,6 +38,11 @@ export default defineFrontendModule({
   actions: [],
 
   navigation: [
-    { section: "Administration", label: "Print Formats", path: "/printing/formats", icon: "Printer" },
+    {
+      section: "Administration",
+      label: "Print Formats",
+      path: "/printing/formats",
+      icon: "Printer",
+    },
   ],
 });

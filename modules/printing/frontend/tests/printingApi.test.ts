@@ -1,9 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  createPrintingClient,
-  PrintingApiError,
-  type PrintFormat,
-} from "../src/printingApi.js";
+import { createPrintingClient, PrintingApiError, type PrintFormat } from "../src/printingApi.js";
 
 const FORMAT: PrintFormat = {
   id: "fmt-1",
@@ -69,8 +65,13 @@ describe("printingApi", () => {
 
   it("previews and renders through the format endpoints", async () => {
     const fetchImpl = vi.fn(async () => ok({ html: "<p>x</p>" }));
-    await createPrintingClient(fetchImpl).previewFormat("fmt-1", { entity: "crm.Customer", sample: true });
-    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe("/api/v1/m/printing/formats/fmt-1/preview");
+    await createPrintingClient(fetchImpl).previewFormat("fmt-1", {
+      entity: "crm.Customer",
+      sample: true,
+    });
+    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe(
+      "/api/v1/m/printing/formats/fmt-1/preview",
+    );
     const renderFetch = vi.fn(async () =>
       ok({ job_id: "job-1", status: "queued", download_url: null }),
     );

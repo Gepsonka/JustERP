@@ -138,7 +138,11 @@ class TestDoublePdfRenderer:
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842]"
             b" /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
             b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-            b"<< /Length " + str(len(content)).encode("ascii") + b" >>\nstream\n" + content + b"\nendstream",
+            b"<< /Length "
+            + str(len(content)).encode("ascii")
+            + b" >>\nstream\n"
+            + content
+            + b"\nendstream",
         ]
         out = bytearray(b"%PDF-1.4\n")
         offsets = [0]
@@ -169,7 +173,7 @@ class WeasyPrintPdfRenderer:
 
     def __init__(self) -> None:
         try:
-            import weasyprint  # noqa: F401
+            import weasyprint  # type: ignore[import-not-found]  # noqa: F401
         except Exception as exc:
             raise PdfUnavailableError(
                 "WeasyPrint is unavailable (it needs the Pango system library):"

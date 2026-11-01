@@ -163,9 +163,8 @@ class _Sanitizer(HTMLParser):
             if name not in allowed:
                 continue
             text = value or ""
-            if name in ("href", "src"):
-                if not _safe_url(text, allow_data_image=(tag == "img")):
-                    continue
+            if name in ("href", "src") and not _safe_url(text, allow_data_image=(tag == "img")):
+                continue
             if name == "style":
                 text = _scrub_style(text)
                 if not text:

@@ -48,9 +48,7 @@ async def render_pdf(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     tenant_id = UUID(str(ctx.tenant_id))
     claimed = await claim_job(ctx.connection, job_id=job_id, tenant_id=tenant_id)
     if claimed is None:
-        logger.info(
-            "print job %s for tenant %s already claimed or finished", job_id, ctx.tenant_id
-        )
+        logger.info("print job %s for tenant %s already claimed or finished", job_id, ctx.tenant_id)
         return {"skipped": "already_claimed"}
     try:
         return await _render_claimed(ctx, claimed)
@@ -60,9 +58,7 @@ async def render_pdf(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         # runner would roll back a raise along with this very update, then
         # retry something that can never succeed.
         message = f"{type(exc).__name__}: {exc}"
-        await fail_job(
-            ctx.connection, job_id=claimed.id, tenant_id=tenant_id, error=message
-        )
+        await fail_job(ctx.connection, job_id=claimed.id, tenant_id=tenant_id, error=message)
         logger.warning("print job %s failed for tenant %s: %s", job_id, ctx.tenant_id, message)
         return {"job_id": str(claimed.id), "status": "failed", "error": message}
     # Anything else (S3 blip, crash before the store) propagates: the

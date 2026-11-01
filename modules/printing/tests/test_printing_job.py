@@ -27,10 +27,9 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import WorkerEvent
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_printing.jobs import render_pdf
 from erp_worker.runner import HandlerContext
 from fastapi import FastAPI
-
-from erp_printing.jobs import render_pdf
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -86,8 +85,7 @@ async def tenant() -> AsyncIterator[dict[str, Any]]:
     tenant_id = member["tenant_id"]
     for module in ("core", "crm", "printing"):
         await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, $2, 'enabled')",
+            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
             tenant_id,
             module,
         )
@@ -96,20 +94,14 @@ async def tenant() -> AsyncIterator[dict[str, Any]]:
     finally:
         try:
             await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
-            await admin.execute(
-                "DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
-            await admin.execute(
-                "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
             await admin.execute(
                 "DELETE FROM events.handler_deliveries WHERE tenant_id = $1", tenant_id
             )
-            await admin.execute(
-                "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id
-            )
+            await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
             await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
@@ -177,9 +169,7 @@ def _event(tenant_id: UUID, job_id: str) -> WorkerEvent:
 async def _run_handler(tenant_id: UUID, job_id: str) -> dict[str, Any]:
     pool = await get_pool()
     async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
-        ctx = HandlerContext(
-            tenant_id=tenant_id, event_id=uuid.uuid4(), connection=tx.connection
-        )
+        ctx = HandlerContext(tenant_id=tenant_id, event_id=uuid.uuid4(), connection=tx.connection)
         return await render_pdf(_event(tenant_id, job_id), ctx)  # type: ignore[return-value]
 
 

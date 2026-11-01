@@ -9,10 +9,8 @@ the xref table.
 from __future__ import annotations
 
 import os
-import re
 
 import pytest
-
 from erp_printing.pdf import (
     PageOptions,
     PdfUnavailableError,

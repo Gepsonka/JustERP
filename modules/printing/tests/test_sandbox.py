@@ -9,7 +9,6 @@ timed-out render). Pure tests: no database needed.
 from __future__ import annotations
 
 import pytest
-
 from erp_printing.sandbox import (
     MAX_RANGE_ITERATIONS,
     PrintTemplateError,
@@ -131,12 +130,10 @@ def test_oversized_template_rejected() -> None:
 async def test_render_timeout_bounded() -> None:
     # Nested capped loops still multiply (10**6 iterations): the wall-time
     # cap must fire instead of the test hanging.
+    nested = "{% for i in range(1000) %}{% for j in range(1000) %}{{ i }}{{ j }}"
+    nested += "{% endfor %}{% endfor %}"
     with pytest.raises(TemplateRenderError, match="exceeded"):
-        await render_html_async(
-            "{% for i in range(1000) %}{% for j in range(1000) %}{{ i }}{{ j }}{% endfor %}{% endfor %}",
-            {"doc": {}},
-            timeout=0.05,
-        )
+        await render_html_async(nested, {"doc": {}}, timeout=0.05)
 
 
 async def test_async_renders_normally() -> None:

@@ -123,7 +123,9 @@ export function PrintFormatEditor(): JSX.Element {
     }
     // A pristine field reports 0/0: append instead of prepending.
     const touched = (area.selectionStart ?? 0) > 0 || (area.selectionEnd ?? 0) > 0;
-    const start = touched ? (area.selectionStart ?? format.template.length) : format.template.length;
+    const start = touched
+      ? (area.selectionStart ?? format.template.length)
+      : format.template.length;
     const end = touched ? (area.selectionEnd ?? format.template.length) : format.template.length;
     const next = `${format.template.slice(0, start)}${snippet}${format.template.slice(end)}`;
     patch({ template: next });
@@ -220,8 +222,8 @@ export function PrintFormatEditor(): JSX.Element {
                 onChange={(event) => patch({ template: event.target.value })}
               />
               <p className="text-muted-foreground text-xs">
-                Variables render HTML-escaped. Misspelled names fail loudly. See the
-                variable picker for available fields.
+                Variables render HTML-escaped. Misspelled names fail loudly. See the variable picker
+                for available fields.
               </p>
             </div>
             <div className="flex flex-col gap-1">
@@ -340,7 +342,9 @@ export function PrintFormatEditor(): JSX.Element {
             </CardHeader>
             <CardContent>
               {fields.length === 0 ? (
-                <p className="text-muted-foreground text-sm">No fields found for {format.entity}.</p>
+                <p className="text-muted-foreground text-sm">
+                  No fields found for {format.entity}.
+                </p>
               ) : (
                 <ul className="flex flex-wrap gap-2">
                   {fields.map((field) => (
@@ -368,12 +372,7 @@ export function PrintFormatEditor(): JSX.Element {
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
             Live preview
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void refreshPreview()}
-            >
+            <Button type="button" variant="outline" size="sm" onClick={() => void refreshPreview()}>
               Refresh
             </Button>
           </CardTitle>

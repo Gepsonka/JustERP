@@ -65,9 +65,7 @@ def test_print_format_entity_shape() -> None:
     assert json.loads(str(by_name["paper_size"].options)) == {
         "choices": ["A4", "A5", "Letter", "Legal"]
     }
-    assert json.loads(str(by_name["orientation"].options)) == {
-        "choices": ["portrait", "landscape"]
-    }
+    assert json.loads(str(by_name["orientation"].options)) == {"choices": ["portrait", "landscape"]}
 
 
 def test_print_job_entity_shape() -> None:

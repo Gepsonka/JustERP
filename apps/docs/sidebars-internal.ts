@@ -39,6 +39,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "api/generic-api",
         "api/openapi-contract",
+        "api/printing",
         "api/module-routes",
         "api/modules",
         "api/settings",

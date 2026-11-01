@@ -140,20 +140,14 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
     finally:
         try:
             for tenant in (tenant_id, other["tenant_id"], noprint["tenant_id"]):
-                await admin.execute(
-                    "DELETE FROM printing.print_job WHERE tenant_id = $1", tenant
-                )
+                await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant)
                 await admin.execute(
                     "DELETE FROM printing.print_format WHERE tenant_id = $1", tenant
                 )
                 await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant)
-                await admin.execute(
-                    "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant
-                )
+                await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant)
-                await admin.execute(
-                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant
-                )
+                await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant)
                 await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant)
@@ -543,9 +537,13 @@ async def test_job_visibility_is_requester_scoped(tenants: dict[str, Any]) -> No
     job_id = rendered.json()["job_id"]
     # The seller (non-admin) cannot see the admin's job...
     seller_app = _app_for(tenants["users"]["seller"], ("Sales User",))
-    assert (await _request(seller_app, "GET", f"/api/v1/m/printing/jobs/{job_id}")).status_code == 404
+    assert (
+        await _request(seller_app, "GET", f"/api/v1/m/printing/jobs/{job_id}")
+    ).status_code == 404
     # ...but the admin can.
-    assert (await _request(admin_app, "GET", f"/api/v1/m/printing/jobs/{job_id}")).status_code == 200
+    assert (
+        await _request(admin_app, "GET", f"/api/v1/m/printing/jobs/{job_id}")
+    ).status_code == 200
 
 
 async def test_permission_defaults_sync() -> None:

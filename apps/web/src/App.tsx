@@ -39,10 +39,7 @@ import { WidgetGallery } from "./gallery.js";
  */
 export function useModuleRoutes(): FrontendRoute[] {
   // The registry version is the subscription signal; the route list derives.
-  const version = useSyncExternalStore(
-    frontendRegistry.subscribe,
-    frontendRegistry.getVersion,
-  );
+  const version = useSyncExternalStore(frontendRegistry.subscribe, frontendRegistry.getVersion);
   return useMemo(
     () => frontendRegistry.getRoutes(),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- version is the change signal
