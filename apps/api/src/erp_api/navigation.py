@@ -118,11 +118,12 @@ def _manifest_for(name: str) -> ModuleManifest | None:
 
 
 async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[str]:
-    """Modules enabled for the tenant; all installed when none are flagged.
+    """Modules enabled for the tenant: exactly its ``enabled`` rows, nothing else.
 
-    The kernel (``core``) is never listed (§9.11): legacy ``core`` rows are
-    filtered out. Kernel entities render regardless (see
-    :func:`build_navigation`).
+    No row means no optional module (strict: a tenant never gets a module it
+    did not enable, so a fresh tenant sees only the kernel). The kernel
+    (``core``) is never listed (§9.11): legacy ``core`` rows are filtered
+    out. Kernel entities render regardless (see :func:`build_navigation`).
     """
     from erp_core.kernel import KERNEL_NAME
 
@@ -130,13 +131,7 @@ async def enabled_modules_for(tx: TransactionContext, tenant_id: UUID) -> list[s
         "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
         tenant_id,
     )
-    enabled = sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
-    if enabled:
-        return enabled
-    installed = await tx.connection.fetch(
-        "SELECT name FROM meta.installed_module WHERE state = 'installed'"
-    )
-    return sorted({str(row["name"]) for row in installed} - {KERNEL_NAME})
+    return sorted({str(row["module"]) for row in rows} - {KERNEL_NAME})
 
 
 async def build_navigation(

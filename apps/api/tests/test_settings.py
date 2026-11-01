@@ -101,6 +101,13 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
     await sync_metadata(admin, tmp_path)
     tenant_a = await _make_member(admin, "a", ["Tenant Admin"])
     tenant_b = await _make_member(admin, "b", ["Tenant Admin"])
+    # Both tenants enable the scratch module (a tenant only gets modules it enabled).
+    for tenant in (tenant_a, tenant_b):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 't37', 'enabled')",
+            tenant["tenant_id"],
+        )
     # A grantless role in tenant A: the visitor sees nothing.
     visitor_id = uuid.uuid4()
     await admin.execute(
@@ -149,6 +156,9 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
             for member in (tenant_a, tenant_b, visitor):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant["tenant_id"]
+                )
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for member in (tenant_a, tenant_b, visitor):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])

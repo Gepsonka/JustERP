@@ -1399,18 +1399,14 @@ async def _fetch_child_columns(
     return columns
 
 
-async def _enabled_patch_modules(
-    connection: EngineConnection, *, tenant_id: UUID
-) -> set[str] | None:
-    """Return the modules whose patches apply for one tenant, if scoped.
+async def _enabled_patch_modules(connection: EngineConnection, *, tenant_id: UUID) -> set[str]:
+    """Return the modules whose patches apply for one tenant.
 
-    Explicit ``meta.tenant_module`` ``enabled`` rows win (a tenant with
-    any enabled module gets exactly those); without any, every installed
-    module applies. The kernel (``core``) always applies on top (§9.11).
-    This mirrors the navigation rule in
-    ``apps/api/src/erp_api/navigation.py`` — one enablement contract for
-    routes and patches — and returns ``None`` when unscoped so callers can
-    fall back to the installed set.
+    Exactly the tenant's ``meta.tenant_module`` ``enabled`` rows, plus the
+    kernel (``core``), which always applies (§9.11). A tenant with no rows
+    gets the kernel only (strict, like navigation and the module routes in
+    ``apps/api/src/erp_api/navigation.py``: one enablement contract for
+    routes, menus and patches; a tenant never gets a module it did not enable).
     """
     from erp_core.kernel import KERNEL_NAME
 
@@ -1421,14 +1417,7 @@ async def _enabled_patch_modules(
             tenant_id,
         )
     }
-    if not enabled:
-        return None
-    # Legacy ``core`` rows need no enablement (§9.11): drop them, but a
-    # tenant with only ``core`` stays scoped to the kernel (not unscoped).
-    enabled.discard(KERNEL_NAME)
-    if not enabled:
-        return {KERNEL_NAME}
-    return enabled | {KERNEL_NAME}
+    return (enabled - {KERNEL_NAME}) | {KERNEL_NAME}
 
 
 async def _fetch_customization_rows(
@@ -1547,17 +1536,6 @@ async def get_compiled_entity(
         )
     ]
     enabled_modules = await _enabled_patch_modules(connection, tenant_id=tenant_id)
-    if enabled_modules is None:
-        enabled_modules = {
-            str(row["name"])
-            for row in await connection.fetch(
-                "select name from meta.installed_module where state = 'installed'"
-            )
-        }
-        # The kernel is never installed (§9.11): its patches always apply.
-        from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
-
-        enabled_modules.add(_KERNEL_NAME)
     patch_rows = [row for row in patch_rows if str(row.get("module")) in enabled_modules]
     view_patch_rows = [row for row in view_patch_rows if str(row.get("module")) in enabled_modules]
     order = resolve_patch_order(

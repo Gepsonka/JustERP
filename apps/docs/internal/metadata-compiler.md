@@ -22,9 +22,11 @@ Later layers win; every layer is validated, never silently ignored:
    compiler never synthesizes them, so an entity without that layout
    simply offers no such view.
 2. **Module patches** — `meta.patch` rows applied in module dependency
-   order, restricted to the tenant's enabled modules (explicit
-   `meta.tenant_module` `enabled` rows win; without any, every installed
-   module applies — the same rule as navigation). `entity_patch` rows
+   order, restricted to the tenant's enabled modules (exactly its
+   `meta.tenant_module` `enabled` rows plus the always-present kernel; a
+   tenant with no rows gets the kernel only, never "every installed
+   module" — the same strict rule as navigation and the module routes).
+   `entity_patch` rows
    retarget fields (tightening-only: `required`/`read_only` can only turn
    on, choices can only narrow, no type or target changes);
    `view_patch` rows retarget view layouts. The compiler validates the
