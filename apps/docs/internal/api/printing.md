@@ -6,10 +6,15 @@ title: "Printing in the worker"
 
 The `printing` module owns document templates end to end: the
 `printing.print_format` / `printing.print_job` entities and their
-metadata, the sandboxed Jinja renderer, the `printing.render_pdf`
-worker handler, the `/api/v1/m/printing` routes, and the editor
+metadata, the slice-1 `printing.print_format_version` /
+`printing.print_log` / `printing.print_batch` tables, the sandboxed
+Jinja renderer, the `printing.render_pdf` and `printing.render_batch`
+worker handlers, the `/api/v1/m/printing` routes, and the editor
 frontend. The kernel never imports it; both sides meet through the
-`printing.render` feature and the transactional outbox.
+`printing.render` feature and the transactional outbox. Batch
+completion notifies best-effort through `notifications.send` with
+`fallback="skip"` (declared in `uses`), so the job never depends on
+that module.
 
 ## Data model
 
@@ -35,6 +40,23 @@ owns — read that file before adding an index.
   live statuses makes renders idempotent: a retried request reuses the
   running or finished job, and a failed row falls outside the index so
   the next attempt starts fresh.
+- `printing.print_format_version`: immutable per-save snapshot
+  (`format_id`, `version_number`, title/template/headers/paper): every
+  create and every template/header/footer/first-page edit pins a row
+  (`ON CONFLICT DO NOTHING`); restores copy an old row forward as a new
+  version. Unique per `(tenant, format, version)`; deleted with the
+  format (`ON DELETE CASCADE`).
+- `printing.print_log`: who rendered what (`entity_key`, nullable
+  `document_id` for lists, nullable `format_id`, `format_version`,
+  `output_kind` in `pdf|html|email`, `requested_by`). Written when a
+  job is queued, listed at `GET .../logs` (format `write` grant).
+- `printing.print_batch`: list/batch renders (`entity_key`, nullable
+  `format_id`, `format_version`, `mode` in `combined|zip|list`,
+  `status`, `total`/`done_count` progress, `document_ids[]`,
+  `list_params`, pinned `document_snapshots[]`, `list_columns[]`,
+  `result_key`/`result_size`/`result_mime`, `error`, `requested_by`).
+  Snapshots are permission-filtered at request time; the worker renders
+  in `BATCH_CHUNK_SIZE` (50) chunks with bounded memory.
 
 Module formats ship as data, not migrations: `on_install` /
 `on_upgrade` call `ensure_default_formats`, which inserts a default per
@@ -42,6 +64,22 @@ entity the tenant actually has (checked against `meta.entity` — the
 kernel catalog any module may read) and never touches tenant rows.
 Enabling CRM later does not retro-seed; the docs point at the template
 to paste.
+
+## Page setup (`erp_printing.pdf`, `erp_printing.service`)
+
+`PageOptions` covers `A3/A4/A5/Letter/Legal/Custom` (custom dimensions
+50–2000 mm) with orientation, margins, and page numbers
+(`@page @bottom-right "Page X of Y"` via counters, toggle per format).
+`wrap_document_html` adds repeating headers (`thead`), kept-together
+rows (`break-inside: avoid`), first-page letterhead variants
+(`@page :first` with `header-first`/`footer-first` running elements),
+and `DRAFT`/`CANCELLED` watermarks from `docstatus`
+(`watermark_for_snapshot`, toggle per format). `wrap_list_html` is the
+built-in list format: escaped values in a repeating-header table.
+Barcode/QR arrive as allowlisted `barcode`/`qrcode` Jinja filters
+(pure-stdlib inline SVG, 200-char cap, markup escaped); the sanitizer
+keeps static `svg/g/rect` shapes and both PDF backends resolve only
+`data:` image URIs.
 
 ## Request flow
 
@@ -72,6 +110,17 @@ with backoff.
 `GET .../jobs/{id}` serves the status; when done it includes a
 presigned GET URL (one hour). Non-admins see only their own
 (`requested_by`) jobs.
+
+Slice 1 adds: `GET .../formats/{id}/versions` and
+`POST .../formats/{id}/restore` (restore-as-new);
+`POST .../formats/{id}/html` (browser HTML, logged as `html`);
+`POST .../lists/render` (built-in table; `MAX_LIST_ROWS` 500 with a
+"narrow the filters" 400); `POST .../batches/render` (`combined`/`zip`;
+`MAX_BATCH_DOCUMENTS` 500 with a "split the selection" 400; snapshots
+pinned per document); `GET .../batches/{id}` (progress + presigned
+PDF/ZIP URL). Single renders need `read` + `print` on the document;
+lists/batches need both on the entity. `GET .../logs` needs the format
+`write` grant (Tenant Admin).
 
 ## Sandbox rules (`erp_printing.sandbox`, `_render_child.py`)
 

@@ -5,10 +5,11 @@ sidebar_position: 3
 
 Print formats turn any record — a customer, an invoice, a delivery note —
 into a PDF. A Tenant Admin designs the layout once as Jinja-flavoured
-HTML, with paper size, orientation, margins, and a repeating header and
-footer; anyone who can read the record can then print it. Rendering runs
-in the background worker, so large documents never block the page, and
-the finished PDF downloads from a short-lived link.
+HTML, with paper size, orientation, margins, letterhead variants, and a
+repeating header and footer; anyone with read and print access to the
+record can then print it. Rendering runs in the background worker, so
+large documents never block the page, and the finished PDF downloads
+from a short-lived link.
 
 ## Printing a document
 
@@ -19,8 +20,12 @@ document. If the job fails, the button names the cause (for example a
 broken template) instead of failing silently.
 
 What the PDF contains is exactly what you are allowed to see: rows you
-cannot read never render, and fields hidden from you are left out. A
-link to another tenant's document reads as not found.
+cannot read never render, and fields hidden from you are left out — in
+single prints, browser HTML, lists, and batches alike. Printing needs
+both `read` and `print` on the record. A link to another tenant's
+document reads as not found. Every queued print writes the print log
+(Administration / Print Log, Tenant Admin): who printed which document,
+with which format and version, as PDF or HTML.
 
 ## Managing formats (Tenant Admin)
 
@@ -43,6 +48,27 @@ Creating a format needs only an entity and a title; the template starts
 blank. A Tenant Admin alone can create, edit, and delete formats —
 members can read and, with read access to the record, print.
 
+## Lists, batches, and browser print
+
+- **Lists** print the current list view — its filters, sort, and visible
+  columns — as a table with repeating headers. Large lists are bounded
+  (500 rows): beyond that, narrow the filters and print again.
+- **Batches** print many selected documents at once: one combined PDF,
+  or one PDF per document packed as a ZIP. Batches run as worker jobs
+  with progress (`done` of `total`); the button polls the status and
+  downloads the finished file. 500 documents queue immediately and
+  render in chunks without blocking the page.
+- **Browser print** renders the same snapshot as printable HTML in a
+  new flow instead of a PDF download.
+
+## Versions
+
+Every save pins an immutable version. The editor lists versions
+newest-first; restoring copies an old version forward as a new version
+— history is never rewritten, and each PDF records the format id and
+the version it rendered from. Tenant copies survive module upgrades:
+upgrades only add missing module formats, never touch yours.
+
 ## The editor
 
 Opening a format shows the template on the left and a **live preview**
@@ -62,6 +88,10 @@ offers — click one to insert it at the caret. Useful filters:
   fail loudly in the preview instead of printing blank, so wrap
   optional fields with `default` and guard blocks with
   `{% if doc.notes|default('') %}…{% endif %}`.
+- `{{ doc.name|barcode }}` and `{{ doc.name|qrcode }}` — inline SVG
+  codes with no network or file access. Values are escaped, inputs past
+  200 characters are rejected, and the SVG survives the preview and PDF
+  sanitizers as static shapes.
 
 Templates are tenant-editable, so the engine treats them as hostile:
 private internals, file includes, and unbounded loops are rejected or
@@ -70,11 +100,18 @@ protect the worker that renders the final PDF.
 
 ## Paper and pages
 
-Paper sizes are `A4`, `A5`, `Letter`, and `Legal`, in portrait or
-landscape, with 0–100 mm margins. The header and footer repeat on every
-printed page; the body flows between them. Letterhead colours should
-come from the tenant [theme](../administration/themes.md) tokens so
-print and screen stay consistent.
+Paper sizes are `A3`, `A4`, `A5`, `Letter`, `Legal`, and `Custom` (with
+50–2000 mm dimensions), in portrait or landscape, with 0–100 mm
+margins. The header and footer repeat on every printed page; the body
+flows between them. Table headers repeat and rows stay together across
+page breaks. Page numbers read “Page X of Y” through CSS paged media
+(toggle per format). First-page header/footer variants act as the
+letterhead: set them once per format and every later page falls back to
+the running header/footer. Draft documents watermark `DRAFT` and
+cancelled ones `CANCELLED` from `docstatus` (toggle per format).
+Letterhead colours should come from the tenant
+[theme](../administration/themes.md) tokens so print and screen stay
+consistent.
 
 ## What the renderer may load
 
@@ -130,8 +167,12 @@ defineFrontendModule({
 Render `PrintButton` with `{ entity: "crm.Customer", documentId: doc.id }`
 in the dialog the action opens. Gate the action on the
 `printing.render` feature so it hides — not breaks — where printing is
-unavailable. Backend modules need nothing: any entity with `read`
-grants is printable through `POST /api/v1/m/printing/formats/{id}/render`.
+unavailable. Backend modules need nothing: any entity with `read` and `print`
+grants is printable through `POST /api/v1/m/printing/formats/{id}/render`
+(single PDF), `POST /api/v1/m/printing/lists/render` (list table), and
+`POST /api/v1/m/printing/batches/render` (combined PDF or ZIP). The
+`PrintBatchButton` component (`@justerp/module-printing`) queues batches
+with progress toasts: `PrintBatchButton({ entity, documentIds, mode })`.
 See the [API reference](../api-reference/paths.md) and the internal
 [printing notes](/internal/api/printing) for the sandbox rules,
 the job contract, and the PDF backend interface.
