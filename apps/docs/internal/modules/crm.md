@@ -4,7 +4,7 @@ title: CRM module
 
 Implementation notes for the optional first-party CRM module
 (`modules/crm/`, `ARCHITECTURE.md` §9.11, issue #47). The public
-[user and admin guide](/public/modules/crm) describes what the module
+[user and admin guide](/modules/crm) describes what the module
 does; this page describes how it is built and the contracts later
 changes must keep.
 
