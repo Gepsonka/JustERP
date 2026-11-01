@@ -34,6 +34,9 @@ import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_api.main import create_app
 from erp_api.resource.attachments import attachment_store
+from erp_api.supabase_admin import AuthSettings, AuthUserInfo, set_admin_client
+from erp_api.users import VerifiedClaims, get_verified_claims
+from erp_core import errors
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -274,6 +277,25 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/config/export": ("test_config_routes_are_tenant_scoped",),
     "POST /api/v1/config/plan": ("test_config_routes_are_tenant_scoped",),
     "POST /api/v1/config/apply": ("test_config_routes_are_tenant_scoped",),
+    "GET /api/v1/users": ("test_users_routes_are_tenant_scoped",),
+    "GET /api/v1/users/assignables": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/users/invite": ("test_users_routes_are_tenant_scoped",),
+    "GET /api/v1/users/{user_id}": ("test_users_routes_are_tenant_scoped",),
+    "PATCH /api/v1/users/{user_id}": ("test_users_routes_are_tenant_scoped",),
+    "DELETE /api/v1/users/{user_id}": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/users/{user_id}/deactivate": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/users/{user_id}/reactivate": ("test_users_routes_are_tenant_scoped",),
+    "GET /api/v1/users/{user_id}/sessions": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/users/{user_id}/sign-out": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/users/{user_id}/force-password-reset": ("test_users_routes_are_tenant_scoped",),
+    "GET /api/v1/invitations": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/invitations/{invitation_id}/resend": ("test_users_routes_are_tenant_scoped",),
+    "POST /api/v1/invitations/{invitation_id}/revoke": ("test_users_routes_are_tenant_scoped",),
+    "GET /api/v1/invitations/pending": ("test_users_self_service_is_caller_scoped",),
+    "POST /api/v1/invitations/accept": ("test_users_self_service_is_caller_scoped",),
+    "GET /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
+    "PATCH /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
+    "POST /api/v1/profile/sign-out-everywhere": ("test_users_self_service_is_caller_scoped",),
 }
 
 #: Route key -> why it carries no tenant data and needs no scenario.
@@ -2583,3 +2605,215 @@ async def test_webhook_subscription_cross_tenant_is_404_and_unchanged(
     assert log_a.status_code == 200, log_a.text
     assert log_a.json()["deliveries"] == []
     assert log_a.json()["secret_configured"] is True
+
+
+class _FakeAdminClient:
+    """Minimal Auth Admin fake for isolation: fresh ids, no email delivery."""
+
+    def __init__(self) -> None:
+        self.sent_recovery: list[str] = []
+
+    async def invite_user(self, email: str) -> str | None:
+        return str(uuid.uuid4())
+
+    async def create_user(
+        self, email: str, *, password: str | None = None, email_confirm: bool = False
+    ) -> str:
+        return str(uuid.uuid4())
+
+    async def auth_settings(self) -> AuthSettings:
+        return AuthSettings(disable_signup=True, mailer_autoconfirm=False)
+
+    async def get_user(self, user_id: str) -> AuthUserInfo:
+        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+
+    async def delete_user(self, user_id: str) -> None:
+        return None
+
+    async def send_recovery_email(self, email: str) -> None:
+        self.sent_recovery.append(email)
+
+
+def _claims_app_for(user_id: UUID, email: str) -> FastAPI:
+    app = create_app()
+
+    def _override() -> VerifiedClaims:
+        return VerifiedClaims(user_id=str(user_id), email=email)
+
+    app.dependency_overrides[get_verified_claims] = _override
+    return app
+
+
+async def test_users_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """User/invitation admin routes never cross tenants (issue #215).
+
+    A's directory, detail, sessions, invitations and assignables contain
+    only A; every cross-tenant id (member, invitation) is 404 from B, and
+    B's invitation list stays empty after A invites.
+    """
+    fake = _FakeAdminClient()
+    set_admin_client(fake)
+    try:
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+        user_b = str(seed["tenant_b"]["user_id"])
+
+        listed_a = await _request(app_a, "GET", "/api/v1/users")
+        assert listed_a.status_code == 200, listed_a.text
+        assert {user["email"] for user in listed_a.json()["users"]} == {
+            f"iso6-a-{seed['tenant_a']['user_id'].hex}@test.example"
+        }
+        listed_b = await _request(app_b, "GET", "/api/v1/users")
+        assert listed_b.status_code == 200, listed_b.text
+        assert {user["email"] for user in listed_b.json()["users"]} == {
+            f"iso6-b-{seed['tenant_b']['user_id'].hex}@test.example"
+        }
+
+        assignables = await _request(app_a, "GET", "/api/v1/users/assignables")
+        assert assignables.status_code == 200, assignables.text
+        assert {item["name"] for item in assignables.json()["roles"]} >= {"Tenant Admin"}
+
+        for method, path in (
+            ("GET", f"/api/v1/users/{user_b}"),
+            ("PATCH", f"/api/v1/users/{user_b}"),
+            ("DELETE", f"/api/v1/users/{user_b}"),
+            ("POST", f"/api/v1/users/{user_b}/deactivate"),
+            ("POST", f"/api/v1/users/{user_b}/reactivate"),
+            ("GET", f"/api/v1/users/{user_b}/sessions"),
+            ("POST", f"/api/v1/users/{user_b}/sign-out"),
+            ("POST", f"/api/v1/users/{user_b}/force-password-reset"),
+        ):
+            response = await _request(app_a, method, path, json={})
+            assert response.status_code == 404, f"{method} {path}: {response.text}"
+
+        invited = await _request(
+            app_a, "POST", "/api/v1/users/invite", json={"email": "iso215@test.example"}
+        )
+        # No roles: the invitation is refused before any cross-tenant read.
+        assert invited.status_code == 400, invited.text
+
+        admin = await _admin()
+        try:
+            role_a = await admin.fetchval(
+                "SELECT id FROM core.role WHERE tenant_id = $1 AND name = 'Tenant Admin'",
+                seed["tenant_a"]["tenant_id"],
+            )
+        finally:
+            await admin.close()
+        invited = await _request(
+            app_a,
+            "POST",
+            "/api/v1/users/invite",
+            json={"email": "iso215@test.example", "role_ids": [str(role_a)]},
+        )
+        assert invited.status_code == 201, invited.text
+        invitation_id = invited.json()["id"]
+
+        invitations_b = await _request(app_b, "GET", "/api/v1/invitations")
+        assert invitations_b.status_code == 200, invitations_b.text
+        assert invitations_b.json() == {"invitations": [], "total": 0}
+
+        for path in (
+            f"/api/v1/invitations/{invitation_id}/resend",
+            f"/api/v1/invitations/{invitation_id}/revoke",
+        ):
+            response = await _request(app_b, "POST", path)
+            assert response.status_code == 404, f"{path}: {response.text}"
+    finally:
+        set_admin_client(None)
+
+
+@pytest_asyncio.fixture
+async def _stubbed_safe_auth() -> AsyncIterator[None]:
+    """Stub the Auth Admin client with safe settings (isolation, not the gate)."""
+    set_admin_client(_FakeAdminClient())
+    try:
+        yield
+    finally:
+        set_admin_client(None)
+
+
+async def test_users_self_service_is_caller_scoped(
+    seed: dict[str, Any], monkeypatch: Any, _stubbed_safe_auth: None
+) -> None:
+    """Profile, pending invitations and acceptance are caller-scoped (#215).
+
+    Each caller reads and edits only their own profile; pending invitations
+    match the verified email only; accepting with another email is 403 and
+    unknown ids are 404 (never another tenant's emails). The Auth settings
+    are stubbed safe so the scenarios exercise isolation, not the gate.
+    """
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    profile_a = await _request(app_a, "GET", "/api/v1/profile")
+    assert profile_a.status_code == 200, profile_a.text
+    assert profile_a.json()["email"] == f"iso6-a-{seed['tenant_a']['user_id'].hex}@test.example"
+    profile_b = await _request(app_b, "GET", "/api/v1/profile")
+    assert profile_b.status_code == 200, profile_b.text
+    assert "iso6-a-" not in profile_b.json()["email"]
+
+    patched = await _request(app_a, "PATCH", "/api/v1/profile", json={"language": "de"})
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["language"] == "de"
+    unchanged = await _request(app_b, "GET", "/api/v1/profile")
+    assert unchanged.json().get("language") is None
+
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO core.invitation (tenant_id, email) VALUES ($1, 'roamer215@test.example')",
+            seed["tenant_a"]["tenant_id"],
+        )
+    finally:
+        await admin.close()
+    try:
+        roamer = _claims_app_for(uuid.uuid4(), "roamer215@test.example")
+        pending = await _request(roamer, "GET", "/api/v1/invitations/pending")
+        assert pending.status_code == 200, pending.text
+        assert [item["tenant_id"] for item in pending.json()] == [
+            str(seed["tenant_a"]["tenant_id"])
+        ]
+        stranger = _claims_app_for(uuid.uuid4(), "nobody215@test.example")
+        assert (await _request(stranger, "GET", "/api/v1/invitations/pending")).json() == []
+
+        invitation_id = pending.json()[0]["invitation_id"]
+        # No effective grant (seeded without roles): acceptance fails closed.
+        refused = await _request(
+            roamer, "POST", "/api/v1/invitations/accept", json={"invitation_id": invitation_id}
+        )
+        assert refused.status_code == 400, refused.text
+        other = _claims_app_for(seed["tenant_b"]["user_id"], "other215@test.example")
+        forbidden = await _request(
+            other, "POST", "/api/v1/invitations/accept", json={"invitation_id": invitation_id}
+        )
+        assert forbidden.status_code == 403, forbidden.text
+        missing = await _request(
+            roamer, "POST", "/api/v1/invitations/accept", json={"invitation_id": str(uuid.uuid4())}
+        )
+        assert missing.status_code == 404, missing.text
+    finally:
+        admin = await _admin()
+        try:
+            await admin.execute(
+                "DELETE FROM core.invitation WHERE tenant_id = $1",
+                seed["tenant_a"]["tenant_id"],
+            )
+        finally:
+            await admin.close()
+
+    async def _no_sign_out(base_url: str, anon_key: str, token: str) -> None:
+        return None
+
+    # The route checks these before it reaches the (stubbed) Supabase call: set them so the test
+    # does not depend on the environment it runs in.
+    monkeypatch.setenv("SUPABASE_URL", "http://auth.test")
+    monkeypatch.setenv("SUPABASE_ANON_KEY", "anon-test")
+    monkeypatch.setattr("erp_api.users._supabase_global_sign_out", _no_sign_out)
+    signed_out = await _request(
+        app_a,
+        "POST",
+        "/api/v1/profile/sign-out-everywhere",
+        headers={"Authorization": "Bearer iso-token"},
+    )
+    assert signed_out.status_code == 204, signed_out.text

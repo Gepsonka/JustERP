@@ -1,0 +1,16 @@
+# Country list view (ARCHITECTURE.md §7.4).
+view: Country.list
+entity: masterdata.Country
+type: list
+layout:
+  - table:
+      id: tbl_countries
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_alpha2, field: alpha2 }
+      - column: { id: c_alpha3, field: alpha3 }
+      - column: { id: c_country_name, field: country_name }
+      - column: { id: c_calling_code, field: calling_code }
+      - column: { id: c_currency, field: currency }
+      - column: { id: c_active, field: active }

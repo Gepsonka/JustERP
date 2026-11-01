@@ -12,6 +12,38 @@ GENERATED — do not edit by hand. Regenerate with:
 
 Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
+## `AcceptIn`
+
+Type: `object`
+
+Required: `invitation_id`
+
+| Property | Type |
+| --- | --- |
+| `invitation_id` | `string (uuid)` |
+
+## `AcceptOut`
+
+Type: `object`
+
+Required: `tenant_id`
+
+| Property | Type |
+| --- | --- |
+| `tenant_id` | `string (uuid)` |
+
+## `AssignablesOut`
+
+Type: `object`
+
+Required: `roles`, `role_profiles`, `module_profiles`
+
+| Property | Type |
+| --- | --- |
+| `module_profiles` | `array[object]` |
+| `role_profiles` | `array[object]` |
+| `roles` | `array[object]` |
+
 ## `Body_preview_import_file_api_v1_import__entity__post`
 
 Type: `object`
@@ -285,6 +317,54 @@ Required: `user_id`, `entity_key`, `right`, `document_id`, `allowed`, `layers`
 | `right` | `string` |
 | `user_id` | `string` |
 
+## `InvitationListOut`
+
+Type: `object`
+
+Required: `invitations`, `total`
+
+| Property | Type |
+| --- | --- |
+| `invitations` | `array[InvitationOut]` |
+| `total` | `integer` |
+
+## `InvitationOut`
+
+Type: `object`
+
+Required: `id`, `email`, `status`
+
+| Property | Type |
+| --- | --- |
+| `accepted_at` | `string \| null` |
+| `created_at` | `string \| null` |
+| `email` | `string` |
+| `email_sent` | `boolean` |
+| `expires_at` | `string \| null` |
+| `id` | `string (uuid)` |
+| `module_profile_id` | `string (uuid) \| null` |
+| `module_profile_name` | `string \| null` |
+| `role_ids` | `array[string (uuid)]` |
+| `role_names` | `array[string]` |
+| `role_profile_id` | `string (uuid) \| null` |
+| `role_profile_name` | `string \| null` |
+| `status` | `string` |
+| `user_type` | `string` |
+
+## `InviteIn`
+
+Type: `object`
+
+Required: `email`
+
+| Property | Type |
+| --- | --- |
+| `email` | `string` |
+| `module_profile_id` | `string (uuid) \| null` |
+| `role_ids` | `array[string (uuid)]` |
+| `role_profile_id` | `string (uuid) \| null` |
+| `user_type` | `string` |
+
 ## `JobOut`
 
 Type: `object`
@@ -443,6 +523,24 @@ Required: `navigation`
 | `enabled_modules` | `array[string]` |
 | `navigation` | `array[NavigationEntryOut]` |
 
+## `PendingInvitationOut`
+
+Type: `object`
+
+Required: `invitation_id`, `tenant_id`, `tenant_name`, `tenant_slug`
+
+| Property | Type |
+| --- | --- |
+| `created_at` | `string \| null` |
+| `expires_at` | `string \| null` |
+| `invitation_id` | `string (uuid)` |
+| `role_profile_name` | `string \| null` |
+| `roles` | `array[string]` |
+| `tenant_id` | `string (uuid)` |
+| `tenant_name` | `string` |
+| `tenant_slug` | `string` |
+| `user_type` | `string` |
+
 ## `PlatformModuleOut`
 
 Type: `object`
@@ -478,6 +576,24 @@ Type: `object`
 | `columns` | `array[string] \| null` |
 | `default_sort` | `SortSpec \| null` |
 | `saved_filters` | `array[SavedFilter]` |
+
+## `ProfileOut`
+
+Type: `object`
+
+Required: `id`
+
+| Property | Type |
+| --- | --- |
+| `default_company_id` | `string (uuid) \| null` |
+| `display_name` | `string \| null` |
+| `email` | `string \| null` |
+| `id` | `string (uuid)` |
+| `language` | `string \| null` |
+| `last_sign_in_at` | `string \| null` |
+| `roles` | `array[string]` |
+| `time_zone` | `string \| null` |
+| `user_type` | `string` |
 
 ## `PropertyOverrideCreate`
 
@@ -590,6 +706,33 @@ Required: `name`, `filter`
 | `filter` | `object` |
 | `name` | `string` |
 
+## `SessionOut`
+
+Type: `object`
+
+Required: `session_id`
+
+| Property | Type |
+| --- | --- |
+| `created_at` | `string \| null` |
+| `ip` | `string \| null` |
+| `not_after` | `string \| null` |
+| `refreshed_at` | `string \| null` |
+| `session_id` | `string (uuid)` |
+| `user_agent` | `string \| null` |
+
+## `SessionsOut`
+
+Type: `object`
+
+Required: `user_id`
+
+| Property | Type |
+| --- | --- |
+| `last_sign_in_at` | `string \| null` |
+| `sessions` | `array[SessionOut]` |
+| `user_id` | `string (uuid)` |
+
 ## `ShareCreate`
 
 Type: `object`
@@ -622,6 +765,16 @@ Required: `id`, `entity_key`, `document_id`, `shared_with_user_id`, `can_write`,
 | `entity_key` | `string` |
 | `id` | `string (uuid)` |
 | `shared_with_user_id` | `string (uuid) \| null` |
+
+## `SignOutOut`
+
+Type: `object`
+
+Required: `revoked`
+
+| Property | Type |
+| --- | --- |
+| `revoked` | `integer` |
 
 ## `SortSpec`
 
@@ -826,6 +979,63 @@ Required: `feature`, `fallback`
 | `fallback` | `string` |
 | `feature` | `string` |
 | `providers` | `array[string]` |
+
+## `UpdateProfileIn`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `default_company_id` | `string (uuid) \| null` |
+| `display_name` | `string \| null` |
+| `language` | `string \| null` |
+| `time_zone` | `string \| null` |
+
+## `UpdateUserIn`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `display_name` | `string \| null` |
+| `module_profile_ids` | `array[string (uuid)] \| null` |
+| `role_ids` | `array[string (uuid)] \| null` |
+| `role_profile_ids` | `array[string (uuid)] \| null` |
+| `user_type` | `string \| null` |
+
+## `UserListOut`
+
+Type: `object`
+
+Required: `users`, `total`
+
+| Property | Type |
+| --- | --- |
+| `total` | `integer` |
+| `users` | `array[UserOut]` |
+
+## `UserOut`
+
+Type: `object`
+
+Required: `id`
+
+| Property | Type |
+| --- | --- |
+| `deactivated_at` | `string \| null` |
+| `display_name` | `string \| null` |
+| `email` | `string \| null` |
+| `id` | `string (uuid)` |
+| `is_active` | `boolean` |
+| `last_sign_in_at` | `string \| null` |
+| `member_since` | `string \| null` |
+| `module_profile_ids` | `array[string (uuid)]` |
+| `module_profiles` | `array[string]` |
+| `role_ids` | `array[string (uuid)]` |
+| `role_profile_ids` | `array[string (uuid)]` |
+| `role_profiles` | `array[string]` |
+| `roles` | `array[string]` |
+| `user_type` | `string` |
 
 ## `UserPermissionBulk`
 

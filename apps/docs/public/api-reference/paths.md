@@ -742,6 +742,108 @@ Tags: `transfer`
 | `409` | A row conflicts (atomic import) |
 | `422` | Validation Error |
 
+## `/api/v1/invitations`
+
+### `GET /api/v1/invitations`
+
+List the tenant's invitations
+
+Operation ID: `list_invitations_api_v1_invitations_get`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `status` | query | no | `string \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Tenant-scoped invitation list. |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+## `/api/v1/invitations/accept`
+
+### `POST /api/v1/invitations/accept`
+
+Accept an invitation
+
+Operation ID: `accept_invitation_api_v1_invitations_accept_post`
+
+Tags: `users`
+
+Request body: `AcceptIn`
+
+| Status | Description |
+| --- | --- |
+| `200` | The joined tenant. |
+| `400` | Revoked, expired or already-accepted invitation. |
+| `403` | Invitation issued to a different email address, or unconfirmed. |
+| `404` | Unknown invitation. |
+| `409` | Auth allows open sign-up with auto-confirm. |
+| `422` | Validation Error |
+
+## `/api/v1/invitations/pending`
+
+### `GET /api/v1/invitations/pending`
+
+List my pending invitations
+
+Operation ID: `my_pending_invitations_api_v1_invitations_pending_get`
+
+Tags: `users`
+
+| Status | Description |
+| --- | --- |
+| `200` | The caller's own pending invitations. |
+| `401` | Missing or invalid token. |
+| `409` | Auth allows open sign-up with auto-confirm. |
+
+## `/api/v1/invitations/{invitation_id}/resend`
+
+### `POST /api/v1/invitations/{invitation_id}/resend`
+
+Resend an invitation
+
+Operation ID: `resend_invitation_api_v1_invitations__invitation_id__resend_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `invitation_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | The refreshed invitation. |
+| `400` | Not a pending invitation. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown invitation in this tenant. |
+| `409` | Auth allows open sign-up with auto-confirm. |
+| `422` | Validation Error |
+
+## `/api/v1/invitations/{invitation_id}/revoke`
+
+### `POST /api/v1/invitations/{invitation_id}/revoke`
+
+Revoke an invitation
+
+Operation ID: `revoke_invitation_api_v1_invitations__invitation_id__revoke_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `invitation_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | The revoked invitation. |
+| `400` | Not a pending invitation. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown invitation in this tenant. |
+| `422` | Validation Error |
+
 ## `/api/v1/me`
 
 ### `GET /api/v1/me`
@@ -1666,6 +1768,53 @@ Request body: `TenantModuleEnableRequest`
 | `200` | Successful Response |
 | `422` | Validation Error |
 
+## `/api/v1/profile`
+
+### `GET /api/v1/profile`
+
+Show my profile
+
+Operation ID: `get_profile_api_v1_profile_get`
+
+Tags: `users`
+
+| Status | Description |
+| --- | --- |
+| `200` | The caller's profile. |
+| `401` | Missing or invalid token. |
+
+### `PATCH /api/v1/profile`
+
+Edit my profile
+
+Operation ID: `update_profile_api_v1_profile_patch`
+
+Tags: `users`
+
+Request body: `UpdateProfileIn`
+
+| Status | Description |
+| --- | --- |
+| `200` | The updated profile. |
+| `400` | Invalid language, time zone or company. |
+| `401` | Missing or invalid token. |
+| `422` | Validation Error |
+
+## `/api/v1/profile/sign-out-everywhere`
+
+### `POST /api/v1/profile/sign-out-everywhere`
+
+Sign out everywhere
+
+Operation ID: `sign_out_everywhere_api_v1_profile_sign_out_everywhere_post`
+
+Tags: `users`
+
+| Status | Description |
+| --- | --- |
+| `204` | Every session revoked. |
+| `401` | Missing or invalid token. |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`
@@ -2278,6 +2427,235 @@ Tags: `shares`
 | `204` | Share revoked. |
 | `403` | Missing the share right. |
 | `404` | Unknown share. |
+| `422` | Validation Error |
+
+## `/api/v1/users`
+
+### `GET /api/v1/users`
+
+List the tenant's members
+
+Operation ID: `list_users_api_v1_users_get`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `search` | query | no | `string` |
+| `status` | query | no | `string` |
+| `user_type` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+| `offset` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Member directory (email is tenant-scoped). |
+| `403` | Caller is not a tenant admin. |
+| `422` | Validation Error |
+
+## `/api/v1/users/assignables`
+
+### `GET /api/v1/users/assignables`
+
+List assignable roles and profiles
+
+Operation ID: `list_assignables_api_v1_users_assignables_get`
+
+Tags: `users`
+
+| Status | Description |
+| --- | --- |
+| `200` | Tenant-scoped pickers. |
+| `403` | Caller is not a tenant admin. |
+
+## `/api/v1/users/invite`
+
+### `POST /api/v1/users/invite`
+
+Invite a colleague by email
+
+Operation ID: `invite_user_api_v1_users_invite_post`
+
+Tags: `users`
+
+Request body: `InviteIn`
+
+| Status | Description |
+| --- | --- |
+| `201` | The stored invitation (never a token). |
+| `400` | Invalid email, grants, or user type. |
+| `403` | Caller is not a tenant admin. |
+| `409` | Auth allows open sign-up with auto-confirm. |
+| `422` | Validation Error |
+| `429` | Invitation cap exceeded for this hour. |
+
+## `/api/v1/users/{user_id}`
+
+### `GET /api/v1/users/{user_id}`
+
+Show one member
+
+Operation ID: `get_user_api_v1_users__user_id__get`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | The member. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+### `PATCH /api/v1/users/{user_id}`
+
+Edit a member
+
+Operation ID: `update_user_api_v1_users__user_id__patch`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+Request body: `UpdateUserIn`
+
+| Status | Description |
+| --- | --- |
+| `200` | The updated member. |
+| `400` | Last-administrator demotion or invalid value. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/users/{user_id}`
+
+Remove a membership
+
+Operation ID: `remove_user_api_v1_users__user_id__delete`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Membership removed. |
+| `400` | Last-administrator removal. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+## `/api/v1/users/{user_id}/deactivate`
+
+### `POST /api/v1/users/{user_id}/deactivate`
+
+Deactivate a member
+
+Operation ID: `deactivate_user_api_v1_users__user_id__deactivate_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | The deactivated member. |
+| `400` | Last-administrator deactivation. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+## `/api/v1/users/{user_id}/force-password-reset`
+
+### `POST /api/v1/users/{user_id}/force-password-reset`
+
+Force a password reset
+
+Operation ID: `force_password_reset_api_v1_users__user_id__force_password_reset_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Recovery email triggered. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+## `/api/v1/users/{user_id}/reactivate`
+
+### `POST /api/v1/users/{user_id}/reactivate`
+
+Reactivate a member
+
+Operation ID: `reactivate_user_api_v1_users__user_id__reactivate_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | The reactivated member. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+## `/api/v1/users/{user_id}/sessions`
+
+### `GET /api/v1/users/{user_id}/sessions`
+
+List a member's sessions
+
+Operation ID: `list_sessions_api_v1_users__user_id__sessions_get`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Sessions and last sign-in. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
+| `422` | Validation Error |
+
+## `/api/v1/users/{user_id}/sign-out`
+
+### `POST /api/v1/users/{user_id}/sign-out`
+
+Sign a member out everywhere
+
+Operation ID: `sign_out_user_api_v1_users__user_id__sign_out_post`
+
+Tags: `users`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `user_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Count of revoked sessions/tokens. |
+| `403` | Caller is not a tenant admin. |
+| `404` | Unknown user in this tenant. |
 | `422` | Validation Error |
 
 ## `/api/v1/webhooks/deliveries/{delivery_id}/redeliver`

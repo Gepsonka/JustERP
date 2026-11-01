@@ -17,6 +17,8 @@ import {
   ShieldCheck,
   Store,
   Sun,
+  User,
+  Users,
 } from "lucide-react";
 import {
   recordTitle,
@@ -276,6 +278,8 @@ export function AppShell(): JSX.Element {
       footer={
         <RailFooter
           email={email}
+          isTenantAdmin={isTenantAdmin}
+          onNavigate={() => setMenuOpen(false)}
           onSignOut={() => void onSignOut()}
           onSwitchTenant={() => {
             setMenuOpen(false);
@@ -402,6 +406,16 @@ export function AppShell(): JSX.Element {
               <DropdownMenuItem onSelect={() => setTenantOpen(true)}>
                 Switch tenant
               </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate("/app/profile")}>
+                <User className="size-4" aria-hidden="true" />
+                Profile
+              </DropdownMenuItem>
+              {isTenantAdmin ? (
+                <DropdownMenuItem onSelect={() => navigate("/app/admin/users")}>
+                  <Users className="size-4" aria-hidden="true" />
+                  Users
+                </DropdownMenuItem>
+              ) : null}
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/access")}>
                   <ShieldCheck className="size-4" aria-hidden="true" />
@@ -778,12 +792,20 @@ function RailBody({
 
 interface RailFooterProps {
   email: string | null;
+  isTenantAdmin: boolean;
+  onNavigate: () => void;
   onSignOut: () => void;
   onSwitchTenant: () => void;
 }
 
-/** Rail bottom: Apps, divider, user row. */
-function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.Element {
+/** Rail bottom: Apps, Profile, Users (admins), divider, user row. */
+function RailFooter({
+  email,
+  isTenantAdmin,
+  onNavigate,
+  onSignOut,
+  onSwitchTenant,
+}: RailFooterProps): JSX.Element {
   void onSwitchTenant;
   return (
     <>
@@ -794,6 +816,24 @@ function RailFooter({ email, onSignOut, onSwitchTenant }: RailFooterProps): JSX.
         <LayoutGrid className="size-4 shrink-0" aria-hidden="true" />
         Apps
       </NavLink>
+      <NavLink
+        to="/app/profile"
+        onClick={onNavigate}
+        className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
+      >
+        <User className="size-4 shrink-0" aria-hidden="true" />
+        Profile
+      </NavLink>
+      {isTenantAdmin ? (
+        <NavLink
+          to="/app/admin/users"
+          onClick={onNavigate}
+          className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
+        >
+          <Users className="size-4 shrink-0" aria-hidden="true" />
+          Users
+        </NavLink>
+      ) : null}
       <div aria-hidden="true" className="my-1 border-t border-sidebar-border" />
       <div className="flex items-center gap-2 px-1 py-1">
         <span

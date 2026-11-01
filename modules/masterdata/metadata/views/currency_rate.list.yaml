@@ -1,0 +1,16 @@
+# Currency rate list view (ARCHITECTURE.md §7.4). Rates are append-only
+# history; the default sort shows the newest quote first.
+view: CurrencyRate.list
+entity: masterdata.CurrencyRate
+type: list
+layout:
+  - table:
+      id: tbl_currency_rates
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_from_currency, field: from_currency }
+      - column: { id: c_to_currency, field: to_currency }
+      - column: { id: c_rate_date, field: rate_date }
+      - column: { id: c_rate, field: rate }
+      - column: { id: c_source, field: source }
