@@ -13,7 +13,8 @@
     "test": "vitest run",
     "build:modules": "vite-node scripts/generate-modules.ts --",
     "e2e": "playwright test",
-    "build:shared": "vite-node scripts/build-shared.ts --"
+    "build:shared": "vite-node scripts/build-shared.ts --",
+    "test:e2e:live": "playwright test -c playwright.live.config.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",

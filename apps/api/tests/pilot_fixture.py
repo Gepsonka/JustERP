@@ -114,12 +114,32 @@ async def make_pilot_tenant(
         first_user_id,
         tenant_id,
     )
-    # The first user holds the first role; the rest get their own rows.
+    # One user per listed role, with the stock-role composition the
+    # permission matrix needs (sellers carry Sales User + Stock User so
+    # quoting and delivering read the inventory masters; purchasers carry
+    # Purchase + Stock so receiving posts stock). Stock User and Director
+    # stay single-role for the negative cases.
+    assignments: dict[str, list[str]] = {
+        "Tenant Admin": ["Tenant Admin"],
+        "Sales User": ["Sales User", "Stock User"],
+        "Sales Manager": ["Sales Manager", "Stock User"],
+        "Purchase User": ["Purchase User", "Stock User"],
+        "Purchase Manager": ["Purchase Manager", "Stock User"],
+        "Stock User": ["Stock User"],
+        "Director": ["Director"],
+    }
+    role_ids: dict[str, UUID] = {}
+    for role in PILOT_ROLES:
+        role_ids[role] = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3)",
+            role_ids[role],
+            tenant_id,
+            role,
+        )
     for index, role in enumerate(PILOT_ROLES):
-        if index == 0:
-            user_id = first_user_id
-        else:
-            user_id = uuid.uuid4()
+        user_id = first_user_id if index == 0 else uuid.uuid4()
+        if index != 0:
             role_slug = role.replace(" ", "-").lower()
             await admin.execute(
                 "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
@@ -131,24 +151,13 @@ async def make_pilot_tenant(
                 user_id,
                 tenant_id,
             )
-        role_id = await admin.fetchval(
-            "SELECT id FROM core.role WHERE tenant_id = $1 AND name = $2",
-            tenant_id,
-            role,
-        )
-        if role_id is None:
-            role_id = await admin.fetchval(
-                "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3) RETURNING id",
-                uuid.uuid4(),
+        for granted in assignments[role]:
+            await admin.execute(
+                "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
                 tenant_id,
-                role,
+                user_id,
+                role_ids[granted],
             )
-        await admin.execute(
-            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-            tenant_id,
-            user_id,
-            role_id,
-        )
         users[role] = {"tenant_id": tenant_id, "user_id": user_id}
     return {"tenant_id": tenant_id, "users": users}
 

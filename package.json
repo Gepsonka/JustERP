@@ -11,7 +11,8 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test",
     "test:unit": "pnpm -r test:unit",
-    "e2e": "pnpm --filter @justerp/web e2e"
+    "e2e": "pnpm --filter @justerp/web e2e",
+    "test:e2e:live": "pnpm --filter @justerp/web test:e2e:live"
   },
   "devDependencies": {
     "prettier": "^3.3.3",
