@@ -88,10 +88,15 @@ offers — click one to insert it at the caret. Useful filters:
   fail loudly in the preview instead of printing blank, so wrap
   optional fields with `default` and guard blocks with
   `{% if doc.notes|default('') %}…{% endif %}`.
-- `{{ doc.name|barcode }}` and `{{ doc.name|qrcode }}` — inline SVG
-  codes with no network or file access. Values are escaped, inputs past
-  200 characters are rejected, and the SVG survives the preview and PDF
-  sanitizers as static shapes.
+- `{{ doc.name|barcode }}` — a real Code 128 barcode (ISO/IEC 15417,
+  automatic subsets, check digit) as inline SVG. Printable ASCII only.
+- `{{ doc.url|qrcode }}` — a real QR Model 2 code as inline SVG
+  (error correction `M` by default; pass `"L"`, `"Q"`, or `"H"`, for
+  example `{{ doc.url|qrcode("H") }}`). Any text up to the byte cap,
+  including accented characters.
+- Both draw static shapes with no network or file access. Values are
+  escaped into the SVG title only, inputs past 200 UTF-8 bytes are
+  rejected, and the SVG survives the preview and PDF sanitizers.
 
 Templates are tenant-editable, so the engine treats them as hostile:
 private internals, file includes, and unbounded loops are rejected or

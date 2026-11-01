@@ -3,13 +3,19 @@ name = "justerp-module-printing"
 version = "0.1.0"
 description = "JustERP print formats module: sandboxed Jinja templates rendered to PDF in the worker"
 requires-python = ">=3.12"
-# No runtime dependencies: a module backend always runs inside the
-# platform virtualenv (installed after `uv sync --package erp-api`, which
-# provides erp-core and fastapi, and `apps/worker`, which the job needs),
-# and `uv pip install <module path>` during image builds cannot resolve
-# workspace packages from an index. Jinja2 comes from the platform
-# packages (`apps/api`, `apps/worker` depend on it directly).
-dependencies = []
+# Runtime dependencies: the module backend runs inside the platform
+# virtualenv, and these are plain PyPI packages (unlike workspace
+# packages, `uv pip install <module path>` resolves them from an index
+# during image builds). `segno` (BSD-3-Clause) encodes real QR Model 2
+# codes and `python-barcode` (MIT) real Code 128 barcodes for the
+# sandboxed `qrcode`/`barcode` template filters. Jinja2 itself comes
+# from the platform packages (`apps/api`, `apps/worker` depend on it).
+dependencies = ["segno>=1.6", "python-barcode>=0.15"]
+
+# Test-only: `zxing-cpp` (Apache-2.0) decodes rendered SVGs back in the
+# round-trip tests; production code never imports it.
+[dependency-groups]
+dev = ["zxing-cpp>=2.0"]
 
 [project.entry-points."erp.modules"]
 printing = "erp_printing:module"

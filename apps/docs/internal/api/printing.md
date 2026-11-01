@@ -76,10 +76,13 @@ rows (`break-inside: avoid`), first-page letterhead variants
 and `DRAFT`/`CANCELLED` watermarks from `docstatus`
 (`watermark_for_snapshot`, toggle per format). `wrap_list_html` is the
 built-in list format: escaped values in a repeating-header table.
-Barcode/QR arrive as allowlisted `barcode`/`qrcode` Jinja filters
-(pure-stdlib inline SVG, 200-char cap, markup escaped); the sanitizer
-keeps static `svg/g/rect` shapes and both PDF backends resolve only
-`data:` image URIs.
+Barcode/QR arrive as allowlisted `barcode`/`qrcode` Jinja filters:
+`barcode` encodes real Code 128 via `python-barcode` (printable ASCII
+only, 10-module quiet zone) and `qrcode` real QR Model 2 matrices via
+`segno` (`micro=False`, selectable `L`/`M`/`Q`/`H` error correction,
+4-module quiet zone), each drawn as static `svg/g/rect` shapes the
+sanitizer keeps (200 UTF-8 byte cap, markup escaped into `<title>`
+only). Both PDF backends resolve only `data:` image URIs.
 
 ## Request flow
 
