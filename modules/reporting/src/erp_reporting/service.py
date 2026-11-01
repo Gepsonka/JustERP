@@ -22,7 +22,6 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.storage import s3_settings_from_env
 
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
@@ -420,8 +419,3 @@ async def notify_run_done(features_holder: Any, claimed: RunState, *, link: str)
         link_id=claimed.id,
         fallback="skip",
     )
-
-
-def _storage_ok() -> bool:
-    settings = s3_settings_from_env()
-    return bool(settings.endpoint_url and settings.bucket)

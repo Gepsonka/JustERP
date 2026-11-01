@@ -475,7 +475,9 @@ async def _run_grouped(
                 target = field.target
                 break
         if target is not None:
-            link_names = await _link_labels(engine, target_key=target, keys=keys)
+            link_names = await _link_labels(
+                engine, target_key=target, keys=[key for key in keys if key is not None]
+            )
     if is_date:
         dated = [{"gkey": row["gkey"], "gval": row["v0"]} for row in kept]
         groups = _date_groups(rows=dated, bucket=str(cleaned.get("bucket") or "month"))

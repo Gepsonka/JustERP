@@ -78,6 +78,10 @@ async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
 
 
 async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> None:
+    import os as _os
+
+    if not _os.environ.get("S3_TEST_ENDPOINT", "").strip():
+        pytest.skip("S3_TEST_ENDPOINT is not set")
     admin = await _admin()
     try:
         await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme", status="Active")
@@ -303,7 +307,10 @@ async def test_export_by_query_name(
         monkeypatch.setattr(_service._queries, "_repo_root", lambda: tmp_path)
         app = app_for(seed["tenant_a"])
         created = await _request(
-            app, "POST", RUNS, {"kind": "export", "format": "csv", "query_name": "t99.widgets_by_status"}
+            app,
+            "POST",
+            RUNS,
+            {"kind": "export", "format": "csv", "query_name": "t99.widgets_by_status"},
         )
         assert created.status_code == 202, created.text
         run_id = UUID(created.json()["run_id"])

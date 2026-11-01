@@ -29,7 +29,6 @@ from erp_core.storage import (
     S3Settings,
     get_s3_client,
     presigned_get_url,
-    s3_settings_from_env,
 )
 
 __all__ = [
@@ -48,7 +47,7 @@ __all__ = [
 #: Custom outbox event that wakes the worker for a queued export/run.
 #: Custom events route to the ``default`` queue (§13.3); the runner
 #: dedupes redeliveries by the outbox row id (``event_id``).
-EXPORT_EVENT_TYPE: Final = "reporting.export_requested"  # type: ignore[name-defined]
+EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
 
 #: Hard cap for any export file (server-side, §18 performance).
 EXPORT_MAX_ROWS = 25_000
@@ -157,8 +156,8 @@ def _csv_cell(value: Any) -> Any:
 
 def render_xlsx(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
     """Render report rows as XLSX (openpyxl; the module dependency)."""
-    from openpyxl import Workbook
-    from openpyxl.styles import Font, PatternFill
+    from openpyxl import Workbook  # type: ignore[import-untyped]
+    from openpyxl.styles import Font, PatternFill  # type: ignore[import-untyped]
 
     workbook = Workbook()
     sheet = workbook.active
@@ -232,7 +231,4 @@ def download_url_for_run(
     )
 
 
-def storage_configured() -> bool:
-    """Availability probe for ``reporting.export``: finished files need S3."""
-    settings = s3_settings_from_env()
-    return bool(settings.endpoint_url and settings.bucket)
+

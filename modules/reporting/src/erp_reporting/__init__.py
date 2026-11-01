@@ -24,7 +24,7 @@ from erp_core.storage import s3_settings_from_env
 __all__ = ["ReportingModule", "module"]
 
 
-def _storage_configured() -> bool:
+def _storage_configured(_tenant_id: str) -> bool:
     """Availability probe for ``reporting.export``: finished runs need S3."""
     settings = s3_settings_from_env()
     return bool(settings.endpoint_url and settings.bucket)

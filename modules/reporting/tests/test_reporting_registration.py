@@ -54,10 +54,21 @@ def test_module_provides_reporting_features_and_routes() -> None:
 
     class Features:
         def __init__(self) -> None:
-            self.provided: list[str] = []
+            self.provided: dict[str, object] = {}
 
-        def provide(self, feature: str, *args: object, **kwargs: object) -> None:
-            self.provided.append(feature)
+        # NOTE: the stub mirrors the real ``BoundFeatures.provide``
+        # signature exactly (``check`` is keyword-only there): a probe
+        # with the wrong signature must fail this test, not the stub.
+        def provide(
+            self,
+            feature: str,
+            fn: object = None,
+            *,
+            check: object = None,
+            **kwargs: object,
+        ) -> None:
+            assert not kwargs, kwargs
+            self.provided[feature] = (fn, check)
 
     provided = Features()
 
@@ -80,6 +91,13 @@ def test_module_provides_reporting_features_and_routes() -> None:
         "reporting.dashboards",
         "reporting.export",
     } <= set(provided.provided)
+    # The export probe takes the tenant id (like printing's): the
+    # feature system calls ``probe(tenant_id)`` and swallows a
+    # TypeError as "unavailable", so a wrong signature would
+    # silently disable exports. This call fails on a wrong signature.
+    _, export_check = provided.provided["reporting.export"]
+    assert callable(export_check)
+    assert isinstance(export_check("tenant-1"), bool)  # type: ignore[operator]
 
 
 async def test_minimal_boot_registers_no_reporting_trace() -> None:
