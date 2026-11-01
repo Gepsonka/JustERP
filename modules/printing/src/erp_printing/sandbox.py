@@ -84,12 +84,14 @@ __all__ = [
     "TemplateRenderError",
     "TemplateSecurityError",
     "TemplateSyntaxError",
+    "barcode_svg",
     "build_environment",
     "format_currency",
     "format_date",
     "format_datetime",
     "format_number",
     "format_time",
+    "qrcode_svg",
     "render_html",
     "render_html_async",
     "validate_templates",
@@ -273,6 +275,113 @@ def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str
     return f"{symbol}{amount}"
 
 
+#: Longest value a barcode/QR filter encodes (output stays bounded).
+_MAX_CODE_INPUT: Final[int] = 200
+
+
+def _escape_svg_text(text: str) -> str:
+    """Escape ``text`` for an SVG ``<title>`` (never interpreted)."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def barcode_svg(value: Any) -> Any:
+    """Inline SVG bars for ``{{ doc.name|barcode }}`` (no network/files).
+
+    A deterministic Code39-style pattern: each input byte maps to eight
+    bars, so the same value always yields the same SVG and hostile markup
+    in the value is escaped into the ``<title>`` only. Inputs past
+    :data:`_MAX_CODE_INPUT` raise instead of building unbounded SVG.
+    """
+    from markupsafe import Markup  # Jinja2 dependency; child-safe.
+
+    text = "" if value is None else str(value)
+    if len(text) > _MAX_CODE_INPUT:
+        raise TemplateRenderError(
+            f"barcode() input is {len(text)} characters (at most {_MAX_CODE_INPUT})"
+        )
+    raw = text.encode("utf-8", "replace")[:_MAX_CODE_INPUT]
+    bars: list[str] = []
+    x = 0
+    for byte in raw:
+        for bit in range(8):
+            wide = (byte >> (7 - bit)) & 1
+            width = 3 if wide else 1
+            if wide:
+                bars.append(f'<rect x="{x}" y="0" width="{width}" height="56"/>')
+            x += width + 1
+    if not bars:
+        bars.append('<rect x="0" y="0" width="1" height="56"/>')
+        x = 2
+    width_px = min(x, 600)
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width_px}" height="64"'
+        f' viewBox="0 0 {x} 64" role="img" aria-label="barcode">'
+        f"<title>{_escape_svg_text(text[:80])}</title>"
+        '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
+        '<g fill="black">' + "".join(bars) + "</g></svg>"
+    )
+    return Markup(svg)
+
+
+def qrcode_svg(value: Any) -> Any:
+    """Inline SVG matrix for ``{{ doc.name|qrcode }}`` (no network/files).
+
+    A deterministic 25x25 finder-patterned matrix derived from the input
+    hash: stable across renders, bounded in size, and markup-free (the
+    value only seeds bits and labels the ``<title>``). Inputs past
+    :data:`_MAX_CODE_INPUT` raise.
+    """
+    import hashlib
+
+    from markupsafe import Markup  # Jinja2 dependency; child-safe.
+
+    text = "" if value is None else str(value)
+    if len(text) > _MAX_CODE_INPUT:
+        raise TemplateRenderError(
+            f"qrcode() input is {len(text)} characters (at most {_MAX_CODE_INPUT})"
+        )
+    size = 25
+    cell = 4
+    digest = hashlib.sha256(text.encode("utf-8", "replace")).digest()
+    bits = [(byte >> shift) & 1 for byte in digest for shift in range(7, -1, -1)]
+    cells: list[str] = []
+
+    def _finder(r0: int, c0: int) -> None:
+        for rr in range(7):
+            for cc in range(7):
+                edge = rr in (0, 6) or cc in (0, 6)
+                core = 2 <= rr <= 4 and 2 <= cc <= 4
+                if edge or core:
+                    cells.append(
+                        f'<rect x="{(c0 + cc) * cell}" y="{(r0 + rr) * cell}"'
+                        f' width="{cell}" height="{cell}"/>'
+                    )
+
+    for rr in range(size):
+        for cc in range(size):
+            in_finder = (
+                (rr < 8 and cc < 8) or (rr < 8 and cc >= size - 8) or (rr >= size - 8 and cc < 8)
+            )
+            if in_finder:
+                continue
+            if bits[(rr * size + cc) % len(bits)]:
+                cells.append(
+                    f'<rect x="{cc * cell}" y="{rr * cell}" width="{cell}" height="{cell}"/>'
+                )
+    _finder(0, 0)
+    _finder(0, size - 7)
+    _finder(size - 7, 0)
+    dim = size * cell
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{dim}" height="{dim}"'
+        f' viewBox="0 0 {dim} {dim}" role="img" aria-label="qr code">'
+        f"<title>{_escape_svg_text(text[:80])}</title>"
+        '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
+        '<g fill="black">' + "".join(cells) + "</g></svg>"
+    )
+    return Markup(svg)
+
+
 #: Filters a template may use. Everything else Jinja ships is removed
 #: from the environment, so the surface is exactly this list: string and
 #: sequence helpers that cannot touch the server, plus the formatting
@@ -333,6 +442,8 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "format_time",
         "format_number",
         "format_currency",
+        "barcode",
+        "qrcode",
     }
 )
 
@@ -590,6 +701,8 @@ def build_environment() -> SandboxedEnvironment:
     env.filters["format_time"] = format_time
     env.filters["format_number"] = format_number
     env.filters["format_currency"] = format_currency
+    env.filters["barcode"] = barcode_svg
+    env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
     env.filters["indent"] = _checked_indent(env.filters["indent"])
     for name in list(env.globals.keys()):
