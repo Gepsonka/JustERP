@@ -45,8 +45,13 @@ async def ledger_rebuild(ctx: HandlerContext, *, entity: str | None = None) -> d
     drifted from its entries.
     """
     report = await rebuild_balances(ctx.connection, tenant_id=ctx.tenant_id, entity_key=entity)
+    entities = []
+    for item in report.entities:
+        payload = dataclasses.asdict(item)
+        payload["fixed"] = item.fixed
+        entities.append(payload)
     result = {
-        "entities": [dataclasses.asdict(item) for item in report.entities],
+        "entities": entities,
         "fixed": report.fixed,
     }
     logger.info(
