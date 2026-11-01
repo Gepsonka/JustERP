@@ -73,14 +73,22 @@ describe("NumberCard", () => {
 
 describe("ReportResultTable", () => {
   it("renders groups with labels and values", () => {
-    render(<ReportResultTable payload={GROUPED} title="By status" />);
+    render(
+      <I18nProvider initialLanguage="en">
+        <ReportResultTable payload={GROUPED} title="By status" />
+      </I18nProvider>,
+    );
     expect(screen.getByLabelText("By status")).toBeInTheDocument();
     expect(screen.getByText("Active")).toBeInTheDocument();
     expect(screen.getByText("3")).toBeInTheDocument();
   });
 
   it("renders table rows and columns", () => {
-    render(<ReportResultTable payload={TABLE} title="Widgets" />);
+    render(
+      <I18nProvider initialLanguage="en">
+        <ReportResultTable payload={TABLE} title="Widgets" />
+      </I18nProvider>,
+    );
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("Beta")).toBeInTheDocument();
   });
