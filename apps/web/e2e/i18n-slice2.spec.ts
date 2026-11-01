@@ -267,7 +267,9 @@ test.describe("slice2 pseudo-RTL layout per family", () => {
     await signIn(page);
     await expect.poll(async () => page.evaluate(() => document.documentElement.dir)).toBe("rtl");
     await page.goto("/app/admin/access/roles");
-    await expect(page.getByRole("heading").first()).toBeVisible();
+    // Wait for the translated chrome (right-to-left pseudo strings carry U+202B) before measuring: a
+    // heading that still shows a raw message key is far wider than any translation.
+    await expect(page.getByRole("heading").first()).toHaveText(/\u202b/);
     await expectNoOverflow(page);
   });
 
@@ -277,7 +279,9 @@ test.describe("slice2 pseudo-RTL layout per family", () => {
     await signIn(page);
     await expect.poll(async () => page.evaluate(() => document.documentElement.dir)).toBe("rtl");
     await page.goto("/apps");
-    await expect(page.getByRole("heading").first()).toBeVisible();
+    // Wait for the translated chrome (right-to-left pseudo strings carry U+202B) before measuring: a
+    // heading that still shows a raw message key is far wider than any translation.
+    await expect(page.getByRole("heading").first()).toHaveText(/\u202b/);
     await expectNoOverflow(page);
   });
 
@@ -287,7 +291,9 @@ test.describe("slice2 pseudo-RTL layout per family", () => {
     await signIn(page);
     await expect.poll(async () => page.evaluate(() => document.documentElement.dir)).toBe("rtl");
     await page.goto("/");
-    await expect(page.getByRole("heading").first()).toBeVisible();
+    // Wait for the translated chrome (right-to-left pseudo strings carry U+202B) before measuring: a
+    // heading that still shows a raw message key is far wider than any translation.
+    await expect(page.getByRole("heading").first()).toHaveText(/\u202b/);
     await expectNoOverflow(page);
   });
 });
