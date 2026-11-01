@@ -27,7 +27,7 @@ from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionStore
 from fastapi import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import create_model
 
@@ -349,7 +349,7 @@ async def build_tenant_openapi(
 )
 async def read_tenant_openapi(
     request: Request, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Return the OpenAPI document for the caller's tenant (§12)."""
     document = await build_tenant_openapi(
         tx,
@@ -364,5 +364,5 @@ async def read_tenant_openapi(
     ).hexdigest()[:16]
     etag = f'"{int(version or 0)}:{fingerprint}"'
     if request.headers.get("if-none-match") == etag:
-        return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
+        return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(content=document, headers={"ETag": etag})

@@ -13,6 +13,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stackEnv } from "./stack-env.js";
 
 const thisDir = dirname(fileURLToPath(import.meta.url));
 const outFile = resolve(thisDir, "..", "test-results", "pilot-live.json");
@@ -49,22 +50,6 @@ export function pilotPassword(pilot: PilotSummary): string {
   }
   if (pilot.password !== undefined && pilot.password !== "") return pilot.password;
   throw new Error("pilot password missing (set PILOT_PASSWORD)");
-}
-
-function stackEnv(name: string): string {
-  const direct = process.env[name];
-  if (direct !== undefined && direct !== "") return direct;
-  // The global setup already loaded `.stack.env` into the server env;
-  // the browser side needs the same values through Vite (`VITE_...`).
-  if (name === "SUPABASE_URL") {
-    const vite = process.env["VITE_SUPABASE_URL"];
-    if (vite !== undefined && vite !== "") return vite;
-  }
-  if (name === "SUPABASE_ANON_KEY") {
-    const vite = process.env["VITE_SUPABASE_ANON_KEY"];
-    if (vite !== undefined && vite !== "") return vite;
-  }
-  return "";
 }
 
 /** Sign in through the real login form. */

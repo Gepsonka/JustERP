@@ -209,7 +209,7 @@ meta_router = APIRouter(
 )
 async def read_frontend_modules(
     request: Request, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Return the tenant's enabled runtime frontend modules (§17.5)."""
     response = await build_frontend_modules(tx, tenant_id=ctx.tenant_id)
     fingerprint = hashlib.sha256(
@@ -218,7 +218,7 @@ async def read_frontend_modules(
     ).hexdigest()[:16]
     etag = f'"{fingerprint}"'
     if request.headers.get("if-none-match") == etag:
-        return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
+        return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(
         content=response.model_dump(mode="json", exclude_none=True), headers={"ETag": etag}
     )

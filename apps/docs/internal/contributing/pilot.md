@@ -58,11 +58,16 @@ uv run pytest -m db apps/api/tests/test_pilot_quote_to_delivery.py \
 Live Playwright (real API, database and UI, no mocks):
 
 ```bash
-set -a; . ./.stack.env; set +a
-export PILOT_PASSWORD='…'
-export PLAYWRIGHT_PORT=5258 PLAYWRIGHT_API_PORT=5958
-pnpm test:e2e:live
+export PILOT_PASSWORD='…'  # one password for every pilot user, never logged
+pnpm test:e2e:live  # ports default to 5258/5958; override with PLAYWRIGHT_PORT / PLAYWRIGHT_API_PORT
 ```
+
+The config, global setup and spec helpers share one `stackEnv()`
+fallback (`apps/web/e2e-live/stack-env.ts`): `process.env` first,
+then the ticket's `.stack.env` / `.stack-demo.env` files, so the
+one-liner works from a clean shell without sourcing anything (values
+are never printed or logged). Sourcing `.stack.env` first still works
+and takes precedence.
 
 The live project (`apps/web/playwright.live.config.ts`,
 `apps/web/e2e-live/`) starts the API and the web dev server on the

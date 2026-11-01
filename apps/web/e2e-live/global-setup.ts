@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { loadStackFile } from "./stack-env.js";
 
 const run = promisify(execFile);
 const thisDir = dirname(fileURLToPath(import.meta.url));
@@ -24,29 +25,6 @@ const webDir = resolve(thisDir, "..");
 const repoRoot = resolve(webDir, "..", "..");
 const outDir = resolve(webDir, "test-results");
 const outFile = resolve(outDir, "pilot-live.json");
-
-function loadStackFile(): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const name of [".stack.env", ".stack-demo.env"]) {
-    try {
-      const text = readFileSync(resolve(repoRoot, name), "utf8");
-      for (const line of text.split("\n")) {
-        const trimmed = line.trim();
-        if (trimmed === "" || trimmed.startsWith("#")) continue;
-        const eq = trimmed.indexOf("=");
-        if (eq < 0) continue;
-        const key = trimmed.slice(0, eq).trim();
-        let value = trimmed.slice(eq + 1).trim();
-        if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
-        if (key !== "") out[key] = value;
-      }
-      break;
-    } catch {
-      continue;
-    }
-  }
-  return out;
-}
 
 async function globalSetup(): Promise<void> {
   mkdirSync(outDir, { recursive: true });
