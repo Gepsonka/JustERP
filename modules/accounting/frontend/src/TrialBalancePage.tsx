@@ -7,9 +7,9 @@ import { useTrialBalance } from "./accounts.js";
 export function TrialBalancePage(): JSX.Element {
   const { t } = useI18n();
   const trial = useTrialBalance();
-  if (trial.isPending) return <p role="status">Loading trial balance…</p>;
+  if (trial.isPending) return <p role="status">{t("accounting.trial_balance.loading")}</p>;
   if (trial.isError || trial.data === undefined) {
-    return <p role="alert">Could not load the trial balance.</p>;
+    return <p role="alert">{t("accounting.trial_balance.load_error")}</p>;
   }
   return (
     <section aria-label={t("accounting.trial_balance.title")}>
@@ -18,22 +18,22 @@ export function TrialBalancePage(): JSX.Element {
         {t("accounting.trial_balance.title")}
       </h1>
       {trial.data.rows.length === 0 ? (
-        <p role="status">No postings yet.</p>
+        <p role="status">{t("accounting.trial_balance.empty")}</p>
       ) : (
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-border text-left text-muted-foreground">
               <th scope="col" className="py-2 pr-4 font-medium">
-                Code
+                {t("accounting.trial_balance.code")}
               </th>
               <th scope="col" className="py-2 pr-4 font-medium">
-                Account
+                {t("accounting.trial_balance.account")}
               </th>
               <th scope="col" className="py-2 pr-4 text-right font-medium">
-                Debit
+                {t("accounting.trial_balance.debit")}
               </th>
               <th scope="col" className="py-2 text-right font-medium">
-                Credit
+                {t("accounting.trial_balance.credit")}
               </th>
             </tr>
           </thead>
@@ -52,7 +52,7 @@ export function TrialBalancePage(): JSX.Element {
           <tfoot>
             <tr className="font-semibold">
               <td className="py-2 pr-4" colSpan={2}>
-                Total
+                {t("accounting.trial_balance.total")}
               </td>
               <td className="py-2 pr-4 text-right tabular-nums">{trial.data.total_debit}</td>
               <td className="py-2 text-right tabular-nums">{trial.data.total_credit}</td>

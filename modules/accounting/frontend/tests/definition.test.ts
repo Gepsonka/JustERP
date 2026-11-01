@@ -5,8 +5,8 @@ describe("accounting frontend module", () => {
   it("registers the chart and trial-balance pages under the accounting name", () => {
     expect(definition.name).toBe("accounting");
     expect(definition.routes?.map((route) => route.path)).toEqual([
-      "/accounting/chart",
-      "/accounting/trial-balance",
+      "/app/accounting/chart",
+      "/app/accounting/trial-balance",
     ]);
     expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);

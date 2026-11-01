@@ -32,12 +32,12 @@ export default defineFrontendModule({
   slots: {},
   routes: [
     {
-      path: "/accounting/chart",
+      path: "/app/accounting/chart",
       component: ChartOfAccountsPage,
       permission: "accounting.Account:read",
     },
     {
-      path: "/accounting/trial-balance",
+      path: "/app/accounting/trial-balance",
       component: TrialBalancePage,
       permission: "accounting.AccountBalance:read",
     },

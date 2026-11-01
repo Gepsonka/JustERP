@@ -5,6 +5,7 @@ import { useI18n } from "@justerp/engine";
 import { useAccountTree, type AccountNode } from "./accounts.js";
 
 function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }): JSX.Element {
+  const { t } = useI18n();
   const [open, setOpen] = useState(depth < 2);
   const hasChildren = node.children.length > 0;
   const Icon = hasChildren || node.account.is_group ? FolderTree : Landmark;
@@ -16,7 +17,7 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
             type="button"
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
-            aria-label={open ? "Collapse" : "Expand"}
+            aria-label={open ? t("accounting.tree.collapse") : t("accounting.tree.expand")}
             className="rounded p-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {open ? (
@@ -36,7 +37,7 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
         <span className="shrink-0 text-xs text-muted-foreground">{node.account.root_type}</span>
         {node.account.disabled && (
           <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-            Disabled
+            {t("accounting.account.disabled")}
           </span>
         )}
       </div>
@@ -55,11 +56,11 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
 export function ChartOfAccountsPage(): JSX.Element {
   const { t } = useI18n();
   const tree = useAccountTree();
-  if (tree.isPending) return <p role="status">Loading chart of accounts…</p>;
+  if (tree.isPending) return <p role="status">{t("accounting.chart.loading")}</p>;
   if (tree.isError || tree.data === undefined) {
-    return <p role="alert">Could not load the chart of accounts.</p>;
+    return <p role="alert">{t("accounting.chart.load_error")}</p>;
   }
-  if (tree.data.length === 0) return <p role="status">No accounts yet.</p>;
+  if (tree.data.length === 0) return <p role="status">{t("accounting.chart.empty")}</p>;
   return (
     <section aria-label={t("accounting.Account.label")}>
       <h1 className="mb-4 text-lg font-semibold">{t("accounting.Account.label")}</h1>
