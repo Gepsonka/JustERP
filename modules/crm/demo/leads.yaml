@@ -1,0 +1,29 @@
+# Demo leads loaded by `erp tenant create --with-sample-data` (issue #20).
+# Format: `entity` is the metadata key; `name` is allocated from the
+# entity naming series by the loader (same allocator the API uses), so rows
+# must not carry an explicit `name`. Conversion targets (customers,
+# contacts, opportunities) are created by converting these leads, not by
+# static rows: link targets need runtime UUIDs the loader cannot know.
+entity: crm.Lead
+rows:
+  - lead_name: Amelia Hart
+    company: Hartline Foods
+    email: amelia@hartline-foods.example
+    phone: +1-415-555-0131
+    source: Website
+    status: New
+    notes: Requested a quote for the full catalog.
+  - lead_name: Bruno Costa
+    company: Costa Logistics
+    email: bruno@costa-logistics.example
+    phone: +1-212-555-0173
+    source: Referral
+    status: Contacted
+    notes: Referred by Acme Manufacturing; call back Thursday.
+  - lead_name: Chiyo Tanaka
+    company: Tanaka Retail
+    email: chiyo@tanaka-retail.example
+    phone: +1-312-555-0158
+    source: Campaign
+    status: New
+    notes: Downloaded the pricing sheet twice.
