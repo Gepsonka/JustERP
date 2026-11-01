@@ -114,8 +114,15 @@ async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> No
         await admin.execute(
             "UPDATE reporting.report_run SET status = 'pending' WHERE id = $1", run_id
         )
-        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        outcome, features = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
+        # The completion notice goes through notifications.send (skipped
+        # without the module, recorded here through the stub).
+        assert isinstance(features, _SkippedFeatures)
+        sends = [call for call in features.calls if call[0] == "notifications.send"]
+        assert len(sends) == 1, features.calls
+        assert sends[0][2].get("template") == "reporting_run_done"
+        assert str(run_id) in str(sends[0][2].get("context", {}))
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.json()["status"] == "done"
         assert status.json()["result_size"] > 0
@@ -157,11 +164,14 @@ def _event(tenant_id: UUID, run_id: UUID) -> Any:
 class _SkippedFeatures:
     """Feature facade stub: every optional call degrades to a skip."""
 
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[Any, ...], dict[str, Any]]] = []
+
     async def available(self, feature: str) -> bool:
         return False
 
     async def call(self, feature: str, *args: Any, **kwargs: Any) -> None:
-        kwargs.pop("fallback", None)
+        self.calls.append((feature, args, dict(kwargs)))
         return None
 
 
@@ -176,7 +186,9 @@ async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[s
     ctx.connection = connection  # type: ignore[attr-defined]
     ctx.tenant_id = tenant_id  # type: ignore[attr-defined]
     async with connection.transaction():
-        return await reporting_jobs.render_export(_event(tenant_id, run_id), ctx)  # type: ignore[arg-type]
+        outcome = await reporting_jobs.render_export(_event(tenant_id, run_id), ctx)  # type: ignore[arg-type]
+    assert isinstance(outcome, dict)
+    return outcome, ctx.features
 
 
 async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
@@ -193,6 +205,10 @@ async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
         stranger = app_for(seed["tenant_b"])
         assert (await _request(stranger, "GET", f"{RUNS}/{run_id}")).status_code == 404
         assert (await _request(stranger, "GET", f"{RUNS}/{run_id}/download")).status_code == 404
+        # Same tenant but neither requester nor Tenant Admin: still 404.
+        outsider = app_for(seed["seller"], ("Sales User",))
+        assert (await _request(outsider, "GET", f"{RUNS}/{run_id}")).status_code == 404
+        assert (await _request(outsider, "GET", f"{RUNS}/{run_id}/download")).status_code == 404
     finally:
         await admin.close()
 
@@ -281,6 +297,97 @@ def test_xlsx_renders_header_and_rows() -> None:
     assert rendered.data[:2] == b"PK"
 
 
+async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
+    """Exports render with the requester's visibility (record rules apply)."""
+    from erp_api.registries import EngineRegistries
+    from erp_api.resource.compiled import EngineHandle
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.hooks import HookRegistry
+    from reporting_helpers import add_record_rule
+
+    admin = await _admin()
+    try:
+        await make_widget(
+            admin, seed["tenant_a"]["tenant_id"], "Mine", owner_id=seed["seller"]["user_id"]
+        )
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Theirs")
+        await add_record_rule(
+            admin,
+            roles=["Sales User"],
+            filter={"field": "owner_id", "op": "=", "value": "$user.id"},
+        )
+        async with admin.transaction():
+            tx = EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"])
+            engine = EngineHandle(
+                tx=tx,
+                registries=EngineRegistries(
+                    controllers=ControllerRegistry(), hooks=HookRegistry()
+                ),
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                user_id=seed["seller"]["user_id"],
+                roles=("Sales User",),
+            )
+            claimed = reporting_service.RunState(
+                id=UUID(int=4),
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                kind="export",
+                format="csv",
+                report_id=None,
+                query_name=None,
+                entity_key=WIDGET,
+                params={},
+                definition={"fields": ["widget_name"], "limit": 50},
+                requested_by=seed["seller"]["user_id"],
+                roles=("Sales User",),
+            )
+            rendered = await reporting_service.execute_run(engine, claimed)
+        import csv as _csv
+        import io as _io
+
+        rows = list(_csv.DictReader(_io.StringIO(rendered.data.decode("utf-8-sig"))))
+        assert [row["widget_name"] for row in rows] == ["Mine"]
+    finally:
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_notify_run_done_uses_notifications_send() -> None:
+    """The completion notice goes through ``notifications.send`` (skip fallback)."""
+    from erp_reporting import service as _service
+
+    features = _SkippedFeatures()
+
+    class Holder:
+        connection = None
+
+    holder = Holder()
+    holder.features = features  # type: ignore[attr-defined]
+    claimed = _service.RunState(
+        id=UUID(int=1),
+        tenant_id=UUID(int=2),
+        kind="export",
+        format="csv",
+        report_id=None,
+        query_name=None,
+        entity_key=WIDGET,
+        params={},
+        definition={"fields": ["widget_name"], "limit": 5},
+        requested_by=UUID(int=3),
+        roles=("Tenant Admin",),
+    )
+    await _service.notify_run_done(holder, claimed, link="http://files.example/r.csv")
+    assert len(features.calls) == 1
+    name, _args, kwargs = features.calls[0]
+    assert name == "notifications.send"
+    assert kwargs.get("template") == "reporting_run_done"
+    assert kwargs.get("recipients") == [str(claimed.requested_by)]
+    assert kwargs.get("fallback") == "skip"
+
+
 def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
     key = reporting_exports.export_storage_key(seed["tenant_a"]["tenant_id"], UUID(int=1), "csv")
     assert key.startswith(f"reporting/{seed['tenant_a']['tenant_id']}/")
@@ -323,8 +430,15 @@ async def test_export_by_query_name(
             "SELECT entity_key FROM reporting.report_run WHERE id = $1", run_id
         )
         assert row is not None and row["entity_key"] == WIDGET
-        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        outcome, features = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
+        # The completion notice goes through notifications.send (skipped
+        # without the module, recorded here through the stub).
+        assert isinstance(features, _SkippedFeatures)
+        sends = [call for call in features.calls if call[0] == "notifications.send"]
+        assert len(sends) == 1, features.calls
+        assert sends[0][2].get("template") == "reporting_run_done"
+        assert str(run_id) in str(sends[0][2].get("context", {}))
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.json()["status"] == "done"
         download = await _request(app, "GET", f"{RUNS}/{run_id}/download")
@@ -354,7 +468,7 @@ async def test_saved_builder_report_runs_successfully(seed: dict[str, Any]) -> N
         created = await _request(app, "POST", RUNS, {"kind": "run", "report_id": str(report_id)})
         assert created.status_code == 202, created.text
         run_id = UUID(created.json()["run_id"])
-        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        outcome, _ = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
     finally:
         await admin.close()
@@ -379,7 +493,7 @@ async def test_deleted_saved_report_marks_run_failed(seed: dict[str, Any]) -> No
         assert created.status_code == 202, created.text
         run_id = UUID(created.json()["run_id"])
         await admin.execute("DELETE FROM reporting.report WHERE id = $1", report_id)
-        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        outcome, _ = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "failed", outcome
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.json()["status"] == "failed"
@@ -419,7 +533,7 @@ async def test_saved_query_report_runs_successfully(
         created = await _request(app, "POST", RUNS, {"kind": "run", "report_id": str(report_id)})
         assert created.status_code == 202, created.text
         run_id = UUID(created.json()["run_id"])
-        outcome = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
+        outcome, _ = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
     finally:
         await admin.close()

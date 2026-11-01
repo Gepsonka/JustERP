@@ -57,6 +57,38 @@ async def _admin() -> asyncpg.Connection:
     return await asyncpg.connect(ADMIN_DSN)
 
 
+async def run_report_direct(
+    connection: asyncpg.Connection,
+    report: Any,
+    params: Any,
+    *,
+    tenant_id: Any,
+    user_id: Any,
+    roles: tuple[str, ...] = ("Tenant Admin",),
+) -> dict[str, Any]:
+    """Run a report with a hand-built engine (bypasses validation on purpose).
+
+    Used to prove the run-time guards — read-only transaction, statement
+    timeout, row cap — with reports validation would never accept.
+    """
+    from erp_api.registries import EngineRegistries
+    from erp_api.resource.compiled import EngineHandle
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.hooks import HookRegistry
+    from erp_reporting import query_reports as _reports
+
+    tx = EngineTransaction(connection, tenant_id=tenant_id)
+    engine = EngineHandle(
+        tx=tx,
+        registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+        tenant_id=tenant_id,
+        user_id=user_id,
+        roles=roles,
+    )
+    return await _reports.run_query_report(engine, report, params)
+
+
 # ---------------------------------------------------------------------------
 # Registration gate (pure, no database)
 # ---------------------------------------------------------------------------
@@ -647,6 +679,108 @@ def test_discovery_finds_shipped_reports_without_monkeypatch() -> None:
     reports = discover_query_reports()
     assert "reporting.runs_by_status" in reports
     assert reports["reporting.runs_by_status"].resolved_tables == (("reporting", "report_run"),)
+
+
+async def test_readonly_transaction_rejects_writes(
+    seed: dict[str, Any], repo: Any, monkeypatch: Any
+) -> None:
+    """A report that writes fails in the read-only transaction (proves it)."""
+    import dataclasses
+
+    from erp_reporting import query_reports as _reports
+
+    admin = await _admin()
+    try:
+        # A volatile function that writes: the call survives the wrapper
+        # subquery, so execution reaches it — and the read-only
+        # transaction must stop it. (Validation is bypassed on purpose
+        # via dataclasses.replace: this proves the run-time guard holds
+        # even if validation ever let a write through.)
+        await admin.execute(
+            "CREATE OR REPLACE FUNCTION r53_bump(a_tenant uuid) RETURNS uuid"
+            " LANGUAGE sql AS $$ INSERT INTO t99.widget (tenant_id, name, widget_name)"
+            " VALUES (a_tenant, 'WR-1', 'Sneaky') RETURNING id $$"
+        )
+        base = _validate()
+        write = dataclasses.replace(
+            base,
+            sql="SELECT r53_bump(CAST(:tenant_id AS uuid)) AS id",
+        )
+        async with admin.transaction():
+            with pytest.raises(Exception, match="(?i)read.only"):
+                await run_report_direct(
+                    admin,
+                    write,
+                    {},
+                    tenant_id=seed["tenant_a"]["tenant_id"],
+                    user_id=seed["tenant_a"]["user_id"],
+                )
+        # The failed report wrote no row.
+        assert (
+            await admin.fetchval(
+                "SELECT COUNT(*) FROM t99.widget WHERE widget_name = 'Sneaky'"
+            )
+            == 0
+        )
+    finally:
+        await admin.execute("DROP FUNCTION IF EXISTS r53_bump(uuid)")
+        await admin.close()
+
+
+async def test_statement_timeout_aborts_slow_reports(
+    seed: dict[str, Any], repo: Any, monkeypatch: Any
+) -> None:
+    """A report slower than the statement timeout is aborted (proves it)."""
+    import dataclasses
+
+    from erp_reporting import query_reports as _reports
+
+    admin = await _admin()
+    try:
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Slow")
+        base = _validate(columns=["id"])
+        slow = dataclasses.replace(
+            base,
+            sql="SELECT id, pg_sleep(1) FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+        monkeypatch.setattr(_reports, "QUERY_TIMEOUT_MS", 50)
+        async with admin.transaction():
+            with pytest.raises(Exception, match="(?i)cancel|timeout|statement"):
+                await run_report_direct(
+                    admin,
+                    slow,
+                    {},
+                    tenant_id=seed["tenant_a"]["tenant_id"],
+                    user_id=seed["tenant_a"]["user_id"],
+                )
+    finally:
+        await admin.close()
+
+
+async def test_row_cap_truncates_large_reports(
+    seed: dict[str, Any], repo: Any, monkeypatch: Any
+) -> None:
+    """More rows than the cap come back truncated (proves the row cap)."""
+    from erp_reporting import query_reports as _reports
+
+    admin = await _admin()
+    try:
+        for index in range(7):
+            await make_widget(admin, seed["tenant_a"]["tenant_id"], f"W-{index}")
+        monkeypatch.setattr(_reports, "QUERY_MAX_ROWS", 5)
+        report = _validate()
+        async with admin.transaction():
+            payload = await run_report_direct(
+                admin,
+                report,
+                {},
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                user_id=seed["tenant_a"]["user_id"],
+            )
+        assert payload["truncated"] is True
+        assert payload["total"] == 5
+    finally:
+        await admin.close()
 
 
 def test_allowlist_gates_calls(repo: Any, monkeypatch: Any) -> None:
