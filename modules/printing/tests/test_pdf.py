@@ -8,16 +8,19 @@ the xref table.
 
 from __future__ import annotations
 
+import base64 as _base64
 import os
 
 import pytest
 from erp_printing.pdf import (
+    MAX_DATA_URI_BYTES,
     PageOptions,
     PdfUnavailableError,
     TestDoublePdfRenderer,
     WeasyPrintPdfRenderer,
     get_pdf_renderer,
     pdf_backend_available,
+    print_url_fetcher,
 )
 
 HTML = "<html><body><h1>Acme Corp</h1><p>Total $1,234.50</p></body></html>"
@@ -103,12 +106,6 @@ def test_pdf_backend_available_probe(monkeypatch: pytest.MonkeyPatch) -> None:
 # URL fetching: the worker must never fetch or read for a tenant template.
 # ---------------------------------------------------------------------------
 
-import base64 as _base64
-
-import pytest as _pytest
-
-from erp_printing.pdf import MAX_DATA_URI_BYTES, print_url_fetcher
-
 _PIXEL = _base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 64).decode("ascii")
 
 
@@ -124,7 +121,7 @@ def test_fetcher_rejects_network_and_file_urls() -> None:
         "/absolute/path.png",
         "relative/path.png",
     ):
-        with _pytest.raises(ValueError, match="[Dd]isabled|fetching"):
+        with pytest.raises(ValueError, match=r"[Dd]isabled|fetching"):
             print_url_fetcher(url)
 
 
@@ -135,26 +132,26 @@ def test_fetcher_accepts_small_data_image() -> None:
 
 
 def test_fetcher_rejects_non_image_non_base64_and_oversized() -> None:
-    with _pytest.raises(ValueError, match="image"):
+    with pytest.raises(ValueError, match="image"):
         print_url_fetcher("data:text/plain;base64,aGk=")
-    with _pytest.raises(ValueError, match="base64"):
+    with pytest.raises(ValueError, match="base64"):
         print_url_fetcher("data:image/png,AAAA")
-    with _pytest.raises(ValueError, match="malformed"):
+    with pytest.raises(ValueError, match="malformed"):
         print_url_fetcher("data:image/png;base64")
     big = _base64.b64encode(b"z" * (MAX_DATA_URI_BYTES + 1)).decode("ascii")
-    with _pytest.raises(ValueError, match="exceeds"):
+    with pytest.raises(ValueError, match="exceeds"):
         print_url_fetcher(f"data:image/png;base64,{big}")
 
 
-def test_fetcher_size_cap_is_module_level(monkeypatch: _pytest.MonkeyPatch) -> None:
+def test_fetcher_size_cap_is_module_level(monkeypatch: pytest.MonkeyPatch) -> None:
     import erp_printing.pdf as pdf_module
 
     monkeypatch.setattr(pdf_module, "MAX_DATA_URI_BYTES", 10)
-    with _pytest.raises(ValueError, match="exceeds"):
+    with pytest.raises(ValueError, match="exceeds"):
         print_url_fetcher(f"data:image/png;base64,{_PIXEL}")
 
 
-@_pytest.mark.skipif(
+@pytest.mark.skipif(
     not pdf_backend_available("weasyprint"),
     reason="WeasyPrint/Pango is unavailable here; the fetcher units above prove the rule",
 )
@@ -171,7 +168,7 @@ def test_weasyprint_sends_zero_requests_for_hostile_urls() -> None:
     hits: list[str] = []
 
     class CountingHandler(BaseHTTPRequestHandler):
-        def do_GET(self) -> None:  # noqa: N802
+        def do_GET(self) -> None:
             hits.append(self.path)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")

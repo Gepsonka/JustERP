@@ -63,7 +63,7 @@ to paste.
    `t/{tenant}/printing/{job}/document.pdf`, and marks the row `done`.
 
 Failure policy: deterministic failures (hostile template, missing
-format or PDF backend) are recorded on the row and *returned* — the
+format or PDF backend) are recorded on the row and _returned_ — the
 runner would roll back a raise along with the `failed` update, then
 retry something that can never succeed. Transient failures (S3 blips)
 propagate so the claim rolls back to `queued` and the runner retries

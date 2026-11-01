@@ -7,7 +7,7 @@ hostile template degrades to inert text.
 
 from __future__ import annotations
 
-from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
+from erp_printing.sanitize import PREVIEW_CSP, sanitize_pdf_html, sanitize_preview_html
 
 
 def test_clean_html_survives() -> None:
@@ -89,8 +89,6 @@ def test_preview_csp_is_restrictive() -> None:
 # PDF variant: nothing the typesetter resolves may reach the network or disk.
 # ---------------------------------------------------------------------------
 
-from erp_printing.sanitize import sanitize_pdf_html  # noqa: E402
-
 
 def test_pdf_drops_link_base_and_meta() -> None:
     out = sanitize_pdf_html(
@@ -154,8 +152,6 @@ def test_pdf_iframe_and_event_handlers_dropped() -> None:
 
 
 def test_pdf_keeps_page_css() -> None:
-    out = sanitize_pdf_html(
-        "<style>@page { size: 210mm 297mm; margin: 15mm; }</style><p>x</p>"
-    )
+    out = sanitize_pdf_html("<style>@page { size: 210mm 297mm; margin: 15mm; }</style><p>x</p>")
     assert "@page" in out
     assert "210mm" in out

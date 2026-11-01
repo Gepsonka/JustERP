@@ -134,7 +134,9 @@ def test_huge_output_rejected() -> None:
         render_html("{{ 'x' * 10000000 }}", {"doc": {}}, max_output=1_000)
     # Accumulated output past the cap is rejected after rendering.
     with pytest.raises(TemplateRenderError, match="at most"):
-        render_html("{% for i in range(100) %}{{ 'y' * 50 }}{% endfor %}", {"doc": {}}, max_output=1_000)
+        render_html(
+            "{% for i in range(100) %}{{ 'y' * 50 }}{% endfor %}", {"doc": {}}, max_output=1_000
+        )
 
 
 def test_oversized_template_rejected() -> None:
@@ -288,7 +290,8 @@ def test_legitimate_invoice_template_renders() -> None:
     ]
     template = (
         "<h1>Invoice {{ doc.name }}</h1>"
-        "<p>Date {{ doc.posting_date|format_date }} — total {{ doc.total|format_currency(doc.currency) }}</p>"
+        "<p>Date {{ doc.posting_date|format_date }} — total"
+        " {{ doc.total|format_currency(doc.currency) }}</p>"
         "<table>{% for line in doc.lines %}"
         "<tr><td>{{ line.sku }}</td><td>{{ line.qty|format_number(0) }}</td>"
         "<td>{{ (line.qty * line.price)|format_currency(doc.currency, 2) }}</td></tr>"
@@ -328,7 +331,9 @@ async def test_validate_templates_async_ok_and_bad() -> None:
 
 
 def test_sandbox_module_has_no_relative_or_package_imports() -> None:
-    """The child loads ``sandbox.py`` by path: any relative or ``erp_*``\n    import would silently re-enter the package (API, engine, settings)."""
+    """The child loads ``sandbox.py`` by path: any relative or ``erp_*``
+    import would silently re-enter the package (API, engine, settings).
+    """
     source = Path(__file__).resolve().parents[1] / "src" / "erp_printing" / "sandbox.py"
     tree = ast.parse(source.read_text())
     for node in ast.walk(tree):

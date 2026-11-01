@@ -539,8 +539,7 @@ class _HardenedEnvironment(SandboxedEnvironment):
             and len(result) > MAX_RENDER_OUTPUT
         ):
             raise TemplateRenderError(
-                f"operator {operator!r} produced {len(result)} items"
-                f" (at most {MAX_RENDER_OUTPUT})"
+                f"operator {operator!r} produced {len(result)} items (at most {MAX_RENDER_OUTPUT})"
             )
         return result
 
