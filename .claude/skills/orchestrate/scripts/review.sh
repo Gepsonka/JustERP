@@ -1,31 +1,102 @@
 #!/usr/bin/env bash
 # Run the review checks in a ticket's worktree and print a compact report.
-# Usage: review.sh <issue-number> [--db] [--e2e] [--docs]
+# Usage: review.sh <issue-number> [--db] [--e2e] [--docs]                     all selected checks in one run
+#        review.sh <issue-number> --prepare                                    fetch, install dependencies, print commits and diff stat
+#        review.sh <issue-number> --only static|tests|e2e [--db] [--docs]     one part of the review (see below)
+#        review.sh <issue-number> --waive-e2e "<reason>"                       record the e2e part as waived (test/doc-only change)
+#        review.sh <issue-number> --finalize                                   re-check whether every part passed for this commit
 #   --db    also start the branch's own Supabase stack (migrations, modules) and run pgTAP against it
 #   --e2e   also run every Playwright spec (on this issue's own port)
 #   --docs  also build the Docusaurus site
 # The Python tests always run in a private database built from the branch's migrations (see below).
+#
+# The review is split into three PARTS so that subagents can run the first two while the orchestrator runs the third
+# (see SKILL.md, "Review by parts"):
+#   static  committed, merges cleanly with master, lock/pyproject, ruff, ruff format, mypy, typecheck, theme, licenses, docs build
+#   tests   private database, branch stack (--db), pytest (main and every module alone), unit tests, pgTAP (--db)
+#   e2e     every Playwright spec (hermetic) on this ticket's own port
+# `--only <part>` records the part's result for the current commit and master (state files part-<part>). Once all three
+# parts and the three reviewer verdicts (functionality, quality, tests; see review-verdict.sh) match the current commit,
+# reviewed-sha is written, which is what merge.sh --local-green checks. Without --only everything selected runs in one
+# go and reviewed-sha is written directly (the verdicts are not required then).
 source "$(dirname "$0")/common.sh"
 require_issue "${1:-}"
-DB=""; E2E=""; DOCS=""
-for flag in "${@:2}"; do
-  case "$flag" in
+DB=""; E2E=""; DOCS=""; ONLY=""; PREPARE=""; WAIVE=""; FINALIZE=""
+shift
+while [[ $# -gt 0 ]]; do
+  case "$1" in
     --db) DB="--db" ;;
     --e2e) E2E=1 ;;
     --docs) DOCS=1 ;;
-    *) echo "unknown flag $flag" >&2; exit 2 ;;
+    --prepare) PREPARE=1 ;;
+    --finalize) FINALIZE=1 ;;
+    --only)
+      shift
+      ONLY="${1:-}"
+      [[ "$ONLY" =~ ^(static|tests|e2e)$ ]] || { echo "--only expects static, tests or e2e" >&2; exit 2; }
+      ;;
+    --waive-e2e)
+      shift
+      WAIVE="${1:-}"
+      [[ -n "$WAIVE" ]] || { echo "--waive-e2e needs a reason" >&2; exit 2; }
+      ;;
+    *) echo "unknown flag $1" >&2; exit 2 ;;
   esac
+  shift
 done
 
 [[ -d "$WT" ]] || { echo "no worktree at $WT" >&2; exit 1; }
 cd "$WT"
 git fetch --quiet origin "$BASE"
 
-# The branch may have merged master since its dependencies were installed.
-( pnpm install --frozen-lockfile --prefer-offline && uv sync --all-packages --all-groups --quiet ) > /dev/null 2>&1 \
-  || echo "warning: dependency install failed; results below may be stale"
+# --- recording of parts and verdicts -------------------------------------------------------------------------------
+VERDICT_KINDS=(functionality quality tests)
+head_sha() { git rev-parse HEAD; }
+base_sha() { git rev-parse "origin/$BASE"; }
 
-echo "== issue #$ISSUE, branch $BRANCH, round $(cat "$STATE/rounds" 2>/dev/null || echo '?')"
+# A part counts only for the exact commit and master it ran on.
+part_ok() {
+  [[ "$(sed -n 1p "$STATE/part-$1" 2>/dev/null)" == "$(head_sha)" && "$(sed -n 2p "$STATE/part-$1" 2>/dev/null)" == "$(base_sha)" ]]
+}
+verdict_ok() {
+  [[ "$(sed -n 1p "$STATE/verdict-$1" 2>/dev/null)" == "$(head_sha) PASS" ]]
+}
+
+finalize() {
+  local missing=() part kind
+  for part in static tests e2e; do part_ok "$part" || missing+=("part:$part"); done
+  for kind in "${VERDICT_KINDS[@]}"; do verdict_ok "$kind" || missing+=("verdict:$kind"); done
+  if [[ ${#missing[@]} -gt 0 ]]; then
+    echo "not ready to merge for $(head_sha | cut -c1-8) on master $(base_sha | cut -c1-8): waiting for ${missing[*]}"
+    return 1
+  fi
+  head_sha > "$STATE/reviewed-sha"
+  base_sha > "$STATE/reviewed-base-sha"
+  if grep -qx db "$STATE/part-tests" 2>/dev/null; then touch "$STATE/reviewed-db"; else rm -f "$STATE/reviewed-db"; fi
+  echo "All parts and verdicts passed at $(head_sha | cut -c1-8) with $BASE $(base_sha | cut -c1-8): reviewed-sha recorded. Read nothing more; merge when the PR is open."
+}
+
+if [[ -n "$FINALIZE" ]]; then
+  finalize
+  exit $?
+fi
+
+if [[ -n "$WAIVE" ]]; then
+  printf '%s\n%s\nwaived: %s\n' "$(head_sha)" "$(base_sha)" "$WAIVE" > "$STATE/part-e2e"
+  echo "e2e part waived for $(head_sha | cut -c1-8): $WAIVE"
+  finalize || true
+  exit 0
+fi
+
+# Dependencies are installed once by --prepare (or the first full run); the parts of one review run side by side, and
+# two concurrent installs into the same worktree race.
+if [[ -z "$ONLY" || -n "$PREPARE" ]]; then
+  # The branch may have merged master since its dependencies were installed.
+  ( pnpm install --frozen-lockfile --prefer-offline && uv sync --all-packages --all-groups --quiet ) > /dev/null 2>&1 \
+    || echo "warning: dependency install failed; results below may be stale"
+fi
+
+echo "== issue #$ISSUE, branch $BRANCH, round $(cat "$STATE/rounds" 2>/dev/null || echo '?'), head $(head_sha | cut -c1-8), $BASE $(base_sha | cut -c1-8)"
 echo
 echo "== commits"
 git log --oneline "origin/$BASE..HEAD"
@@ -36,9 +107,12 @@ echo
 echo "== uncommitted"
 git status --short || true
 echo
+[[ -z "$PREPARE" ]] || exit 0
 
 # Mirror the CI environment (.github/workflows/tests.yml): forced color changes CLI help output.
 export FORCE_COLOR=1
+
+want() { [[ -z "$ONLY" || "$ONLY" == "$1" ]]; }
 
 # A private database per review, built like CI's: shim for the supabase-managed schemas, every
 # migration of this branch in order, then `erp modules install --all`. The shared dev database is
@@ -47,7 +121,6 @@ export FORCE_COLOR=1
 DB_BASE="${ORCH_DB_BASE:-postgresql://postgres:postgres@127.0.0.1:54322}"
 REVIEW_DB="erp_review_$ISSUE"
 drop_review_db() { psql "$DB_BASE/postgres" -q -c "drop database if exists $REVIEW_DB with (force)" > /dev/null 2>&1 || true; }
-trap drop_review_db EXIT
 setup_review_db() {
   drop_review_db
   psql "$DB_BASE/postgres" -q -v ON_ERROR_STOP=1 -c "create database $REVIEW_DB" || return 1
@@ -63,6 +136,8 @@ REVIEW_HOST="${DB_BASE#postgresql://postgres:postgres@}"
 export DATABASE_URL="$DB_BASE/$REVIEW_DB"
 export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@$REVIEW_HOST/$REVIEW_DB"
 export WORKER_DATABASE_URL="postgresql://erp_worker:postgres@$REVIEW_HOST/$REVIEW_DB"
+# Only the part that builds the database may drop it again (parts of one ticket run side by side).
+if want tests; then trap drop_review_db EXIT; fi
 failed=0
 check() {
   local name="$1"; shift
@@ -76,37 +151,49 @@ check() {
   fi
 }
 
-check "committed (clean worktree)" test -z "$(git status --porcelain)"
-check "merges cleanly with $BASE" git merge-tree --write-tree HEAD "origin/$BASE"
-check "pyproject files valid and lock current after merging $BASE" "$SKILL_DIR/scripts/check-merged-files.sh" "$BASE"
-check "ruff" uv run --all-packages --all-groups ruff check .
-check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
-check "mypy" uv run --all-packages --all-groups mypy packages apps tools
-check "private database (all migrations from scratch + modules install)" setup_review_db
-if [[ "$DB" == "--db" ]]; then
-  # The branch's own stack first: pytest then also runs the storage integration tests against the stack's private
-  # RustFS (S3_TEST_ENDPOINT). Never another project's S3 on this machine.
-  check "branch stack up (migrations applied, modules installed, private RustFS)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
-  if [[ -f "$STATE/stack.env" ]]; then
-    while IFS='=' read -r key value; do
-      case "$key" in S3_ENDPOINT_URL|S3_TEST_ENDPOINT|S3_BUCKET|S3_ACCESS_KEY|S3_SECRET_KEY|S3_REGION) export "$key=$value" ;; esac
-    done < "$STATE/stack.env"
+if want static; then
+  check "committed (clean worktree)" test -z "$(git status --porcelain)"
+  check "merges cleanly with $BASE" git merge-tree --write-tree HEAD "origin/$BASE"
+  check "pyproject files valid and lock current after merging $BASE" "$SKILL_DIR/scripts/check-merged-files.sh" "$BASE"
+  check "ruff" uv run --all-packages --all-groups ruff check .
+  check "ruff format" uv run --all-packages --all-groups ruff format --check packages apps tools modules
+  check "mypy" uv run --all-packages --all-groups mypy packages apps tools
+  check "typecheck" pnpm typecheck
+  check "theme up to date" pnpm --filter @justerp/ui build:theme --check
+  check "licenses" uv run --all-packages --all-groups python tools/license-check/check_licenses.py
+  if [[ -n "$DOCS" ]]; then
+    check "docs build" pnpm --filter @justerp/docs build
   fi
 fi
-check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests apps/worker/tests tools/erp-cli/tests tools/ci -q
-# Every module's own tests too, one run per module like CI (test file names repeat across modules, so a single
-# run cannot collect them): a module test broken by a core change must not slip through.
-for module_tests in $(ls -d modules/*/tests 2>/dev/null); do
-  check "pytest ($module_tests)" uv run --all-packages --all-groups pytest "$module_tests" -q
-done
-check "typecheck" pnpm typecheck
-check "unit tests" pnpm test:unit
-check "theme up to date" pnpm --filter @justerp/ui build:theme --check
-check "licenses" uv run --all-packages --all-groups python tools/license-check/check_licenses.py
-if [[ -n "$DOCS" ]]; then
-  check "docs build" pnpm --filter @justerp/docs build
+
+if want tests; then
+  check "private database (all migrations from scratch + modules install)" setup_review_db
+  if [[ "$DB" == "--db" ]]; then
+    # The branch's own stack first: pytest then also runs the storage integration tests against the stack's private
+    # RustFS (S3_TEST_ENDPOINT). Never another project's S3 on this machine.
+    check "branch stack up (migrations applied, modules installed, private RustFS)" "$SKILL_DIR/scripts/branch-stack.sh" up "$ISSUE"
+    if [[ -f "$STATE/stack.env" ]]; then
+      while IFS='=' read -r key value; do
+        case "$key" in S3_ENDPOINT_URL|S3_TEST_ENDPOINT|S3_BUCKET|S3_ACCESS_KEY|S3_SECRET_KEY|S3_REGION) export "$key=$value" ;; esac
+      done < "$STATE/stack.env"
+    fi
+  fi
+  check "pytest" uv run --all-packages --all-groups pytest packages/erp-core/tests packages/erp-remote-sdk/tests apps/api/tests apps/mcp/tests apps/worker/tests tools/erp-cli/tests tools/ci -q
+  # Every module's own tests too, one run per module like CI (test file names repeat across modules, so a single
+  # run cannot collect them): a module test broken by a core change must not slip through.
+  for module_tests in $(ls -d modules/*/tests 2>/dev/null); do
+    check "pytest ($module_tests)" uv run --all-packages --all-groups pytest "$module_tests" -q
+  done
+  check "unit tests" pnpm test:unit
+  if [[ "$DB" == "--db" ]]; then
+    # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
+    # start and incrementally afterwards, the modules are installed, and pgTAP runs against a real auth schema.
+    # The shared dev stack is never touched.
+    check "pgTAP (branch stack)" "$SKILL_DIR/scripts/branch-stack.sh" test "$ISSUE"
+  fi
 fi
-if [[ -n "$E2E" ]]; then
+
+if want e2e && { [[ -n "$E2E" ]] || [[ "$ONLY" == "e2e" ]]; }; then
   # Its own port (the same one serve.sh uses), so it neither needs the dev server stopped nor collides with
   # an agent's e2e run on 5173.
   read -r E2E_PORT _ <<<"$(ports "$ISSUE")"
@@ -117,18 +204,23 @@ if [[ -n "$E2E" ]]; then
   done
   check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 PLAYWRIGHT_PORT=$E2E_PORT pnpm exec playwright test --workers=\${ORCH_E2E_WORKERS:-3}"
 fi
-if [[ "$DB" == "--db" ]]; then
-  # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
-  # start and incrementally afterwards, the modules are installed, and pgTAP runs against a real auth schema.
-  # The shared dev stack is never touched.
-  check "pgTAP (branch stack)" "$SKILL_DIR/scripts/branch-stack.sh" test "$ISSUE"
-fi
 
 echo
+if [[ -n "$ONLY" ]]; then
+  if [[ "$failed" == 0 ]]; then
+    { head_sha; base_sha; [[ "$DB" == "--db" && "$ONLY" == "tests" ]] && echo db || true; } > "$STATE/part-$ONLY"
+    echo "Part '$ONLY' passed at $(head_sha | cut -c1-8)."
+    finalize || true
+  else
+    rm -f "$STATE/part-$ONLY" "$STATE/reviewed-sha" "$STATE/reviewed-base-sha" "$STATE/reviewed-db"
+    echo "Part '$ONLY' FAILED."
+  fi
+  exit "$failed"
+fi
 if [[ "$failed" == 0 ]]; then
   # Recorded so merge.sh --local-green can tell that exactly this commit, on top of this master, passed.
-  git rev-parse HEAD > "$STATE/reviewed-sha"
-  git rev-parse "origin/$BASE" > "$STATE/reviewed-base-sha"
+  head_sha > "$STATE/reviewed-sha"
+  base_sha > "$STATE/reviewed-base-sha"
   [[ "$DB" == "--db" ]] && touch "$STATE/reviewed-db" || rm -f "$STATE/reviewed-db"
   echo "All checks passed. Now read the full diff: git -C $WT diff origin/$BASE...HEAD"
 else
