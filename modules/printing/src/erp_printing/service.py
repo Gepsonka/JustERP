@@ -8,10 +8,11 @@ semantics:
 - :func:`build_template_context` is the exact variable set a template
   sees: the permission-filtered ``doc`` snapshot, ``format`` facts,
   ``tenant`` facts, and nothing else.
-- :func:`enqueue_render_job` writes the pgmq message the worker runner
-  understands (``{"handler", "tenant_id", "payload", "attempts"}`` on the
-  ``long`` queue), mirroring ``erp_worker.runner.enqueue_job`` without
-  importing the worker package (the API image never depends on it).
+- :func:`emit_render_requested` writes the transactional outbox row that
+  wakes the worker (``ARCHITECTURE.md`` §13.1): the API runs as
+  ``erp_engine``, which cannot touch pgmq directly, so the handoff goes
+  through ``events.outbox`` in the same transaction as the job row — a
+  rollback discards both, and the dispatcher redelivers at least once.
 - :func:`claim_job` / :func:`finish_job` / :func:`fail_job` serialize the
   worker side: exactly one render per idempotent triple.
 """
@@ -30,14 +31,12 @@ from erp_printing.sandbox import render_html_async
 
 __all__ = [
     "MAX_SNAPSHOT_BYTES",
-    "PDF_QUEUE",
-    "RENDER_JOB_NAME",
-    "EnqueueResult",
+    "RENDER_EVENT_TYPE",
     "PrintJobState",
     "build_template_context",
     "claim_job",
     "download_url_for_job",
-    "enqueue_render_job",
+    "emit_render_requested",
     "fail_job",
     "finish_job",
     "load_format_for_render",
@@ -49,11 +48,10 @@ __all__ = [
     "wrap_document_html",
 ]
 
-#: Queue for PDF renders: slow work stays off the request queues (§13.3).
-PDF_QUEUE: Final[str] = "long"
-
-#: Job name the worker registers (module namespaced, §13.3).
-RENDER_JOB_NAME: Final[str] = "printing.render_pdf"
+#: Custom outbox event that wakes the worker for a queued print job.
+#: Custom events route to the ``default`` queue (§13.3); the runner
+#: dedupes redeliveries by the outbox row id (``event_id``).
+RENDER_EVENT_TYPE: Final[str] = "printing.render_requested"
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the job row.
@@ -74,13 +72,6 @@ class PrintJobState:
     format_version: int
     snapshot: dict[str, Any]
     requested_by: UUID | None
-
-
-@dataclass(frozen=True, slots=True)
-class EnqueueResult:
-    """What ``pgmq.send`` returned for the render message."""
-
-    pgmq_msg_id: int
 
 
 def wrap_document_html(
@@ -159,7 +150,7 @@ async def load_format_for_render(
     another tenant (the caller maps it to 404).
     """
     row = await connection.fetchrow(
-        "SELECT id, entity_key, title, template, header_html, footer_html,"
+        "SELECT id, name, entity_key, title, template, header_html, footer_html,"
         " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
         " margin_left_mm, margin_right_mm, is_default, disabled, is_system,"
         " template_version, version"
@@ -255,30 +246,23 @@ def download_url_for_job(
     return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)
 
 
-async def enqueue_render_job(
-    connection: Any, *, tenant_id: UUID, job_id: UUID, delay_seconds: int = 0
-) -> EnqueueResult:
-    """Enqueue ``printing.render_pdf`` for ``job_id`` on the ``long`` queue.
+async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:
+    """Emit the wake-up event for a queued print job (same transaction).
 
-    Same body shape as ``erp_worker.runner.enqueue_job`` (which lives in
-    the worker package the API never imports): the runner calls
-    ``render_pdf(ctx, job_id=...)`` inside the job's tenant context.
+    The row lands in ``events.outbox`` next to the job row: commit makes
+    both visible, rollback discards both. Returns the outbox row id (the
+    runner's ``event_id`` for idempotent redelivery).
     """
-    body = {
-        "handler": RENDER_JOB_NAME,
-        "tenant_id": str(tenant_id),
-        "payload": {"args": [], "kwargs": {"job_id": str(job_id)}},
-        "attempts": 0,
-    }
-    msg_id = await connection.fetchval(
-        "SELECT pgmq.send($1::text, $2::jsonb, $3::integer)",
-        PDF_QUEUE,
-        json.dumps(body),
-        delay_seconds,
+    from erp_core.outbox import emit_event
+
+    return await emit_event(
+        connection,
+        tenant_id=tenant_id,
+        event_type=RENDER_EVENT_TYPE,
+        payload={"job_id": str(job_id)},
+        entity_key="printing.PrintJob",
+        document_id=job_id,
     )
-    if msg_id is None:
-        raise RuntimeError(f"pgmq.send returned no message id for print job {job_id}")
-    return EnqueueResult(pgmq_msg_id=int(msg_id))
 
 
 async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJobState | None:
@@ -297,7 +281,18 @@ async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJ
     )
     if row is None:
         return None
-    snapshot = row["document_snapshot"]
+    # asyncpg delivers jsonb as text (like ``meta`` rows in the compiler):
+    # coerce before handing the snapshot to the template.
+    raw_snapshot = row["document_snapshot"]
+    if isinstance(raw_snapshot, str):
+        try:
+            snapshot: dict[str, Any] = json.loads(raw_snapshot)
+        except json.JSONDecodeError:
+            snapshot = {}
+    elif isinstance(raw_snapshot, dict):
+        snapshot = dict(raw_snapshot)
+    else:
+        snapshot = {}
     return PrintJobState(
         id=row["id"],
         tenant_id=row["tenant_id"],
@@ -307,7 +302,7 @@ async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJ
         document_id=row["document_id"],
         document_version=row["document_version"] or 1,
         format_version=row["format_version"] or 1,
-        snapshot=dict(snapshot) if isinstance(snapshot, dict) else {},
+        snapshot=snapshot,
         requested_by=row["requested_by"],
     )
 

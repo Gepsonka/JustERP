@@ -26,7 +26,7 @@ DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
   <tr><td>Phone</td><td>{{ doc.phone|default('') }}</td></tr>
   <tr><td>Status</td><td>{{ doc.status }}</td></tr>
 </table>
-{% if doc.notes %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
+{% if doc.notes|default('') %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
 """
 
 DEFAULT_CUSTOMER_HEADER: Final[str] = """<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"""

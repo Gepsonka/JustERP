@@ -18,6 +18,7 @@ never delete.
 from __future__ import annotations
 
 import json
+import uuid
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -45,7 +46,7 @@ from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     build_template_context,
     download_url_for_job,
-    enqueue_render_job,
+    emit_render_requested,
     load_format_for_render,
     page_options_from_format,
     snapshot_size_ok,
@@ -228,23 +229,23 @@ def _row_to_out(row: Any) -> PrintFormatOut:
     )
 
 
-async def _load_format_or_404(tx: TransactionContext, format_id: UUID) -> Any:
+async def _load_format_or_404(tx: TransactionContext, ctx: CurrentContext, format_id: UUID) -> Any:
     try:
         return await load_format_for_render(
-            tx.connection, tenant_id=UUID(tx.tenant_id), format_id=format_id
+            tx.connection, tenant_id=UUID(ctx.tenant_id), format_id=format_id
         )
     except LookupError as exc:
         raise errors.NotFound(f"unknown print format {format_id}") from exc
 
 
 async def _clear_other_defaults(
-    tx: TransactionContext, *, entity_key: str, keep_id: UUID
+    tx: TransactionContext, ctx: CurrentContext, *, entity_key: str, keep_id: UUID
 ) -> None:
     await tx.connection.execute(
         "UPDATE printing.print_format SET is_default = false, modified_at = now(),"
         " version = version + 1 WHERE tenant_id = $1 AND entity_key = $2"
         " AND id <> $3 AND is_default AND deleted_at IS NULL",
-        UUID(tx.tenant_id),
+        UUID(ctx.tenant_id),
         entity_key,
         keep_id,
     )
@@ -381,7 +382,7 @@ async def list_formats(
     """List the tenant's print formats, newest first (members may read)."""
     _ = ctx
     clauses = ["tenant_id = $1", "deleted_at IS NULL"]
-    params: list[Any] = [UUID(tx.tenant_id)]
+    params: list[Any] = [UUID(ctx.tenant_id)]
     if entity:
         clauses.append("entity_key = $2")
         params.append(entity)
@@ -411,7 +412,7 @@ async def create_format(ctx: WriteFormat, tx: TransactionContext, body: PrintFor
     _check_paper(body.paper_size, body.orientation)
     try:
         compiled, _etag = await get_compiled_entity(
-            tx, tenant_id=UUID(tx.tenant_id), entity_key=body.entity
+            tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity
         )
     except errors.NotFound as exc:
         raise errors.ValidationError(f"unknown entity {body.entity!r}") from exc
@@ -422,12 +423,12 @@ async def create_format(ctx: WriteFormat, tx: TransactionContext, body: PrintFor
             " template, header_html, footer_html, paper_size, orientation,"
             " margin_top_mm, margin_bottom_mm, margin_left_mm, margin_right_mm,"
             " is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, false, false, 1)"
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, false, 1)"
             " RETURNING id, name, entity_key, title, template, header_html, footer_html,"
             " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
             " margin_left_mm, margin_right_mm, is_default, disabled, is_system,"
             " template_version",
-            UUID(tx.tenant_id),
+            UUID(ctx.tenant_id),
             f"PRINTF-{body.title}",
             body.entity,
             body.title,
@@ -441,6 +442,7 @@ async def create_format(ctx: WriteFormat, tx: TransactionContext, body: PrintFor
             body.margin_left_mm,
             body.margin_right_mm,
             body.is_default,
+            body.disabled,
         )
     except asyncpg.UniqueViolationError as exc:
         raise errors.ConflictError(
@@ -448,8 +450,8 @@ async def create_format(ctx: WriteFormat, tx: TransactionContext, body: PrintFor
         ) from exc
     assert row is not None
     if body.is_default:
-        await _clear_other_defaults(tx, entity_key=body.entity, keep_id=row["id"])
-        row = await _load_format_or_404(tx, row["id"])
+        await _clear_other_defaults(tx, ctx, entity_key=body.entity, keep_id=row["id"])
+        row = await _load_format_or_404(tx, ctx, row["id"])
     return _row_to_out(row)
 
 
@@ -468,7 +470,7 @@ async def format_fields(
     _ = ctx
     try:
         compiled, _etag = await get_compiled_entity(
-            tx, tenant_id=UUID(tx.tenant_id), entity_key=entity
+            tx, tenant_id=UUID(ctx.tenant_id), entity_key=entity
         )
     except errors.NotFound as exc:
         raise errors.NotFound(f"unknown entity {entity!r}") from exc
@@ -493,7 +495,7 @@ async def get_format(
 ) -> PrintFormatOut:
     """Get one format (404 for another tenant's row: RLS scopes the read)."""
     _ = ctx
-    return _row_to_out(await _load_format_or_404(tx, format_id))
+    return _row_to_out(await _load_format_or_404(tx, ctx, format_id))
 
 
 @router.patch(
@@ -507,7 +509,7 @@ async def update_format(
 ) -> PrintFormatOut:
     """Patch a format; template edits bump ``template_version`` (render pins it)."""
     _ = ctx
-    row = await _load_format_or_404(tx, format_id)
+    row = await _load_format_or_404(tx, ctx, format_id)
     updates: dict[str, Any] = {}
     for field in (
         "title",
@@ -552,14 +554,14 @@ async def update_format(
             " template_version",
             *params,
             format_id,
-            UUID(tx.tenant_id),
+            UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
         raise errors.ConflictError("that title is already used for this entity") from exc
     assert updated is not None
     if updates.get("is_default"):
         await _clear_other_defaults(
-            tx, entity_key=str(updated["entity_key"]), keep_id=updated["id"]
+            tx, ctx, entity_key=str(updated["entity_key"]), keep_id=updated["id"]
         )
     return _row_to_out(updated)
 
@@ -575,7 +577,7 @@ async def delete_format(
 ) -> Response:
     """Delete a tenant format (module formats: disable or copy, never delete)."""
     _ = ctx
-    row = await _load_format_or_404(tx, format_id)
+    row = await _load_format_or_404(tx, ctx, format_id)
     if row["is_system"]:
         raise errors.ConflictError(
             "module print formats cannot be deleted: disable them or save an edited copy"
@@ -584,7 +586,7 @@ async def delete_format(
         "UPDATE printing.print_format SET deleted_at = now(), modified_at = now()"
         " WHERE id = $1 AND tenant_id = $2",
         format_id,
-        UUID(tx.tenant_id),
+        UUID(ctx.tenant_id),
     )
     return Response(status_code=204)
 
@@ -616,7 +618,7 @@ async def preview_format(
     """
     _ = ctx
     engine = _engine(ctx, tx, registries)
-    format_row = await _load_format_or_404(tx, format_id)
+    format_row = await _load_format_or_404(tx, ctx, format_id)
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(
             f"format is for {format_row['entity_key']}, not {body.entity}"
@@ -624,7 +626,7 @@ async def preview_format(
     if body.document_id is not None:
         document = await _read_document_snapshot(engine, body.entity, body.document_id)
     elif body.sample:
-        document = await _sample_document(tx, UUID(tx.tenant_id), body.entity)
+        document = await _sample_document(tx, UUID(ctx.tenant_id), body.entity)
     else:
         raise errors.ValidationError("preview needs document_id or sample: true")
     html = await _render_preview_html(engine, format_row, body.entity, document)
@@ -655,7 +657,7 @@ async def render_document(
     instead of rendering twice.
     """
     engine = _engine(ctx, tx, registries)
-    format_row = await _load_format_or_404(tx, format_id)
+    format_row = await _load_format_or_404(tx, ctx, format_id)
     if format_row["disabled"]:
         raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
@@ -669,9 +671,12 @@ async def render_document(
         )
     if not await tx.features.available("printing.render"):
         raise errors.FeatureUnavailable(
-            "PDF rendering is unavailable: file storage (S3) is not configured"
+            "PDF rendering is unavailable: file storage (S3) is not configured",
+            feature="printing.render",
+            provider="printing",
+            reason="s3_not_configured",
         )
-    tenant_id = UUID(tx.tenant_id)
+    tenant_id = UUID(ctx.tenant_id)
     document_version = int(document.get("version") or 1)
     format_version = int(format_row["template_version"] or 1)
     existing = await tx.connection.fetchrow(
@@ -698,7 +703,7 @@ async def render_document(
             " RETURNING id, status, entity_key, document_id, format_id,"
             " format_version, document_version, error, pdf_key, pdf_size",
             tenant_id,
-            f"PRINTJOB-{body.document_id.hex[:8]}",
+            f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex[:8]}",
             format_id,
             body.entity,
             body.document_id,
@@ -724,7 +729,7 @@ async def render_document(
         assert existing is not None
         return await _job_response(tx, existing)
     assert row is not None
-    await enqueue_render_job(tx.connection, tenant_id=tenant_id, job_id=row["id"])
+    await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
     return await _job_response(tx, row)
 
 
@@ -751,35 +756,10 @@ async def get_job(ctx: ReadJob, tx: TransactionContext, job_id: UUID) -> JobOut:
         " document_version, error, pdf_key, pdf_size, requested_by"
         " FROM printing.print_job WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         job_id,
-        UUID(tx.tenant_id),
+        UUID(ctx.tenant_id),
     )
     if row is None:
         raise errors.NotFound(f"unknown print job {job_id}")
     if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
         raise errors.NotFound(f"unknown print job {job_id}")
     return await _job_response(tx, row)
-
-
-@router.get(
-    "/page-options",
-    response_model=dict,
-    summary="Page geometry reference",
-    operation_id="printing_page_options",
-    include_in_schema=False,
-)
-async def page_options_reference(ctx: ReadFormat) -> dict[str, Any]:
-    """Paper sizes the editor offers (kept out of the public schema)."""
-    _ = ctx
-    defaults = PageOptions()
-    return {
-        "paper_sizes": list(_PAPER_SIZES),
-        "orientations": list(_ORIENTATIONS),
-        "defaults": {
-            "paper_size": defaults.paper_size,
-            "orientation": defaults.orientation,
-            "margin_top_mm": defaults.margin_top_mm,
-            "margin_bottom_mm": defaults.margin_bottom_mm,
-            "margin_left_mm": defaults.margin_left_mm,
-            "margin_right_mm": defaults.margin_right_mm,
-        },
-    }

@@ -87,6 +87,12 @@ _DROP_WITH_CONTENT: Final[frozenset[str]] = frozenset(
     {"script", "iframe", "object", "embed", "form", "input", "button", "link", "base", "noscript"}
 )
 
+#: Void elements never have an end tag: dropping them must not touch the
+#: nesting depth, or everything after an ``<input>`` would vanish.
+_VOID_ELEMENTS: Final[frozenset[str]] = frozenset(
+    {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta"}
+)
+
 _ALLOWED_ATTRS: Final[dict[str, frozenset[str]]] = {
     "*": frozenset({"class", "style", "colspan", "rowspan", "align"}),
     "img": frozenset({"src", "alt", "width", "height"}),
@@ -138,7 +144,8 @@ class _Sanitizer(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
         if tag in _DROP_WITH_CONTENT:
-            self._drop_depth += 1
+            if tag not in _VOID_ELEMENTS:
+                self._drop_depth += 1
             return
         if self._drop_depth:
             return

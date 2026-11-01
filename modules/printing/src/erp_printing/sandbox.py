@@ -39,7 +39,21 @@ from decimal import Decimal
 from typing import Any, Final, Mapping
 
 from jinja2 import StrictUndefined
-from jinja2.exceptions import SecurityError, TemplateNotFound, TemplateSyntaxError, UndefinedError
+from jinja2.exceptions import (
+    SecurityError as JinjaSecurityError,
+)
+from jinja2.exceptions import (
+    TemplateAssertionError as JinjaAssertionError,
+)
+from jinja2.exceptions import (
+    TemplateNotFound as JinjaTemplateNotFound,
+)
+from jinja2.exceptions import (
+    TemplateSyntaxError as JinjaSyntaxError,
+)
+from jinja2.exceptions import (
+    UndefinedError as JinjaUndefinedError,
+)
 from jinja2.sandbox import SandboxedEnvironment
 
 __all__ = [
@@ -311,9 +325,11 @@ def _compile(source: str, env: SandboxedEnvironment) -> Any:
         )
     try:
         return env.from_string(source)
-    except TemplateSyntaxError as exc:
+    except JinjaSyntaxError as exc:
         raise TemplateSyntaxError(f"invalid template: {exc}") from exc
-    except SecurityError as exc:
+    except JinjaAssertionError as exc:
+        raise TemplateSecurityError(f"blocked template construct: {exc}") from exc
+    except JinjaSecurityError as exc:
         raise TemplateSecurityError(f"blocked template construct: {exc}") from exc
 
 
@@ -334,17 +350,17 @@ def render_html(
     template = _compile(source, env)
     try:
         rendered = template.render(dict(context))
-    except TemplateSyntaxError as exc:
+    except JinjaSyntaxError as exc:
         raise TemplateSyntaxError(f"invalid template: {exc}") from exc
-    except SecurityError as exc:
+    except JinjaSecurityError as exc:
         raise TemplateSecurityError(f"blocked template construct: {exc}") from exc
-    except TemplateNotFound as exc:
+    except JinjaTemplateNotFound as exc:
         # No loader is configured, so include/extends/import can only
         # point at server files: report them as blocked, not missing.
         raise TemplateSecurityError(
             f"template loading is disabled (includes cannot reach server files): {exc}"
         ) from exc
-    except UndefinedError as exc:
+    except JinjaUndefinedError as exc:
         raise TemplateRenderError(f"unknown name in template: {exc}") from exc
     except TemplateRenderError:
         raise
