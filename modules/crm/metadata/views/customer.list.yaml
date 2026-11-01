@@ -10,5 +10,6 @@ layout:
       default_sort_direction: desc
     children:
       - column: { id: c_customer_name, field: customer_name }
+      - column: { id: c_kind, field: kind }
       - column: { id: c_email, field: email }
       - column: { id: c_status, field: status }

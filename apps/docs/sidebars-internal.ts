@@ -55,6 +55,12 @@ const sidebars: SidebarsConfig = {
     },
     {
       type: "category",
+      label: "Modules",
+      link: { type: "doc", id: "modules/crm" },
+      items: ["modules/crm"],
+    },
+    {
+      type: "category",
       label: "Performance",
       link: { type: "doc", id: "performance/benchmarks" },
       items: ["performance/benchmarks"],

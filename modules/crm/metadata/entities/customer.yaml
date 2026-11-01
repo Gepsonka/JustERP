@@ -1,4 +1,9 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Customer: promoted company/person master record (issue #47).
+# Tenant-scoped like every CRM entity; the audit trigger and RLS come
+# from core.create_entity_table via the module migrations. Ownership is
+# the standard `owner_id` column: Sales User write grants are `if_owner`
+# (permissions.yaml), so sellers edit only their own customers.
 entity: Customer
 module: crm
 table: crm.customer
@@ -16,6 +21,14 @@ fields:
     in_list_view: true
     in_filter: true
 
+  - name: kind
+    type: select
+    label: Kind
+    options: { choices: [Company, Person] }
+    default: Company
+    in_list_view: true
+    in_filter: true
+
   - name: email
     type: data
     label: Email
@@ -25,6 +38,19 @@ fields:
     type: data
     label: Phone
 
+  - name: tax_id
+    type: data
+    label: Tax ID
+
+  - name: website
+    type: data
+    label: Website
+
+  - name: industry
+    type: data
+    label: Industry
+    in_filter: true
+
   - name: status
     type: select
     label: Status
@@ -32,6 +58,10 @@ fields:
     default: Lead
     in_list_view: true
     in_filter: true
+
+  - name: tags
+    type: data
+    label: Tags
 
   - name: notes
     type: text

@@ -1,15 +1,27 @@
 # yaml-language-server: $schema=../../schemas/module.schema.json
 name: crm
 title: CRM
-version: 0.2.0
+version: 0.3.0
 python_package: erp_crm
+frontend_package: "@justerp/module-crm"
 depends:
   - core >=0.1
 application: true
 category: Sales
 summary: Customer master data and sales pipeline
 icon: Users
+provides:
+  features: [crm.lead_conversion]
 navigation:
   - label: Customers
     icon: Users
     entity: crm.Customer
+  - label: Contacts
+    icon: Contact
+    entity: crm.Contact
+  - label: Leads
+    icon: Target
+    entity: crm.Lead
+  - label: Opportunities
+    icon: Handshake
+    entity: crm.Opportunity

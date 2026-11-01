@@ -1,0 +1,27 @@
+# Lead form view (ARCHITECTURE.md §7.4). The Convert button lives in the
+# form footer slot (`crm.Lead.form.footer`), contributed by the module
+# frontend package — the kernel renders the slot, no kernel change needed.
+view: Lead.form
+entity: crm.Lead
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_lead_name, field: lead_name }
+          - field: { id: f_company, field: company }
+          - field: { id: f_email, field: email }
+          - field: { id: f_phone, field: phone }
+          - field: { id: f_source, field: source }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_notes, field: notes }
+  - tab: { id: tab_conversion, label: Conversion }
+    children:
+      - section: { id: sec_converted, columns: 2 }
+        children:
+          - field: { id: f_converted_customer, field: converted_customer }
+          - field: { id: f_converted_contact, field: converted_contact }
+          - field: { id: f_converted_opportunity, field: converted_opportunity }

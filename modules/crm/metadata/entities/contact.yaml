@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Contact: a person linked to one Customer (issue #47). At most one
+# primary contact per customer: the partial unique index in migration
+# 0002 (`uq_contact_primary_per_customer`) rejects a second primary
+# with a 409, and the engine surfaces it through the single write path.
+entity: Contact
+module: crm
+table: crm.contact
+label: Contact
+submittable: false
+naming:
+  series: "CONT-.#####"
+title_field: contact_name
+search_fields: [name, contact_name, email]
+fields:
+  - name: contact_name
+    type: data
+    label: Contact name
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: role
+    type: data
+    label: Role
+
+  - name: email
+    type: data
+    label: Email
+    in_list_view: true
+
+  - name: phone
+    type: data
+    label: Phone
+
+  - name: is_primary
+    type: check
+    label: Primary contact
+    default: false
+    in_list_view: true
+    in_filter: true
+
+  - name: notes
+    type: text
+    label: Notes

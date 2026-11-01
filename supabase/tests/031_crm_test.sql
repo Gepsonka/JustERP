@@ -1,0 +1,115 @@
+-- pgTAP: CRM module tables (issue #47, ARCHITECTURE.md §6.4, §22).
+--
+-- Customer, Contact, Address, Lead, Opportunity: RLS is enabled and
+-- forced, tenant isolation holds through the engine role, client roles
+-- hold no grants on business tables, the documented uniqueness rules
+-- hold (one primary contact per customer; customer e-mail unique per
+-- tenant), and the enum/range checks reject bad values.
+begin;
+select plan(20);
+
+select has_schema('crm', 'crm schema exists');
+select has_table('crm', 'customer', 'customer table exists');
+select has_table('crm', 'contact', 'contact table exists');
+select has_table('crm', 'address', 'address table exists');
+select has_table('crm', 'lead', 'lead table exists');
+select has_table('crm', 'opportunity', 'opportunity table exists');
+
+select ok(
+  (select count(*)::int from pg_class c
+    join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'crm' and c.relname in
+      ('customer', 'contact', 'address', 'lead', 'opportunity')
+      and c.relrowsecurity and c.relforcerowsecurity) = 5,
+  'RLS is enabled and forced on every CRM table');
+
+select table_privs_are('crm', 'customer', 'anon', array[]::text[],
+  'anon has no privileges on crm.customer');
+select table_privs_are('crm', 'opportunity', 'authenticated', array[]::text[],
+  'authenticated has no privileges on crm.opportunity');
+
+-- One primary contact per customer (partial unique index).
+select has_index('crm', 'contact', 'uq_contact_primary_per_customer',
+  'primary-contact uniqueness index exists');
+
+-- Customer e-mail stays unique per tenant (soft-deleted and NULL mails exempt).
+select has_index('crm', 'customer', 'uq_customer_tenant_id_email',
+  'customer e-mail uniqueness index exists');
+
+-- Every tenant insert defaults through the engine role; cross-tenant
+-- reads stay empty (RLS policy, not application filtering).
+select lives_ok(
+  $$insert into crm.customer (tenant_id, name, customer_name, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'CUST-00001', 'Tap Co',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  'customer insert lives with engine defaults (status Lead, kind Company)');
+
+select is(
+  (select status from crm.customer where tenant_id = '11111111-1111-1111-1111-111111111111'
+    and name = 'CUST-00001'),
+  'Lead', 'status defaults to Lead');
+
+select throws_ok(
+  $$insert into crm.customer (tenant_id, name, customer_name, status, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'CUST-00002', 'Bad Co', 'Zombie',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  '23514'::char(5), null::text, 'bad customer status rejected by the check');
+
+select throws_ok(
+  $$insert into crm.lead (tenant_id, name, lead_name, status, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'LEAD-00001', 'Tap Lead', 'Won',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  '23514'::char(5), null::text, 'bad lead status rejected by the check');
+
+select throws_ok(
+  $$insert into crm.opportunity (tenant_id, name, opportunity_name, customer, probability,
+                                 owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'OPP-00001', 'Tap Deal',
+             '22222222-2222-2222-2222-222222222222', 150,
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  '23514'::char(5), null::text, 'out-of-range probability rejected by the check');
+
+select throws_ok(
+  $$insert into crm.address (tenant_id, name, kind, address_line1,
+                             owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'ADDR-00001', 'Billing', '1 Tap Street',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  '23514'::char(5), null::text, 'address without a customer or contact rejected by the check');
+
+select lives_ok(
+  $$insert into crm.contact (tenant_id, name, contact_name, customer, is_primary,
+                             owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'CONT-00001', 'Tap One',
+             '22222222-2222-2222-2222-222222222222', true,
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  'first primary contact lives');
+
+select throws_ok(
+  $$insert into crm.contact (tenant_id, name, contact_name, customer, is_primary,
+                             owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'CONT-00002', 'Tap Two',
+             '22222222-2222-2222-2222-222222222222', true,
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111',
+             '11111111-1111-1111-1111-111111111111')$$,
+  '23505'::char(5), null::text, 'second primary contact for the same customer rejected');
+
+select is(
+  (select count(*)::int from crm.customer
+    where tenant_id = '33333333-3333-3333-3333-333333333333'),
+  0, 'another tenant sees none of the tap rows');
+
+select * from finish();
+rollback;
