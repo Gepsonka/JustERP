@@ -2114,7 +2114,7 @@ async def test_transfer_jobs_are_tenant_scoped(seed: dict[str, Any], entity: str
 
 @pytest_asyncio.fixture
 async def catalog_members() -> AsyncIterator[dict[str, Any]]:
-    """Two Tenant-Admin members with only the ``core`` flag; no business tables.
+    """Two Tenant-Admin members with only a real module flag; no business tables.
 
     The module catalog tests need tenants plus ``meta`` flags, not the
     ``t99.Widget`` table, so they skip ``ensure_widget`` and stay immune
@@ -2126,7 +2126,7 @@ async def catalog_members() -> AsyncIterator[dict[str, Any]]:
     for tenant in (tenant_a, tenant_b):
         await admin.execute(
             "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-            " VALUES ($1, 'core', 'enabled')",
+            " VALUES ($1, 'crm', 'enabled')",
             tenant["tenant_id"],
         )
     try:
@@ -2161,9 +2161,9 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     """
     admin = await _admin()
     try:
-        # Tenant B drops its core flag; tenant A keeps it.
+        # Tenant B drops its crm flag; tenant A keeps it.
         await admin.execute(
-            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
+            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'crm'",
             catalog_members["tenant_b"]["tenant_id"],
         )
     finally:
@@ -2175,13 +2175,15 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
     assert catalog_a.status_code == 200, catalog_a.text
     assert catalog_b.status_code == 200, catalog_b.text
-    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
-    assert core_a["enabled"] is True
-    assert core_b["enabled"] is False
+    assert all(m["name"] != "core" for m in catalog_a.json())
+    assert all(m["name"] != "core" for m in catalog_b.json())
+    crm_a = next(m for m in catalog_a.json() if m["name"] == "crm")
+    crm_b = next(m for m in catalog_b.json() if m["name"] == "crm")
+    assert crm_a["enabled"] is True
+    assert crm_b["enabled"] is False
 
-    detail_a = await _request(app_a, "GET", "/api/v1/modules/core")
-    detail_b = await _request(app_b, "GET", "/api/v1/modules/core")
+    detail_a = await _request(app_a, "GET", "/api/v1/modules/crm")
+    detail_b = await _request(app_b, "GET", "/api/v1/modules/crm")
     assert detail_a.status_code == 200, detail_a.text
     assert detail_b.status_code == 200, detail_b.text
     assert detail_a.json()["enabled"] is True
@@ -2200,7 +2202,7 @@ async def test_module_enable_disable_are_tenant_scoped(
     try:
         for tenant in (catalog_members["tenant_a"], catalog_members["tenant_b"]):
             await admin.execute(
-                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'crm'",
                 tenant["tenant_id"],
             )
     finally:
@@ -2208,23 +2210,24 @@ async def test_module_enable_disable_are_tenant_scoped(
     app_a = _app_for(catalog_members["tenant_a"])
     app_b = _app_for(catalog_members["tenant_b"])
 
-    enabled = await _request(app_a, "POST", "/api/v1/modules/core/enable", json={})
+    enabled = await _request(app_a, "POST", "/api/v1/modules/crm/enable", json={})
     assert enabled.status_code == 200, enabled.text
-    assert enabled.json()["to_enable"] == ["core"]
+    assert enabled.json()["to_enable"] == ["crm"]
     assert enabled.json()["applied"] is True
 
     catalog_a = await _request(app_a, "GET", "/api/v1/modules")
     catalog_b = await _request(app_b, "GET", "/api/v1/modules")
-    core_a = next(m for m in catalog_a.json() if m["name"] == "core")
-    core_b = next(m for m in catalog_b.json() if m["name"] == "core")
-    assert core_a["enabled"] is True
-    assert core_b["enabled"] is False
+    crm_a = next(m for m in catalog_a.json() if m["name"] == "crm")
+    crm_b = next(m for m in catalog_b.json() if m["name"] == "crm")
+    assert crm_a["enabled"] is True
+    assert crm_b["enabled"] is False
 
-    # Core cannot be disabled; the refusal changes nothing for either tenant.
-    refused = await _request(app_a, "POST", "/api/v1/modules/core/disable", json={})
-    assert refused.status_code == 400, refused.text
-    reread_a = await _request(app_a, "GET", "/api/v1/modules/core")
-    reread_b = await _request(app_b, "GET", "/api/v1/modules/core")
+    # The kernel cannot be enabled or disabled; the refusal changes nothing.
+    for path in ("/api/v1/modules/core/enable", "/api/v1/modules/core/disable"):
+        refused = await _request(app_a, "POST", path, json={})
+        assert refused.status_code in (400, 404), refused.text
+    reread_a = await _request(app_a, "GET", "/api/v1/modules/crm")
+    reread_b = await _request(app_b, "GET", "/api/v1/modules/crm")
     assert reread_a.json()["enabled"] is True
     assert reread_b.json()["enabled"] is False
 
@@ -2244,7 +2247,8 @@ async def test_navigation_is_tenant_scoped(seed: dict[str, Any]) -> None:
             f"/app/{WIDGET}",
         }
         assert all(entry["section"] and entry["label"] for entry in body["navigation"])
-        assert set(body["enabled_modules"]) >= {"core", "t99"}
+        assert set(body["enabled_modules"]) >= {"t99"}
+        assert "core" not in body["enabled_modules"]
         dumped = json.dumps(body)
         assert str(seed["tenant_a"]["tenant_id"]) not in dumped
         assert str(seed["tenant_b"]["tenant_id"]) not in dumped

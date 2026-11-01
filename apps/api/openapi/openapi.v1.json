@@ -7758,7 +7758,7 @@
     },
     "/api/v1/modules/{name}/disable": {
       "post": {
-        "description": "Disable a module, keeping its data so it can be re-enabled.\n\nDisabling previews every enabled module that would also be disabled\n(dependents plus ``auto_install`` bridges whose triggers break) and\nneeds ``force=true`` to proceed while others are affected; ``core``\nis always enabled and cannot be disabled.",
+        "description": "Disable a module, keeping its data so it can be re-enabled.\n\nDisabling previews every enabled module that would also be disabled\n(dependents plus ``auto_install`` bridges whose triggers break) and\nneeds ``force=true`` to proceed while others are affected.",
         "operationId": "disable_module_api_v1_modules__name__disable_post",
         "parameters": [
           {
@@ -8345,7 +8345,7 @@
         ]
       },
       "post": {
-        "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables ``core`` plus the requested modules through the activation\nplanner, creates the admin as a Supabase Auth user through the Auth\nAdmin API, and returns the generated password **once** — it is never\nstored or logged. Re-running with the same slug fails with 409.",
+        "description": "Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).\n\nEnables the requested modules through the activation planner, creates\nthe admin as a Supabase Auth user through the Auth Admin API, and\nreturns the generated password **once** — it is never stored or logged.\nRe-running with the same slug fails with 409. The kernel needs no\nenablement and is never listed.",
         "operationId": "platform_create_tenant_api_v1_platform_tenants_post",
         "requestBody": {
           "content": {

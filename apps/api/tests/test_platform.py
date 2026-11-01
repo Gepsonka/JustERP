@@ -73,12 +73,8 @@ async def platform_env(
     schemas_link = modules_dir.parent / "schemas"
     if not schemas_link.exists():
         schemas_link.symlink_to(repo_root / "schemas", target_is_directory=True)
-    # Scratch modules stand alone (no depends on the real ``core``): the
-    # install job resolves the dependency closure, and a closure reaching
-    # ``core`` would verify the real core migrations against scratch files.
-    # Tenant enable plans still add ``core`` via the planner, which only
-    # needs its manifest present and installed — both true here.
-    _write_scratch_module(modules_dir, "core", depends="")
+    # Scratch modules stand alone with no kernel dependency (§9.11): the
+    # install job resolves the dependency closure without ever naming core.
     _write_scratch_module(modules_dir, "plat_widget", depends="")
     _write_scratch_module(modules_dir, "plat_gadget", depends="depends: [plat_widget]\n")
     monkeypatch.setenv("JUSTERP_MODULES_DIR", str(modules_dir))
@@ -303,13 +299,13 @@ async def test_platform_create_and_get_tenant(platform_env: dict[str, Any]) -> N
     slug = f"plt-{uuid.uuid4().hex[:10]}"
     created = await _create_tenant(app, platform_env, slug)
     assert created["slug"] == slug
-    assert created["enabled_modules"] == ["core"]
+    assert created["enabled_modules"] == []
     assert created["admin_email"] == f"{slug}@example.com"
     assert len(created["admin_password_once"]) >= 16
     # The one-time password is returned once, never stored alongside the tenant.
     detail = (await _request(app, "GET", f"/api/v1/platform/tenants/{slug}")).json()
     assert detail["slug"] == slug
-    assert detail["enabled_modules"] == ["core"]
+    assert detail["enabled_modules"] == []
     assert "admin_password_once" not in detail
     assert "email" not in str(detail)
     listed = (await _request(app, "GET", "/api/v1/platform/tenants")).json()
@@ -382,7 +378,7 @@ async def test_platform_tenant_module_enable_disable(platform_env: dict[str, Any
     conflict = await _request(
         app, "POST", f"/api/v1/platform/tenants/{slug}/modules/core/disable", json={}
     )
-    # ``core`` is always enabled: the shared planner refuses it.
+    # The kernel is never a tenant module: the API refuses it.
     assert conflict.status_code == 400
 
     disable_preview = (
@@ -412,7 +408,8 @@ async def test_platform_modules_catalog(platform_env: dict[str, Any]) -> None:
     _ = platform_env
     body = (await _request(_platform_app(), "GET", "/api/v1/platform/modules")).json()
     by_name = {row["name"]: row for row in body}
-    assert {"core", "plat_widget", "plat_gadget"} <= set(by_name)
+    assert {"plat_widget", "plat_gadget"} <= set(by_name)
+    assert "core" not in by_name
     widget = by_name["plat_widget"]
     assert widget["available_version"] == "1.0.0"
     assert widget["tenants_using"] == 0

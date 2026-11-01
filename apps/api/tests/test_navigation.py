@@ -193,7 +193,9 @@ async def test_admin_sees_both_modules(members: dict[str, Any]) -> None:
         f"/app/{COMPANY}",
         f"/app/{WIDGET}",
     }
-    assert set(body["enabled_modules"]) >= {"core", "t99"}
+    # The kernel is never listed: Company renders without a core entry.
+    assert set(body["enabled_modules"]) >= {"t99"}
+    assert "core" not in body["enabled_modules"]
     # Curated manifest entries carry sections and Lucide icons.
     by_path = {entry["path"]: entry for entry in body["navigation"]}
     assert by_path[f"/app/{COMPANY}"]["section"]
