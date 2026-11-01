@@ -23,7 +23,8 @@ uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests too
 
 ```bash
 pnpm test:unit                                      # Vitest across workspaces
-pnpm e2e                                            # Playwright (Chromium)
+pnpm e2e                                            # Playwright (Chromium, hermetic)
+PILOT_PASSWORD='…' pnpm test:e2e:live                # live pilot flows (real API/DB/UI); see [Pilot tenant](pilot.md)
 ```
 
 A full green run is: `supabase test db`, both pytest invocations, `pnpm

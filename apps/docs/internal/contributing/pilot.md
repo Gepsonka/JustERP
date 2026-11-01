@@ -27,22 +27,39 @@ HTTP API.
 
 ## Creating the fixture tenant
 
-Pytest imports `apps/api/tests/pilot_fixture.py` (helpers only; each
-`test_pilot_*.py` defines its own per-test `pilot` fixture so masters
-stay isolated). The live stack uses the same steps through
-`apps/api/tests/pilot_seed.py`, which prints nothing secret:
+Pytest imports `apps/api/tests/pilot_fixture.py` (shared `create`,
+`transition`, `bin_qty`, `app_for_role` from `PILOT_ROLE_GRANTS`, and a
+`pilot_tenant` context manager; each `test_pilot_*.py` defines a thin
+per-test `pilot` fixture over it so masters stay isolated). The live
+stack uses the same steps through `apps/api/tests/pilot_seed.py`,
+which prints nothing secret. Bring up a stack the same way CI does,
+then read its env (keys masked, never logged):
 
 ```bash
-set -a; . ./.stack.env; set +a
+supabase start -x studio,storage-api,imgproxy,mailpit,postgres-meta,edge-runtime,logflare,vector,supavisor
+supabase migration up --local
+STATUS="$(supabase status -o env)"
+# parse ANON_KEY / SERVICE_ROLE_KEY / API_URL from $STATUS, mask them,
+# and export SUPABASE_* / DATABASE_URL / ENGINE_DATABASE_URL plus
+# JWT_JWKS_URL=$API_URL/auth/v1/.well-known/jwks.json,
+# JWT_ISS=$API_URL/auth/v1, JWT_AUD=authenticated (see the pilot CI job).
+```
+
+Seed one tenant (password via env only, never printed, logged or written):
+
+```bash
 export PILOT_PASSWORD='…'  # one password for every pilot user, never logged
 uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --out /tmp/pilot.json
+# delete it again (the Playwright global teardown does this automatically):
+uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --cleanup
 ```
 
 The summary JSON carries only non-secret ids (slug, tenant id, user
 emails, master and warehouse ids). Flow users hold the stock-role
-composition the permission matrix needs (for example Sales User plus
-Stock User); Stock User and Director stay single-role for the negative
-cases.
+composition the permission matrix needs (Sales Manager and Purchase
+Manager carry Stock Manager, so they can cancel a posted delivery or
+receipt; sellers and buyers carry Stock User, which suffices to post).
+Stock User and Director stay single-role for the negative cases.
 
 ## Running the flows
 
@@ -59,7 +76,7 @@ Live Playwright (real API, database and UI, no mocks):
 
 ```bash
 export PILOT_PASSWORD='…'  # one password for every pilot user, never logged
-pnpm test:e2e:live  # ports default to 5258/5958; override with PLAYWRIGHT_PORT / PLAYWRIGHT_API_PORT
+pnpm test:e2e:live  # ports default to 5258 (web) / 8158 (API); override with PLAYWRIGHT_PORT / PLAYWRIGHT_API_PORT
 ```
 
 The config, global setup and spec helpers share one `stackEnv()`
