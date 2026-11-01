@@ -639,7 +639,10 @@ function FormBody({
   // else freezes once the document leaves Draft. Cancelled documents
   // freeze entirely (the server rejects every change but amend).
   const allowOnSubmit = useMemo(
-    () => new Set(meta.fields.filter((field) => field.allow_on_submit === true).map((field) => field.name)),
+    () =>
+      new Set(
+        meta.fields.filter((field) => field.allow_on_submit === true).map((field) => field.name),
+      ),
     [meta],
   );
   const lock = useMemo<WorkflowLock>(() => {
@@ -690,7 +693,12 @@ function FormBody({
    */
   async function runDocAction(
     action: string,
-    options?: { comment?: string; idempotencyKey?: string; successMessage?: string; versionOverride?: number },
+    options?: {
+      comment?: string;
+      idempotencyKey?: string;
+      successMessage?: string;
+      versionOverride?: number;
+    },
   ): Promise<Document | null> {
     const actionVersion = options?.versionOverride ?? currentVersion;
     if (documentId === null || actionVersion === null) return null;
@@ -724,7 +732,8 @@ function FormBody({
       void queryClient.invalidateQueries({
         queryKey: activityKeys.comments(entity, documentId),
       });
-      const doneMessage = options?.successMessage ?? t("form.lifecycle.transition_done", { action });
+      const doneMessage =
+        options?.successMessage ?? t("form.lifecycle.transition_done", { action });
       pushToast({ title: doneMessage, variant: "success" });
       setAnnouncement(doneMessage);
       await reloadDocument();
@@ -750,7 +759,12 @@ function FormBody({
       setServerError(t("form.lifecycle.network_failed"));
       const comment = options?.comment;
       const successMessage = options?.successMessage;
-      setRetryAction(() => () => runDocAction(action, { comment, idempotencyKey: key, successMessage }).then(() => undefined));
+      setRetryAction(
+        () => () =>
+          runDocAction(action, { comment, idempotencyKey: key, successMessage }).then(
+            () => undefined,
+          ),
+      );
       return null;
     } finally {
       actionInFlight.current = false;
@@ -767,7 +781,10 @@ function FormBody({
    * unsaved changes first (one explicit step), cancel posts an optional
    * reason as a comment, amend navigates to the created draft.
    */
-  async function onLifecycleAction(action: LifecycleActionName, options?: { reason?: string }): Promise<void> {
+  async function onLifecycleAction(
+    action: LifecycleActionName,
+    options?: { reason?: string },
+  ): Promise<void> {
     if (documentId === null || currentVersion === null) {
       setServerError(t("form.lifecycle.no_version"));
       return;
@@ -1022,9 +1039,7 @@ function FormBody({
           )}
           {/* Document lifecycle (§11): the engine-managed state badge.
               The workflow state keeps its own badge next to it. */}
-          {isSubmittable && lifecycleStatus !== null && (
-            <DocStatusBadge status={lifecycleStatus} />
-          )}
+          {isSubmittable && lifecycleStatus !== null && <DocStatusBadge status={lifecycleStatus} />}
           {statusValue !== null && (
             <StatusBadge
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
@@ -1136,7 +1151,10 @@ function FormBody({
         </div>
       )}
       {serverError !== null && (
-        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
+        <div
+          role="alert"
+          className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+        >
           <p className="min-w-0 flex-1 basis-48">{serverError}</p>
           {retryAction !== null && (
             <Button type="button" variant="outline" size="sm" onClick={() => void retryAction()}>
@@ -1146,12 +1164,7 @@ function FormBody({
         </div>
       )}
       {/* Action results are announced to assistive tech (issue 272). */}
-      <p
-        aria-live="polite"
-        role="status"
-        data-testid="lifecycle-announcement"
-        className="sr-only"
-      >
+      <p aria-live="polite" role="status" data-testid="lifecycle-announcement" className="sr-only">
         {announcement}
       </p>
       {/* Single mount: stacks below the form on narrow screens, sits beside

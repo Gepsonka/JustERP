@@ -83,10 +83,10 @@ interface OrderState {
   actions: ActionCall[];
   comments: Record<string, unknown>[];
   /** Fail the next action once: an HTTP failure or a network error. */
-  failNextAction?: { status: number; body: unknown } | "network";
+  failNextAction?: { status: number; body: Record<string, unknown> } | "network";
 }
 
-function json(status: number, body: unknown): HttpResponse {
+function json(status: number, body: Record<string, unknown>) {
   return HttpResponse.json(body, { status });
 }
 
@@ -101,9 +101,7 @@ function useOrderBackend(
   const meta = options?.meta ?? orderMeta();
   server.use(
     http.get(`/api/v1/meta/${ENTITY}`, () => HttpResponse.json(meta)),
-    http.get(`/api/v1/meta/${ENTITY}/views/form`, () =>
-      HttpResponse.json(orderFormView),
-    ),
+    http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(orderFormView)),
     http.get(`/api/v1/resource/${ENTITY}`, () =>
       HttpResponse.json({ items: state.records, next_cursor: null }),
     ),
@@ -206,15 +204,9 @@ function useOrderBackend(
     http.get(`/api/v1/resource/${ENTITY}/:id/comments`, () =>
       HttpResponse.json({ items: [], next_cursor: null }),
     ),
-    http.get(`/api/v1/resource/${ENTITY}/:id/mentionable`, () =>
-      HttpResponse.json({ items: [] }),
-    ),
+    http.get(`/api/v1/resource/${ENTITY}/:id/mentionable`, () => HttpResponse.json({ items: [] })),
     ...(options?.sharesForbidden === true
-      ? [
-          http.get("/api/v1/shares", () =>
-            json(403, { title: `${ENTITY}: 'share' not allowed` }),
-          ),
-        ]
+      ? [http.get("/api/v1/shares", () => json(403, { title: `${ENTITY}: 'share' not allowed` }))]
       : []),
   );
 }
@@ -311,7 +303,7 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     expect(await screen.findByText("Submit CUST-00001?")).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Submit", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     expect(await findToast("Submitted.")).toBeInTheDocument();
   });
@@ -323,7 +315,7 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
-    await user.click(await screen.findByRole("button", { name: "Submit", exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
     await screen.findByText("Submitted");
 
     await waitFor(() => {
@@ -348,7 +340,7 @@ describe("<FormView> document lifecycle", () => {
     // The dialog names the save-then-submit step explicitly.
     expect(await screen.findByText(/will be saved first/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole("button", { name: "Submit", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Submit" }));
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     await waitFor(() => {
       expect(state.actions).toHaveLength(1);
@@ -390,9 +382,7 @@ describe("<FormView> document lifecycle", () => {
 
     await user.click(screen.getByRole("button", { name: "Create amendment" }));
     expect(await findToast("Amendment created.")).toBeInTheDocument();
-    expect(screen.getByTestId("lifecycle-announcement")).toHaveTextContent(
-      "Amendment created.",
-    );
+    expect(screen.getByTestId("lifecycle-announcement")).toHaveTextContent("Amendment created.");
     await waitFor(() => {
       expect(state.actions).toHaveLength(1);
     });
@@ -410,7 +400,9 @@ describe("<FormView> document lifecycle", () => {
     expect(screen.getByRole("textbox", { name: "Customer name" })).toBeDisabled();
     expect(screen.getByRole("textbox", { name: "Phone" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "Notes" })).toBeDisabled();
-    expect(screen.getAllByText(/only fields the metadata allows to change/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/only fields the metadata allows to change/).length).toBeGreaterThan(
+      0,
+    );
     // Saving an allow_on_submit field still works.
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
@@ -435,7 +427,7 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     // Someone else saves first: the submit now carries a stale version.
     (state.records[0] as Record<string, unknown>)["version"] = 9;
-    await user.click(await screen.findByRole("button", { name: "Submit", exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(
       await screen.findByRole("alertdialog", { name: /changed by someone else/i }),
@@ -460,7 +452,7 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
-    await user.click(await screen.findByRole("button", { name: "Submit", exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(await screen.findByText("Too short.")).toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
@@ -474,7 +466,7 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
-    await user.click(await screen.findByRole("button", { name: "Submit", exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
@@ -494,7 +486,7 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
-    const confirm = await screen.findByRole("button", { name: "Submit", exact: true });
+    const confirm = await screen.findByRole("button", { name: "Submit" });
     await user.click(confirm);
     await user.click(confirm);
 
@@ -525,7 +517,7 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await user.click(await screen.findByRole("button", { name: "Submit" }));
-    await user.click(await screen.findByRole("button", { name: "Submit", exact: true }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(await screen.findByText(/not allowed/)).toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();

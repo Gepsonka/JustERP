@@ -9,9 +9,10 @@ feature. Ticket numbers refer to the JustERP issue tracker.
 
 ## Document lifecycle
 
-- **Submit, cancel, and amend** — no shipped record type uses the
-  draft/submitted lifecycle yet; Customers and Companies save directly.
-  Full lifecycle support, including the workflow engine, is ticket #44.
+- **Module-contributed action buttons** — Submit, Cancel and Amend
+  work from the generic form for every submittable document type, as do
+  approval-flow transitions. Extra per-module action buttons beyond the
+  lifecycle are a planned extension point (ticket #273).
 
 ## Administration
 

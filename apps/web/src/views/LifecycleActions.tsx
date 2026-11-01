@@ -176,7 +176,9 @@ export function LifecycleButtons({
   }
 
   const submitDisabledReason =
-    hasValidationErrors && docstatus === 0 ? t("form.lifecycle.submit_disabled_invalid") : undefined;
+    hasValidationErrors && docstatus === 0
+      ? t("form.lifecycle.submit_disabled_invalid")
+      : undefined;
   const showSubmit = docstatus === 0;
   const showCancel = docstatus === 1;
   const showAmend = docstatus === 2;
@@ -207,13 +209,7 @@ export function LifecycleButtons({
     </Button>
   ) : null;
   const amendButton = showAmend ? (
-    <Button
-      type="button"
-      variant="outline"
-      size="sm"
-      disabled={busy}
-      onClick={() => open("amend")}
-    >
+    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => open("amend")}>
       <Copy className="size-4" aria-hidden="true" />
       {t("form.lifecycle.amend")}
     </Button>
@@ -223,10 +219,7 @@ export function LifecycleButtons({
     (showSubmit ? 1 : 0) + (showCancel ? 1 : 0) + (showAmend ? 1 : 0) > 0 ? (
       <>
         {showSubmit && (
-          <DropdownMenuItem
-            disabled={busy || hasValidationErrors}
-            onSelect={() => open("submit")}
-          >
+          <DropdownMenuItem disabled={busy || hasValidationErrors} onSelect={() => open("submit")}>
             {t("form.lifecycle.submit")}
           </DropdownMenuItem>
         )}
@@ -245,7 +238,10 @@ export function LifecycleButtons({
 
   return (
     <>
-      <div className="hidden flex-wrap items-center gap-2 sm:flex" aria-label={t("form.lifecycle.actions_label")}>
+      <div
+        className="hidden flex-wrap items-center gap-2 sm:flex"
+        aria-label={t("form.lifecycle.actions_label")}
+      >
         {submitButton}
         {cancelButton}
         {amendButton}

@@ -13,7 +13,7 @@ export const SHARED_VERSIONS: Record<string, string> = {
   react: "19.3.1",
   "react-dom": "19.3.1",
   "react-dom/client": "19.3.1",
-  "react-router": "5.3.4",
+  "react-router": "7.18.5",
   "react-router-dom": "7.18.5",
   "react/jsx-runtime": "19.3.1",
 };

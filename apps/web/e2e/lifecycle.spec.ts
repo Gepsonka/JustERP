@@ -169,7 +169,9 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/resource/**", async (route) => {
     const url = new URL(route.request().url());
-    const match = url.pathname.match(/\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/);
+    const match = url.pathname.match(
+      /\/api\/v1\/resource\/(.+?)(?:\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?)?$/,
+    );
     const entity = match?.[1] ?? "";
     const id = match?.[2] ?? null;
     const sub = match?.[3] ?? null;
