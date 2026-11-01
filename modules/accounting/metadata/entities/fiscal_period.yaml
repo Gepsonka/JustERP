@@ -44,5 +44,6 @@ fields:
     type: check
     label: Closed
     default: false
+    read_only: true
     in_list_view: true
     in_filter: true

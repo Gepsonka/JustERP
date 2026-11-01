@@ -64,16 +64,22 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
         )
         yield {"tenant_id": tenant_id, "user_id": user_id}
     finally:
-        for table in (
-            "gl_entry",
-            "gl_entry_balance",
-            "journal_entry_line",
-            "journal_entry",
-            "fiscal_period",
-            "fiscal_year",
-            "account",
-        ):
-            await admin.execute(f"DELETE FROM accounting.{table} WHERE tenant_id = $1", tenant_id)
+        # Superuser cleanup with row triggers disabled: posted accounts
+        # and child accounts guard their deletes by design.
+        async with admin.transaction():
+            await admin.execute("SET LOCAL session_replication_role = 'replica'")
+            for table in (
+                "gl_entry",
+                "gl_entry_balance",
+                "journal_entry_line",
+                "journal_entry",
+                "fiscal_period",
+                "fiscal_year",
+                "account",
+            ):
+                await admin.execute(
+                    f"DELETE FROM accounting.{table} WHERE tenant_id = $1", tenant_id
+                )
         await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
@@ -195,6 +201,12 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
                 " WHERE module = 'accounting' ORDER BY filename"
             )
         ]
-        assert applied == ["0001_init.sql", "0002_sides.sql", "0003_closing_guard.sql"]
+        assert applied == [
+            "0001_init.sql",
+            "0002_sides.sql",
+            "0003_closing_guard.sql",
+            "0004_constraints.sql",
+            "0005_guards.sql",
+        ]
     finally:
         await admin.close()

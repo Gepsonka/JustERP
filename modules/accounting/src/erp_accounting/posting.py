@@ -47,6 +47,23 @@ JOURNAL_ENTRY: Final = "accounting.JournalEntry"
 JOURNAL_ENTRY_LINE: Final = "accounting.JournalEntryLine"
 GL_ENTRY: Final = "accounting.GLEntry"
 
+#: Most legs one voucher may carry (issue #59 review): the deferred
+#: balance trigger re-aggregates the voucher per inserted row, so an
+#: unbounded voucher degrades toward O(n^2) at commit. A thousand
+#: balanced legs commit in a fraction of a second; anything larger is
+#: refused with a clear error instead of a slow commit.
+MAX_VOUCHER_LINES: Final = 1000
+
+#: Outer sane bound on every amount (numeric(20,4)-style, issue #59
+#: review): below 1e16 in absolute value, mirrored by CHECK constraints
+#: so the database holds the bound whatever code posts the rows.
+MAX_AMOUNT: Final = Decimal("10000000000000000")
+
+#: Decimal places assumed when no currency resolves one (issue #59
+#: review): the currency's own places win whenever masterdata names
+#: them, otherwise base legs carry at most two.
+DEFAULT_PLACES: Final = 2
+
 
 @dataclass(frozen=True, slots=True)
 class JournalLine:
@@ -117,6 +134,86 @@ def _coerce_decimal(value: Any, *, where: str, field: str) -> Decimal:
     return result
 
 
+async def _currency_places(
+    connection: asyncpg.Connection, *, tenant_id: UUID, code: str
+) -> int | None:
+    """Decimal places of an ISO currency code, or ``None`` when unknown.
+
+    A missing masterdata table reads as unknown (the module left
+    mid-request), never as a failure (§9.12).
+    """
+    try:
+        places = await connection.fetchval(
+            "SELECT decimal_places FROM masterdata.currency"
+            " WHERE tenant_id = $1 AND code = $2 AND active AND deleted_at IS NULL",
+            tenant_id,
+            code,
+        )
+    except asyncpg.UndefinedTableError:
+        return None
+    return int(places) if places is not None else None
+
+
+async def _line_places(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    txn_currency: str | None,
+    account_currency: str | None,
+    validate_currency: bool,
+) -> int:
+    """Decimal places one voucher leg must fit (issue #59 review).
+
+    The transaction currency's own places win when masterdata resolves
+    them, else the account currency's, else two. Without the masterdata
+    feature every code is unresolvable and the default holds.
+    """
+    if validate_currency:
+        for code in (txn_currency, account_currency):
+            if code:
+                places = await _currency_places(connection, tenant_id=tenant_id, code=code)
+                if places is not None:
+                    return places
+    return DEFAULT_PLACES
+
+
+def _check_scale(
+    value: Decimal, places: int, *, where: str, field: str, voucher: str | None = None
+) -> None:
+    """Refuse an amount with more decimals than its currency carries."""
+    label = voucher if voucher is not None else f"{JOURNAL_ENTRY} document"
+    exp = value.as_tuple().exponent
+    if not isinstance(exp, int) or -exp > places:
+        raise errors.ValidationError(
+            f"Invalid {label}: {where}.{field} carries more than {places} decimal places",
+            field_errors=[
+                {
+                    "field": f"{where}.{field}",
+                    "message": f"at most {places} decimal places",
+                }
+            ],
+        )
+
+
+def _check_magnitude(value: Decimal, *, where: str, field: str, voucher: str | None = None) -> None:
+    """Refuse an amount outside the sane ledger range (below 1e16)."""
+    label = voucher if voucher is not None else f"{JOURNAL_ENTRY} document"
+    if abs(value) >= MAX_AMOUNT:
+        raise errors.ValidationError(
+            f"Invalid {label}: {where}.{field} is too large",
+            field_errors=[{"field": f"{where}.{field}", "message": "amount is too large"}],
+        )
+
+
+def _require_finite(value: Decimal, *, where: str, field: str) -> None:
+    """Refuse NaN and infinities on service-built voucher legs."""
+    if isinstance(value, bool) or not isinstance(value, Decimal) or not value.is_finite():
+        raise errors.ValidationError(
+            f"Invalid GL voucher: {where}.{field} must be a finite decimal",
+            field_errors=[{"field": f"{where}.{field}", "message": "must be finite"}],
+        )
+
+
 async def validate_journal_lines(
     connection: asyncpg.Connection,
     *,
@@ -149,6 +246,11 @@ async def validate_journal_lines(
             f"{JOURNAL_ENTRY} needs at least one line to post",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
+    if len(raw_lines) > MAX_VOUCHER_LINES:
+        raise errors.ValidationError(
+            f"{JOURNAL_ENTRY} holds at most {MAX_VOUCHER_LINES} lines",
+            field_errors=[{"field": "lines", "message": f"at most {MAX_VOUCHER_LINES} lines"}],
+        )
     lines: list[JournalLine] = []
     for index, raw in enumerate(raw_lines):
         where = f"lines[{index}]"
@@ -160,7 +262,7 @@ async def validate_journal_lines(
                 field_errors=[{"field": f"{where}.account", "message": "not a valid id"}],
             ) from exc
         account = await connection.fetchrow(
-            "SELECT id, is_group, disabled FROM accounting.account"
+            "SELECT id, is_group, disabled, currency FROM accounting.account"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             account_id,
             tenant_id,
@@ -229,6 +331,56 @@ async def validate_journal_lines(
         )
         if txn_currency == "":
             txn_currency = None
+        account_currency = str(account["currency"]).strip().upper() if account["currency"] else None
+        if (
+            txn_currency is not None
+            and account_currency is not None
+            and txn_currency != account_currency
+        ):
+            raise errors.ValidationError(
+                f"Invalid {JOURNAL_ENTRY} document: {where}.transaction_currency"
+                f" {txn_currency!r} does not match the account currency"
+                f" {account_currency!r}",
+                field_errors=[
+                    {
+                        "field": f"{where}.transaction_currency",
+                        "message": "must match the account currency",
+                    }
+                ],
+            )
+        places = await _line_places(
+            connection,
+            tenant_id=tenant_id,
+            txn_currency=txn_currency,
+            account_currency=account_currency,
+            validate_currency=validate_currency,
+        )
+        _check_scale(debit, places, where=where, field="debit")
+        _check_scale(credit, places, where=where, field="credit")
+        _check_magnitude(debit, where=where, field="debit")
+        _check_magnitude(credit, where=where, field="credit")
+        if txn_amount is not None:
+            _check_scale(txn_amount, 6, where=where, field="transaction_amount")
+            _check_magnitude(txn_amount, where=where, field="transaction_amount")
+        if rate is not None:
+            _check_scale(rate, 6, where=where, field="exchange_rate")
+            _check_magnitude(rate, where=where, field="exchange_rate")
+        if txn_currency is not None and txn_amount is not None and rate is not None:
+            expected = (txn_amount * rate).quantize(
+                Decimal(1).scaleb(-places), rounding="ROUND_HALF_UP"
+            )
+            base = debit if debit > 0 else credit
+            if round(abs(base - expected), places) != 0:
+                raise errors.ValidationError(
+                    f"Invalid {JOURNAL_ENTRY} document: {where} converts to"
+                    f" {expected} at the posting rate, not {base}",
+                    field_errors=[
+                        {
+                            "field": where,
+                            "message": "transaction legs must convert to the base leg",
+                        }
+                    ],
+                )
         lines.append(
             JournalLine(
                 account_id=account_id,
@@ -364,14 +516,17 @@ async def post_journal_entry(
         connection, tenant_id=tenant_id, entry_id=entry_id, posting_date=posting_date
     )
     entries = build_ledger_entries(posting_date, lines, fiscal_year_id=fiscal_year_id)
-    return await post_entries(
-        connection,
-        tenant_id=tenant_id,
-        entity_key=GL_ENTRY,
-        source_entity=JOURNAL_ENTRY,
-        source_id=entry_id,
-        entries=entries,
-    )
+    try:
+        return await post_entries(
+            connection,
+            tenant_id=tenant_id,
+            entity_key=GL_ENTRY,
+            source_entity=JOURNAL_ENTRY,
+            source_id=entry_id,
+            entries=entries,
+        )
+    except asyncpg.RaiseError as exc:
+        raise _guard_error(exc) from exc
 
 
 async def _resolve_fiscal_year(
@@ -421,7 +576,38 @@ async def _resolve_fiscal_year(
         tenant_id,
         posting_date,
     )
-    return UUID(str(found)) if found is not None else None
+    if found is not None:
+        return UUID(str(found))
+    # Postings outside every configured fiscal year are refused once any
+    # year exists (issue #59 review): silent off-year books would escape
+    # the close. Tenants without any fiscal setup post freely.
+    configured = await connection.fetchval(
+        "SELECT 1 FROM accounting.fiscal_year WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+        tenant_id,
+    )
+    if configured is not None:
+        raise errors.ValidationError(
+            f"Invalid {JOURNAL_ENTRY} document: posting date {posting_date}"
+            " falls in no fiscal year",
+            field_errors=[{"field": "posting_date", "message": "falls in no fiscal year"}],
+        )
+    return None
+
+
+def _guard_error(exc: asyncpg.RaiseError) -> errors.ValidationError:
+    """Map a module guard failure to a 400 (issue #59 review).
+
+    The submit/cancel pipeline does not translate database errors from
+    hook writes, so a guard refusal (closed period, disabled account,
+    unbalanced voucher) would surface as a raw 500. Every ``P0001`` the
+    accounting guards raise carries a readable message, so re-raising it
+    as a validation error keeps the backstop exact without changing its
+    words.
+    """
+    return errors.ValidationError(
+        str(exc).split("\n")[0],
+        field_errors=[{"field": "lines", "message": str(exc).split("\n")[0]}],
+    )
 
 
 async def reverse_journal_entry(
@@ -430,8 +616,45 @@ async def reverse_journal_entry(
     """Append reversal entries for a cancelled Journal Entry (same txn).
 
     Idempotent: a fully reversed source returns its existing reversals
-    unchanged.
+    unchanged. Reversals land in the voucher's own period, so cancelling
+    a voucher of a closed period (or closed year) is refused with a
+    clear error telling the user to reopen it first — the database
+    guard holds the same rule.
     """
-    return await reverse_entries(
-        connection, tenant_id=tenant_id, source_entity=JOURNAL_ENTRY, source_id=entry_id
-    )
+    entry = await _entry_row(connection, tenant_id=tenant_id, entry_id=entry_id)
+    if not bool(entry.get("is_closing_entry")):
+        raw_posting = entry["posting_date"]
+        posting_date = (
+            raw_posting if isinstance(raw_posting, date) else date.fromisoformat(str(raw_posting))
+        )
+        shut = await connection.fetchval(
+            "SELECT 1 FROM accounting.fiscal_period"
+            " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
+            " AND $2 BETWEEN start_date AND end_date LIMIT 1",
+            tenant_id,
+            posting_date,
+        )
+        if shut is None:
+            shut = await connection.fetchval(
+                "SELECT 1 FROM accounting.fiscal_year"
+                " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
+                " AND $2 BETWEEN start_date AND end_date LIMIT 1",
+                tenant_id,
+                posting_date,
+            )
+        if shut is not None:
+            raise errors.ValidationError(
+                f"{JOURNAL_ENTRY} {entry_id} cannot be cancelled: its period is closed",
+                field_errors=[
+                    {
+                        "field": "docstatus",
+                        "message": "reopen the period before cancelling",
+                    }
+                ],
+            )
+    try:
+        return await reverse_entries(
+            connection, tenant_id=tenant_id, source_entity=JOURNAL_ENTRY, source_id=entry_id
+        )
+    except asyncpg.RaiseError as exc:
+        raise _guard_error(exc) from exc

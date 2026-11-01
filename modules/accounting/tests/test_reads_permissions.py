@@ -30,7 +30,14 @@ async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, An
 
 async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
     root = await _create(
-        app, ACCOUNT, {"account_code": "B-1000", "account_name": "Assets", "root_type": "Asset"}
+        app,
+        ACCOUNT,
+        {
+            "account_code": "B-1000",
+            "account_name": "Assets",
+            "root_type": "Asset",
+            "is_group": True,
+        },
     )
     cash = await _create(
         app,

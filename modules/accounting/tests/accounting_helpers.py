@@ -126,17 +126,24 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
     tenant-scoped and the tenant itself is deleted, so nothing leaks
     across tests; the private stack is dropped with the ticket anyway.
     """
-    await admin.execute(
-        "DELETE FROM accounting.journal_entry_line l USING accounting.journal_entry e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM accounting.journal_entry WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    for table in ("gl_entry_balance", "fiscal_period", "fiscal_year", "account"):
-        await admin.execute(f"DELETE FROM accounting.{table} WHERE tenant_id = $1", tenant_id)
+    # Test cleanup runs as superuser with row triggers disabled
+    # (transaction-local): ledger rows are append-only and posted
+    # accounts/closed periods guard their deletes by design (§20), so
+    # scratch tenants are removed wholesale instead of row by row.
+    async with admin.transaction():
+        await admin.execute("SET LOCAL session_replication_role = 'replica'")
+        await admin.execute(
+            "DELETE FROM accounting.journal_entry_line WHERE tenant_id = $1", tenant_id
+        )
+        await admin.execute("DELETE FROM accounting.journal_entry WHERE tenant_id = $1", tenant_id)
+        for table in (
+            "gl_entry",
+            "gl_entry_balance",
+            "fiscal_period",
+            "fiscal_year",
+            "account",
+        ):
+            await admin.execute(f"DELETE FROM accounting.{table} WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)

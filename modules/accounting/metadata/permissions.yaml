@@ -130,10 +130,6 @@ permissions:
     permlevel: 0
     read: true
     write: true
-    create: true
-    delete: true
-    submit: true
-    cancel: true
     export: true
     print: true
   - entity: accounting.FiscalPeriod
@@ -141,10 +137,6 @@ permissions:
     permlevel: 0
     read: true
     write: true
-    create: true
-    delete: true
-    submit: true
-    cancel: true
     export: true
     print: true
   - entity: accounting.FiscalPeriod

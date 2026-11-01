@@ -43,12 +43,19 @@ class AccountingModule(Module):
             JOURNAL_ENTRY, "before_submit", accounting_hooks.validate_journal_entry_before_submit
         )
         ctx.hooks.register(
+            JOURNAL_ENTRY, "validate", accounting_hooks.guard_journal_entry_draft_owner
+        )
+        ctx.hooks.register(
             JOURNAL_ENTRY, "on_submit", accounting_hooks.post_journal_entry_on_submit
         )
         ctx.hooks.register(
             JOURNAL_ENTRY, "before_cancel", accounting_hooks.reverse_journal_entry_on_cancel
         )
         ctx.hooks.register(ACCOUNT, "validate", accounting_hooks.validate_account)
+        ctx.hooks.register(ACCOUNT, "before_delete", accounting_hooks.guard_account_delete)
+        ctx.hooks.register(
+            "accounting.FiscalPeriod", "validate", accounting_hooks.guard_fiscal_period_dates
+        )
         ctx.routers.add(accounting_api.router)
         ctx.jobs.load(accounting_jobs)
 

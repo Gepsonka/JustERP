@@ -23,7 +23,17 @@ import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
 
-from erp_accounting.posting import FISCAL_PERIOD, FISCAL_YEAR, GL_ENTRY
+from erp_accounting.posting import (
+    FISCAL_PERIOD,
+    FISCAL_YEAR,
+    GL_ENTRY,
+    MAX_VOUCHER_LINES,
+    _check_magnitude,
+    _check_scale,
+    _guard_error,
+    _line_places,
+    _require_finite,
+)
 
 __all__ = [
     "POSTING_SERVICE",
@@ -91,12 +101,19 @@ async def post_gl_voucher(
             "GL voucher needs at least one line",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
+    if len(lines) > MAX_VOUCHER_LINES:
+        raise errors.ValidationError(
+            f"GL voucher holds at most {MAX_VOUCHER_LINES} lines",
+            field_errors=[{"field": "lines", "message": f"at most {MAX_VOUCHER_LINES} lines"}],
+        )
     total_debit = Decimal(0)
     total_credit = Decimal(0)
     for index, line in enumerate(lines):
         where = f"lines[{index}]"
+        for side in ("debit", "credit"):
+            _require_finite(getattr(line, side), where=where, field=side)
         account = await connection.fetchrow(
-            "SELECT id, is_group, disabled FROM accounting.account"
+            "SELECT id, is_group, disabled, currency FROM accounting.account"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             line.account_id,
             tenant_id,
@@ -130,6 +147,59 @@ async def post_gl_voucher(
                     {"field": where, "message": "exactly one of debit/credit must be non-zero"}
                 ],
             )
+        account_currency = str(account["currency"]).strip().upper() if account["currency"] else None
+        txn_currency = (
+            str(line.transaction_currency).strip().upper() if line.transaction_currency else None
+        )
+        if (
+            txn_currency is not None
+            and account_currency is not None
+            and txn_currency != account_currency
+        ):
+            raise errors.ValidationError(
+                f"Invalid GL voucher: {where}.transaction_currency"
+                f" {txn_currency!r} does not match the account currency"
+                f" {account_currency!r}",
+                field_errors=[
+                    {
+                        "field": f"{where}.transaction_currency",
+                        "message": "must match the account currency",
+                    }
+                ],
+            )
+        places = await _line_places(
+            connection,
+            tenant_id=tenant_id,
+            txn_currency=txn_currency,
+            account_currency=account_currency,
+            validate_currency=True,
+        )
+        _check_scale(line.debit, places, where=where, field="debit", voucher="GL voucher")
+        _check_scale(line.credit, places, where=where, field="credit", voucher="GL voucher")
+        _check_magnitude(line.debit, where=where, field="debit", voucher="GL voucher")
+        _check_magnitude(line.credit, where=where, field="credit", voucher="GL voucher")
+        if (
+            txn_currency is not None
+            and line.transaction_amount is not None
+            and line.exchange_rate is not None
+        ):
+            _require_finite(line.transaction_amount, where=where, field="transaction_amount")
+            _require_finite(line.exchange_rate, where=where, field="exchange_rate")
+            expected = (line.transaction_amount * line.exchange_rate).quantize(
+                Decimal(1).scaleb(-places), rounding="ROUND_HALF_UP"
+            )
+            base = line.debit if line.debit > 0 else line.credit
+            if round(abs(base - expected), places) != 0:
+                raise errors.ValidationError(
+                    f"Invalid GL voucher: {where} converts to"
+                    f" {expected} at the posting rate, not {base}",
+                    field_errors=[
+                        {
+                            "field": where,
+                            "message": "transaction legs must convert to the base leg",
+                        }
+                    ],
+                )
         total_debit += line.debit
         total_credit += line.credit
     if total_debit != total_credit:
@@ -158,30 +228,44 @@ async def post_gl_voucher(
             posting_date,
         )
         fiscal_year_id = UUID(str(fiscal_year_id)) if fiscal_year_id is not None else None
-    return await post_entries(
-        connection,
-        tenant_id=tenant_id,
-        entity_key=GL_ENTRY,
-        source_entity=voucher_type,
-        source_id=voucher_id,
-        entries=[
-            LedgerEntry(
-                dimensions={"account": line.account_id},
-                amounts={"debit": line.debit, "credit": line.credit},
-                extra={
-                    "posting_date": posting_date,
-                    "transaction_currency": line.transaction_currency,
-                    "transaction_amount": line.transaction_amount,
-                    "exchange_rate": line.exchange_rate,
-                    "party_type": line.party_type,
-                    "party": line.party,
-                    "remarks": line.remarks,
-                    "fiscal_year": fiscal_year_id,
-                },
+    if fiscal_year_id is None:
+        configured = await connection.fetchval(
+            "SELECT 1 FROM accounting.fiscal_year"
+            " WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
+            tenant_id,
+        )
+        if configured is not None:
+            raise errors.ValidationError(
+                f"Invalid GL voucher: posting date {posting_date} falls in no fiscal year",
+                field_errors=[{"field": "posting_date", "message": "falls in no fiscal year"}],
             )
-            for line in lines
-        ],
-    )
+    try:
+        return await post_entries(
+            connection,
+            tenant_id=tenant_id,
+            entity_key=GL_ENTRY,
+            source_entity=voucher_type,
+            source_id=voucher_id,
+            entries=[
+                LedgerEntry(
+                    dimensions={"account": line.account_id},
+                    amounts={"debit": line.debit, "credit": line.credit},
+                    extra={
+                        "posting_date": posting_date,
+                        "transaction_currency": line.transaction_currency,
+                        "transaction_amount": line.transaction_amount,
+                        "exchange_rate": line.exchange_rate,
+                        "party_type": line.party_type,
+                        "party": line.party,
+                        "remarks": line.remarks,
+                        "fiscal_year": fiscal_year_id,
+                    },
+                )
+                for line in lines
+            ],
+        )
+    except asyncpg.RaiseError as exc:
+        raise _guard_error(exc) from exc
 
 
 async def get_balance(
@@ -348,16 +432,21 @@ async def generate_periods(
 
 
 async def close_period(connection: asyncpg.Connection, *, tenant_id: UUID, period_id: UUID) -> None:
-    """Close one period: every earlier period of the same year closes first.
+    """Close one period: every earlier period of the tenant closes first.
 
-    Closing is one-way through this path; reopening is explicit
-    (:func:`reopen_period`), permissioned at the route (Accounts Manager)
-    and audit-logged by the standard entity audit trail plus the period
-    row itself.
+    The order spans fiscal years (issue #59 review): 2027-01 cannot
+    close while any 2026 period is open. The row is locked ``FOR
+    UPDATE`` and re-checked inside the transaction, so two concurrent
+    closes serialize instead of racing; a concurrent posting into the
+    period (share-locked by the posting guard) commits first, then the
+    close lands on the posted books. Closing is one-way through this
+    path; reopening is explicit (:func:`reopen_period`), permissioned
+    at the route (Accounts Manager) and audit-logged by the standard
+    entity audit trail plus the period row itself.
     """
     period = await connection.fetchrow(
-        "SELECT id, fiscal_year, start_date, is_closed FROM accounting.fiscal_period"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        "SELECT id, start_date, is_closed FROM accounting.fiscal_period"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
         period_id,
         tenant_id,
     )
@@ -367,10 +456,9 @@ async def close_period(connection: asyncpg.Connection, *, tenant_id: UUID, perio
         return
     open_earlier = await connection.fetchval(
         "SELECT 1 FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL"
-        " AND NOT is_closed AND start_date < $3 LIMIT 1",
+        " WHERE tenant_id = $1 AND deleted_at IS NULL"
+        " AND NOT is_closed AND start_date < $2 LIMIT 1",
         tenant_id,
-        UUID(str(period["fiscal_year"])),
         period["start_date"],
     )
     if open_earlier is not None:
@@ -394,6 +482,14 @@ async def reopen_period(
     the year itself stays closed until :func:`close_year` runs again, so
     a reopened December never silently uncloses the year.
     """
+    locked = await connection.fetchval(
+        "SELECT id FROM accounting.fiscal_period"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        period_id,
+        tenant_id,
+    )
+    if locked is None:
+        raise errors.NotFound(f"Unknown {FISCAL_PERIOD} {period_id} in this tenant")
     updated = await connection.fetchval(
         "UPDATE accounting.fiscal_period SET is_closed = false"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND is_closed"
@@ -423,17 +519,30 @@ async def closing_lines_for_year(
     caller offsets the total against retained earnings and submits the
     closing journal; a year with nothing to close yields no legs.
     """
+    year = await connection.fetchrow(
+        "SELECT start_date, end_date FROM accounting.fiscal_year"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        fiscal_year_id,
+        tenant_id,
+    )
+    if year is None:
+        raise errors.NotFound(f"Unknown {FISCAL_YEAR} {fiscal_year_id} in this tenant")
+    # By posting date, not the denormalised year link (issue #59
+    # review): entries posted before the year existed (or outside any
+    # year) still belong to the year's books by date.
     rows = await connection.fetch(
         "SELECT e.account AS account_id, COALESCE(SUM(e.debit), 0) AS debit,"
         " COALESCE(SUM(e.credit), 0) AS credit"
         " FROM accounting.gl_entry e"
         " JOIN accounting.account a ON a.id = e.account"
         " AND a.tenant_id = e.tenant_id AND a.deleted_at IS NULL"
-        " WHERE e.tenant_id = $1 AND e.fiscal_year = $2 AND e.deleted_at IS NULL"
+        " WHERE e.tenant_id = $1 AND e.deleted_at IS NULL"
+        " AND e.posting_date BETWEEN $2 AND $3"
         " AND a.root_type IN ('Income', 'Expense')"
         " GROUP BY e.account",
         tenant_id,
-        fiscal_year_id,
+        year["start_date"],
+        year["end_date"],
     )
     legs: list[dict[str, Any]] = []
     for row in rows:
