@@ -451,11 +451,14 @@ async def test_config_apply_goes_through_service(
             "modules": (ConfigItem(identifier="sales", fingerprint=None, data={"module": "sales"}),)
         },
     )
-    plan = await plan_for_apply(admin, tenant_id=tenant_id, desired=desired)
-    report = await apply_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
-    assert report.ok, report.errors
-    assert {name for _, name, _ in calls} == {"sales"}
-    assert await _enabled(admin, tenant_id) >= {"sales"}
+    try:
+        plan = await plan_for_apply(admin, tenant_id=tenant_id, desired=desired)
+        report = await apply_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
+        assert report.ok, report.errors
+        assert {name for _, name, _ in calls} == {"sales"}
+        assert await _enabled(admin, tenant_id) >= {"sales"}
+    finally:
+        await admin.execute("delete from meta.installed_module where name = 'sales'")
 
 
 async def test_fetch_enabled_tenant_ids(admin: asyncpg.Connection, tenants: list[UUID]) -> None:

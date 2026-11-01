@@ -96,6 +96,8 @@ async def shop(
         role_id,
     )
     for name in MODULES:
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
+    for name in MODULES:
         await admin.execute(
             "INSERT INTO meta.installed_module (name, version, state)"
             " VALUES ($1, '1.0.0', 'installed')",
