@@ -1526,12 +1526,15 @@ async def _apply_module(ctx: ApplyContext, data: Mapping[str, Any], action: str)
             field_errors=[{"field": "module", "message": "module is not installed"}],
         )
     modules = dict(ctx.modules) if ctx.modules is not None else {}
+    from erp_core.modules.registration import Module as _Module
+
+    typed_modules: dict[str, _Module] = {k: v for k, v in modules.items() if isinstance(v, _Module)}
     try:
         outcome = await apply_enable_plan(
             ctx.connection,
             tenant_id=ctx.tenant_id,
             plan=EnablePlan(to_enable=(name,), already_enabled=()),
-            modules=modules,  # type: ignore[arg-type]
+            modules=typed_modules,
         )
     except ModuleActivationError as exc:
         raise errors.ValidationError(str(exc)) from exc

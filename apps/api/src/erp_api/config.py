@@ -33,6 +33,7 @@ from erp_core.config import (
 )
 from erp_core.config.files import to_document
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.modules.registration import Module
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
@@ -55,7 +56,7 @@ def _require_admin(ctx: CurrentContext) -> None:
         raise errors.PermissionDenied("Configuration export and apply need the Tenant Admin role")
 
 
-def _load_module_instances() -> dict[str, object]:
+def _load_module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for the ``modules`` kind hooks."""
     try:
         from erp_core.modules.discovery import discover_modules

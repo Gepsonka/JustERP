@@ -31,6 +31,7 @@ from erp_core.config import (
 )
 from erp_core.config.model import ApplyReport, ConfigPlan, TenantConfig
 from erp_core.config.safety import ConfigFileError
+from erp_core.modules.registration import Module
 
 from erp_cli.common import resolve_database_url
 
@@ -257,7 +258,7 @@ def apply_config(
         typer.echo("already up to date")
 
 
-def _module_instances() -> dict[str, object]:
+def _module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for the ``modules`` kind hooks."""
     try:
         from erp_core.modules.discovery import discover_modules

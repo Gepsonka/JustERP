@@ -20,13 +20,12 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
 from uuid import UUID
 
 from erp_core.db import EngineConnection
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
-from erp_core.modules.registration import Module, TenantContext
+from erp_core.modules.registration import Module
 
 __all__ = [
     "EnableOutcome",
@@ -76,12 +75,6 @@ async def _scope(connection: EngineConnection, tenant_id: UUID) -> None:
     await connection.execute("select set_config('app.tenant_id', $1, true)", str(tenant_id))
 
 
-def _check_tenant_context(value: Any) -> TenantContext:
-    """Narrow a hook context for type-checkers (runtime is duck-typed)."""
-    assert isinstance(value, EngineTenantContext) or hasattr(value, "tenant_id")
-    return value  # type: ignore[return-value]
-
-
 async def apply_enable_plan(
     connection: EngineConnection,
     *,
@@ -127,12 +120,9 @@ async def apply_enable_plan(
             reinstall = bool(getattr(module, "reinstall_on_enable", False))
             if had_row and not (existing.get(name) == "disabled" and reinstall):
                 continue
-            if not had_row:
+            if not had_row or reinstall:
                 first_time.append(name)
-            elif reinstall:
-                first_time.append(name)
-            ctx: TenantContext = EngineTenantContext(tenant_id=tenant_id, connection=connection)
-            _check_tenant_context(ctx)
+            ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)
             try:
                 await module.on_install(ctx)
             except ModuleActivationError:
@@ -187,8 +177,7 @@ async def run_upgrade_for_tenant(
     name = module.name or "<unknown>"
     async with connection.transaction():
         await _scope(connection, tenant_id)
-        ctx: TenantContext = EngineTenantContext(tenant_id=tenant_id, connection=connection)
-        _check_tenant_context(ctx)
+        ctx = EngineTenantContext(tenant_id=tenant_id, connection=connection)
         try:
             await module.on_upgrade(ctx, from_version)
         except ModuleActivationError:

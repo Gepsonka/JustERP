@@ -31,6 +31,16 @@ from erp_core.modules.errors import (
     ModuleResolutionError,
     VersionConflictError,
 )
+from erp_core.modules.lifecycle import (
+    EnableOutcome,
+    EngineTenantContext,
+    UpgradeTenantOutcome,
+    apply_disable_plan,
+    apply_enable_plan,
+    fetch_enabled_tenant_ids,
+    run_upgrade_for_tenant,
+    run_upgrade_for_tenants,
+)
 from erp_core.modules.manifest import (
     ModuleManifest,
     find_repo_schema,
@@ -48,16 +58,6 @@ from erp_core.modules.migrations import (
     sha256_bytes,
     sha256_file,
     verify_module_migrations,
-)
-from erp_core.modules.lifecycle import (
-    EnableOutcome,
-    EngineTenantContext,
-    UpgradeTenantOutcome,
-    apply_disable_plan,
-    apply_enable_plan,
-    fetch_enabled_tenant_ids,
-    run_upgrade_for_tenant,
-    run_upgrade_for_tenants,
 )
 from erp_core.modules.registration import (
     BoundControllers,
@@ -128,8 +128,6 @@ __all__ = [
     "discover_modules",
     "ensure_migrations_table",
     "fetch_enabled_tenant_ids",
-    "run_upgrade_for_tenant",
-    "run_upgrade_for_tenants",
     "find_repo_schema",
     "load_manifest",
     "load_repo_manifests",
@@ -139,6 +137,8 @@ __all__ = [
     "register_modules",
     "resolve",
     "resolve_auto_install",
+    "run_upgrade_for_tenant",
+    "run_upgrade_for_tenants",
     "sha256_bytes",
     "sha256_file",
     "validate_against_schema",

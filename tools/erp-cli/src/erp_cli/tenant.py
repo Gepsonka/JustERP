@@ -33,6 +33,7 @@ from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
+from erp_core.modules.registration import Module
 
 from erp_cli.common import (
     manifests_or_error,
@@ -196,7 +197,7 @@ async def _installed_names(conn: asyncpg.Connection) -> set[str]:
     return {str(r["name"]) for r in rows}
 
 
-def _module_instances() -> dict[str, object]:
+def _module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for lifecycle hooks (empty when unavailable)."""
     try:
         from erp_core.modules.discovery import discover_modules
@@ -224,7 +225,7 @@ async def _enable_modules(
             conn,
             tenant_id=tenant_id,
             plan=EnablePlan(to_enable=tuple(modules), already_enabled=()),
-            modules=_module_instances(),  # type: ignore[arg-type]
+            modules=_module_instances(),
         )
     except ModuleActivationError as exc:
         raise typer.BadParameter(str(exc)) from exc

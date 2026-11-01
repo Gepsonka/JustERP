@@ -94,8 +94,15 @@ class TenantContext(Protocol):
     ever see their own ``tenant_id`` and must filter every write by it.
     """
 
-    tenant_id: UUID
-    connection: EngineConnection
+    @property
+    def tenant_id(self) -> UUID:
+        """The tenant the hook runs for."""
+        ...
+
+    @property
+    def connection(self) -> EngineConnection:
+        """The enable/upgrade transaction's connection (tenant-scoped)."""
+        ...
 
 
 class Module:

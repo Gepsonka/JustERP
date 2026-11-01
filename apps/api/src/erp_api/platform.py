@@ -38,6 +38,7 @@ from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.modules.activation import plan_disable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.registration import Module
 from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
 from erp_core.platform.modules import (
     PlatformModuleError,
@@ -406,7 +407,7 @@ def _check_module_name(name: str) -> None:
         raise errors.ValidationError(f"invalid module name: {name!r}")
 
 
-def _load_module_instances() -> dict[str, object]:
+def _load_module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for lifecycle hooks (tests override)."""
     try:
         from erp_core.modules.discovery import discover_modules
@@ -613,7 +614,7 @@ async def platform_create_tenant(
                     conn,
                     tenant_id=tenant_id,
                     plan=EnablePlan(to_enable=tuple(plan), already_enabled=()),
-                    modules=_load_module_instances(),  # type: ignore[arg-type]
+                    modules=_load_module_instances(),
                 )
             except ModuleActivationError as exc:
                 raise errors.ValidationError(str(exc)) from exc
@@ -705,7 +706,7 @@ async def platform_enable_tenant_module(
                     conn,
                     tenant_id=tenant_id,
                     plan=EnablePlan(to_enable=tuple(plan), already_enabled=tuple(already)),
-                    modules=_load_module_instances(),  # type: ignore[arg-type]
+                    modules=_load_module_instances(),
                 )
             except ModuleActivationError as exc:
                 raise errors.ValidationError(str(exc)) from exc
@@ -1298,7 +1299,7 @@ async def _run_upgrade_hooks(
             state="running",
             progress={"step": "upgrade_hooks", "module": name, "detail": f"{old} -> {new}"},
         )
-        outcomes = await run_upgrade_for_tenants(  # type: ignore[arg-type]
+        outcomes = await run_upgrade_for_tenants(
             conn, module=module, from_version=str(old), tenant_ids=tenant_ids
         )
         for outcome in outcomes:

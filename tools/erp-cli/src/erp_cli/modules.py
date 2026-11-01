@@ -18,9 +18,8 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.metadata.sync import MetadataError, SyncResult
-from erp_core.modules.migrations import (
-    MigrationChecksumError,
-)
+from erp_core.modules.migrations import MigrationChecksumError
+from erp_core.modules.registration import Module
 
 from erp_cli.common import (
     manifests_or_error,
@@ -164,7 +163,7 @@ async def _fetch_versions(database_url: str, names: list[str]) -> dict[str, str 
         await conn.close()
 
 
-def _module_instances() -> dict[str, object]:
+def _module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for upgrade hooks (empty when unavailable)."""
     try:
         from erp_core.modules.discovery import discover_modules
@@ -209,7 +208,7 @@ async def _run_upgrade_hooks(
                 name,
             )
             slugs = {str(r["tenant_id"]): str(r["slug"]) for r in slug_rows}
-            outcomes = await run_upgrade_for_tenants(  # type: ignore[arg-type]
+            outcomes = await run_upgrade_for_tenants(
                 conn, module=module, from_version=str(old), tenant_ids=tenant_ids
             )
             for outcome in outcomes:

@@ -34,6 +34,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.registration import Module
 from erp_core.permissions import PermissionStore, forbidden
 from fastapi import Depends
 from fastapi.routing import APIRouter
@@ -191,7 +192,7 @@ def _require_admin(ctx: CurrentContext, name: str, right: str) -> None:
         raise forbidden(f"module:{name}", right)
 
 
-def _load_module_instances() -> dict[str, object]:
+def _load_module_instances() -> dict[str, Module]:
     """Installed ``Module`` objects for ``on_install`` hooks (tests override)."""
     try:
         from erp_core.modules.discovery import discover_modules
@@ -314,7 +315,7 @@ async def enable_module(
                 tx.connection,
                 tenant_id=tenant_id,
                 plan=plan,
-                modules=_load_module_instances(),  # type: ignore[arg-type]
+                modules=_load_module_instances(),
             )
         except ModuleActivationError as exc:
             raise errors.ValidationError(str(exc)) from exc
