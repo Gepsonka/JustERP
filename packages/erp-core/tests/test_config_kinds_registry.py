@@ -9,7 +9,7 @@ engine and never a module's contribution.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -73,7 +73,7 @@ def _scratch_kind(name: str = "scratch_alpha", file: str = "scratch_alpha.yaml")
 
 
 @pytest.fixture
-def scratch_kind() -> ConfigKind:
+def scratch_kind() -> Iterator[ConfigKind]:
     """A scratch kind removed after the test (the registry is process-global)."""
     kind = _scratch_kind()
     register_config_kind(kind, module="scratch")
