@@ -529,9 +529,7 @@ describe("lifecycle actions (issue #272)", () => {
 
 describe("server error messages (issue #272)", () => {
   it("surfaces the server title for unexpected statuses", async () => {
-    const fetchMock = vi.fn(async () =>
-      jsonResponse({ title: "hook exploded" }, { status: 500 }),
-    );
+    const fetchMock = vi.fn(async () => jsonResponse({ title: "hook exploded" }, { status: 500 }));
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
