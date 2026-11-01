@@ -1,0 +1,18 @@
+# Standard distribution: the kernel plus the first-party optional
+# facilities (ARCHITECTURE.md §9.13).
+#
+# Intended members once extracted: notifications, webhooks, import_export,
+# config_as_code (tickets #222 webhooks, #223 import/export, #224
+# config-as-code, #225 notifications). Only modules present in `modules/`
+# are listed below: the resolver warns (not fails) on a named entry
+# missing from the repository so this file can land before the extractions
+# (`erp build --strict` fails instead).
+#
+# yaml-language-server: $schema=../schemas/distribution.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: standard
+platform: ">=0.1,<0.2"
+modules:
+  - name: masterdata
+    source: builtin
