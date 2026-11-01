@@ -930,6 +930,21 @@ Tags: `meta`
 | `200` | Successful Response |
 | `304` | Enabled bundles unchanged (ETag match) |
 
+## `/api/v1/meta/languages`
+
+### `GET /api/v1/meta/languages`
+
+List the supported languages
+
+Operation ID: `list_languages_api_v1_meta_languages_get`
+
+Tags: `meta`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `401` | Missing or invalid token. |
+
 ## `/api/v1/meta/navigation`
 
 ### `GET /api/v1/meta/navigation`
@@ -944,6 +959,79 @@ Tags: `meta`
 | --- | --- |
 | `200` | Successful Response |
 | `304` | Navigation unchanged (ETag match) |
+
+## `/api/v1/meta/string-overrides`
+
+### `GET /api/v1/meta/string-overrides`
+
+List the tenant's per-language string overrides
+
+Operation ID: `list_string_overrides_api_v1_meta_string_overrides_get`
+
+Tags: `customization`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+
+### `POST /api/v1/meta/string-overrides`
+
+Override one string for this tenant in one language
+
+Operation ID: `create_string_override_api_v1_meta_string_overrides_post`
+
+Tags: `customization`
+
+Request body: `StringOverrideCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Invalid target, language or value. |
+| `403` | Missing the Tenant Admin role. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/string-overrides/{override_id}`
+
+### `DELETE /api/v1/meta/string-overrides/{override_id}`
+
+Discard one per-language string override
+
+Operation ID: `delete_string_override_api_v1_meta_string_overrides__override_id__delete`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `override_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown string override. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/strings`
+
+### `GET /api/v1/meta/strings`
+
+Show the tenant's string overrides for one language
+
+Operation ID: `read_strings_api_v1_meta_strings_get`
+
+Tags: `meta`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `language` | query | no | `string \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `401` | Missing or invalid token. |
+| `422` | Validation Error |
 
 ## `/api/v1/meta/theme`
 
@@ -2486,6 +2574,39 @@ Tags: `shares`
 | `204` | Share revoked. |
 | `403` | Missing the share right. |
 | `404` | Unknown share. |
+| `422` | Validation Error |
+
+## `/api/v1/tenants/current`
+
+### `GET /api/v1/tenants/current`
+
+Show the tenant's language settings
+
+Operation ID: `read_current_tenant_api_v1_tenants_current_get`
+
+Tags: `tenants`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `401` | Missing or invalid token. |
+
+### `PATCH /api/v1/tenants/current`
+
+Update the tenant's language settings
+
+Operation ID: `update_current_tenant_api_v1_tenants_current_patch`
+
+Tags: `tenants`
+
+Request body: `UpdateTenantLanguageIn`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Unsupported language or default outside the allowed set. |
+| `401` | Missing or invalid token. |
+| `403` | Missing an admin role. |
 | `422` | Validation Error |
 
 ## `/api/v1/users`

@@ -40,6 +40,7 @@ from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field
 
+from erp_api.i18n import fetch_tenant_language, validate_user_language
 from erp_api.ratelimit import require_rate_limit
 from erp_api.supabase_admin import AuthUserExistsError, get_admin_client
 
@@ -1528,8 +1529,21 @@ async def update_profile(
         raise errors.ValidationError(
             f"Invalid language {body.language!r}",
             field_errors=[
-                {"field": "language", "message": "expected a BCP-47 tag like en or de-AT"}
+                {
+                    "field": "language",
+                    "code": "invalid",
+                    "message": "expected a BCP-47 tag like en or de-AT",
+                }
             ],
+            code="invalid",
+        )
+    if body.language is not None:
+        # The profile language is validated against the tenant's allowed
+        # set (issue #254 §1): regional variants pass through their base
+        # language (de-AT for de), pseudo-locales only when explicit.
+        _, configured = await fetch_tenant_language(tx.connection, tenant_id=tenant_id)
+        body = body.model_copy(
+            update={"language": validate_user_language(body.language, configured)}
         )
     if body.time_zone is not None and not _TIME_ZONE_RE.match(body.time_zone):
         raise errors.ValidationError(

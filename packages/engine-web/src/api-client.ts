@@ -19,13 +19,17 @@ import type {
   Invitation,
   InvitationList,
   InviteUserInput,
+  LanguageList,
   ListResponse,
   PendingInvitation,
   PropertyOverride,
   PropertyOverrideCreate,
+  TenantLanguageSettings,
   TenantMembership,
+  TenantStrings,
   TenantUser,
   UpdateProfileInput,
+  UpdateTenantLanguageInput,
   UpdateUserInput,
   UserAssignables,
   UserList,
@@ -139,7 +143,7 @@ export interface AggregateParams {
 }
 
 /**
- * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override plus
+ * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override plus
  * the compiled CSS the app injects into one `<style>`.
  */
 export interface TenantTheme {
@@ -150,7 +154,7 @@ export interface TenantTheme {
   etag: string;
 }
 
-/** Light / dark / system theme mode preference (issue #109). */
+/** Light / dark / system theme mode preference (issue 109). */
 export type ThemeMode = "light" | "dark" | "system";
 
 /** One aggregate group: raw key, display label and reduced value. */
@@ -637,7 +641,7 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
-     * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override
+     * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
      * body so the loader can key its `localStorage` cache on it.
@@ -676,7 +680,7 @@ export function createApiClient(opts: ApiClientOptions) {
     },
 
     /**
-     * Save the tenant theme override (issue #109, Tenant Admin only).
+     * Save the tenant theme override (issue 109, Tenant Admin only).
      * A 400 carries every grammar and contrast issue at once in
      * `fieldErrors`, so the editor can list them all.
      */
@@ -692,11 +696,11 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
-    /** The caller's light / dark / system preference (issue #109). */
+    /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode"),
 
-    /** Persist the caller's light / dark / system preference (issue #109). */
+    /** Persist the caller's light / dark / system preference (issue 109). */
     putThemeMode: (mode: ThemeMode): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode", {
         method: "PUT",
@@ -1309,6 +1313,39 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Edit the caller's own display name, language and time zone. */
     updateProfile: (patch: UpdateProfileInput): Promise<UserProfile> =>
       request<UserProfile>("/api/v1/profile", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /**
+     * Kernel language registry with the tenant's default language, the
+     * allowed-language restriction, and the resolved language for the
+     * caller (user, tenant default, Accept-Language, then English).
+     */
+    getLanguages: (options?: RequestOptions): Promise<LanguageList> =>
+      request<LanguageList>("/api/v1/meta/languages", { signal: options?.signal }),
+
+    /**
+     * Tenant string overrides for one language, merged by the shell over
+     * the static catalogs so a tenant admin can override any string.
+     */
+    getStrings: (language?: string, options?: RequestOptions): Promise<TenantStrings> =>
+      request<TenantStrings>(
+        language !== undefined && language !== ""
+          ? `/api/v1/meta/strings?language=${encodeURIComponent(language)}`
+          : "/api/v1/meta/strings",
+        { signal: options?.signal },
+      ),
+
+    /** The tenant's language settings (default + allowed list). */
+    getTenantLanguage: (options?: RequestOptions): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
+        signal: options?.signal,
+      }),
+
+    /** Update the tenant's language settings (tenant admin only). */
+    updateTenantLanguage: (patch: UpdateTenantLanguageInput): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
         method: "PATCH",
         body: JSON.stringify(patch),
       }),

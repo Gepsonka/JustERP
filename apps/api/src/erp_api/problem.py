@@ -37,8 +37,14 @@ def problem_response(
     details: dict[str, Any] | None = None,
     retry_after: int | None = None,
     headers: dict[str, str] | None = None,
+    language: str | None = None,
 ) -> JSONResponse:
-    """Build one ``problem+json`` error response with a fixed member order."""
+    """Build one ``problem+json`` error response with a fixed member order.
+
+    ``language`` is the negotiated render language (issue #254): it is
+    echoed back as ``Content-Language`` so API clients can tell which
+    catalog localized the human-readable members.
+    """
     content: dict[str, Any] = {"type": problem_type, "title": title, "status": status}
     if detail is not None:
         content["detail"] = detail
@@ -48,6 +54,9 @@ def problem_response(
         content["details"] = details
     if retry_after is not None:
         content["retry_after"] = retry_after
+    outgoing = dict(headers) if headers else {}
+    if language is not None:
+        outgoing.setdefault("Content-Language", language)
     return JSONResponse(
-        status_code=status, content=content, headers=headers, media_type=PROBLEM_MIME
+        status_code=status, content=content, headers=outgoing or None, media_type=PROBLEM_MIME
     )

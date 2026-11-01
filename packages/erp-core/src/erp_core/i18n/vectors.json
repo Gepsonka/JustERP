@@ -1,0 +1,239 @@
+{
+  "$comment": "Shared message-format conformance vectors (issue #254). The Python twin (packages/erp-core/tests/test_i18n_vectors.py) and the TypeScript side (packages/engine-web/tests/i18n-vectors.test.ts, via the intl-messageformat reference implementation) run the SAME file, so a drift between them fails a test on one side or the other. Runners normalize every Unicode space character (U+0020/U+00A0/U+202F) to a plain space before comparing, because CLDR data revisions disagree on which space a currency pattern uses. Dates use ISO midnight UTC inputs; patterns stay inside the documented subset (interpolation, plural, selectordinal, select, number, date, time, quoting).",
+  "cases": [
+    {
+      "id": "simple-interpolation",
+      "locale": "en",
+      "pattern": "Hello, {name}!",
+      "args": { "name": "Ada" },
+      "expected": "Hello, Ada!"
+    },
+    {
+      "id": "interpolation-german",
+      "locale": "de",
+      "pattern": "Hallo, {name}!",
+      "args": { "name": "Ada" },
+      "expected": "Hallo, Ada!"
+    },
+    {
+      "id": "plural-en-one",
+      "locale": "en",
+      "pattern": "{n, plural, one {# item} other {# items}}",
+      "args": { "n": 1 },
+      "expected": "1 item"
+    },
+    {
+      "id": "plural-en-other",
+      "locale": "en",
+      "pattern": "{n, plural, one {# item} other {# items}}",
+      "args": { "n": 5 },
+      "expected": "5 items"
+    },
+    {
+      "id": "plural-en-zero",
+      "locale": "en",
+      "pattern": "{n, plural, one {# item} other {# items}}",
+      "args": { "n": 0 },
+      "expected": "0 items"
+    },
+    {
+      "id": "plural-de-grouping",
+      "locale": "de",
+      "pattern": "{n, plural, one {# Eintrag} other {# Einträge}}",
+      "args": { "n": 1234 },
+      "expected": "1.234 Einträge"
+    },
+    {
+      "id": "plural-ja-no-one",
+      "locale": "ja",
+      "pattern": "{n, plural, one {# 件} other {# 件}}",
+      "args": { "n": 1 },
+      "expected": "1 件"
+    },
+    {
+      "id": "plural-explicit-match",
+      "locale": "en",
+      "pattern": "{n, plural, =0 {no items} =1 {one item} other {# items}}",
+      "args": { "n": 0 },
+      "expected": "no items"
+    },
+    {
+      "id": "plural-explicit-one",
+      "locale": "en",
+      "pattern": "{n, plural, =0 {no items} =1 {one item} other {# items}}",
+      "args": { "n": 1 },
+      "expected": "one item"
+    },
+    {
+      "id": "plural-offset",
+      "locale": "en",
+      "pattern": "{n, plural, offset:1 =0 {nobody} one {you} other {you and # others}}",
+      "args": { "n": 5 },
+      "expected": "you and 4 others"
+    },
+    {
+      "id": "plural-offset-one",
+      "$note": "Explicit values match the raw number, categories the shifted one: n=1 misses =0, then category(0) is other.",
+      "locale": "en",
+      "pattern": "{n, plural, offset:1 =0 {nobody} one {you} other {you and # others}}",
+      "args": { "n": 1 },
+      "expected": "you and 0 others"
+    },
+    {
+      "id": "plural-offset-explicit-one",
+      "locale": "en",
+      "pattern": "{n, plural, offset:1 =0 {nobody} =1 {you} other {you and # others}}",
+      "args": { "n": 1 },
+      "expected": "you"
+    },
+    {
+      "id": "select-basic",
+      "locale": "en",
+      "pattern": "{gender, select, male {He} female {She} other {They}} signed in.",
+      "args": { "gender": "female" },
+      "expected": "She signed in."
+    },
+    {
+      "id": "select-other",
+      "locale": "en",
+      "pattern": "{gender, select, male {He} female {She} other {They}} signed in.",
+      "args": { "gender": "unknown" },
+      "expected": "They signed in."
+    },
+    {
+      "id": "selectordinal-first",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+      "args": { "n": 1 },
+      "expected": "1st place"
+    },
+    {
+      "id": "selectordinal-second",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+      "args": { "n": 2 },
+      "expected": "2nd place"
+    },
+    {
+      "id": "selectordinal-third",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+      "args": { "n": 3 },
+      "expected": "3rd place"
+    },
+    {
+      "id": "selectordinal-other",
+      "locale": "en",
+      "pattern": "{n, selectordinal, one {#st} two {#nd} few {#rd} other {#th}} place",
+      "args": { "n": 11 },
+      "expected": "11th place"
+    },
+    {
+      "id": "nested-plural-select",
+      "locale": "en",
+      "pattern": "{n, plural, one {{gender, select, male {He has} other {They have}} # message} other {{gender, select, male {He has} other {They have}} # messages}}",
+      "args": { "n": 1, "gender": "male" },
+      "expected": "He has 1 message"
+    },
+    {
+      "id": "nested-plural-select-other",
+      "locale": "en",
+      "pattern": "{n, plural, one {{gender, select, male {He has} other {They have}} # message} other {{gender, select, male {He has} other {They have}} # messages}}",
+      "args": { "n": 3, "gender": "other" },
+      "expected": "They have 3 messages"
+    },
+    {
+      "id": "number-en",
+      "locale": "en",
+      "pattern": "Total: {amount, number}",
+      "args": { "amount": 1234.5 },
+      "expected": "Total: 1,234.5"
+    },
+    {
+      "id": "number-de",
+      "locale": "de",
+      "pattern": "Summe: {amount, number}",
+      "args": { "amount": 1234.5 },
+      "expected": "Summe: 1.234,5"
+    },
+    {
+      "id": "number-ja",
+      "locale": "ja",
+      "pattern": "合計: {amount, number}",
+      "args": { "amount": 1234.5 },
+      "expected": "合計: 1,234.5"
+    },
+    {
+      "id": "quoted-braces",
+      "locale": "en",
+      "pattern": "Use '{' and '}' literally.",
+      "args": {},
+      "expected": "Use { and } literally."
+    },
+    {
+      "id": "quoted-apostrophe",
+      "locale": "en",
+      "pattern": "It''s {name}.",
+      "args": { "name": "fine" },
+      "expected": "It's fine."
+    },
+    {
+      "id": "date-en",
+      "locale": "en",
+      "pattern": "Due {d, date}",
+      "args": { "d": "2025-01-12T00:00:00Z" },
+      "expected": "Due Jan 12, 2025"
+    },
+    {
+      "id": "date-en-short",
+      "$note": "Only English date styles are pinned here: other locales drift between CLDR revisions (German medium in 42, Japanese short in 44). Per-side tests cover the rest.",
+      "locale": "en",
+      "pattern": "Due {d, date, short}",
+      "args": { "d": "2025-01-12T00:00:00Z" },
+      "expected": "Due 1/12/25"
+    },
+    {
+      "id": "plural-pt-one",
+      "locale": "pt-BR",
+      "pattern": "{n, plural, one {# item} other {# itens}}",
+      "args": { "n": 1 },
+      "expected": "1 item"
+    },
+    {
+      "id": "plural-fr-zero-one",
+      "locale": "fr",
+      "pattern": "{n, plural, one {# élément} other {# éléments}}",
+      "args": { "n": 0 },
+      "expected": "0 élément"
+    }
+  ],
+  "errors": [
+    {
+      "id": "missing-argument",
+      "locale": "en",
+      "pattern": "Hello, {name}!",
+      "args": {},
+      "reason": "formatting with a missing argument raises on both sides"
+    },
+    {
+      "id": "unclosed-brace",
+      "pattern": "Hello, {name!",
+      "reason": "unterminated argument"
+    },
+    {
+      "id": "unknown-format-type",
+      "pattern": "{n, currency}",
+      "reason": "unsupported format type"
+    },
+    {
+      "id": "select-without-other",
+      "pattern": "{g, select, male {He}}",
+      "reason": "select requires an other branch"
+    },
+    {
+      "id": "plural-without-other",
+      "pattern": "{n, plural, one {#}}",
+      "reason": "plural requires an other branch"
+    }
+  ]
+}

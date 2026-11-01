@@ -162,6 +162,7 @@ def outputs(selected: set[str], scopes: dict[str, Scope]) -> dict[str, str]:
         "openapi": flag("openapi"),
         "licenses": flag("licenses"),
         "docs": flag("docs"),
+        "i18n": flag("i18n"),
         "minimal": flag("minimal"),
         "standard": flag("standard"),
         "upgrade": flag("upgrade"),

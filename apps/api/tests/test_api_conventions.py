@@ -76,8 +76,9 @@ def test_missing_token_is_problem_unauthorized() -> None:
     assert response.headers["content-type"] == PROBLEM_MIME
     assert response.json() == {
         "type": "unauthorized",
-        "title": "Missing bearer token",
+        "title": "Sign-in required",
         "status": 401,
+        "detail": "Missing bearer token",
     }
     assert response.headers["www-authenticate"] == "Bearer"
 

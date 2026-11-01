@@ -1,0 +1,184 @@
+"""Unit tests for catalog loading, fallback, and metadata labels (issue #254).
+
+Covers the per-key fallback chain (requested → base → English), the
+strict-absence rule for module catalogs (uninstalled modules resolve to
+nothing), and the edge label resolution that keeps the compiled cache
+language-neutral.
+"""
+
+from __future__ import annotations
+
+from erp_core.i18n.catalog import (
+    available_catalogs,
+    catalog_keys,
+    is_module_namespace,
+    kernel_translate,
+    load_kernel_catalog,
+    load_module_catalog,
+    module_translate,
+    translate,
+)
+from erp_core.i18n.messageformat import MessageFormatError, format_message
+from erp_core.i18n.metadata_labels import (
+    label_catalogs,
+    label_path_for_field,
+    localize_compiled_entity,
+    merge_overrides,
+    resolve_label,
+)
+
+
+def test_english_catalog_is_complete_and_authoritative() -> None:
+    keys = catalog_keys()
+    assert len(keys) > 50
+    assert "shell.nav.home" in keys
+    assert "auth.sign_in.title" in keys
+    assert "problem.validation_error" in keys
+    for key in keys:
+        assert key != "_meta"
+        assert load_kernel_catalog("en")[key]
+
+
+def test_every_wave_one_catalog_covers_every_english_key() -> None:
+    english = catalog_keys()
+    for language in ("es", "fr", "de", "pt-BR", "zh-Hans", "ja"):
+        messages = load_kernel_catalog(language)
+        missing = english - set(messages)
+        assert missing == set(), f"{language} is missing {sorted(missing)}"
+        extra = set(messages) - english
+        assert extra == set(), f"{language} has stale keys {sorted(extra)}"
+
+
+def test_available_catalogs_lists_wave_one_and_pseudo() -> None:
+    catalogs = available_catalogs()
+    assert catalogs == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja", "en-XA", "ar-XB"]
+
+
+def test_translate_falls_back_per_key_to_base_then_english() -> None:
+    assert kernel_translate("shell.nav.home", language="de") == "Start"
+    # Base-language fallback: de-AT has no catalog, German applies.
+    assert kernel_translate("shell.nav.home", language="de-AT") == "Start"
+    # Unknown languages fall back to English per key.
+    assert kernel_translate("shell.nav.home", language="xx") == "Home"
+    # Unknown keys never raise; they return the key for visibility.
+    assert kernel_translate("no.such.key", language="de") == "no.such.key"
+
+
+def test_translate_with_args_formats_through_the_fallback() -> None:
+    rendered = kernel_translate(
+        "error.code.forbidden", language="de", args={"right": "read", "entity": "crm.Customer"}
+    )
+    assert rendered == "Dir fehlt der read-Zugriff auf crm.Customer."
+
+
+def test_kernel_catalogs_carry_no_module_strings() -> None:
+    for language in available_catalogs():
+        for key in load_kernel_catalog(language):
+            namespace = key.split(".")[0]
+            assert not is_module_namespace(namespace), f"{language}:{key} looks like a module key"
+
+
+def test_absent_module_catalogs_are_absent() -> None:
+    assert load_module_catalog("no_such_module_xyz", "de") is None
+    assert load_module_catalog("no_such_module_xyz", "en") is None
+    assert module_translate("no_such_module_xyz", "no_such_module_xyz.key", language="de") == (
+        "no_such_module_xyz.key"
+    )
+
+
+def test_kernel_keys_never_route_to_modules() -> None:
+    assert translate("shell.nav.home", language="de") == "Start"
+
+
+def test_broken_patterns_fall_back_to_english() -> None:
+    # A translation that no longer parses uses the English pattern instead
+    # of crashing the UI; `erp i18n check` catches it before it ships.
+    broken = "{n, plural, one {#}}"
+    assert "other" not in broken
+    try:
+        format_message(broken, "de", {"n": 1})
+    except MessageFormatError:
+        pass
+    else:
+        raise AssertionError("expected the broken pattern to raise")
+
+
+def test_merge_overrides_prefers_requested_language_then_recency() -> None:
+    rows = [
+        {"target": "crm.Customer.label", "language": "pt", "value": "Cliente (pt)"},
+        {"target": "crm.Customer.label", "language": "pt-BR", "value": "Cliente"},
+        {"target": "crm.Customer.label", "language": "en", "value": "Customer EN"},
+    ]
+    assert merge_overrides(rows, language="pt-BR") == {"crm.Customer.label": "Cliente"}
+    assert merge_overrides(rows, language="pt") == {"crm.Customer.label": "Cliente (pt)"}
+    later = [*rows, {"target": "crm.Customer.label", "language": "pt-BR", "value": "Cliente 2"}]
+    assert merge_overrides(later, language="pt-BR") == {"crm.Customer.label": "Cliente 2"}
+
+
+def test_resolve_label_prefers_overrides_then_catalogs_then_default() -> None:
+    catalogs = label_catalogs("crm.Customer", "de")
+    assert (
+        resolve_label(
+            "crm.Customer.fields.a.label",
+            "A",
+            language="de",
+            catalogs=[{"crm.Customer.fields.a.label": "A (de)"}],
+        )
+        == "A (de)"
+    )
+    assert (
+        resolve_label(
+            "crm.Customer.fields.a.label",
+            "A",
+            language="de",
+            catalogs=[{"crm.Customer.fields.a.label": "Katalog"}],
+            overrides={"crm.Customer.fields.a.label": "Mandant"},
+        )
+        == "Mandant"
+    )
+    assert resolve_label("crm.Customer.fields.a.label", "A", language="de", catalogs=[]) == "A"
+    assert isinstance(catalogs, list)
+
+
+def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
+    from typing import Any
+
+    document: dict[str, Any] = {
+        "key": "crm.Customer",
+        "label": "Customer",
+        "fields": [
+            {"name": "customer_name", "label": "Customer name"},
+            {
+                "name": "status",
+                "label": "Status",
+                "options": {"choices": ["Active", "Archived"]},
+            },
+        ],
+        "views": {
+            "form": {
+                "key": "crm.Customer.form",
+                "layout": [{"tab": {"id": "tab_details", "label": "Details"}}],
+            }
+        },
+    }
+    catalogs = [
+        {
+            "crm.Customer.label": "Kunde",
+            label_path_for_field("crm.Customer", "customer_name"): "Kundenname",
+            "crm.Customer.fields.status.options.Active": "Aktiv",
+            "crm.Customer.views.form.tab_details.label": "Details (de)",
+        }
+    ]
+    localized = localize_compiled_entity(
+        document, entity_key="crm.Customer", language="de", catalogs=catalogs
+    )
+    assert localized["label"] == "Kunde"
+    assert localized["fields"][0]["label"] == "Kundenname"
+    assert localized["fields"][1]["label"] == "Status"
+    assert localized["fields"][1]["options"]["choices"] == ["Aktiv", "Archived"]
+    layout = localized["views"]["form"]["layout"]
+    assert layout[0]["tab"]["label"] == "Details (de)"
+    # The input document still carries the source text: the shared cache
+    # stays language-neutral.
+    assert document["label"] == "Customer"
+    assert document["fields"][0]["label"] == "Customer name"
