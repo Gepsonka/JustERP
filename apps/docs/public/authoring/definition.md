@@ -68,21 +68,21 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 
 Field flags (`_normalize_field`):
 
-| Flag                            | Type    | Default                                            | Meaning                                      |
-| ------------------------------- | ------- | -------------------------------------------------- | -------------------------------------------- |
-| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label       |
-| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity    |
+| Flag                            | Type    | Default                                            | Meaning                                                                           |
+| ------------------------------- | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label                                            |
+| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                                         |
 | `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
-| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual   |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                     |
-| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                            |
-| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents              |
-| `depends_on`                    | string  | —                                                  | Expression gating field visibility           |
-| `permlevel`                     | integer | `0`                                                | Permission level                             |
-| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                    |
+| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                                        |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                                                          |
+| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                                                 |
+| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                                                   |
+| `depends_on`                    | string  | —                                                  | Expression gating field visibility                                                |
+| `permlevel`                     | integer | `0`                                                | Permission level                                                                  |
+| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                                                         |
 | `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
-| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter         |
-| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping |
+| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
+| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,

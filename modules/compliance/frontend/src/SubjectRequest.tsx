@@ -68,7 +68,10 @@ export function SubjectRequest(): JSX.Element {
           </label>
         </div>
         <div className="mt-3">
-          <Button disabled={busy || documentId.trim().length === 0} onClick={() => void exportSubject()}>
+          <Button
+            disabled={busy || documentId.trim().length === 0}
+            onClick={() => void exportSubject()}
+          >
             {t("compliance.subject.export")}
           </Button>
         </div>

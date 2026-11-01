@@ -94,8 +94,7 @@ async function readError(response: Response): Promise<string> {
 }
 
 export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
-  const impl: FetchImpl =
-    fetchImpl ?? ((url, init) => fetch(url, init));
+  const impl: FetchImpl = fetchImpl ?? ((url, init) => fetch(url, init));
   async function call<T>(path: string, init?: RequestInit): Promise<T> {
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -115,15 +114,13 @@ export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
       include_attachments?: boolean;
       one_time_use?: boolean;
       retention_days?: number;
-    }) =>
-      call<ExportJob>(`${base}/exports`, { method: "POST", body: JSON.stringify(body) }),
+    }) => call<ExportJob>(`${base}/exports`, { method: "POST", body: JSON.stringify(body) }),
     runExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}/run`, { method: "POST" }),
     cancelExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}/cancel`, { method: "POST" }),
     getExport: (jobId: string) => call<ExportJob>(`${base}/exports/${jobId}`),
-    downloadExport: (jobId: string) =>
-      call<ExportDownload>(`${base}/exports/${jobId}/download`),
+    downloadExport: (jobId: string) => call<ExportDownload>(`${base}/exports/${jobId}/download`),
     deleteExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}`, { method: "DELETE" }),
     previewAnonymization: (scope: AnonymizationScope) =>
