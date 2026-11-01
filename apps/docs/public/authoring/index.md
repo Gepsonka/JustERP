@@ -778,16 +778,14 @@ class QualityModule(Module):
     async def on_install(self, tenant_ctx):
         # Idempotent and tenant-scoped: filter every write by tenant_ctx.tenant_id.
         await tenant_ctx.connection.execute(
-            "insert into quality.uom (tenant_id, name) values ($1, 'piece')"
-            " on conflict do nothing",
+            "insert into quality.uom (tenant_id, name) values ($1, 'piece') on conflict do nothing",
             tenant_ctx.tenant_id,
         )
 
     async def on_upgrade(self, tenant_ctx, from_version: str):
         if from_version < "0.2.0":
             await tenant_ctx.connection.execute(
-                "update quality.check set result = 'pass'"
-                " where tenant_id = $1 and result = 'ok'",
+                "update quality.check set result = 'pass' where tenant_id = $1 and result = 'ok'",
                 tenant_ctx.tenant_id,
             )
 ```
