@@ -11,7 +11,7 @@ storage endpoint configured.
 
 from __future__ import annotations
 
-from erp_core.kernel import KERNEL_NAME
+from erp_core.kernel import KERNEL_FEATURES, KERNEL_NAME
 from erp_core.modules.features import FeatureRegistry
 from erp_core.modules.manifest import AvailableWhen
 
@@ -25,12 +25,12 @@ def register_kernel_features(registry: FeatureRegistry) -> None:
     never fails; a module providing one of these ids still fails fast with
     ``DuplicateFeatureError``.
     """
-    registry.provide("views.kanban", module=KERNEL_NAME)
-    registry.provide("views.calendar", module=KERNEL_NAME)
-    registry.provide("comments", module=KERNEL_NAME)
-    registry.provide("themes", module=KERNEL_NAME)
-    registry.provide(
-        "attachments.upload",
-        module=KERNEL_NAME,
-        available_when=(AvailableWhen(kind="config", name="S3_ENDPOINT_URL"),),
-    )
+    for feature in KERNEL_FEATURES:
+        if feature == "attachments.upload":
+            registry.provide(
+                feature,
+                module=KERNEL_NAME,
+                available_when=(AvailableWhen(kind="config", name="S3_ENDPOINT_URL"),),
+            )
+        else:
+            registry.provide(feature, module=KERNEL_NAME)

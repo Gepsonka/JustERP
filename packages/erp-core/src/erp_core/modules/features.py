@@ -653,6 +653,14 @@ def build_degradation(
         build error, reported alongside, not inside, the degradation).
     """
     provided = resolve_feature_providers(selected)
+    # The kernel is always present (§9.11): its features never degrade.
+    try:
+        from erp_core.kernel import KERNEL_FEATURES, KERNEL_NAME as _KERNEL
+
+        for feature in KERNEL_FEATURES:
+            provided.setdefault(feature, _KERNEL)
+    except ImportError:
+        pass
     wider = catalog if catalog is not None else selected
     catalog_providers: dict[str, list[str]] = {}
     for name in sorted(wider):

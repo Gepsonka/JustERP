@@ -15,9 +15,21 @@ the kernel; they declare dependencies and features instead (§9.12).
 
 from __future__ import annotations
 
-__all__ = ["KERNEL_NAME"]
+__all__ = ["KERNEL_FEATURES", "KERNEL_NAME"]
 
 #: The kernel's metadata identity: schema, entity keys (``core.Company``)
 #: and feature provider. Not a module: never listed in ``modules:``,
 #: ``meta.installed_module`` or ``meta.tenant_module``.
 KERNEL_NAME = "core"
+
+#: Features the kernel always provides (§9.12): availability-only flags
+#: plus ``attachments.upload`` (needs ``S3_ENDPOINT_URL``). Single source
+#: for :func:`erp_core.kernel.features.register_kernel_features` and the
+#: degradation report (:func:`erp_core.modules.features.build_degradation`).
+KERNEL_FEATURES: tuple[str, ...] = (
+    "views.kanban",
+    "views.calendar",
+    "comments",
+    "themes",
+    "attachments.upload",
+)
