@@ -1,0 +1,109 @@
+"""Accounting module: chart of accounts, general ledger and fiscal years.
+
+``module`` is the ``erp.modules`` entry point (``ARCHITECTURE.md`` §9.3):
+installing this package plus ``erp modules install accounting`` makes the
+module available to the API and the worker. The platform never imports
+this package (``ARCHITECTURE.md`` §9.11); the API discovers it through
+entry points and mounts its routers under ``/api/v1/m/accounting`` (plus
+the stable ``/api/v1/accounting`` prefix from the manifest).
+"""
+
+from __future__ import annotations
+
+import logging
+
+from erp_core.modules.registration import Module, RegistrationContext, TenantContext
+from erp_core.naming import allocate_name
+
+from erp_accounting import api as accounting_api
+from erp_accounting import hooks as accounting_hooks
+from erp_accounting import jobs as accounting_jobs
+from erp_accounting.chart import DEFAULT_CHART
+from erp_accounting.posting import ACCOUNT, JOURNAL_ENTRY
+from erp_accounting.service import POSTING_SERVICE, PostingService
+
+__all__ = ["AccountingModule", "module"]
+
+logger = logging.getLogger(__name__)
+
+
+class AccountingModule(Module):
+    """First-party accounting module: ledger, balances, periods, closing."""
+
+    name = "accounting"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        """Wire services, hooks, routes and jobs (§9.12, §10.7, §13.3)."""
+        # Features + service behind one id: others gate on the feature
+        # and call the service (``ARCHITECTURE.md`` §9.12, §10.7).
+        ctx.features.provide("accounting.posting")
+        ctx.features.provide("accounting.trial_balance")
+        ctx.services.provide(POSTING_SERVICE, PostingService())
+        ctx.hooks.register(
+            JOURNAL_ENTRY, "before_submit", accounting_hooks.validate_journal_entry_before_submit
+        )
+        ctx.hooks.register(
+            JOURNAL_ENTRY, "on_submit", accounting_hooks.post_journal_entry_on_submit
+        )
+        ctx.hooks.register(
+            JOURNAL_ENTRY, "before_cancel", accounting_hooks.reverse_journal_entry_on_cancel
+        )
+        ctx.hooks.register(ACCOUNT, "validate", accounting_hooks.validate_account)
+        ctx.routers.add(accounting_api.router)
+        ctx.jobs.load(accounting_jobs)
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        """Seed the default chart of accounts on first enable (idempotent).
+
+        Runs once per tenant inside the enable transaction; re-enabling a
+        disabled module keeps its data and does not run again. Existing
+        codes (renamed or created by the tenant) are left alone, and
+        parents resolve by code so a partial chart still links up.
+        """
+        tenant_id = tenant_ctx.tenant_id
+        connection = tenant_ctx.connection
+        ids: dict[str, object] = {}
+        for code, name, root_type, account_type, is_group, parent_code in DEFAULT_CHART:
+            existing = await connection.fetchval(
+                "SELECT id FROM accounting.account"
+                " WHERE tenant_id = $1 AND account_code = $2 AND deleted_at IS NULL",
+                tenant_id,
+                code,
+            )
+            if existing is not None:
+                ids[code] = existing
+                continue
+            docname = await allocate_name(
+                connection, tenant_id=tenant_id, series="ACC-.#####", gap_free=True
+            )
+            parent_id = None
+            if parent_code is not None:
+                parent_id = ids.get(str(parent_code))
+                if parent_id is None:
+                    parent_id = await connection.fetchval(
+                        "SELECT id FROM accounting.account"
+                        " WHERE tenant_id = $1 AND account_code = $2 AND deleted_at IS NULL",
+                        tenant_id,
+                        str(parent_code),
+                    )
+            row = await connection.fetchrow(
+                "INSERT INTO accounting.account"
+                " (tenant_id, name, account_code, account_name, root_type,"
+                "  account_type, parent_account, is_group, owner_id)"
+                " VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id",
+                tenant_id,
+                docname,
+                code,
+                name,
+                root_type,
+                account_type,
+                parent_id,
+                bool(is_group),
+                None,
+            )
+            assert row is not None
+            ids[code] = row["id"]
+        logger.info("accounting on_install seeded %d account(s) for tenant %s", len(ids), tenant_id)
+
+
+module = AccountingModule()

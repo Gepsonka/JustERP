@@ -1,0 +1,14 @@
+# Fiscal Year list view (ARCHITECTURE.md §7.4).
+view: FiscalYear.list
+entity: accounting.FiscalYear
+type: list
+layout:
+  - table:
+      id: tbl_fiscal_years
+      default_sort_field: start_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_year_name, field: year_name }
+      - column: { id: c_start_date, field: start_date }
+      - column: { id: c_end_date, field: end_date }
+      - column: { id: c_is_closed, field: is_closed }

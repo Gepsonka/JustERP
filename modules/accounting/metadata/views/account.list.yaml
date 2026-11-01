@@ -1,0 +1,17 @@
+# Account list view (ARCHITECTURE.md §7.4). Column elements carry stable
+# ids; new columns append new ids, never rename.
+view: Account.list
+entity: accounting.Account
+type: list
+layout:
+  - table:
+      id: tbl_accounts
+      default_sort_field: account_code
+      default_sort_direction: asc
+    children:
+      - column: { id: c_account_code, field: account_code }
+      - column: { id: c_account_name, field: account_name }
+      - column: { id: c_root_type, field: root_type }
+      - column: { id: c_account_type, field: account_type }
+      - column: { id: c_is_group, field: is_group }
+      - column: { id: c_disabled, field: disabled }

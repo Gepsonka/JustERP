@@ -1,0 +1,56 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Fiscal Year: one accounting year (issue #59). `year_name` is the
+# business key (unique per tenant). Years never overlap per tenant: the
+# database refuses an overlapping range in the same transaction (overlap
+# guard trigger; an exclusion constraint would need the btree_gist
+# extension, which optional modules must not require). Monthly periods
+# (`accounting.FiscalPeriod`) are generated for a year by the posting
+# service; year-end closing creates a closing journal (income/expense to
+# retained earnings) and flips `is_closed`, reversible only by an
+# explicit, audit-logged reopening.
+entity: FiscalYear
+module: accounting
+table: accounting.fiscal_year
+label: Fiscal Year
+naming:
+  series: "FY-.#####"
+title_field: year_name
+search_fields: [year_name]
+fields:
+  - name: year_name
+    type: data
+    label: Fiscal year
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: start_date
+    type: date
+    label: Start date
+    required: true
+    in_list_view: true
+
+  - name: end_date
+    type: date
+    label: End date
+    required: true
+    in_list_view: true
+
+  - name: is_closed
+    type: check
+    label: Closed
+    default: false
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: closed_by
+    type: data
+    label: Closed by
+    read_only: true
+
+  - name: closed_at
+    type: datetime
+    label: Closed at
+    read_only: true

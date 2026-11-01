@@ -1,0 +1,47 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: accounting
+title: Accounting
+version: 0.1.0
+python_package: erp_accounting
+frontend_package: "@justerp/module-accounting"
+application: true
+category: Accounting
+summary: Chart of accounts, general ledger, journal entries and fiscal years on the ledger framework
+icon: BookOpen
+provides:
+  entities: [Account, GLEntry, JournalEntry, JournalEntryLine, FiscalYear, FiscalPeriod, AccountBalance]
+  features: [accounting.posting, accounting.trial_balance]
+uses:
+  - feature: masterdata.currency
+    fallback: skip
+    reason: Validate account and entry currency codes against master data currencies when that module is enabled
+# Stable top-level prefix for the trial-balance and balance routes
+# (ARCHITECTURE.md §9.11): the module router mounts here in addition to
+# /api/v1/m/accounting so the paths other modules and the web client use
+# never change.
+api_prefix: /api/v1/accounting
+navigation:
+  - label: Chart of Accounts
+    icon: ListTree
+    entity: accounting.Account
+    section: Accounting
+  - label: Journal Entries
+    icon: BookPlus
+    entity: accounting.JournalEntry
+    section: Accounting
+  - label: General Ledger
+    icon: BookOpen
+    entity: accounting.GLEntry
+    section: Accounting
+  - label: Trial Balance
+    icon: Scale
+    entity: accounting.AccountBalance
+    section: Accounting
+  - label: Fiscal Years
+    icon: CalendarDays
+    entity: accounting.FiscalYear
+    section: Accounting
+  - label: Periods
+    icon: CalendarRange
+    entity: accounting.FiscalPeriod
+    section: Accounting

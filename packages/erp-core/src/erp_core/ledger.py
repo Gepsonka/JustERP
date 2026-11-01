@@ -5,7 +5,12 @@ ships no ledger tables. A module declares a ledger in its entity YAML
 (``ledger: {dimensions, amounts, allow_negative}``), wires the entry table
 with ``core.apply_ledger_standards`` and creates the generated
 ``<table>_balance`` cache in its migration, then posts through this
-module only:
+module only. Ledgers whose rows carry voucher details beyond dimensions
+and amounts (the general ledger's posting date, currency and party,\
+issue #59) declare those as ordinary stored-column fields: they travel
+on :class:`LedgerEntry` as ``extra``, ride the INSERT in the same
+transaction, and are copied onto reversals — but they never enter the
+balance cache, which sums the declared amounts per dimension only.
 
 - :func:`post_entries` is the single write path: it validates dimensions
   and amounts, refuses postings that would drive a balance below zero
@@ -66,6 +71,31 @@ _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: Columns the posting service manages (migration 0048 adds them).
 _LINK_COLUMNS: Final = ("source_entity", "source_id", "reversal_of", "is_reversal")
 
+#: SQL casts for voucher-detail (``extra``) columns by metadata field type
+#: (issue #59): ``None`` params carry no type for asyncpg to infer, so
+#: every extra placeholder is cast explicitly from the declared type.
+_EXTRA_CASTS: Final = {
+    "link": "uuid",
+    "attachment": "uuid",
+    "image": "uuid",
+    "date": "date",
+    "datetime": "timestamptz",
+    "time": "time",
+    "int": "bigint",
+    "decimal": "numeric",
+    "currency": "numeric",
+    "percent": "numeric",
+    "quantity": "numeric",
+    "check": "boolean",
+    "data": "text",
+    "text": "text",
+    "long_text": "text",
+    "rich_text": "text",
+    "select": "text",
+    "multi_select": "text[]",
+    "json": "jsonb",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class LedgerSpec:
@@ -79,14 +109,23 @@ class LedgerSpec:
     dimensions: tuple[str, ...]
     amounts: tuple[str, ...]
     allow_negative: bool
+    extra_columns: tuple[str, ...] = ()
+    extra_casts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
 class LedgerEntry:
-    """One posting line: dimension values plus amount values."""
+    """One posting line: dimension values plus amount values.
+
+    ``extra`` carries voucher details (posting date, currency, party)
+    for ledgers that declare stored-column fields beyond dimensions and
+    amounts (issue #59): keys must name those fields, values ride the
+    INSERT untouched. Ledgers without extra fields ignore it.
+    """
 
     dimensions: Mapping[str, Any]
     amounts: Mapping[str, Any]
+    extra: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +137,7 @@ class LedgerReversal:
     reversal_of: UUID
     dimensions: dict[str, Any]
     amounts: dict[str, Decimal]
+    extra: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,11 +231,12 @@ def _coerce_amount(value: Any, *, entity_key: str, field_name: str) -> Decimal:
 
 def _check_entry(
     spec: LedgerSpec, entry: LedgerEntry, *, index: int
-) -> tuple[dict[str, Any], dict[str, Decimal]]:
+) -> tuple[dict[str, Any], dict[str, Decimal], dict[str, Any]]:
     """Validate one posting line: exact keys, present dimensions, Decimals."""
     entity_key = spec.entity_key
     dimensions = dict(entry.dimensions)
     amounts = dict(entry.amounts)
+    extra = dict(entry.extra)
     missing = [name for name in spec.dimensions if name not in dimensions]
     unknown = sorted(set(dimensions) - set(spec.dimensions))
     if missing or unknown:
@@ -222,7 +263,16 @@ def _check_entry(
         name: _coerce_amount(amounts[name], entity_key=entity_key, field_name=name)
         for name in spec.amounts
     }
-    return dimensions, coerced
+    unknown_extra = sorted(set(extra) - set(spec.extra_columns))
+    if unknown_extra:
+        raise errors.ValidationError(
+            f"{entity_key} entry {index}: extra fields must be among"
+            f" {list(spec.extra_columns)} (unknown {unknown_extra})",
+            field_errors=[{"field": "extra", "message": "unknown extra field"}],
+        )
+    for name in extra:
+        _ident(name)
+    return dimensions, coerced, extra
 
 
 async def _resolve_spec(connection: EngineConnection, entity_key: str) -> LedgerSpec:
@@ -290,6 +340,31 @@ async def _resolve_spec(connection: EngineConnection, entity_key: str) -> Ledger
             f"{entity_key!r} has an invalid table name {table_name!r}: expected 'schema.table'"
         )
     schema, table = table_name.split(".", 1)
+    # Voucher details (issue #59): declared stored-column fields that are
+    # neither dimensions nor amounts ride the INSERT as `extra` without
+    # entering the balance cache. Reserved posting links can never be
+    # declared (sync rejects them), so excluding dims/amounts/links is
+    # exact; `table`/`computed` fields have no column to write, and field
+    # types without a known cast cannot ride a parametrised INSERT (NULL
+    # params carry no type), so they fail here with a clear message.
+    extras: list[tuple[str, str]] = []
+    for name in sorted(columns):
+        column = columns[name]
+        if (
+            str(column["storage"]) != "column"
+            or name in dimensions
+            or name in amounts
+            or name in _LINK_COLUMNS
+        ):
+            continue
+        cast = _EXTRA_CASTS.get(str(column["fieldtype"]))
+        if cast is None:
+            raise errors.IntegrationError(
+                f"{entity_key!r} field {name!r} (type"
+                f" {str(column['fieldtype'])!r}) cannot ride ledger postings:"
+                " voucher-detail fields need a mappable column type"
+            )
+        extras.append((name, cast))
     return LedgerSpec(
         entity_key=entity_key,
         schema=schema,
@@ -299,6 +374,8 @@ async def _resolve_spec(connection: EngineConnection, entity_key: str) -> Ledger
         dimensions=dimensions,
         amounts=amounts,
         allow_negative=bool(ledger.get("allow_negative", False)),
+        extra_columns=tuple(name for name, _ in extras),
+        extra_casts=tuple(cast for _, cast in extras),
     )
 
 
@@ -454,11 +531,12 @@ async def post_entries(
     """Append ledger entries and update the balance cache in one transaction.
 
     The single write path for ledger tables: validates every line against
-    the entity's dimensions and amounts, serialises concurrent postings on
-    the same dimension with an advisory lock, refuses negative balances
-    (unless the entity allows them), then inserts the rows and upserts the
-    cache. The caller commits; a rollback discards rows, cache changes and
-    locks together.
+    the entity's dimensions and amounts (plus the declared voucher-detail
+    fields in ``extra``), serialises concurrent postings on the same
+    dimension with an advisory lock, refuses negative balances (unless
+    the entity allows them), then inserts the rows and upserts the
+    cache. The caller commits; a rollback discards rows, cache changes
+    and locks together.
     """
     spec = await _resolve_spec(connection, entity_key)
     if not entries:
@@ -467,11 +545,11 @@ async def post_entries(
             field_errors=[{"field": "entries", "message": "at least one entry is required"}],
         )
     checked = [_check_entry(spec, entry, index=index) for index, entry in enumerate(entries)]
-    combos = [dimensions for dimensions, _ in checked]
+    combos = [dimensions for dimensions, _, _ in checked]
     await _take_locks(connection, _lock_keys(spec, tenant_id, combos))
     current = await _read_balances(connection, spec, tenant_id, combos)
     totals: dict[tuple[Any, ...], dict[str, Decimal]] = {}
-    for dimensions, coerced in checked:
+    for dimensions, coerced, _ in checked:
         key = tuple(dimensions[name] for name in spec.dimensions)
         totals.setdefault(key, dict.fromkeys(spec.amounts, Decimal(0)))
         for name in spec.amounts:
@@ -487,6 +565,7 @@ async def post_entries(
         "source_id",
         *spec.dimensions,
         *spec.amounts,
+        *spec.extra_columns,
         "is_reversal",
         "created_by",
         "modified_by",
@@ -496,20 +575,34 @@ async def post_entries(
     ids: list[UUID] = []
     value_count = len(spec.dimensions) + len(spec.amounts)
     value_placeholders = ", ".join(f"${index}" for index in range(5, 5 + value_count))
-    for (dimensions, coerced), entry_name in zip(
+    extra_start = 5 + value_count
+    extra_placeholders = ", ".join(
+        f"${extra_start + index}::{cast}" for index, cast in enumerate(spec.extra_casts)
+    )
+    extra_tail = f", {extra_placeholders}" if spec.extra_columns else ""
+    for (dimensions, coerced, extra), entry_name in zip(
         checked, (uuid.uuid4().hex for _ in checked), strict=True
     ):
-        row = await connection.fetchrow(
-            f"INSERT INTO {_entries_table(spec)} ({quoted})"
-            f" VALUES ($1, $2, $3, $4, {value_placeholders},"
-            f" false, {actor}, {actor}, {actor}) RETURNING id",
-            tenant_id,
-            entry_name,
-            source_entity,
-            source_id,
-            *(dimensions[name] for name in spec.dimensions),
-            *(coerced[name] for name in spec.amounts),
-        )
+        try:
+            row = await connection.fetchrow(
+                f"INSERT INTO {_entries_table(spec)} ({quoted})"
+                f" VALUES ($1, $2, $3, $4, {value_placeholders}{extra_tail},"
+                f" false, {actor}, {actor}, {actor}) RETURNING id",
+                tenant_id,
+                entry_name,
+                source_entity,
+                source_id,
+                *(dimensions[name] for name in spec.dimensions),
+                *(coerced[name] for name in spec.amounts),
+                *(extra.get(name) for name in spec.extra_columns),
+            )
+        except asyncpg.UndefinedColumnError as exc:
+            raise errors.IntegrationError(
+                f"{spec.entity_key!r} entry table"
+                f" {spec.schema}.{spec.table} is missing a declared column:"
+                " the module migration must create every metadata field"
+                " (see the ledger authoring guide)"
+            ) from exc
         assert row is not None
         ids.append(UUID(str(row["id"])))
     await _apply_balance_deltas(connection, spec, tenant_id, totals)
@@ -535,7 +628,9 @@ async def reverse_entries(
     originals: list[tuple[LedgerSpec, dict[str, Any]]] = []
     for spec in specs:
         try:
-            select_columns = ", ".join(_ident(name) for name in (*spec.dimensions, *spec.amounts))
+            select_columns = ", ".join(
+                _ident(name) for name in (*spec.dimensions, *spec.amounts, *spec.extra_columns)
+            )
             rows = await connection.fetch(
                 f"SELECT id, {select_columns} FROM {_entries_table(spec)}"
                 " WHERE tenant_id = $1 AND source_entity = $2 AND source_id = $3"
@@ -553,7 +648,9 @@ async def reverse_entries(
         raise errors.NotFound(f"No ledger entries for {source_entity} {source_id} in this tenant")
     existing: dict[tuple[str, UUID], dict[str, Any]] = {}
     for spec in {spec for spec, _ in originals}:
-        reversal_columns = ", ".join(_ident(name) for name in (*spec.dimensions, *spec.amounts))
+        reversal_columns = ", ".join(
+            _ident(name) for name in (*spec.dimensions, *spec.amounts, *spec.extra_columns)
+        )
         rows = await connection.fetch(
             f"SELECT id, reversal_of, {reversal_columns} FROM {_entries_table(spec)}"
             " WHERE tenant_id = $1 AND source_entity = $2 AND source_id = $3"
@@ -591,6 +688,14 @@ async def reverse_entries(
                             spec.amounts for spec, _ in originals if spec.entity_key == entity_key
                         )
                     },
+                    extra={
+                        name: row[name]
+                        for name in next(
+                            spec.extra_columns
+                            for spec, _ in originals
+                            if spec.entity_key == entity_key
+                        )
+                    },
                 )
                 for (entity_key, _), row in existing.items()
             ),
@@ -625,6 +730,7 @@ async def reverse_entries(
             "source_id",
             *spec.dimensions,
             *spec.amounts,
+            *spec.extra_columns,
             "reversal_of",
             "is_reversal",
             "created_by",
@@ -637,16 +743,24 @@ async def reverse_entries(
             value_start = 5
             value_end = value_start + len(spec.dimensions) + len(spec.amounts)
             value_placeholders = ", ".join(f"${i}" for i in range(value_start, value_end))
+            extra_start = value_end
+            extra_end = extra_start + len(spec.extra_columns)
+            extra_placeholders = ", ".join(
+                f"${i}::{cast}"
+                for i, cast in zip(range(extra_start, extra_end), spec.extra_casts, strict=True)
+            )
+            extra_tail = f", {extra_placeholders}" if spec.extra_columns else ""
             row = await connection.fetchrow(
                 f"INSERT INTO {_entries_table(spec)} ({quoted})"
-                f" VALUES ($1, $2, $3, $4, {value_placeholders},"
-                f" ${value_end}, true, {actor}, {actor}, {actor}) RETURNING id",
+                f" VALUES ($1, $2, $3, $4, {value_placeholders}{extra_tail},"
+                f" ${extra_end}, true, {actor}, {actor}, {actor}) RETURNING id",
                 tenant_id,
                 reversal_name,
                 source_entity,
                 source_id,
                 *(original[name] for name in spec.dimensions),
                 *(-Decimal(str(original[name])) for name in spec.amounts),
+                *(original[name] for name in spec.extra_columns),
                 UUID(str(original["id"])),
             )
             assert row is not None
@@ -658,6 +772,7 @@ async def reverse_entries(
                     reversal_of=UUID(str(original["id"])),
                     dimensions={name: original[name] for name in spec.dimensions},
                     amounts={name: -Decimal(str(original[name])) for name in spec.amounts},
+                    extra={name: original[name] for name in spec.extra_columns},
                 )
             )
         await _apply_balance_deltas(connection, spec, tenant_id, deltas)

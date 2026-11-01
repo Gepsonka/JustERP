@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Journal Entry Line: one balanced leg of a manual voucher (issue #59).
+# A child table (`is_child`): rows are written only through the parent
+# Journal Entry's `lines` field, never directly, and freeze once the
+# entry is submitted (the child lifecycle guard). Exactly one of `debit`
+# / `credit` is non-zero per line (the submit path enforces it); the
+# document as a whole must balance (total debits = total credits).
+entity: JournalEntryLine
+module: accounting
+table: accounting.journal_entry_line
+label: Journal Entry Line
+is_child: true
+fields:
+  - name: account
+    type: link
+    target: accounting.Account
+    label: Account
+    required: true
+
+  - name: debit
+    type: decimal
+    label: Debit
+    default: 0
+
+  - name: credit
+    type: decimal
+    label: Credit
+    default: 0
+
+  - name: transaction_currency
+    type: data
+    label: Transaction currency
+
+  - name: transaction_amount
+    type: decimal
+    label: Transaction amount
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+
+  - name: party_type
+    type: data
+    label: Party type
+
+  - name: party
+    type: data
+    label: Party
+
+  - name: remarks
+    type: text
+    label: Remarks

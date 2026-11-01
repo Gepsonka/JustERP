@@ -1,0 +1,14 @@
+# Fiscal Period form view (ARCHITECTURE.md §7.4).
+view: FiscalPeriod.form
+entity: accounting.FiscalPeriod
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_fiscal_year, field: fiscal_year }
+          - field: { id: f_period_name, field: period_name }
+          - field: { id: f_start_date, field: start_date }
+          - field: { id: f_end_date, field: end_date }
+          - field: { id: f_is_closed, field: is_closed }

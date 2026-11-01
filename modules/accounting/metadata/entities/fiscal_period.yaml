@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Fiscal Period: one month of a fiscal year (issue #59). Periods are
+# generated for a year by the posting service (twelve monthly rows) and
+# carry their own open/closed state: posting a GL entry whose
+# `posting_date` falls in a closed period is rejected in the database
+# (period guard trigger on `accounting.gl_entry`). Closing a period
+# requires every earlier period of the same year closed first (the close
+# path enforces the order); reopening is permissioned and audit-logged.
+entity: FiscalPeriod
+module: accounting
+table: accounting.fiscal_period
+label: Fiscal Period
+title_field: period_name
+search_fields: [period_name]
+fields:
+  - name: fiscal_year
+    type: link
+    target: accounting.FiscalYear
+    label: Fiscal year
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: period_name
+    type: data
+    label: Period
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: start_date
+    type: date
+    label: Start date
+    required: true
+    in_list_view: true
+
+  - name: end_date
+    type: date
+    label: End date
+    required: true
+    in_list_view: true
+
+  - name: is_closed
+    type: check
+    label: Closed
+    default: false
+    in_list_view: true
+    in_filter: true
