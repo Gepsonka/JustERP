@@ -76,6 +76,8 @@ interface FakeState {
   records: Record<string, unknown>[];
   comments: Record<string, unknown>[];
   actions: { action: string; key: string | null }[];
+  /** Fail the next action with 409 after applying a server-side change. */
+  conflictOnce: boolean;
 }
 
 function freshState(): FakeState {
@@ -111,6 +113,7 @@ function freshState(): FakeState {
     ],
     comments: [],
     actions: [],
+    conflictOnce: false,
   };
 }
 
@@ -208,6 +211,14 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       const record = state.records.find((item) => item["id"] === id);
       if (record === undefined) return json(route, 404, { title: "not found" });
       state.actions.push({ action, key });
+      if (state.conflictOnce) {
+        state.conflictOnce = false;
+        record["version"] = (record["version"] as number) + 1;
+        return json(route, 409, {
+          title: "modified concurrently",
+          details: { current_version: record["version"] },
+        });
+      }
       if (body["version"] !== record["version"]) {
         return json(route, 409, {
           title: "modified concurrently",
@@ -243,6 +254,9 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }
     return route.fulfill({ status: 405, body: "" });
   });
+  // The realtime socket has no hermetic server: close it instead of
+  // letting the shell dial the dummy Supabase URL.
+  await page.routeWebSocket("**/realtime/v1/websocket", (socket) => socket.close());
   // The Activity panel mounts on every record form; feed it empty shapes
   // (later registrations win over the resource catch-all).
   await stubEmptyActivity(page);
@@ -289,6 +303,11 @@ test.describe("document lifecycle from the generic form", () => {
     await page.getByRole("button", { name: "Cancel" }).first().click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("Cancel ORD-00002?");
+
+    // The open cancel dialog introduces no axe violations either.
+    const axe = await new AxeBuilder({ page }).exclude("#vite-error-overlay").analyze();
+    expect(axe.violations).toEqual([]);
+
     await dialog.getByLabel(/Reason/).fill("Duplicate order");
     await dialog.getByRole("button", { name: "Cancel document" }).click();
 
@@ -296,6 +315,33 @@ test.describe("document lifecycle from the generic form", () => {
     await expect(page.getByText("Cancelled.", { exact: true }).first()).toBeVisible();
     await expect.poll(() => state.comments.length, { timeout: 5000 }).toBe(1);
     expect(state.comments).toEqual([{ body: "Duplicate order" }]);
+  });
+
+  test("recovers from a stale version with Reload", async ({ page }) => {
+    const state = freshState();
+    state.conflictOnce = true;
+    await installBackend(page, state);
+    await signIn(page);
+    await page.goto(`/app/${ENTITY}/rec-draft`);
+    await expect(page.getByTitle("Document state: Draft")).toBeVisible();
+
+    await page.getByRole("button", { name: "Submit" }).first().click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toContainText("Submit ORD-00001?");
+    await dialog.getByRole("button", { name: "Submit" }).click();
+
+    const banner = page.getByRole("alertdialog", { name: /changed by someone else/i });
+    await expect(banner).toBeVisible();
+    await expect(page.getByTitle("Document state: Draft")).toBeVisible();
+    await banner.getByRole("button", { name: "Reload" }).click();
+    await expect(banner).not.toBeVisible();
+
+    // The reloaded version submits cleanly.
+    await page.getByRole("button", { name: "Submit" }).first().click();
+    await expect(page.getByRole("dialog")).toContainText("Submit ORD-00001?");
+    await page.getByRole("dialog").getByRole("button", { name: "Submit" }).click();
+    await expect(page.getByTitle("Document state: Submitted")).toBeVisible();
+    expect(state.actions).toHaveLength(2);
   });
 
   test("amends a cancelled document and opens the draft", async ({ page }) => {
