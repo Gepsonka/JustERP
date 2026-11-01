@@ -819,7 +819,6 @@
   "form.lifecycle.badge_cancelled": "‫Ćâñc̄e̅l̆l̇ëd̉‬",
   "form.lifecycle.badge_draft": "‫D́r̂ãf̄t̅‬",
   "form.lifecycle.badge_submitted": "‫Śûb̃m̄i̅t̆ṫëd̉‬",
-  "form.lifecycle.amended_from": "‫Ám̂ẽn̄d̅ĕḋ f̈r̉o̊m̋ {name}‬",
   "form.lifecycle.submit": "‫Śûb̃m̄i̅t̆‬",
   "form.lifecycle.cancel": "‫Ćâñc̄e̅l̆‬",
   "form.lifecycle.amend": "‫Ám̂ẽn̄d̅‬",
@@ -829,7 +828,7 @@
   "form.lifecycle.submit_confirm_dirty": "‫Ún̂s̃āv̅ĕḋ c̈h̉ån̋ǧȅs̽ ẃîl̃l̄ b̅ĕ ṡäv̉e̊d̋ f̌ȉr̽śt̂, t̃h̄e̅n̆ ṫḧẻ d̊őčȕm̽én̂t̃ īs̅ s̆u̇b̈m̉i̊t̋ťȅd̽.‬",
   "form.lifecycle.submit_confirm": "‫Śûb̃m̄i̅t̆‬",
   "form.lifecycle.cancel_confirm_title": "‫Ćâñc̄e̅l̆ {name}?‬",
-  "form.lifecycle.cancel_confirm_body": "‫Ćâñc̄e̅l̆l̇ïn̉g̊ p̋ǒs̏t̽ś r̂ẽv̄e̅r̆ṡïn̉g̊ e̋ňt̏r̽íês̃ ān̅d̆ ṁäk̉e̊s̋ ťh̏e̽ d́ôc̃ūm̅ĕṅẗ r̉e̊a̋ď-ȍn̽ĺŷ. T̃h̄i̅s̆ ċän̉n̊őť b̏e̽ ún̂d̃ōn̅ĕ ėẍc̉e̊p̋ť b̏y̽ ám̂ẽn̄d̅ĭṅg̈.‬",
+  "form.lifecycle.cancel_confirm_body": "‫Ćâñc̄e̅l̆l̇ïn̉g̊ m̋ǎk̏e̽ś t̂h̃ē d̅ŏċüm̉e̊n̋ť ȑe̽ád̂-õn̄l̅y̆. Ṫḧỉs̊ c̋ǎn̏n̽ót̂ b̃ē u̅n̆ḋön̉e̊ e̋x̌c̏e̽ṕt̂ b̃ȳ a̅m̆ėn̈d̉i̊n̋ǧ.‬",
   "form.lifecycle.cancel_reason_label": "‫Ŕêãs̄o̅n̆ )ȯp̈t̉i̊őňȁl̽(‬",
   "form.lifecycle.cancel_reason_placeholder": "‫Ẃĥỹ īs̅ t̆ḣïs̉ d̊őčȕm̽én̂t̃ c̄a̅n̆ċël̉l̊e̋ď?‬",
   "form.lifecycle.cancel_confirm": "‫Ćâñc̄e̅l̆ ḋöc̉ům̋ěn̏t̽‬",
@@ -843,9 +842,10 @@
   "form.lifecycle.cancelled": "‫Ćâñc̄e̅l̆l̇ëd̉.‬",
   "form.lifecycle.amended": "‫Ám̂ẽn̄d̅m̆ėn̈t̉ c̊r̋ěȁt̽éd̂.‬",
   "form.lifecycle.transition_done": "‫{action} d́ôñē.‬",
-  "form.lifecycle.submit_disabled_dirty": "‫Śâṽē o̅r̆ ḋïs̉c̊a̋řd̏ y̽óûr̃ c̄h̅ăṅg̈ẻs̊ b̋ěf̏o̽ŕê s̃ūb̅m̆i̇ẗt̉i̊n̋ǧ.‬",
   "form.lifecycle.submit_disabled_invalid": "‫F́îx̃ t̄h̅ĕ ḣïg̉h̊l̋ǐg̏h̽t́êd̃ f̄i̅ĕl̇d̈s̉ b̊e̋f̌ȍr̽é ŝũb̄m̅ĭṫẗỉn̊g̋.‬",
   "form.lifecycle.readonly_submitted_hint": "‫Śûb̃m̄i̅t̆ṫëd̉ — o̊n̋ľy̏ f̽íêl̃d̄s̅ t̆ḣë m̉e̊t̋ǎd̏a̽t́â ãl̄l̅ŏẇs̈ t̉o̊ c̋ȟȁn̽ǵê s̃t̄a̅y̆ ėd̈ỉt̊a̋b̌l̏e̽.‬",
   "form.lifecycle.readonly_cancelled_hint": "‫Ćâñc̄e̅l̆l̇ëd̉ — t̊h̋ǐs̏ d̽óĉũm̄e̅n̆ṫ ïs̉ r̊e̋ǎd̏-o̽ńl̂ỹ. Ām̅ĕṅd̈ t̉o̊ c̋ǒȑr̽éĉt̃ īt̅.‬",
-  "form.lifecycle.no_version": "‫T́ĥĩs̄ r̅ĕċör̉d̊ h̋ǎs̏ n̽ó v̂ẽr̄s̅ĭȯn̈ — r̉e̊l̋ǒȁd̽ án̂d̃ t̄r̅y̆ ȧg̈ải̊n̋.‬"
+  "form.lifecycle.no_version": "‫T́ĥĩs̄ r̅ĕċör̉d̊ h̋ǎs̏ n̽ó v̂ẽr̄s̅ĭȯn̈ — r̉e̊l̋ǒȁd̽ án̂d̃ t̄r̅y̆ ȧg̈ải̊n̋.‬",
+  "form.lifecycle.doc_state": "‫D́ôc̃ūm̅ĕṅẗ s̉t̊a̋ťȅ: {state}‬",
+  "form.lifecycle.reason_failed": "‫Ćâñc̄e̅l̆l̇ëd̉, b̊űť t̏h̽é r̂ẽās̅ŏṅ ẅảs̊ n̋ǒt̏ s̽áv̂ẽd̄.‬"
 }

@@ -1,7 +1,6 @@
-import { useState, type JSX } from "react";
-import { Link } from "react-router-dom";
-import { Ban, Check, Copy, MoreHorizontal } from "lucide-react";
-import { useI18n, type Document } from "@justerp/engine";
+import { useRef, useState, type JSX, type MouseEvent } from "react";
+import { Ban, Check, Copy, ListChecks } from "lucide-react";
+import { useI18n } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -18,49 +17,9 @@ import {
   StatusBadge,
   Textarea,
 } from "@justerp/ui";
+import type { DocLifecycleStatus } from "./useDocumentActions.js";
 
-/** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
-export type DocLifecycleStatus = 0 | 1 | 2;
-
-/** Read the engine-managed `docstatus` (null for new/unknown documents). */
-export function docStatusOf(doc: Document | undefined): DocLifecycleStatus | null {
-  const raw: unknown = doc?.["docstatus"];
-  return raw === 0 || raw === 1 || raw === 2 ? raw : null;
-}
-
-export interface AmendedFrom {
-  id?: string;
-  name: string;
-}
-
-/**
- * Normalize the `amended_from` marker when set: the read model carries no
- * such column in v0, but an amendment-aware backend (or a fixture) may
- * attach `{ id, name }` or a bare name. Unknown shapes render nothing.
- */
-export function amendedFromOf(value: unknown): AmendedFrom | null {
-  if (typeof value === "string") {
-    return value === "" ? null : { name: value };
-  }
-  if (typeof value === "object" && value !== null) {
-    const record = value as Record<string, unknown>;
-    const name = record["name"];
-    const id = record["id"];
-    if (typeof name === "string" && name !== "") {
-      return typeof id === "string" && id !== "" ? { id, name } : { name };
-    }
-  }
-  return null;
-}
-
-/** Create one idempotency key per user-confirmed action (retried as-is). */
-export function newIdempotencyKey(): string {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return `action-${Date.now()}-${Math.floor(Math.random() * 1_000_000_000)}`;
-  }
-}
+export type LifecycleActionName = "submit" | "cancel" | "amend";
 
 /**
  * Document-state badge for submittable entities (§11): Draft / Submitted /
@@ -69,58 +28,23 @@ export function newIdempotencyKey(): string {
  */
 export function DocStatusBadge({ status }: { status: DocLifecycleStatus }): JSX.Element {
   const { t } = useI18n();
-  if (status === 1) {
-    return (
-      <StatusBadge tone="success" title={`Document state: ${t("form.lifecycle.badge_submitted")}`}>
-        {t("form.lifecycle.badge_submitted")}
-      </StatusBadge>
-    );
-  }
-  if (status === 2) {
-    return (
-      <StatusBadge tone="danger" title={`Document state: ${t("form.lifecycle.badge_cancelled")}`}>
-        {t("form.lifecycle.badge_cancelled")}
-      </StatusBadge>
-    );
-  }
+  const label =
+    status === 1
+      ? t("form.lifecycle.badge_submitted")
+      : status === 2
+        ? t("form.lifecycle.badge_cancelled")
+        : t("form.lifecycle.badge_draft");
   return (
-    <StatusBadge tone="info" title={`Document state: ${t("form.lifecycle.badge_draft")}`}>
-      {t("form.lifecycle.badge_draft")}
+    <StatusBadge
+      tone={status === 1 ? "success" : status === 2 ? "danger" : "info"}
+      title={t("form.lifecycle.doc_state", { state: label })}
+    >
+      {label}
     </StatusBadge>
   );
 }
 
-/**
- * "Amended from" link for amendment drafts. Links by id when known,
- * otherwise renders the base name as plain text (a name alone cannot
- * address the read endpoint, which keys on id).
- */
-export function AmendedFromLink({
-  entity,
-  value,
-}: {
-  entity: string;
-  value: AmendedFrom;
-}): JSX.Element {
-  const { t } = useI18n();
-  const label = t("form.lifecycle.amended_from", { name: value.name });
-  if (value.id !== undefined) {
-    return (
-      <Link
-        to={`/app/${entity}/${encodeURIComponent(value.id)}`}
-        className="shrink-0 text-sm text-muted-foreground underline-offset-4 hover:underline"
-      >
-        {label}
-      </Link>
-    );
-  }
-  return <span className="shrink-0 text-sm text-muted-foreground">{label}</span>;
-}
-
-export type LifecycleActionName = "submit" | "cancel" | "amend";
-
 interface LifecycleButtonsProps {
-  entity: string;
   /** Naming-series name for the confirm titles (falls back to the id). */
   docName: string | null;
   documentId: string;
@@ -131,21 +55,58 @@ interface LifecycleButtonsProps {
   hasValidationErrors: boolean;
   /** True while any save/transition/lifecycle request is in flight. */
   busy: boolean;
-  /** Run the confirmed action (FormBody owns version, API and refresh). */
+  /** Run the confirmed action (the document hook owns version and refresh). */
   onAction: (action: LifecycleActionName, options?: { reason?: string }) => void;
 }
 
+interface DialogCopy {
+  title: string;
+  body: string;
+  confirmLabel: string;
+  destructive: boolean;
+}
+
+function dialogCopy(
+  t: (key: string, args?: Record<string, unknown>) => string,
+  action: LifecycleActionName,
+  displayName: string,
+): DialogCopy {
+  switch (action) {
+    case "submit":
+      return {
+        title: t("form.lifecycle.submit_confirm_title", { name: displayName }),
+        body: t("form.lifecycle.submit_confirm_body"),
+        confirmLabel: t("form.lifecycle.submit_confirm"),
+        destructive: false,
+      };
+    case "cancel":
+      return {
+        title: t("form.lifecycle.cancel_confirm_title", { name: displayName }),
+        body: t("form.lifecycle.cancel_confirm_body"),
+        confirmLabel: t("form.lifecycle.cancel_confirm"),
+        destructive: true,
+      };
+    case "amend":
+      return {
+        title: t("form.lifecycle.amend_confirm_title", { name: displayName }),
+        body: t("form.lifecycle.amend_confirm_body"),
+        confirmLabel: t("form.lifecycle.amend_confirm"),
+        destructive: false,
+      };
+  }
+}
+
 /**
- * Submit / Cancel / Amend buttons with one confirm dialog each (§11).
+ * Submit / Cancel / Amend with one confirm dialog each (§11).
  * Desktop renders inline buttons; narrow screens get a single
  * "Document actions" menu holding the same entries. Every button keeps
- * a text label (never icon-only) and every dialog traps and restores
- * focus through the shared Dialog.
+ * a text label (never icon-only). The opener regains focus when the
+ * dialog closes; after a confirmed action the hook moves focus to the
+ * status region instead (the clicked button unmounts with the state).
  */
 export function LifecycleButtons({
-  entity: _entity,
   docName,
-  documentId: _documentId,
+  documentId,
   docstatus,
   isDirty,
   hasValidationErrors,
@@ -154,12 +115,30 @@ export function LifecycleButtons({
 }: LifecycleButtonsProps): JSX.Element {
   const { t } = useI18n();
   const [confirm, setConfirm] = useState<LifecycleActionName | null>(null);
+  // The dialog title and body keep showing the last action while the
+  // close animation runs (confirm clears immediately on confirm).
+  const [lastConfirm, setLastConfirm] = useState<LifecycleActionName | null>(null);
   const [reason, setReason] = useState("");
-  const displayName = docName ?? _documentId;
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const displayName = docName ?? documentId;
+  const shown = confirm ?? lastConfirm;
 
-  function open(action: LifecycleActionName): void {
+  function open(action: LifecycleActionName, event: MouseEvent<HTMLButtonElement>): void {
+    if (busy) return;
+    opener.current = event.currentTarget;
+    setReason("");
+    setLastConfirm(action);
+    setConfirm(action);
+  }
+
+  function close(): void {
+    setConfirm(null);
+  }
+
+  function openFromMenu(action: LifecycleActionName): void {
     if (busy) return;
     setReason("");
+    setLastConfirm(action);
     setConfirm(action);
   }
 
@@ -175,128 +154,120 @@ export function LifecycleButtons({
     }
   }
 
-  const submitDisabledReason =
-    hasValidationErrors && docstatus === 0
-      ? t("form.lifecycle.submit_disabled_invalid")
-      : undefined;
+  const copy = shown !== null ? dialogCopy(t, shown, displayName) : null;
+  const submitDisabled = busy || hasValidationErrors;
+  const submitDisabledReason = hasValidationErrors
+    ? t("form.lifecycle.submit_disabled_invalid")
+    : undefined;
   const showSubmit = docstatus === 0;
   const showCancel = docstatus === 1;
   const showAmend = docstatus === 2;
 
-  const submitButton = showSubmit ? (
-    <Button
-      type="button"
-      variant="default"
-      size="sm"
-      disabled={busy || hasValidationErrors}
-      title={submitDisabledReason}
-      onClick={() => open("submit")}
-    >
-      <Check className="size-4" aria-hidden="true" />
-      {t("form.lifecycle.submit")}
-    </Button>
-  ) : null;
-  const cancelButton = showCancel ? (
-    <Button
-      type="button"
-      variant="destructive"
-      size="sm"
-      disabled={busy}
-      onClick={() => open("cancel")}
-    >
-      <Ban className="size-4" aria-hidden="true" />
-      {t("form.lifecycle.cancel")}
-    </Button>
-  ) : null;
-  const amendButton = showAmend ? (
-    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => open("amend")}>
-      <Copy className="size-4" aria-hidden="true" />
-      {t("form.lifecycle.amend")}
-    </Button>
-  ) : null;
-
-  const menuItems =
-    (showSubmit ? 1 : 0) + (showCancel ? 1 : 0) + (showAmend ? 1 : 0) > 0 ? (
-      <>
-        {showSubmit && (
-          <DropdownMenuItem disabled={busy || hasValidationErrors} onSelect={() => open("submit")}>
-            {t("form.lifecycle.submit")}
-          </DropdownMenuItem>
+  function actionButton(action: LifecycleActionName): JSX.Element | null {
+    if (action === "submit" && !showSubmit) return null;
+    if (action === "cancel" && !showCancel) return null;
+    if (action === "amend" && !showAmend) return null;
+    const disabled = action === "submit" ? submitDisabled : busy;
+    return (
+      <Button
+        type="button"
+        variant={action === "submit" ? "default" : action === "cancel" ? "destructive" : "outline"}
+        size="sm"
+        disabled={disabled}
+        {...(action === "submit" && submitDisabledReason !== undefined
+          ? { title: submitDisabledReason, "aria-describedby": "lifecycle-submit-reason" }
+          : {})}
+        onClick={(event) => open(action, event)}
+      >
+        {action === "submit" ? (
+          <Check className="size-4" aria-hidden="true" />
+        ) : action === "cancel" ? (
+          <Ban className="size-4" aria-hidden="true" />
+        ) : (
+          <Copy className="size-4" aria-hidden="true" />
         )}
-        {showCancel && (
-          <DropdownMenuItem disabled={busy} onSelect={() => open("cancel")}>
-            {t("form.lifecycle.cancel")}
-          </DropdownMenuItem>
-        )}
-        {showAmend && (
-          <DropdownMenuItem disabled={busy} onSelect={() => open("amend")}>
-            {t("form.lifecycle.amend")}
-          </DropdownMenuItem>
-        )}
-      </>
-    ) : null;
+        {action === "submit"
+          ? t("form.lifecycle.submit")
+          : action === "cancel"
+            ? t("form.lifecycle.cancel")
+            : t("form.lifecycle.amend")}
+      </Button>
+    );
+  }
 
   return (
     <>
       <div
-        className="hidden flex-wrap items-center gap-2 sm:flex"
+        role="group"
         aria-label={t("form.lifecycle.actions_label")}
+        className="hidden flex-wrap items-center gap-2 sm:flex"
       >
-        {submitButton}
-        {cancelButton}
-        {amendButton}
+        {actionButton("submit")}
+        {actionButton("cancel")}
+        {actionButton("amend")}
+        {submitDisabledReason !== undefined && (
+          <span id="lifecycle-submit-reason" className="sr-only">
+            {submitDisabledReason}
+          </span>
+        )}
       </div>
-      {menuItems !== null && (
+      {(showSubmit || showCancel || showAmend) && (
         <div className="sm:hidden">
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button type="button" variant="outline" size="sm" disabled={busy}>
-                <MoreHorizontal className="size-4" aria-hidden="true" />
+                <ListChecks className="size-4" aria-hidden="true" />
                 {t("form.lifecycle.actions_label")}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{menuItems}</DropdownMenuContent>
+            <DropdownMenuContent align="end">
+              {showSubmit && (
+                <DropdownMenuItem disabled={submitDisabled} onSelect={() => openFromMenu("submit")}>
+                  {t("form.lifecycle.submit")}
+                </DropdownMenuItem>
+              )}
+              {showCancel && (
+                <DropdownMenuItem disabled={busy} onSelect={() => openFromMenu("cancel")}>
+                  {t("form.lifecycle.cancel")}
+                </DropdownMenuItem>
+              )}
+              {showAmend && (
+                <DropdownMenuItem disabled={busy} onSelect={() => openFromMenu("amend")}>
+                  {t("form.lifecycle.amend")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
           </DropdownMenu>
         </div>
       )}
       <Dialog
         open={confirm !== null}
         onOpenChange={(open) => {
-          if (!open) setConfirm(null);
+          if (!open) close();
         }}
       >
         <DialogContent
-          aria-label={
-            confirm === "submit"
-              ? t("form.lifecycle.submit_confirm_title", { name: displayName })
-              : confirm === "cancel"
-                ? t("form.lifecycle.cancel_confirm_title", { name: displayName })
-                : confirm === "amend"
-                  ? t("form.lifecycle.amend_confirm_title", { name: displayName })
-                  : undefined
-          }
+          aria-label={copy?.title}
+          onCloseAutoFocus={(event) => {
+            // Radix has no trigger to restore (controlled dialog): put
+            // focus back on the opener, or leave the hook's status-region
+            // focus alone when the button unmounted with the new state.
+            if (opener.current !== null && opener.current.isConnected) {
+              event.preventDefault();
+              opener.current.focus();
+            }
+          }}
         >
           <DialogHeader>
-            <DialogTitle>
-              {confirm === "submit" &&
-                t("form.lifecycle.submit_confirm_title", { name: displayName })}
-              {confirm === "cancel" &&
-                t("form.lifecycle.cancel_confirm_title", { name: displayName })}
-              {confirm === "amend" &&
-                t("form.lifecycle.amend_confirm_title", { name: displayName })}
-            </DialogTitle>
-            <DialogDescription>
-              {confirm === "submit" && t("form.lifecycle.submit_confirm_body")}
-              {confirm === "cancel" && t("form.lifecycle.cancel_confirm_body")}
-              {confirm === "amend" && t("form.lifecycle.amend_confirm_body")}
-            </DialogDescription>
+            <DialogTitle>{copy?.title}</DialogTitle>
+            <DialogDescription>{copy?.body}</DialogDescription>
           </DialogHeader>
-          {confirm === "submit" && isDirty && (
+          {shown === "submit" && isDirty && (
             <p className="text-sm text-muted-foreground">
               {t("form.lifecycle.submit_confirm_dirty")}
             </p>
           )}
-          {confirm === "cancel" && (
+          {shown === "cancel" && (
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="lifecycle-cancel-reason">
                 {t("form.lifecycle.cancel_reason_label")}
@@ -307,22 +278,21 @@ export function LifecycleButtons({
                 onChange={(event) => setReason(event.target.value)}
                 placeholder={t("form.lifecycle.cancel_reason_placeholder")}
                 rows={3}
+                maxLength={10000}
               />
             </div>
           )}
           <DialogFooter>
-            <Button type="button" variant="ghost" onClick={() => setConfirm(null)}>
+            <Button type="button" variant="ghost" onClick={close}>
               {t("form.lifecycle.dialog_cancel")}
             </Button>
             <Button
               type="button"
-              variant={confirm === "cancel" ? "destructive" : "default"}
-              disabled={busy || (confirm === "submit" && hasValidationErrors)}
+              variant={copy?.destructive === true ? "destructive" : "default"}
+              disabled={busy || (shown === "submit" && submitDisabled)}
               onClick={confirmCurrent}
             >
-              {confirm === "submit" && t("form.lifecycle.submit_confirm")}
-              {confirm === "cancel" && t("form.lifecycle.cancel_confirm")}
-              {confirm === "amend" && t("form.lifecycle.amend_confirm")}
+              {copy?.confirmLabel}
             </Button>
           </DialogFooter>
         </DialogContent>

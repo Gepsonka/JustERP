@@ -819,7 +819,6 @@
   "form.lifecycle.badge_cancelled": "Cancelled",
   "form.lifecycle.badge_draft": "Draft",
   "form.lifecycle.badge_submitted": "Submitted",
-  "form.lifecycle.amended_from": "Amended from {name}",
   "form.lifecycle.submit": "Submit",
   "form.lifecycle.cancel": "Cancel",
   "form.lifecycle.amend": "Amend",
@@ -829,7 +828,7 @@
   "form.lifecycle.submit_confirm_dirty": "Unsaved changes will be saved first, then the document is submitted.",
   "form.lifecycle.submit_confirm": "Submit",
   "form.lifecycle.cancel_confirm_title": "Cancel {name}?",
-  "form.lifecycle.cancel_confirm_body": "Cancelling posts reversing entries and makes the document read-only. This cannot be undone except by amending.",
+  "form.lifecycle.cancel_confirm_body": "Cancelling makes the document read-only. This cannot be undone except by amending.",
   "form.lifecycle.cancel_reason_label": "Reason (optional)",
   "form.lifecycle.cancel_reason_placeholder": "Why is this document cancelled?",
   "form.lifecycle.cancel_confirm": "Cancel document",
@@ -843,9 +842,10 @@
   "form.lifecycle.cancelled": "Cancelled.",
   "form.lifecycle.amended": "Amendment created.",
   "form.lifecycle.transition_done": "{action} done.",
-  "form.lifecycle.submit_disabled_dirty": "Save or discard your changes before submitting.",
   "form.lifecycle.submit_disabled_invalid": "Fix the highlighted fields before submitting.",
   "form.lifecycle.readonly_submitted_hint": "Submitted — only fields the metadata allows to change stay editable.",
   "form.lifecycle.readonly_cancelled_hint": "Cancelled — this document is read-only. Amend to correct it.",
-  "form.lifecycle.no_version": "This record has no version — reload and try again."
+  "form.lifecycle.no_version": "This record has no version — reload and try again.",
+  "form.lifecycle.doc_state": "Document state: {state}",
+  "form.lifecycle.reason_failed": "Cancelled, but the reason was not saved."
 }
