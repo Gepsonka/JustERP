@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # REST endpoints
 
-Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant differences — grant-gated operations, custom fields, module routes — are described in the [API guide](../api/index.md).
+Every path of the distribution OpenAPI document. Per-tenant differences — grant-gated operations and custom fields — are described in the [API guide](../api/index.md); each optional module's operations also have their own page (see the [reference index](index.md)).
 
 OpenAPI version: `3.1.0`.
 
@@ -761,29 +761,6 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `404` | Unknown import |
 | `409` | A row conflicts (atomic import) |
-| `422` | Validation Error |
-
-## `/api/v1/inventory/stock`
-
-### `GET /api/v1/inventory/stock`
-
-Stock balances for one item
-
-Operation ID: `inventory_stock_balance`
-
-Tags: `inventory`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `item` | query | yes | `string (uuid)` |
-| `warehouse` | query | no | `string (uuid) \| null` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | Missing or invalid item id |
-| `403` | No read grant on stock balances |
-| `404` | Unknown item (or warehouse) in this tenant |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations`
@@ -2081,31 +2058,6 @@ Tags: `users`
 | `204` | Every session revoked. |
 | `401` | Missing or invalid token. |
 
-## `/api/v1/purchasing/orders/{order_id}/make-receipt`
-
-### `POST /api/v1/purchasing/orders/{order_id}/make-receipt`
-
-Draft a receipt for an approved order
-
-Operation ID: `purchasing_order_make_receipt`
-
-Tags: `purchasing`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `order_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeReceiptRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Order not approved, over-receipt, or bad options |
-| `403` | No read grant on orders, or no write grant on this order |
-| `404` | Unknown order in this tenant |
-| `409` | Order already fully received |
-| `422` | Validation Error |
-
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`
@@ -2629,56 +2581,6 @@ Tags: `resource`
 | `200` | Successful Response |
 | `400` | Bad limit or cursor |
 | `404` | Unknown entity or document |
-| `422` | Validation Error |
-
-## `/api/v1/sales/orders/{order_id}/make-delivery`
-
-### `POST /api/v1/sales/orders/{order_id}/make-delivery`
-
-Create a delivery note for the undelivered quantities
-
-Operation ID: `sales_order_make_delivery`
-
-Tags: `sales`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `order_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeDeliveryRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Order not submitted, bad warehouse, or over-delivery |
-| `403` | No read grant on orders, or no write grant on this order |
-| `404` | Unknown order (or warehouse) in this tenant |
-| `409` | Order is fully delivered |
-| `422` | Validation Error |
-
-## `/api/v1/sales/quotations/{quotation_id}/make-order`
-
-### `POST /api/v1/sales/quotations/{quotation_id}/make-order`
-
-Convert an accepted quotation to a sales order
-
-Operation ID: `sales_quotation_make_order`
-
-Tags: `sales`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `quotation_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeOrderRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Quotation is not accepted, or the dates do not order |
-| `403` | No read grant on quotations, or no write grant on this quotation |
-| `404` | Unknown quotation in this tenant |
-| `409` | Quotation already converted to a sales order |
 | `422` | Validation Error |
 
 ## `/api/v1/session/switch-tenant`

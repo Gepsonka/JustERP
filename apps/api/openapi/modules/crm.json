@@ -1,0 +1,172 @@
+{
+  "components": {
+    "schemas": {
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "title": "JustERP crm API",
+    "version": "0.3.0",
+    "x-module": "crm",
+    "x-module-version": "0.3.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/api/v1/m/crm/leads/{lead_id}/convert": {
+      "post": {
+        "description": "Convert one lead to an opportunity (idempotent, audited, tenant-scoped).\n\nThe ``read`` grant on leads gates the route; the lead itself loads\nthrough the generic read (record rules apply, so another tenant's\nlead reads as 404), and the caller's ``write`` grant is judged against\nthe loaded document — a Sales User with an owner-only write grant\nconverts only their own leads (403 otherwise). Every write runs\nthrough the single write path, so per-entity ``create`` grants,\nvalidation, the audit trail and the outbox apply unchanged.",
+        "operationId": "crm_lead_convert",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "lead_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Lead Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConvertLeadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConvertLeadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad conversion options"
+          },
+          "403": {
+            "description": "No read grant on leads, or no write grant on this lead"
+          },
+          "404": {
+            "description": "Unknown lead in this tenant"
+          },
+          "409": {
+            "description": "Lead already converted"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Convert a lead to an opportunity",
+        "tags": [
+          "crm"
+        ]
+      }
+    },
+    "/api/v1/m/crm/summary": {
+      "get": {
+        "description": "Count visible customers per status (tenant-scoped, record rules apply).\n\nThe ``read`` grant is enforced by :func:`require_permission`; row\nvisibility uses the same record-rule compilation as the generic list\nendpoint, so hidden rows never reach the counts.",
+        "operationId": "crm_customer_summary",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Customer counts by status",
+        "tags": [
+          "crm"
+        ]
+      }
+    }
+  }
+}

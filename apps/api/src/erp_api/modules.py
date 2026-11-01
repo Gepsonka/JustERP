@@ -177,6 +177,23 @@ def _load_manifests() -> dict[str, ModuleManifest]:
     return manifests
 
 
+def _refuse_colliding_prefix(manifests: dict[str, ModuleManifest], name: str) -> None:
+    """Refuse a module whose ``api_prefix`` would collide once installed (409).
+
+    Checked before any plan is computed or applied, so the refusal changes
+    nothing (issue #221, ``ARCHITECTURE.md`` §9.11). Modules without a
+    stable prefix always pass.
+    """
+    from erp_core.modules.api_prefixes import ApiPrefixCollisionError, check_module_prefix
+
+    from erp_api.module_routers import kernel_app_route_paths
+
+    try:
+        check_module_prefix(name, manifests, kernel_app_route_paths())
+    except ApiPrefixCollisionError as exc:
+        raise errors.ConflictError(str(exc)) from exc
+
+
 async def _tenant_enabled(tx: TransactionContext, tenant_id: UUID) -> set[str]:
     from erp_core.kernel import KERNEL_NAME
 
@@ -385,6 +402,12 @@ async def enable_module(
         plan = plan_enable({name}, enabled, manifests)
     except ModuleActivationError as exc:
         raise errors.ValidationError(str(exc)) from exc
+    # A colliding stable prefix can never boot: refuse everything the plan
+    # would enable before applying anything, so refusal changes nothing
+    # (issue #221). Preview mode is refused the same way (it must stay
+    # applicable to be meaningful).
+    for candidate in plan.to_enable:
+        _refuse_colliding_prefix(manifests, candidate)
     if not body.preview and plan.to_enable:
         installed = await _installed(tx)
         missing = [item for item in plan.to_enable if installed.get(item) != "installed"]
