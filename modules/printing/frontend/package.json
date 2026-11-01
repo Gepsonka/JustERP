@@ -37,6 +37,7 @@
     "lint": "echo lint-ok",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:bundle": "vite-node ../../../apps/web/scripts/build-bundle.ts --"
   }
 }

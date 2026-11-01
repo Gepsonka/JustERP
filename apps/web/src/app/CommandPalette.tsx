@@ -1,7 +1,12 @@
 import { useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { useIsTenantAdmin, useUiStore, type FrontendNavigationEntry } from "@justerp/engine";
+import {
+  useIsTenantAdmin,
+  useI18n,
+  useUiStore,
+  type FrontendNavigationEntry,
+} from "@justerp/engine";
 import {
   CommandDialog,
   CommandEmpty,
@@ -16,7 +21,15 @@ import { useNavigation } from "../engine/navigation.js";
 
 interface PaletteItem {
   key: string;
+  /**
+   * Display text. Server-driven entries render it verbatim; keyed entries
+   * (shell-known pages) render `t(labelKey, labelArgs)` instead, with
+   * `label` as the English source for tests without a provider.
+   */
   label: string;
+  /** Catalog key for shell-known labels (issue 254). */
+  labelKey?: string;
+  labelArgs?: Record<string, string>;
   hint: string;
   path: string;
   icon?: string;
@@ -34,10 +47,11 @@ function entityLabel(entity: string): string {
 
 /**
  * Flatten navigation entries into palette items: every entry links to its
- * page, and every `/app/{entity}` entry additionally offers a \"New …\"
+ * page, and every `/app/{entity}` entry additionally offers a "New …"
  * item — except singleton settings entries (issue 180), which open
  * their form directly and have no new-record page. Pure over the entries
- * so tests cover the mapping without routing.
+ * so tests cover the mapping without routing. Shell-known labels carry a
+ * catalog key; server labels render verbatim.
  */
 export function paletteItems(entries: readonly FrontendNavigationEntry[]): PaletteItem[] {
   const items: PaletteItem[] = [];
@@ -55,9 +69,12 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
     if (entry.singleton === true) continue;
     const entity = entityFromAppPath(entry.path);
     if (entity !== null) {
+      const name = entityLabel(entity);
       items.push({
         key: `${entry.path}/new`,
-        label: `${entry.section} / New ${entityLabel(entity)}`,
+        label: `${entry.section} / New ${name}`,
+        labelKey: "shell.palette.new_entry",
+        labelArgs: { section: entry.section, name },
         hint: `${entry.path}/new`,
         path: `${entry.path}/new`,
         icon: entry.icon,
@@ -67,59 +84,64 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
   return items;
 }
 
+/** Shell-known admin page for the palette (label resolved via catalog). */
+export interface AdminPaletteEntry {
+  key: string;
+  /** Page name key (`shell.palette.admin_*`); display prefixes Administration. */
+  pageKey: string;
+  hint: string;
+  path: string;
+  icon?: string;
+}
+
 /**
- * Static palette items for the admin area (issues #84, #92): shell
+ * Static palette entries for the admin area (issues #84, #92): shell
  * entries, not navigation response entries, visible to tenant admins
- * only. Exported for tests.
+ * only. Labels resolve through the kernel catalog; exported for tests.
  */
-export function adminPaletteItems(isAdmin: boolean): PaletteItem[] {
+export function adminPaletteItems(isAdmin: boolean): AdminPaletteEntry[] {
   if (!isAdmin) return [];
   return [
-    {
-      key: "/apps",
-      label: "Administration / Apps catalog",
-      hint: "/apps",
-      path: "/apps",
-    },
+    { key: "/apps", pageKey: "shell.palette.admin_apps_catalog", hint: "/apps", path: "/apps" },
     {
       key: "/app/admin/access/matrix",
-      label: "Administration / Permission matrix",
+      pageKey: "shell.palette.admin_matrix",
       hint: "/app/admin/access/matrix",
       path: "/app/admin/access/matrix",
     },
     {
       key: "/app/admin/access/roles",
-      label: "Administration / Roles",
+      pageKey: "shell.palette.admin_roles",
       hint: "/app/admin/access/roles",
       path: "/app/admin/access/roles",
     },
     {
       key: "/app/admin/access/role-profiles",
-      label: "Administration / Role profiles",
+      pageKey: "shell.palette.admin_role_profiles",
       hint: "/app/admin/access/role-profiles",
       path: "/app/admin/access/role-profiles",
     },
     {
       key: "/app/admin/access/module-profiles",
-      label: "Administration / Module profiles",
+      pageKey: "shell.palette.admin_module_profiles",
       hint: "/app/admin/access/module-profiles",
       path: "/app/admin/access/module-profiles",
     },
     {
       key: "/app/admin/access/user-permissions",
-      label: "Administration / User permissions",
+      pageKey: "shell.palette.admin_user_permissions",
       hint: "/app/admin/access/user-permissions",
       path: "/app/admin/access/user-permissions",
     },
     {
       key: "/app/admin/access/inspector",
-      label: "Administration / Permission inspector",
+      pageKey: "shell.palette.admin_inspector",
       hint: "/app/admin/access/inspector",
       path: "/app/admin/access/inspector",
     },
     {
       key: "/app/admin/theme",
-      label: "Administration / Theme",
+      pageKey: "shell.palette.admin_theme",
       hint: "/app/admin/theme",
       path: "/app/admin/theme",
     },
@@ -127,19 +149,34 @@ export function adminPaletteItems(isAdmin: boolean): PaletteItem[] {
 }
 
 /** Backwards-compatible alias (issue #84 named it for the catalog). */
-export function catalogPaletteItems(isAdmin: boolean): PaletteItem[] {
+export function catalogPaletteItems(isAdmin: boolean): AdminPaletteEntry[] {
   return adminPaletteItems(isAdmin).filter((item) => item.key === "/apps");
 }
 
-function matches(item: PaletteItem, query: string): boolean {
+/** Display text for one item: catalog translation when keyed, else verbatim. */
+export function paletteLabel(
+  item: PaletteItem | AdminPaletteEntry,
+  t: (key: string, args?: Record<string, unknown>) => string,
+): string {
+  if ("pageKey" in item) {
+    return `${t("shell.palette.admin")} / ${t(item.pageKey)}`;
+  }
+  if (item.labelKey !== undefined) {
+    return t(item.labelKey, item.labelArgs);
+  }
+  return item.label;
+}
+
+function matches(display: string, hint: string, query: string): boolean {
   const needle = query.trim().toLowerCase();
   if (needle === "") return true;
-  return item.label.toLowerCase().includes(needle) || item.hint.toLowerCase().includes(needle);
+  return display.toLowerCase().includes(needle) || hint.toLowerCase().includes(needle);
 }
 
 /**
  * Command palette (`ARCHITECTURE.md` §17.1): `Cmd/Ctrl+K` jumps to any
- * navigation entry or new-record page. A `Command` inside a `Dialog`, opened
+ * navigation entry or new-record page, and every `/app/{entity}` entry
+ * additionally offers a "New …" item. A `Command` inside a `Dialog`, opened
  * from the shell's shared UI store; cmdk filters, highlights and selects
  * while Radix traps and restores focus. `Esc` closes, arrows move, `Enter`
  * or click navigates.
@@ -150,10 +187,13 @@ export function CommandPalette(): JSX.Element {
   const navigation = useNavigation();
   const navigate = useNavigate();
   const isAdmin = useIsTenantAdmin();
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
 
   const items = [...paletteItems(navigation.data?.entries ?? []), ...adminPaletteItems(isAdmin)];
-  const visible = items.filter((item) => matches(item, query));
+  const visible = items
+    .map((item) => ({ item, display: paletteLabel(item, t) }))
+    .filter(({ item, display }) => matches(display, item.hint, query));
 
   function onOpenChange(next: boolean): void {
     if (!next) setQuery("");
@@ -167,31 +207,31 @@ export function CommandPalette(): JSX.Element {
 
   return (
     <CommandDialog open={open} onOpenChange={onOpenChange}>
-      <DialogTitle className="sr-only">Command palette</DialogTitle>
+      <DialogTitle className="sr-only">{t("shell.nav.command_title")}</DialogTitle>
       <CommandInput
         value={query}
         onValueChange={setQuery}
-        placeholder="Type a page or action…"
-        aria-label="Search pages and actions"
+        placeholder={t("shell.nav.search_placeholder")}
+        aria-label={t("shell.nav.command_search_label")}
       />
-      <CommandList aria-label="Pages and actions">
+      <CommandList aria-label={t("shell.nav.command_search_label")}>
         {visible.length === 0 && query.trim() !== "" ? (
           <CommandEmpty>
             <p role="status" className="px-4 py-3 text-sm text-muted-foreground">
-              No pages or actions match.
+              {t("shell.nav.command_empty")}
             </p>
           </CommandEmpty>
         ) : (
           <CommandGroup>
-            {visible.map((item) => (
+            {visible.map(({ item, display }) => (
               <CommandItem
                 key={item.key}
-                value={`${item.label} ${item.hint}`}
-                keywords={[item.label, item.hint]}
+                value={`${display} ${item.hint}`}
+                keywords={[display, item.hint]}
                 onSelect={() => choose(item.path)}
               >
                 {item.icon ? <Icon name={item.icon} className="size-4 shrink-0" /> : null}
-                <span>{item.label}</span>{" "}
+                <span>{display}</span>{" "}
                 <span className="text-xs text-muted-foreground">{item.hint}</span>
               </CommandItem>
             ))}

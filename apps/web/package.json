@@ -4,15 +4,16 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "dev": "vite-node scripts/build-shared.ts && vite",
+    "build": "vite-node scripts/build-shared.ts && tsc --noEmit -p tsconfig.json && vite build",
     "preview": "vite preview",
     "lint": "eslint src --max-warnings 0",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test:unit": "vitest run",
     "test": "vitest run",
     "build:modules": "vite-node scripts/generate-modules.ts --",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "build:shared": "vite-node scripts/build-shared.ts --"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",
@@ -43,6 +44,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.2",
     "autoprefixer": "^10.6.2",
+    "esbuild": "0.21.5",
     "jsdom": "^25.0.1",
     "msw": "^2.4.0",
     "postcss": "^8.5.32",

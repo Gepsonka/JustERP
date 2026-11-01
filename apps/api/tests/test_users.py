@@ -683,7 +683,7 @@ async def test_update_user_roles(setup: dict[str, Any]) -> None:
         # Demoting the last administrator fails with 400, not an orphaned tenant.
         demote = await client.patch(f"/api/v1/users/{tenant['admin_id']}", json={"role_ids": []})
         assert demote.status_code == 400
-        assert "administrator" in demote.json()["title"].lower()
+        assert "administrator" in demote.json()["detail"].lower()
 
 
 async def test_last_admin_guard_blocks_removal(setup: dict[str, Any]) -> None:
@@ -952,8 +952,8 @@ async def test_unsafe_auth_refuses_invite(
         body = response.json()
         assert body["type"] == "invitations_unsafe_auth_configuration"
         assert body["status"] == 409
-        assert "enable_signup" in body["title"]
-        assert "mailer_autoconfirm" in body["title"]
+        assert "enable_signup" in body["detail"]
+        assert "mailer_autoconfirm" in body["detail"]
         # Nothing was stored: the list stays empty.
         assert (await client.get("/api/v1/invitations")).json()["total"] == 0
 
@@ -985,7 +985,7 @@ async def test_unreadable_auth_settings_refuse(
         )
         assert response.status_code == 409
         assert response.json()["type"] == "invitations_unsafe_auth_configuration"
-        assert "could not be verified" in response.json()["title"]
+        assert "could not be verified" in response.json()["detail"]
 
 
 async def test_unsafe_auth_refuses_resend_pending_and_accept(
@@ -1045,7 +1045,7 @@ async def test_unconfirmed_preexisting_account_cannot_accept(
             "/api/v1/invitations/accept", json={"invitation_id": created.json()["id"]}
         )
         assert refused.status_code == 403, refused.text
-        assert refused.json()["title"] == "This account's email address is not confirmed"
+        assert refused.json()["detail"] == "This account's email address is not confirmed"
     # After the legitimate owner confirms the address, acceptance works.
     conn = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -1129,7 +1129,7 @@ async def test_preregistered_attacker_cannot_accept(
             headers=headers,
         )
         assert unconfirmed.status_code == 403, unconfirmed.text
-        assert unconfirmed.json()["title"] == "This account's email address is not confirmed"
+        assert unconfirmed.json()["detail"] == "This account's email address is not confirmed"
 
     # The legitimate owner confirms the address, then acceptance works.
     conn = await asyncpg.connect(ADMIN_DSN)

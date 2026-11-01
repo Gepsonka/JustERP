@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
-import { ApiError } from "@justerp/engine";
+import { ApiError, useI18n } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -17,17 +17,21 @@ import {
 import { KeyRound, LogOut, Mail } from "lucide-react";
 import { getApi } from "../app/api.js";
 import { getSupabase } from "../app/supabaseClient.js";
+import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 
-function errorMessage(caught: unknown): string {
-  return caught instanceof ApiError ? caught.message : "Request failed.";
+function useErrorMessage(): (caught: unknown) => string {
+  const { t } = useI18n();
+  return (caught: unknown) =>
+    caught instanceof ApiError ? caught.message : t("profile.request_failed");
 }
 
 /** Self-service profile: name, language and time zone, email, sign-out. */
 export function ProfilePage(): JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { t, language } = useI18n();
+  const errorMessage = useErrorMessage();
   const [displayName, setDisplayName] = useState<string | null>(null);
-  const [language, setLanguage] = useState<string | null>(null);
   const [timeZone, setTimeZone] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [newPassword, setNewPassword] = useState("");
@@ -51,9 +55,8 @@ export function ProfilePage(): JSX.Element {
       }),
     onSuccess: (profile) => {
       setDisplayName(profile.display_name);
-      setLanguage(profile.language);
       setTimeZone(profile.time_zone);
-      toast.success("Profile saved.");
+      toast.success(t("profile.saved"));
       void queryClient.invalidateQueries({ queryKey: ["profile"] });
     },
     onError: (caught) => setProfileError(errorMessage(caught)),
@@ -72,7 +75,7 @@ export function ProfilePage(): JSX.Element {
   if (profileQuery.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading your profile…
+        {t("profile.loading")}
       </p>
     );
   }
@@ -85,7 +88,6 @@ export function ProfilePage(): JSX.Element {
   }
   const profile = profileQuery.data;
   const name = displayName ?? profile.display_name ?? "";
-  const lang = language ?? profile.language ?? "";
   const tz = timeZone ?? profile.time_zone ?? "";
 
   function onProfileSubmit(event: FormEvent): void {
@@ -100,7 +102,7 @@ export function ProfilePage(): JSX.Element {
     setPasswordMessage(null);
     if (newPassword.length < 8) {
       setPasswordIsError(true);
-      setPasswordMessage("Use at least 8 characters.");
+      setPasswordMessage(t("profile.password_short"));
       return;
     }
     const { error } = await getSupabase().auth.updateUser({ password: newPassword });
@@ -108,7 +110,7 @@ export function ProfilePage(): JSX.Element {
       setPasswordIsError(true);
       setPasswordMessage(error.message);
     } else {
-      setPasswordMessage("Password changed.");
+      setPasswordMessage(t("profile.password_changed"));
       setNewPassword("");
     }
   }
@@ -122,17 +124,20 @@ export function ProfilePage(): JSX.Element {
       setEmailIsError(true);
       setEmailMessage(error.message);
     } else {
-      setEmailMessage(
-        "Confirmation sent — check both inboxes, then sign in again with the new address.",
-      );
+      setEmailMessage(t("profile.email_sent"));
       setNewEmail("");
     }
   }
 
+  const lastSignIn =
+    profile.last_sign_in_at !== null
+      ? new Date(profile.last_sign_in_at).toLocaleString(language)
+      : t("profile.last_sign_in_never");
+
   return (
     <div className="flex max-w-2xl flex-col gap-6">
       <div>
-        <h1 className="text-xl font-semibold text-foreground">Your profile</h1>
+        <h1 className="text-xl font-semibold text-foreground">{t("profile.title")}</h1>
         <p className="text-sm text-muted-foreground">
           {profile.email ?? ""} · {profile.roles.join(", ")}
         </p>
@@ -140,13 +145,13 @@ export function ProfilePage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Profile</CardTitle>
-          <CardDescription>Display name, language and time zone.</CardDescription>
+          <CardTitle>{t("profile.card_title")}</CardTitle>
+          <CardDescription>{t("profile.card_description")}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={onProfileSubmit} className="flex flex-col gap-4">
             <div className="flex flex-col gap-1">
-              <Label htmlFor="profile-name">Display name</Label>
+              <Label htmlFor="profile-name">{t("profile.name_label")}</Label>
               <Input
                 id="profile-name"
                 value={name}
@@ -154,24 +159,14 @@ export function ProfilePage(): JSX.Element {
                 maxLength={200}
               />
             </div>
+            <LanguageSwitcher id="profile-language" labelKey="profile.language_label" />
             <div className="flex flex-col gap-1">
-              <Label htmlFor="profile-language">Language (BCP-47, e.g. en, de-AT)</Label>
-              <Input
-                id="profile-language"
-                value={lang}
-                onChange={(event) => setLanguage(event.target.value)}
-                maxLength={16}
-                placeholder="en"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="profile-timezone">Time zone (IANA, e.g. Europe/Vienna)</Label>
+              <Label htmlFor="profile-timezone">{t("profile.timezone_label")}</Label>
               <Input
                 id="profile-timezone"
                 value={tz}
                 onChange={(event) => setTimeZone(event.target.value)}
                 maxLength={64}
-                placeholder="Europe/Vienna"
               />
             </div>
             {profileError !== null ? (
@@ -181,7 +176,7 @@ export function ProfilePage(): JSX.Element {
             ) : null}
             <div>
               <Button type="submit" disabled={saveProfile.isPending} className="min-h-[44px]">
-                Save profile
+                {t("profile.save")}
               </Button>
             </div>
           </form>
@@ -190,12 +185,12 @@ export function ProfilePage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Password</CardTitle>
-          <CardDescription>Changed through Supabase Auth directly.</CardDescription>
+          <CardTitle>{t("profile.password_title")}</CardTitle>
+          <CardDescription>{t("profile.password_description")}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void onPasswordSubmit(event)} className="flex flex-col gap-2">
-            <Label htmlFor="profile-password">New password</Label>
+            <Label htmlFor="profile-password">{t("profile.new_password")}</Label>
             <div className="flex gap-2">
               <Input
                 id="profile-password"
@@ -206,7 +201,7 @@ export function ProfilePage(): JSX.Element {
               />
               <Button type="submit" variant="secondary" className="min-h-[44px]">
                 <KeyRound className="size-4" aria-hidden="true" />
-                Change
+                {t("profile.change")}
               </Button>
             </div>
             {passwordMessage !== null ? (
@@ -223,14 +218,12 @@ export function ProfilePage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Email</CardTitle>
-          <CardDescription>
-            Changing the email uses Supabase&apos;s confirmation flow.
-          </CardDescription>
+          <CardTitle>{t("profile.email_title")}</CardTitle>
+          <CardDescription>{t("profile.email_description")}</CardDescription>
         </CardHeader>
         <CardContent>
           <form onSubmit={(event) => void onEmailSubmit(event)} className="flex flex-col gap-2">
-            <Label htmlFor="profile-email">New email</Label>
+            <Label htmlFor="profile-email">{t("profile.new_email")}</Label>
             <div className="flex gap-2">
               <Input
                 id="profile-email"
@@ -241,7 +234,7 @@ export function ProfilePage(): JSX.Element {
               />
               <Button type="submit" variant="secondary" className="min-h-[44px]">
                 <Mail className="size-4" aria-hidden="true" />
-                Change
+                {t("profile.change")}
               </Button>
             </div>
             {emailMessage !== null ? (
@@ -255,14 +248,8 @@ export function ProfilePage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Sessions</CardTitle>
-          <CardDescription>
-            Last sign-in:{" "}
-            {profile.last_sign_in_at !== null
-              ? new Date(profile.last_sign_in_at).toLocaleString()
-              : "never"}
-            .
-          </CardDescription>
+          <CardTitle>{t("profile.sessions_title")}</CardTitle>
+          <CardDescription>{t("profile.last_sign_in", { when: lastSignIn })}</CardDescription>
         </CardHeader>
         <CardContent>
           <Button
@@ -273,7 +260,7 @@ export function ProfilePage(): JSX.Element {
             onClick={() => signOutEverywhere.mutate()}
           >
             <LogOut className="size-4" aria-hidden="true" />
-            Sign out everywhere
+            {t("profile.sign_out_everywhere")}
           </Button>
         </CardContent>
       </Card>

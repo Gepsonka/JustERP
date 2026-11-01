@@ -2,6 +2,8 @@ import { parseFeaturesResponse } from "./features.js";
 import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
+import { parseFrontendModulesResponse } from "./runtime-modules.js";
+import type { FrontendModulesResponse } from "./runtime-modules.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
 import type {
   CompiledView,
@@ -17,13 +19,17 @@ import type {
   Invitation,
   InvitationList,
   InviteUserInput,
+  LanguageList,
   ListResponse,
   PendingInvitation,
   PropertyOverride,
   PropertyOverrideCreate,
+  TenantLanguageSettings,
   TenantMembership,
+  TenantStrings,
   TenantUser,
   UpdateProfileInput,
+  UpdateTenantLanguageInput,
   UpdateUserInput,
   UserAssignables,
   UserList,
@@ -137,7 +143,7 @@ export interface AggregateParams {
 }
 
 /**
- * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override plus
+ * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override plus
  * the compiled CSS the app injects into one `<style>`.
  */
 export interface TenantTheme {
@@ -148,7 +154,7 @@ export interface TenantTheme {
   etag: string;
 }
 
-/** Light / dark / system theme mode preference (issue #109). */
+/** Light / dark / system theme mode preference (issue 109). */
 export type ThemeMode = "light" | "dark" | "system";
 
 /** One aggregate group: raw key, display label and reduced value. */
@@ -551,6 +557,36 @@ export function createApiClient(opts: ApiClientOptions) {
     },
 
     /**
+     * Enabled runtime frontend modules for the tenant
+     * (`ARCHITECTURE.md` §17.5, Phase 2): entry URL, SRI hash and
+     * version per module plus the bundle trust config. A 200 with an
+     * invalid shape reads as "no runtime modules" — the loader never
+     * breaks the shell over a backend bug — while a 404 (older
+     * backend) resolves to an empty module list.
+     */
+    getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
+      let payload: unknown;
+      const empty: FrontendModulesResponse = {
+        modules: [],
+        signing: { required: false, key_id: null, public_key: null },
+      };
+      let raw: unknown;
+      try {
+        raw = await request<unknown>("/api/v1/meta/frontend-modules", {
+          signal: options?.signal,
+        });
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.isNotFound()) return empty;
+        throw caught;
+      }
+      try {
+        return parseFrontendModulesResponse(raw);
+      } catch {
+        return empty;
+      }
+    },
+
+    /**
      * Switch the active tenant (`ARCHITECTURE.md` §15.1). Resolves with
      * no body (204); the caller must then refresh the Supabase session so
      * the next JWT carries the new `tenant_id` claim. A 403 means "not a
@@ -605,7 +641,7 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
-     * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override
+     * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
      * body so the loader can key its `localStorage` cache on it.
@@ -644,7 +680,7 @@ export function createApiClient(opts: ApiClientOptions) {
     },
 
     /**
-     * Save the tenant theme override (issue #109, Tenant Admin only).
+     * Save the tenant theme override (issue 109, Tenant Admin only).
      * A 400 carries every grammar and contrast issue at once in
      * `fieldErrors`, so the editor can list them all.
      */
@@ -660,11 +696,11 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
-    /** The caller's light / dark / system preference (issue #109). */
+    /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode"),
 
-    /** Persist the caller's light / dark / system preference (issue #109). */
+    /** Persist the caller's light / dark / system preference (issue 109). */
     putThemeMode: (mode: ThemeMode): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode", {
         method: "PUT",
@@ -1277,6 +1313,39 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Edit the caller's own display name, language and time zone. */
     updateProfile: (patch: UpdateProfileInput): Promise<UserProfile> =>
       request<UserProfile>("/api/v1/profile", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /**
+     * Kernel language registry with the tenant's default language, the
+     * allowed-language restriction, and the resolved language for the
+     * caller (user, tenant default, Accept-Language, then English).
+     */
+    getLanguages: (options?: RequestOptions): Promise<LanguageList> =>
+      request<LanguageList>("/api/v1/meta/languages", { signal: options?.signal }),
+
+    /**
+     * Tenant string overrides for one language, merged by the shell over
+     * the static catalogs so a tenant admin can override any string.
+     */
+    getStrings: (language?: string, options?: RequestOptions): Promise<TenantStrings> =>
+      request<TenantStrings>(
+        language !== undefined && language !== ""
+          ? `/api/v1/meta/strings?language=${encodeURIComponent(language)}`
+          : "/api/v1/meta/strings",
+        { signal: options?.signal },
+      ),
+
+    /** The tenant's language settings (default + allowed list). */
+    getTenantLanguage: (options?: RequestOptions): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
+        signal: options?.signal,
+      }),
+
+    /** Update the tenant's language settings (tenant admin only). */
+    updateTenantLanguage: (patch: UpdateTenantLanguageInput): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
         method: "PATCH",
         body: JSON.stringify(patch),
       }),

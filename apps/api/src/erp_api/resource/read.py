@@ -99,7 +99,11 @@ async def read_document(
         query += f" AND {clause}"
     row = await engine.tx.connection.fetchrow(query, *params)
     if row is None:
-        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+        raise errors.NotFound(
+            f"Unknown {entity_key} document {document_id}",
+            code="not_found",
+            params={"entity": entity_key},
+        )
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
     )

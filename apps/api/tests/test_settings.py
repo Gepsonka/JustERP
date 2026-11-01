@@ -265,8 +265,8 @@ async def test_resource_routes_reject_singleton(seed: dict[str, Any]) -> None:
             else await _request(app, method, path)
         )
         assert response.status_code == 400, (method, path, response.text)
-        assert "singleton entity" in response.json()["title"]
-        assert f"/api/v1/settings/{SETTINGS}" in response.json()["title"]
+        assert "singleton entity" in response.json()["detail"]
+        assert f"/api/v1/settings/{SETTINGS}" in response.json()["detail"]
 
 
 async def test_patch_updates_with_version_and_hook_sees_new_value(
@@ -305,7 +305,7 @@ async def test_hook_rejects_based_on_setting(seed: dict[str, Any]) -> None:
 
     refused = await _request(app, "POST", f"/api/v1/resource/{TICKET}", json={"title": "Nope"})
     assert refused.status_code == 400
-    assert "disabled" in refused.json()["title"]
+    assert "disabled" in refused.json()["detail"]
 
 
 async def test_tenant_isolation_and_defaults(seed: dict[str, Any]) -> None:
@@ -334,7 +334,7 @@ async def test_unknown_and_non_singleton_settings_keys(seed: dict[str, Any]) -> 
 
     regular = await _request(app, "GET", f"/api/v1/settings/{TICKET}")
     assert regular.status_code == 400
-    assert "not a singleton" in regular.json()["title"]
+    assert "not a singleton" in regular.json()["detail"]
 
 
 async def test_settings_requires_grants(seed: dict[str, Any]) -> None:

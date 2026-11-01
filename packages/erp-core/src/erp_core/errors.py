@@ -6,18 +6,36 @@ from typing import Any
 
 
 class DomainError(Exception):
-    def __init__(self, message: str, path: str | None = None) -> None:
+    """Base error with an optional stable localization code (issue #254).
+
+    ``code`` names a catalog template (``error.code.<code>``) the API uses
+    to localize ``detail`` and per-field messages; ``params`` feeds the
+    template (``entity``, ``right``, ``field``, ...). ``str(exc)`` stays
+    the English source text either way.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: str | None = None,
+        *,
+        code: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.path = path
+        self.code = code
+        self.params: dict[str, Any] = dict(params or {})
         self.details: dict[str, Any] = {}
 
 
 class ValidationError(DomainError):
     """A request the engine refuses to accept; the API maps this to HTTP 400.
 
-    ``field_errors`` carries per-field problems (``{"field", "message"}``)
-    so the API can return the ``{"type", "title", "errors"}`` envelope
-    without leaking internals. ``str(exc)`` stays a safe one-line summary.
+    ``field_errors`` carries per-field problems (``{"field", "message"}``
+    plus an optional stable ``code``) so the API can return the
+    ``{"type", "title", "errors"}`` envelope without leaking internals.
+    ``str(exc)`` stays a safe one-line summary.
     """
 
     def __init__(
@@ -26,8 +44,10 @@ class ValidationError(DomainError):
         path: str | None = None,
         *,
         field_errors: list[dict[str, str]] | None = None,
+        code: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(message, path)
+        super().__init__(message, path, code=code, params=params)
         self.field_errors: list[dict[str, str]] = list(field_errors or [])
 
 
@@ -65,8 +85,10 @@ class ConflictError(DomainError):
         path: str | None = None,
         *,
         field_errors: list[dict[str, str]] | None = None,
+        code: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> None:
-        super().__init__(message, path)
+        DomainError.__init__(self, message, path, code=code, params=params)
         self.field_errors: list[dict[str, str]] = list(field_errors or [])
 
 

@@ -17,6 +17,7 @@ import typer
 from erp_cli.build import build as build_command
 from erp_cli.dev import dev
 from erp_cli.distributions import distributions_app
+from erp_cli.i18n import i18n_app
 from erp_cli.kernel import kernel_app
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
@@ -86,6 +87,7 @@ def build_cli(groups: Mapping[str, typer.Typer] | None = None) -> typer.Typer:
             "check compiled metadata, run the dev loop."
         ),
     )
+    cli.add_typer(i18n_app)
     cli.add_typer(distributions_app)
     cli.add_typer(kernel_app)
     cli.add_typer(modules_app)
