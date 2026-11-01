@@ -1,0 +1,209 @@
+"""Metadata label localization at the edge (issue #254 §4).
+
+Labels, option values, and view node labels come from catalogs keyed by
+metadata path (``crm.Customer.fields.customer_name.label``) with the
+compiled source text as default. Tenant per-language labels and tenant
+string overrides (the ``string_override`` customization kind) win over
+catalogs. Resolution happens on the dumped document in the API layer —
+the compiled-metadata cache is NOT multiplied by language; the served
+responses carry a per-language ETag suffix instead.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from erp_core.i18n.catalog import load_kernel_catalog, load_module_catalog
+from erp_core.i18n.registry import fallback_chain
+
+__all__ = [
+    "METADATA_LABEL_SUFFIX",
+    "label_catalogs",
+    "label_path_for_entity",
+    "label_path_for_field",
+    "label_path_for_option",
+    "label_path_for_view_node",
+    "localize_compiled_entity",
+    "merge_overrides",
+    "resolve_label",
+]
+
+
+#: Suffix marking a label path (``<entity>.fields.<name>.label``).
+METADATA_LABEL_SUFFIX: str = ".label"
+
+
+def label_path_for_entity(entity_key: str) -> str:
+    return f"{entity_key}{METADATA_LABEL_SUFFIX}"
+
+
+def label_path_for_field(entity_key: str, field_name: str) -> str:
+    return f"{entity_key}.fields.{field_name}{METADATA_LABEL_SUFFIX}"
+
+
+def label_path_for_view_node(entity_key: str, view_type: str, node_id: str) -> str:
+    return f"{entity_key}.views.{view_type}.{node_id}{METADATA_LABEL_SUFFIX}"
+
+
+def label_path_for_option(entity_key: str, field_name: str, value: str) -> str:
+    return f"{entity_key}.fields.{field_name}.options.{value}"
+
+
+def label_catalogs(entity_key: str, language: str) -> list[dict[str, str]]:
+    """Catalog dicts for metadata paths, in lookup order.
+
+    Per chain tag (``pt-BR`` → ``pt`` → ``en``) the module catalog comes
+    before the kernel catalog, so a module translation wins over a kernel
+    default for the same path. Empty files contribute nothing; the
+    compiled source text stays the final default.
+    """
+    module = entity_key.split(".", 1)[0] if "." in entity_key else ""
+    catalogs: list[dict[str, str]] = []
+    for tag in fallback_chain(language):
+        if module and module != "core":
+            catalogs.append(load_module_catalog(module, tag) or {})
+        catalogs.append(load_kernel_catalog(tag))
+    return catalogs
+
+
+def merge_overrides(rows: list[dict[str, Any]], *, language: str) -> dict[str, str]:
+    """Merge tenant ``string_override`` rows into a winning value per path.
+
+    Rows carry ``(target, language, value)``; the requested language wins
+    over its base language (``pt-BR`` over ``pt``), and later rows win
+    over earlier ones. Pure, so tests cover it without a database.
+    """
+    rank = {tag: index for index, tag in enumerate(fallback_chain(language))}
+    best: dict[str, tuple[int, int, str]] = {}
+    for order, row in enumerate(rows):
+        target = row.get("target", "")
+        tag = row.get("language", "")
+        value = row.get("value")
+        if not isinstance(target, str) or not target:
+            continue
+        if not isinstance(tag, str) or tag not in rank:
+            continue
+        if not isinstance(value, str):
+            continue
+        candidate = (rank[tag], order, value)
+        current = best.get(target)
+        if (
+            current is None
+            or candidate[0] < current[0]
+            or (candidate[0] == current[0] and candidate[1] > current[1])
+        ):
+            best[target] = candidate
+    return {target: value for target, (_, _, value) in best.items()}
+
+
+def resolve_label(
+    path: str,
+    default: str,
+    *,
+    language: str,
+    catalogs: list[dict[str, str]] | None = None,
+    overrides: dict[str, str] | None = None,
+) -> str:
+    """Resolve one label path: tenant overrides, catalogs, source default."""
+    del language  # chain order is fixed by label_catalogs/merge_overrides
+    if overrides and path in overrides:
+        return overrides[path]
+    for catalog in catalogs or ():
+        if path in catalog:
+            return catalog[path]
+    return default
+
+
+def _choices_of(field: dict[str, Any]) -> list[str]:
+    options = field.get("options")
+    if not isinstance(options, dict):
+        return []
+    choices = options.get("choices", options.get("options"))
+    if isinstance(choices, list) and all(isinstance(choice, str) for choice in choices):
+        return list(choices)
+    return []
+
+
+def localize_compiled_entity(
+    document: dict[str, Any],
+    *,
+    entity_key: str,
+    language: str,
+    catalogs: list[dict[str, str]] | None = None,
+    overrides: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Return a copy of a dumped compiled entity with labels resolved.
+
+    Entity label, field labels (+ select option labels) and view layout
+    node labels resolve through :func:`resolve_label`; everything else
+    passes through untouched. The input document is never mutated, so the
+    shared compiled cache stays language-neutral.
+    """
+    resolved_catalogs = catalogs if catalogs is not None else label_catalogs(entity_key, language)
+
+    def label(path: str, default: Any) -> Any:
+        if not isinstance(default, str):
+            return default
+        return resolve_label(
+            path, default, language=language, catalogs=resolved_catalogs, overrides=overrides
+        )
+
+    localized = dict(document)
+    if isinstance(localized.get("label"), str):
+        localized["label"] = label(label_path_for_entity(entity_key), localized["label"])
+    fields: list[dict[str, Any]] = []
+    for field in localized.get("fields", []) or []:
+        if not isinstance(field, dict):
+            fields.append(field)
+            continue
+        item = dict(field)
+        name = str(item.get("name", ""))
+        if isinstance(item.get("label"), str):
+            item["label"] = label(label_path_for_field(entity_key, name), item["label"])
+        choices = _choices_of(item)
+        if choices:
+            options = dict(item["options"])
+            options["choices"] = [
+                label(label_path_for_option(entity_key, name, choice), choice)
+                for choice in choices
+            ]
+            item["options"] = options
+        fields.append(item)
+    localized["fields"] = fields
+    views = localized.get("views", {}) or {}
+    if isinstance(views, dict):
+        localized["views"] = {
+            view_type: _localize_view(view, entity_key, view_type, label)
+            for view_type, view in views.items()
+        }
+    return localized
+
+
+def _localize_view(view: Any, entity_key: str, view_type: str, label: Any) -> Any:
+    if not isinstance(view, dict):
+        return view
+    localized = dict(view)
+    layout = localized.get("layout")
+    if isinstance(layout, list):
+        localized["layout"] = [_localize_node(node, entity_key, view_type, label) for node in layout]
+    return localized
+
+
+def _localize_node(node: Any, entity_key: str, view_type: str, label: Any) -> Any:
+    if not isinstance(node, dict) or len(node) != 1:
+        return node
+    kind, body = next(iter(node.items()))
+    if not isinstance(body, dict):
+        return node
+    localized_body = dict(body)
+    node_id = body.get("id")
+    if isinstance(node_id, str) and isinstance(body.get("label"), str):
+        localized_body["label"] = label(
+            label_path_for_view_node(entity_key, view_type, node_id), body["label"]
+        )
+    children = body.get("children")
+    if isinstance(children, list):
+        localized_body["children"] = [
+            _localize_node(child, entity_key, view_type, label) for child in children
+        ]
+    return {kind: localized_body}

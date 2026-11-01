@@ -1,0 +1,288 @@
+"""Server-side locale formatting (issue #254 §7): dates, numbers, currency.
+
+CLDR-based via Babel (BSD-3, pure Python, no system libraries): the same
+locale data ``Intl`` uses on the web, so server-rendered exports and
+reports format like the UI. The web side calls ``Intl.DateTimeFormat`` /
+``Intl.NumberFormat`` / ``Intl.ListFormat`` with the same option mapping
+documented per function. Callers pass the resolved render language plus
+the tenant/user defaults (time zone); nothing here assumes one tenant.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from decimal import Decimal
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from babel import Locale
+from babel.core import UnknownLocaleError
+from babel.dates import format_date as _babel_date
+from babel.dates import format_time as _babel_time
+from babel.lists import format_list as _babel_list
+from babel.numbers import (
+    format_currency as _babel_currency,
+    format_decimal as _babel_decimal,
+    format_percent as _babel_percent,
+)
+
+from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
+
+__all__ = [
+    "RenderContext",
+    "first_weekday",
+    "format_currency",
+    "format_date",
+    "format_datetime",
+    "format_integer",
+    "format_list",
+    "format_number",
+    "format_percent",
+    "format_relative_time",
+    "format_time",
+    "plural_category",
+    "supported_locale",
+    "text_direction",
+]
+
+
+def supported_locale(locale: str | None) -> str:
+    """Map a language tag onto a Babel locale, falling back to English.
+
+    ``pt-BR`` → ``pt_BR``; unknown tags (and the pseudo-locales, which
+    have no CLDR data) map to ``en`` so formatting never raises.
+    """
+    if not locale:
+        return "en"
+    tag = canonical_tag(locale)
+    if tag in ("en-XA", "ar-XB"):
+        return "en"
+    candidate = tag.replace("-", "_")
+    try:
+        Locale.parse(candidate)
+        return candidate
+    except (UnknownLocaleError, ValueError):
+        base = candidate.split("_")[0]
+        try:
+            Locale.parse(base)
+            return base
+        except (UnknownLocaleError, ValueError):
+            return "en"
+
+
+def plural_category(value: float, *, locale: str, ordinal: bool = False) -> str:
+    """CLDR plural category (``one``/``other``/...) for a number.
+
+    Backs ``{n, plural}``/``{n, selectordinal}``; unknown locales behave
+    as English rather than raising.
+    """
+    babel_locale = supported_locale(locale)
+    parsed = Locale.parse(babel_locale)
+    try:
+        if ordinal:
+            return str(parsed.ordinal_form(int(value)))
+        return str(parsed.plural_form(int(value) if float(value).is_integer() else value))
+    except (ValueError, AttributeError):
+        return "other"
+
+
+def _coerce_datetime(value: Any) -> datetime | date:
+    if isinstance(value, datetime):
+        return value
+    if isinstance(value, date):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if text.endswith("Z"):
+            text = text[:-1] + "+00:00"
+        try:
+            return datetime.fromisoformat(text)
+        except ValueError:
+            raise ValueError(f"cannot format {value!r} as a date") from None
+    raise ValueError(f"cannot format {value!r} as a date")
+
+
+def _in_zone(moment: datetime, time_zone: str | None) -> datetime:
+    if moment.tzinfo is None:
+        return moment.replace(tzinfo=ZoneInfo("UTC" if time_zone else "UTC")).astimezone(
+            ZoneInfo(time_zone or "UTC")
+        )
+    if time_zone:
+        return moment.astimezone(ZoneInfo(time_zone))
+    return moment
+
+
+def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
+    """Format a date (``Intl.DateTimeFormat(locale, {dateStyle: style})``)."""
+    moment = _coerce_datetime(value)
+    return _babel_date(moment, format=style, locale=supported_locale(locale))
+
+
+def format_time(value: Any, *, locale: str, style: str = "short") -> str:
+    """Format a time of day (``Intl`` ``timeStyle``)."""
+    moment = _coerce_datetime(value)
+    if isinstance(moment, datetime):
+        moment = _in_zone(moment, None)
+    elif isinstance(moment, time):
+        return _babel_time(
+            datetime.combine(date.today(), moment), format=style, locale=supported_locale(locale)
+        )
+    return _babel_time(moment, format=style, locale=supported_locale(locale))
+
+
+def format_datetime(
+    value: Any, *, locale: str, style: str = "medium", time_zone: str | None = None
+) -> str:
+    """Format a timestamp in a time zone (``Intl`` ``dateStyle``+``timeStyle``)."""
+    moment = _coerce_datetime(value)
+    if isinstance(moment, datetime):
+        moment = _in_zone(moment, time_zone)
+    return (
+        f"{_babel_date(moment, format=style, locale=supported_locale(locale))}, "
+        f"{_babel_time(moment, format='short', locale=supported_locale(locale))}"
+    )
+
+
+def _number(value: Any, *, name: str) -> float | Decimal:
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a number")
+    if isinstance(value, (int, float, Decimal)):
+        return value
+    if isinstance(value, str):
+        try:
+            return float(value)
+        except ValueError:
+            raise ValueError(f"{name} must be a number") from None
+    raise ValueError(f"{name} must be a number")
+
+
+def format_number(value: Any, *, locale: str) -> str:
+    """Group-aware decimal, ``Intl.NumberFormat(locale)`` defaults (max 3 fraction digits)."""
+    return _babel_decimal(_number(value, name="value"), locale=supported_locale(locale))
+
+
+def format_integer(value: Any, *, locale: str) -> str:
+    """Grouped integer (``{n, number, integer}``)."""
+    number = _number(value, name="value")
+    return _babel_decimal(int(number), format="#,##0", locale=supported_locale(locale))
+
+
+def format_currency(
+    value: Any, currency: str, *, locale: str, display: str = "symbol"
+) -> str:
+    """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``)."""
+    return _babel_currency(
+        _number(value, name="value"),
+        currency.upper(),
+        format=None,
+        locale=supported_locale(locale),
+    )
+
+
+def format_percent(value: Any, *, locale: str) -> str:
+    """Percent (``Intl.NumberFormat(locale, {style: "percent"})``)."""
+    return _babel_percent(_number(value, name="value"), locale=supported_locale(locale))
+
+
+def format_list(items: list[str], *, locale: str, style: str = "standard") -> str:
+    """Join names (``Intl.ListFormat(locale, {style, type: "conjunction"})``)."""
+    return _babel_list(list(items), style=style, locale=supported_locale(locale))
+
+
+def format_relative_time(value: datetime, *, locale: str, now: datetime | None = None) -> str:
+    """Short relative time (``Intl.RelativeTimeFormat`` ``auto`` numeric).
+
+    Picks the largest fitting unit (year/month/week/day/hour/minute,
+    else seconds) so server timelines read like the UI's.
+    """
+    from babel.dates import format_timedelta
+
+    reference = now or datetime.now(tz=value.tzinfo)
+    delta = reference - value if reference >= value else value - reference
+    past = reference >= value
+    seconds = int(delta.total_seconds())
+    if seconds < 60:
+        unit, count = "second", max(seconds, 1)
+    elif seconds < 3600:
+        unit, count = "minute", seconds // 60
+    elif seconds < 86400:
+        unit, count = "hour", seconds // 3600
+    elif seconds < 7 * 86400:
+        unit, count = "day", seconds // 86400
+    elif seconds < 30 * 86400:
+        unit, count = "week", seconds // (7 * 86400)
+    elif seconds < 365 * 86400:
+        unit, count = "month", seconds // (30 * 86400)
+    else:
+        unit, count = "year", seconds // (365 * 86400)
+    words = format_timedelta(
+        delta,
+        granularity=unit,
+        locale=supported_locale(locale),
+        add_direction=not past,
+    )
+    if past:
+        # ``format_timedelta`` with ``add_direction`` only phrases the
+        # future; past phrasing is a catalog message so translators own it.
+        from erp_core.i18n.catalog import translate
+
+        return translate(
+            "format.relative_past", language=locale, args={"when": words}, default=words
+        )
+    return words
+
+
+def first_weekday(locale: str) -> int:
+    """First day of the week from CLDR (0 = Monday, 6 = Sunday)."""
+    try:
+        return int(Locale.parse(supported_locale(locale)).first_week_day)
+    except (UnknownLocaleError, ValueError, TypeError):
+        return 0
+
+
+def text_direction(locale: str) -> str:
+    """``ltr`` or ``rtl`` for a language (pseudo ``ar-XB`` is RTL)."""
+    from erp_core.i18n.registry import find_language
+
+    entry = find_language(locale)
+    if entry is not None:
+        return entry.direction
+    return "ltr"
+
+
+class RenderContext:
+    """Language + tenant defaults for server-side rendering (issue #254 §7).
+
+    The printing module (separate ticket) renders a document in a chosen
+    language through this context: ``language`` selects catalogs, formats
+    and plural rules, while ``time_zone`` anchors timestamps. Nothing is
+    global — one context per render, so tenants never leak into each other.
+    """
+
+    def __init__(self, language: str = DEFAULT_LANGUAGE, time_zone: str = "UTC") -> None:
+        self.language = canonical_tag(language) if language else DEFAULT_LANGUAGE
+        self.time_zone = time_zone or "UTC"
+
+    def date(self, value: Any, style: str = "medium") -> str:
+        moment = _coerce_datetime(value)
+        if isinstance(moment, datetime):
+            moment = _in_zone(moment, self.time_zone)
+        return _babel_date(moment, format=style, locale=supported_locale(self.language))
+
+    def number(self, value: Any) -> str:
+        return format_number(value, locale=self.language)
+
+    def currency(self, value: Any, currency: str) -> str:
+        return format_currency(value, currency, locale=self.language)
+
+    def lst(self, items: list[str]) -> str:
+        return format_list(items, locale=self.language)
+
+    def message(self, key: str, args: dict[str, Any] | None = None) -> str:
+        from erp_core.i18n.catalog import translate
+
+        return translate(key, language=self.language, args=args)
+
+
+#: Default render context (English, UTC) for call sites without a tenant.
+DEFAULT_CONTEXT: Final = RenderContext()

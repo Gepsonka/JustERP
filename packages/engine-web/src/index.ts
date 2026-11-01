@@ -85,6 +85,37 @@ export {
   toTagged,
 } from "./expressions/index.js";
 export { defineFrontendModule } from "./define-module.js";
+export type { Language } from "./i18n/index.js";
+export {
+  allowedLanguages,
+  canonicalTag,
+  DEFAULT_LANGUAGE,
+  fallbackChain,
+  findLanguage,
+  firstWeekday,
+  formatCurrency,
+  formatDate,
+  formatDateTime,
+  formatInteger,
+  formatList,
+  formatMessage,
+  formatNumber,
+  formatPercent,
+  formatRelativeTime,
+  formatTime,
+  I18nProvider,
+  loadMessages,
+  negotiateLanguage,
+  parseAcceptLanguage,
+  registerModuleCatalogs,
+  registeredModules,
+  resetI18nWarnings,
+  resetModuleCatalogs,
+  resolveLanguage,
+  SUPPORTED_LANGUAGES,
+  useI18n,
+} from "./i18n/index.js";
+export type { Catalog, CatalogLoader, I18nContextValue, I18nProviderProps } from "./i18n/index.js";
 export type { FeatureState, FeaturesResponse } from "./features.js";
 export { IfFeature, parseFeaturesResponse, useFeature, useFeatureStore } from "./features.js";
 export type { SlotEntry } from "./registry.js";
