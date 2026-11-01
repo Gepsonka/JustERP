@@ -54,7 +54,12 @@ from erp_api.resource.compiled import (
     share_field_union,
     user_permission_link_defaults,
 )
-from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+from erp_api.resource.errors import (
+    _unique_index_columns,
+    coerce_column_values,
+    reraise_db_error,
+    validate_write_values,
+)
 from erp_api.resource.links import _child_link_existing, _validate_link_values
 from erp_api.resource.read import read_document
 
@@ -720,6 +725,11 @@ async def patch_document(
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
+    # The merged document carries read-serialized strings for unchanged
+    # columns; coerce them back with the same Pydantic semantics create
+    # uses, so asyncpg never sees an ISO string (issue #277: 500
+    # ``toordinal``) and garbage is a 400 naming the field instead.
+    stored_columns = coerce_column_values(entity_key, spec, stored_columns)
     assignments: list[str] = []
     params: list[Any] = []
     for name in spec.column_fields:

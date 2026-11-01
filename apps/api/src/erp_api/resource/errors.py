@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import logging
+from datetime import date, datetime, time
+from decimal import Decimal
 from typing import Any, NoReturn
+from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from erp_api.models import WriteSpec
@@ -206,3 +210,61 @@ def validate_write_values(
         ) from exc
     dumped: dict[str, Any] = validated.model_dump(mode="python", exclude_none=partial)
     return dumped
+
+
+#: Physical column coercion per field type, shared by create and update.
+#: The generated write models coerce request bodies through these same
+#: Pydantic annotations, so PATCH reuses the identical semantics here for
+#: values the read path serialized (ISO strings for dates, UUIDs and
+#: decimals). Text-like types need no coercion and stay untouched.
+_COLUMN_COERCERS: dict[str, TypeAdapter[Any]] = {
+    "int": TypeAdapter(int),
+    "decimal": TypeAdapter(Decimal),
+    "currency": TypeAdapter(Decimal),
+    "percent": TypeAdapter(Decimal),
+    "quantity": TypeAdapter(Decimal),
+    "check": TypeAdapter(bool),
+    "date": TypeAdapter(date),
+    "datetime": TypeAdapter(datetime),
+    "time": TypeAdapter(time),
+    "link": TypeAdapter(UUID),
+    "dynamic_link": TypeAdapter(UUID),
+}
+
+
+def coerce_column_values(
+    entity_key: str,
+    spec: WriteSpec,
+    values: dict[str, Any],
+) -> dict[str, Any]:
+    """Coerce merged writable values back to database-bindable objects.
+
+    PATCH merges the validated changes over the serialized current document
+    and rewrites every physical column, so unchanged typed columns arrive as
+    the strings reads produce (``"2026-03-01"`` for a date) — which asyncpg
+    rejects with ``DataError`` (500). Each value goes through the same
+    Pydantic annotation the write model uses on create (a date-only value
+    for a timestamp column lands on midnight, decimal strings parse, UUID
+    strings resolve); ``None`` passes through as SQL NULL. Anything
+    unparseable — a corrupt read or a hook mutation — is a 400 naming the
+    field, never a 500. The input mapping is not mutated.
+    """
+    coerced = dict(values)
+    for name, value in values.items():
+        if value is None:
+            continue
+        adapter = _COLUMN_COERCERS.get(spec.field_types.get(name, ""))
+        if adapter is None:
+            continue
+        try:
+            coerced[name] = adapter.validate_python(value)
+        except PydanticValidationError as exc:
+            details = exc.errors(include_url=False)
+            message = str(details[0].get("msg", "invalid value")) if details else "invalid value"
+            raise errors.ValidationError(
+                f"Invalid {entity_key} document: field {name!r} holds {value!r}",
+                field_errors=[{"field": name, "code": "invalid", "message": message}],
+                code="invalid",
+                params={"entity": entity_key},
+            ) from exc
+    return coerced

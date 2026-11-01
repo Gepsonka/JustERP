@@ -41,6 +41,7 @@ from erp_api.resource.comments import (
 from erp_api.resource.common import CHILD_LINK_COLUMNS
 from erp_api.resource.compiled import CompiledRequest, EngineHandle
 from erp_api.resource.errors import (
+    coerce_column_values,
     data_violation_error,
     reraise_db_error,
     unique_conflict_error,
@@ -65,6 +66,7 @@ __all__ = [
     "_parse_order_by",
     "amend_document",
     "cancel_document",
+    "coerce_column_values",
     "create_comment",
     "create_document",
     "data_violation_error",
