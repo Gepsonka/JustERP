@@ -13,9 +13,15 @@ icon: Webhook
 # collision checks and per-module snapshots); until then the API reads
 # this key as an unknown manifest field (allowed: additionalProperties).
 api_prefix: /api/v1/webhooks
-# Feature provision for ticket #217 (the feature registry does not exist
-# yet): this module provides `webhooks.deliver`. Consumers declare it via
-# `uses:` once #217 lands; until then this comment is the declaration.
+uses:
+  # Subscriptions join configuration exports through the kernel kind
+  # interface (issue #224: `config.kinds` is always provided by the
+  # kernel, so this never degrades — it documents that the module's
+  # `config_kinds` contribution is only used when `config_as_code` is
+  # in the build).
+  - feature: config.kinds
+    fallback: skip
+    reason: Webhook subscriptions join configuration exports when config_as_code is present
 navigation:
   - label: Webhooks
     icon: Webhook

@@ -28,10 +28,13 @@ import inspect
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from typing import ClassVar, ParamSpec, Protocol, cast, runtime_checkable
+from typing import TYPE_CHECKING, ClassVar, ParamSpec, Protocol, cast, runtime_checkable
 from uuid import UUID
 
 from fastapi import APIRouter
+
+if TYPE_CHECKING:  # kind contract only; runtime import would cycle
+    from erp_core.config_kinds.model import ConfigKind
 
 from erp_core.controllers import (
     ControllerRegistry,
@@ -65,6 +68,7 @@ __all__ = [
     "BoundServices",
     "EventHandlerRegistration",
     "JobRegistration",
+    "KindRegistration",
     "Module",
     "ModuleEntry",
     "RegistrationContext",
@@ -117,6 +121,16 @@ class Module:
 
     name: ClassVar[str] = ""
     reinstall_on_enable: ClassVar[bool] = False
+    #: Configuration kinds this module contributes (issue #224).
+    #:
+    #: Each entry plugs one module-owned object into configuration as
+    #: code through the kernel interface
+    #: (:mod:`erp_core.config_kinds`): the config engine exports, plans
+    #: and applies it whenever the ``config_as_code`` module is in the
+    #: build, and simply ignores it otherwise. Declare the relationship
+    #: in the manifest too (``uses: [{feature: config.kinds, ...}]``)
+    #: so the build degradation report names it.
+    config_kinds: ClassVar[tuple[ConfigKind, ...]] = ()
 
     def register(self, ctx: RegistrationContext) -> Awaitable[None] | None:
         """Wire this module's extensions into ``ctx`` (dependency order).
@@ -182,6 +196,14 @@ class EventHandlerRegistration:
     module: str
     event_type: str
     fn: Callable[..., object]
+
+
+@dataclass(frozen=True, slots=True)
+class KindRegistration:
+    """One contributed configuration kind: owning module and kind name (issue #224)."""
+
+    module: str
+    name: str
 
 
 class BoundControllers:
@@ -492,6 +514,7 @@ class RegistrationResult:
     jobs: tuple[JobRegistration, ...] = ()
     scheduled: tuple[ScheduledRegistration, ...] = ()
     handlers: tuple[EventHandlerRegistration, ...] = ()
+    kinds: tuple[KindRegistration, ...] = ()
 
 
 async def register_modules(
@@ -578,6 +601,9 @@ async def register_modules(
     job_sink: list[JobRegistration] = []
     scheduled_sink: list[ScheduledRegistration] = []
     handlers_sink: list[EventHandlerRegistration] = []
+    kinds_sink: list[KindRegistration] = []
+    from erp_core.config_kinds.registry import register_config_kind
+
     for name in order:
         ctx = RegistrationContext(
             module=name,
@@ -602,6 +628,12 @@ async def register_modules(
                 await outcome
         except Exception as exc:
             raise ModuleRegistrationError(f"Module '{name}' failed to register: {exc}") from exc
+        # Configuration kinds the module contributes (issue #224): kernel
+        # interface, module-owned objects. A taken name fails fast here,
+        # before any request could plan against a half-wired registry.
+        for kind in entries[name].module.config_kinds:
+            register_config_kind(kind, module=name)
+            kinds_sink.append(KindRegistration(module=name, name=kind.name))
 
     hooks.freeze(module_order=order, dependencies=dict(resolved.dependencies))
     controller_registry.freeze(module_order=order, dependencies=resolved.dependencies)
@@ -628,4 +660,5 @@ async def register_modules(
         jobs=tuple(job_sink),
         scheduled=tuple(scheduled_sink),
         handlers=tuple(handlers_sink),
+        kinds=tuple(kinds_sink),
     )

@@ -5701,7 +5701,7 @@
         ],
         "summary": "Apply a config document to the caller's tenant (transactional per kind)",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },
@@ -5729,7 +5729,7 @@
         ],
         "summary": "Export the caller's tenant configuration as one JSON document",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },
@@ -5796,7 +5796,7 @@
         ],
         "summary": "Dry-run a config document against the caller's tenant (change plan)",
         "tags": [
-          "config"
+          "config_as_code"
         ]
       }
     },

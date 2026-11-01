@@ -111,6 +111,31 @@ def test_import_export_trace_is_reported(tmp_path: Path) -> None:
     assert any("import" in failure and "minimal" in failure for failure in failures)
 
 
+def test_config_trace_is_reported(tmp_path: Path) -> None:
+    """The optional config_as_code module leaves no trace in a minimal build."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/config_as_code ./modules/config_as_code\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("config" in failure and "minimal" in failure for failure in failures)
+
+
+def test_config_route_trace_is_reported(tmp_path: Path) -> None:
+    """The stable ``/api/v1/config`` prefix belongs to the module (issue #224)."""
+    build = _clean_build(tmp_path)
+    web = build / "Dockerfile.web"
+    web.write_text(
+        web.read_text(encoding="utf-8") + "# config route /api/v1/config/export\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("config" in failure and "minimal" in failure for failure in failures)
+
+
 def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
     """openpyxl is module-level (issue #223): minimal requirements stay clean."""
     build = _clean_build(tmp_path)

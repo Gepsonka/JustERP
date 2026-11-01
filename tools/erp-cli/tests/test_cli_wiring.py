@@ -29,6 +29,27 @@ def test_help_lists_commands(runner: CliRunner, clean: Callable[[str | None], st
     assert result.exit_code == 0, clean(result.output)
     for command in ("modules", "tenant", "metadata", "dev", "build", "version"):
         assert command in clean(result.output)
+    # Optional modules contribute groups through the `erp.cli` entry points
+    # (issue #224): `config` is present exactly when config_as_code is
+    # installed in this environment.
+    from importlib.metadata import entry_points
+
+    names = {entry_point.name for entry_point in entry_points(group="erp.cli")}
+    if "config" in names:
+        assert "config" in clean(result.output)
+
+
+def test_minimal_cli_has_no_config_group(
+    runner: CliRunner, clean: Callable[[str | None], str]
+) -> None:
+    """A minimal build (no contributed groups) has no `config` group (issue #224)."""
+    from erp_cli.cli import build_cli
+
+    result = runner.invoke(build_cli({}), ["--help"])
+    assert result.exit_code == 0, clean(result.output)
+    assert "config" not in clean(result.output)
+    for command in ("modules", "tenant", "metadata", "dev", "build", "version"):
+        assert command in clean(result.output)
 
 
 def test_modules_list_without_database(
