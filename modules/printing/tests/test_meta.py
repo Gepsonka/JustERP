@@ -63,8 +63,17 @@ def test_print_format_entity_shape() -> None:
     assert by_name["template"].required is True
     assert by_name["entity_key"].in_list_view is True
     assert json.loads(str(by_name["paper_size"].options)) == {
-        "choices": ["A4", "A5", "Letter", "Legal"]
+        "choices": ["A3", "A4", "A5", "Letter", "Legal", "Custom"]
     }
+    for required in (
+        "custom_width_mm",
+        "custom_height_mm",
+        "show_page_numbers",
+        "header_first_page_html",
+        "footer_first_page_html",
+        "show_watermark",
+    ):
+        assert required in by_name, required
     assert json.loads(str(by_name["orientation"].options)) == {"choices": ["portrait", "landscape"]}
 
 
@@ -95,5 +104,8 @@ def test_view_stable_ids() -> None:
         "f_template",
         "sec_margins",
         "f_margin_top",
+        "sec_page",
+        "f_custom_width",
+        "f_show_numbers",
     ):
         assert stable_id in form_ids
