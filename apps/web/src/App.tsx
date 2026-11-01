@@ -9,6 +9,10 @@ import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { reportError } from "./app/reportError.js";
 import { FormPage, ListPage, SettingsPage } from "./views/pages.js";
 import { ThemeEditorPage } from "./theme/ThemeEditorPage.js";
+import { AcceptInvitationPage } from "./users/AcceptInvitationPage.js";
+import { ProfilePage } from "./users/ProfilePage.js";
+import { UserDetailPage } from "./users/UserDetailPage.js";
+import { UsersPage } from "./users/UsersPage.js";
 import { AccessLayout } from "./access/AccessLayout.js";
 import { InspectorPage } from "./access/InspectorPage.js";
 import { MatrixPage } from "./access/MatrixPage.js";
@@ -29,6 +33,14 @@ export function AppRoutes(): JSX.Element {
         element={
           <RouteBoundary name="route:login">
             <LoginPage />
+          </RouteBoundary>
+        }
+      />
+      <Route
+        path="/accept-invitation"
+        element={
+          <RouteBoundary name="route:accept-invitation">
+            <AcceptInvitationPage />
           </RouteBoundary>
         }
       />
@@ -76,6 +88,30 @@ export function AppRoutes(): JSX.Element {
           element={
             <RouteBoundary name="route:theme">
               <ThemeEditorPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/users"
+          element={
+            <RouteBoundary name="route:users">
+              <UsersPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/admin/users/:id"
+          element={
+            <RouteBoundary name="route:user-detail">
+              <UserDetailPage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/profile"
+          element={
+            <RouteBoundary name="route:profile">
+              <ProfilePage />
             </RouteBoundary>
           }
         />

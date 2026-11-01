@@ -74,6 +74,17 @@ class ImmutableDocument(ConflictError):
     pass
 
 
+class InvitationsUnsafeError(ConflictError):
+    """Invitation work refused: the Auth configuration is unsafe (issue #215).
+
+    A verified JWT email proves the token signature, not that the address
+    belongs to the holder: with open sign-up and email auto-confirm anyone
+    can hold any address. Invitations only proceed when sign-up is disabled
+    or email auto-confirm is off. The API maps this to HTTP 409 with the
+    ``invitations_unsafe_auth_configuration`` problem type.
+    """
+
+
 class IntegrationError(DomainError):
     pass
 

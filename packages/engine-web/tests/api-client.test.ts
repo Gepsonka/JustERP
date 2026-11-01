@@ -377,3 +377,56 @@ describe("tenant theme endpoints (issue #109)", () => {
     expect(putInit.body).toBe(JSON.stringify({ mode: "light" }));
   });
 });
+
+describe("user management endpoints (issue 215)", () => {
+  it("lists users with search, status and paging params", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ users: [], total: 0 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(
+      api.listUsers({ search: "ann", status: "active", limit: 50, offset: 10 }),
+    ).resolves.toEqual({ users: [], total: 0 });
+    const [url] = fetchMock.mock.calls[0] as unknown as [string];
+    expect(url).toBe("/api/v1/users?search=ann&status=active&limit=50&offset=10");
+  });
+
+  it("invites, accepts and edits the profile", async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === "/api/v1/users/invite") {
+        return jsonResponse({ id: "inv-1", status: "pending" }, { status: 201 });
+      }
+      if (url === "/api/v1/invitations/accept") {
+        return jsonResponse({ tenant_id: "tenant-9" });
+      }
+      return jsonResponse({ id: "user-2", email: "m@test.example" });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(
+      api.inviteUser({ email: "n@test.example", role_ids: ["r1"] }),
+    ).resolves.toMatchObject({ id: "inv-1" });
+    await expect(api.acceptInvitation("inv-1")).resolves.toEqual({
+      tenant_id: "tenant-9",
+    });
+    await expect(api.updateProfile({ language: "de" })).resolves.toMatchObject({
+      email: "m@test.example",
+    });
+    const [, init] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(init.method).toBe("POST");
+    expect(init.body).toBe(JSON.stringify({ invitation_id: "inv-1" }));
+  });
+
+  it("signs out everywhere without signing the shell out on 401", async () => {
+    const onUnauthorized = vi.fn();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 401 })),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
+
+    await expect(api.signOutEverywhere()).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+});
