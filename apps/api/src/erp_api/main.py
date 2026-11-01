@@ -19,7 +19,6 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from erp_api.access import router as access_router
-from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
@@ -174,7 +173,6 @@ def create_app(
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
     app.include_router(features_router)
-    app.include_router(config_router)
     app.include_router(customization_router)
     app.include_router(access_router)
     app.include_router(inspector_router)

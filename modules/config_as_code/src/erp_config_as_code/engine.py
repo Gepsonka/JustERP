@@ -29,21 +29,27 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.config.canonical import hash_canonical
-from erp_core.config.kinds import KIND_ORDER, KIND_REGISTRY, identify, resolve_secret
-from erp_core.config.model import (
-    FORMAT_VERSION,
+from erp_core.config_kinds import (
     ApplyContext,
+    ConfigKind,
+    hash_canonical,
+    identify,
+    iter_config_kinds,
+    registered_config_kinds,
+    resolve_secret,
+)
+from erp_core.db import EngineConnection, EngineTransaction
+from erp_core.metadata.compiler import get_compiled_entity
+
+from erp_config_as_code.model import (
+    FORMAT_VERSION,
     ApplyReport,
     ConfigAction,
     ConfigItem,
-    ConfigKind,
     ConfigPlan,
     ConfigPlanAction,
     TenantConfig,
 )
-from erp_core.db import EngineConnection, EngineTransaction
-from erp_core.metadata.compiler import get_compiled_entity
 
 __all__ = [
     "ApplyReport",
@@ -66,13 +72,24 @@ async def _scope(connection: EngineConnection, tenant_id: UUID) -> None:
     await connection.execute("select set_config('app.tenant_id', $1, true)", str(tenant_id))
 
 
+def _ordered_kinds() -> tuple[tuple[str, ConfigKind], ...]:
+    """Every known kind in engine order (kernel first, contributions after).
+
+    Contributed kinds (a module's ``config_kinds``) resolve from the
+    installed entry points on first read, so the CLI — which never runs
+    module registration — sees the same kind set as the API (which
+    registers at startup; same-object re-registration is a no-op).
+    """
+    return iter_config_kinds()
+
+
 async def compute_metadata_hashes(
     connection: EngineConnection, *, tenant_id: UUID
 ) -> dict[str, str]:
     """Hash the canonical compiled document of every active entity.
 
     Uses the same canonicalization as ``tools/ci/upgrade_snapshot.py``
-    (via :mod:`erp_core.config.canonical`), so the acceptance check —
+    (via :mod:`erp_core.config_kinds.canonical`), so the acceptance check —
     "applying to an empty tenant reproduces the same compiled metadata" —
     compares exactly what the upgrade gate compares.
     """
@@ -100,8 +117,7 @@ async def export_tenant(connection: EngineConnection, *, tenant_id: UUID) -> Ten
         await _scope(connection, tenant_id)
         slug = await connection.fetchval("select slug from core.tenant where id = $1", tenant_id)
         kinds: dict[str, tuple[ConfigItem, ...]] = {}
-        for kind_name in KIND_ORDER:
-            kind = KIND_REGISTRY[kind_name]
+        for kind_name, kind in _ordered_kinds():
             items = await kind.export(connection, tenant_id)
             identifiers = identify(kind_name, items)
             kinds[kind_name] = tuple(
@@ -150,11 +166,12 @@ def parse_desired(document: Mapping[str, Any]) -> TenantConfig:
             field_errors=[{"field": "kinds", "message": "must be a mapping"}],
         )
     kinds: dict[str, tuple[ConfigItem, ...]] = {}
+    known = registered_config_kinds()
     for kind_name, raw_items in raw_kinds.items():
-        kind = KIND_REGISTRY.get(str(kind_name))
+        kind = known.get(str(kind_name))
         if kind is None:
             raise errors.ValidationError(
-                f"unknown config kind {kind_name!r}; expected one of {sorted(KIND_REGISTRY)}",
+                f"unknown config kind {kind_name!r}; expected one of {sorted(known)}",
                 field_errors=[{"field": f"kinds.{kind_name}", "message": "unknown kind"}],
             )
         if not isinstance(raw_items, list):
@@ -237,8 +254,7 @@ async def _export_current(
 ) -> dict[str, tuple[ConfigItem, ...]]:
     """Current target state in plan shape (identifiers recomputed, base = live)."""
     current: dict[str, tuple[ConfigItem, ...]] = {}
-    for kind_name in KIND_ORDER:
-        kind = KIND_REGISTRY[kind_name]
+    for kind_name, kind in _ordered_kinds():
         items = await kind.export(connection, tenant_id)
         identifiers = identify(kind_name, items)
         current[kind_name] = tuple(
@@ -307,8 +323,7 @@ async def plan_for_apply(
         current = await _export_current(connection, tenant_id=tenant_id)
     actions: list[ConfigPlanAction] = []
     errors: list[str] = []
-    for kind_name in KIND_ORDER:
-        kind = KIND_REGISTRY[kind_name]
+    for kind_name, kind in _ordered_kinds():
         live = {item.identifier: item for item in current.get(kind_name, ())}
         wanted = desired.kinds.get(kind_name, ())
         for item in wanted:
@@ -423,12 +438,12 @@ async def apply_plan(
     by_kind: dict[str, list[ConfigPlanAction]] = {}
     for action in plan.actions:
         by_kind.setdefault(action.kind, []).append(action)
+    ordered = _ordered_kinds()
     desired_by_id: dict[str, dict[str, ConfigItem]] = {
         kind_name: {item.identifier: item for item in plan.desired.kinds.get(kind_name, ())}
-        for kind_name in KIND_ORDER
+        for kind_name, _kind in ordered
     }
-    for kind_name in KIND_ORDER:
-        kind = KIND_REGISTRY[kind_name]
+    for kind_name, kind in ordered:
         todo = [
             action
             for action in by_kind.get(kind_name, [])

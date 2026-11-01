@@ -1,6 +1,6 @@
-"""Configuration kinds: what an export carries and how each layer applies.
+"""Kernel-owned configuration kinds (issue #106, issue #224).
 
-Kinds that exist today (issue #106, dispatch scope):
+What an export carries and how each kernel-owned layer applies:
 
 | kind              | source rows                              | stable identifier              |
 | ----------------- | ---------------------------------------- | ------------------------------ |
@@ -10,7 +10,12 @@ Kinds that exist today (issue #106, dispatch scope):
 | ``module_profiles``| ``core.module_profile``                 | profile name                   |
 | ``customizations``| ``meta.customization`` (every kind)      | target + kind + natural key    |
 | ``settings``      | singleton entity documents               | entity key                     |
-| ``webhooks``      | ``webhooks.webhook_subscription`` (no secret) | subscription name |
+
+Kinds for module-owned objects live in their own module and register
+through the same interface: ``webhooks`` (``webhooks.webhook_subscription``
+without secrets) lives in the optional ``webhooks`` module
+(``modules/webhooks/src/erp_webhooks/config_kind.py``) and is simply
+unused when the ``config_as_code`` engine is absent.
 
 Deliberately **excluded** (data, not configuration): user assignments —
 ``core.user_role``, ``core.user_role_profile``,
@@ -31,7 +36,6 @@ dedicated entry here — the registry, planner and applier need no change.
 from __future__ import annotations
 
 import json
-import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -41,41 +45,18 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.config.canonical import hash_canonical
-from erp_core.config.model import ApplyContext, ConfigKind
+from erp_core.config_kinds.canonical import hash_canonical
+from erp_core.config_kinds.model import ApplyContext, ConfigKind
+from erp_core.config_kinds.registry import identify, register_config_kind
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 
 __all__ = [
-    "KIND_ORDER",
-    "KIND_REGISTRY",
-    "SECRET_REF_PREFIX",
+    "KERNEL_KINDS",
     "ConfigKind",
-    "identify",
-    "resolve_secret",
+    "register_kernel_kinds",
 ]
 
-#: Apply order: modules first (enablement reshapes compilation), roles
-#: before the profiles that bundle them, customizations before settings
-#: (custom fields shape the settings model), webhooks last (independent).
-KIND_ORDER: Final = (
-    "modules",
-    "roles",
-    "role_profiles",
-    "module_profiles",
-    "customizations",
-    "settings",
-    "webhooks",
-)
-
-#: Secret reference prefix. A webhook item carries e.g.
-#: ``secret_ref: "env:WEBHOOK_SECRET_ORDERS_HOOK"``: the name of an
-#: environment variable on the **target** that holds the signing secret.
-#: The value is resolved at plan time (missing or empty fails the plan)
-#: and never appears in any export, plan, report, log or error message.
-SECRET_REF_PREFIX: Final = "env:"
-
-_ENV_VAR: Final = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 _MODULE_NAME: Final = re.compile(r"^[a-z][a-z0-9_]*$")
 _ROLE_NAME_MIN: Final = 1
 _ROLE_NAME_MAX: Final = 100
@@ -89,43 +70,6 @@ def _coerce_json(value: Any) -> Any:
         except json.JSONDecodeError as exc:
             raise errors.IntegrationError("Stored configuration data is not valid JSON") from exc
     return value
-
-
-def _check_secret_ref_format(ref: Any) -> str:
-    """Validate the reference syntax (``env:VAR_NAME``); returns the variable."""
-    if not isinstance(ref, str) or not ref.startswith(SECRET_REF_PREFIX):
-        raise errors.ValidationError(
-            f"webhook secret_ref must look like 'env:VAR_NAME', got {ref!r}",
-            field_errors=[{"field": "secret_ref", "message": "expected 'env:VAR_NAME'"}],
-        )
-    variable = ref[len(SECRET_REF_PREFIX) :]
-    if _ENV_VAR.match(variable) is None:
-        raise errors.ValidationError(
-            f"webhook secret_ref names an invalid variable {variable!r}",
-            field_errors=[{"field": "secret_ref", "message": "must be a valid variable name"}],
-        )
-    return variable
-
-
-def resolve_secret(ref: str, explicit: Mapping[str, str] | None) -> str | None:
-    """Resolve a secret reference without ever logging the value.
-
-    Explicit values (the CLI ``--secret`` map, the API caller) win over
-    the process environment. Returns ``None`` when the variable is
-    missing or empty — the planner turns that into a blocking error, so
-    apply never runs with an unresolvable reference.
-    """
-    variable = _check_secret_ref_format(ref)
-    if explicit is not None and variable in explicit and explicit[variable]:
-        return explicit[variable]
-    value = os.environ.get(variable)
-    return value if value else None
-
-
-def _secret_env_name(subscription_name: str) -> str:
-    """Deterministic variable name a webhook export points at."""
-    slug = re.sub(r"[^A-Z0-9]+", "_", subscription_name.upper()).strip("_")
-    return f"WEBHOOK_SECRET_{slug}" if slug else "WEBHOOK_SECRET_DEFAULT"
 
 
 # ---------------------------------------------------------------------------
@@ -162,29 +106,6 @@ def _customization_identifier(data: Mapping[str, Any]) -> str:
     elif kind == "view_patch":
         return base
     return f"{base}#{hash_canonical(payload)[:12]}"
-
-
-def identify(kind_name: str, items: list[dict[str, Any]]) -> list[str]:
-    """Assign identifiers to ``items``, disambiguating collisions.
-
-    Two rows may share the natural key (e.g. two ``view_patch`` rows on
-    one view written by hand SQL). The base identifier wins for the first
-    row in canonical order; the rest gain a fingerprint suffix. The input
-    order must be deterministic (export sorts first) so both sides of a
-    plan assign the same suffixes.
-    """
-    kind = KIND_REGISTRY[kind_name]
-    base_ids = [kind.identifier(item) for item in items]
-    counts: dict[str, int] = {}
-    assigned: list[str] = []
-    for item, base in zip(items, base_ids, strict=True):
-        seen = counts.get(base, 0)
-        counts[base] = seen + 1
-        if seen == 0:
-            assigned.append(base)
-        else:
-            assigned.append(f"{base}#{kind.fingerprint(item)[:8]}")
-    return assigned
 
 
 # ---------------------------------------------------------------------------
@@ -1296,311 +1217,6 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
 
 
 # ---------------------------------------------------------------------------
-# Kind: webhooks (subscriptions without secrets; secrets by reference).
-# ---------------------------------------------------------------------------
-#
-# The subscriptions themselves moved to the optional `webhooks` module
-# (issue #222): the tables below live in schema `webhooks`. This kind
-# stays kernel-owned config plumbing until ticket #224 extracts
-# config-as-code — it degrades when the module is absent (export is
-# empty, apply fails with an install hint) and it never imports the
-# module: validation here is syntactic (shape, not DNS), the full SSRF
-# check runs on the module's API write path and again at delivery time,
-# and secrets are encrypted with the engine-held key read straight from
-# the environment (canonical crypto lives in the module).
-
-_WEBHOOKS_NOT_INSTALLED = (
-    "install the optional 'webhooks' module first"
-    " (`erp modules install webhooks` and enable it for the tenant)"
-)
-
-
-async def _export_webhooks(connection: EngineConnection, tenant_id: UUID) -> list[dict[str, Any]]:
-    installed = await connection.fetchval("select to_regclass('webhooks.webhook_subscription')")
-    if installed is None:
-        return []
-    rows = await connection.fetch(
-        "select name, title, target_url, event_types, active"
-        " from webhooks.webhook_subscription where tenant_id = $1 order by name",
-        tenant_id,
-    )
-    return [
-        {
-            "name": str(row["name"]),
-            "title": str(row["title"]),
-            "target_url": str(row["target_url"]),
-            "event_types": sorted(str(item) for item in (row["event_types"] or [])),
-            "active": bool(row["active"]),
-            "secret_ref": f"{SECRET_REF_PREFIX}{_secret_env_name(str(row['name']))}",
-        }
-        for row in rows
-    ]
-
-
-def _fingerprint_webhook(data: Mapping[str, Any]) -> str:
-    return hash_canonical(
-        {
-            "name": data.get("name"),
-            "title": data.get("title"),
-            "target_url": data.get("target_url"),
-            "event_types": sorted(data.get("event_types") or []),
-            "active": data.get("active"),
-        }
-    )
-
-
-#: Syntactic shape of a subscribable event type (mirrors the module's
-#: canonical catalog in `erp_webhooks.catalog`: ``*`` or ``{entity}.{kind}``).
-_WEBHOOK_EVENT_TYPE_PATTERN = re.compile(r"^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][\w.]*$")
-
-#: Upper bound on subscribed event types per subscription (mirrors the
-#: module's SSRF guard; the canonical value lives in the module).
-_WEBHOOK_MAX_EVENT_TYPES = 50
-
-#: Refuse syntactically absurd URLs before anything else (mirrors the
-#: module's SSRF guard).
-_WEBHOOK_MAX_URL_LENGTH = 2048
-
-
-def _validate_webhook_target_url(target_url: str) -> None:
-    """Syntactic URL check for config-applied subscriptions (no DNS, no network).
-
-    The module owns the full SSRF validation (resolved-IP range block): it
-    runs on the module's API write path and again at delivery time, so an
-    unsafe URL stored through config-as-code is still never called. This
-    check only rejects malformed URLs early (wrong scheme, credentials,
-    absurd length) without importing the module.
-    """
-    from urllib.parse import urlsplit
-
-    if not target_url or len(target_url) > _WEBHOOK_MAX_URL_LENGTH:
-        raise errors.ValidationError(
-            f"Invalid target_url: URL must be 1..{_WEBHOOK_MAX_URL_LENGTH} characters",
-            field_errors=[{"field": "target_url", "message": "must be a valid URL"}],
-        )
-    try:
-        parts = urlsplit(target_url)
-    except ValueError as exc:
-        raise errors.ValidationError(
-            f"Invalid target_url: {exc}",
-            field_errors=[{"field": "target_url", "message": str(exc)}],
-        ) from exc
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        raise errors.ValidationError(
-            "Invalid target_url: must be an absolute http(s) URL",
-            field_errors=[{"field": "target_url", "message": "must be an absolute http(s) URL"}],
-        )
-    if parts.username is not None or parts.password is not None:
-        raise errors.ValidationError(
-            "Invalid target_url: credentials in the URL are never allowed",
-            field_errors=[{"field": "target_url", "message": "credentials are never allowed"}],
-        )
-
-
-def _validate_webhook_event_types(event_types: object) -> list[str]:
-    """Shape check mirroring the module's canonical catalog (no network)."""
-    if not isinstance(event_types, list):
-        raise errors.ValidationError(
-            "Invalid event_types: must be a list of event type names",
-            field_errors=[{"field": "event_types", "message": "must be a list"}],
-        )
-    if not event_types:
-        raise errors.ValidationError(
-            "Invalid event_types: must name at least one event type",
-            field_errors=[{"field": "event_types", "message": "must not be empty"}],
-        )
-    if len(event_types) > _WEBHOOK_MAX_EVENT_TYPES:
-        raise errors.ValidationError(
-            f"Invalid event_types: holds at most {_WEBHOOK_MAX_EVENT_TYPES} entries",
-            field_errors=[{"field": "event_types", "message": "too many entries"}],
-        )
-    normalized: list[str] = []
-    for entry in event_types:
-        if (
-            not isinstance(entry, str)
-            or not entry
-            or (entry != "*" and _WEBHOOK_EVENT_TYPE_PATTERN.match(entry) is None)
-        ):
-            raise errors.ValidationError(
-                f"Invalid event_types: {entry!r} must be '*' or '{{entity}}.{{kind}}' shaped",
-                field_errors=[{"field": "event_types", "message": "must be event type names"}],
-            )
-        normalized.append(entry)
-    if len(set(normalized)) != len(normalized):
-        raise errors.ValidationError(
-            "Invalid event_types: must not repeat entries",
-            field_errors=[{"field": "event_types", "message": "must not repeat entries"}],
-        )
-    return normalized
-
-
-def _encrypt_webhook_secret(plaintext: str) -> str:
-    """Encrypt a subscription secret with the engine-held key (config apply).
-
-    Same wire format as the module's canonical ``erp_webhooks.secrets``
-    (Fernet over ``JUSTERP_WEBHOOK_SECRET_KEY``): the module decrypts
-    these rows at delivery time. Kept here so config-as-code never
-    imports the optional module.
-    """
-    from cryptography.fernet import Fernet
-
-    raw = os.environ.get("JUSTERP_WEBHOOK_SECRET_KEY")
-    if not raw:
-        raise RuntimeError(
-            "JUSTERP_WEBHOOK_SECRET_KEY is not set: refusing to handle "
-            "subscription secrets without the engine-held key."
-        )
-    try:
-        token: bytes = Fernet(raw.encode("ascii")).encrypt(plaintext.encode("utf-8"))
-    except (ValueError, TypeError) as exc:
-        raise RuntimeError(
-            "JUSTERP_WEBHOOK_SECRET_KEY is not a valid Fernet key "
-            "(generate one with `python -c 'from cryptography.fernet import "
-            "Fernet; print(Fernet.generate_key().decode())'`)."
-        ) from exc
-    return token.decode("ascii")
-
-
-def _validate_webhook_data(data: Mapping[str, Any]) -> dict[str, Any]:
-    """Shape checks mirroring the subscription endpoints (no network, no secrets)."""
-
-    name = data.get("name")
-    if not isinstance(name, str) or not name or len(name) > 200:
-        raise errors.ValidationError(
-            f"webhook name must be 1..200 characters, got {name!r}",
-            field_errors=[{"field": "name", "message": "must be 1..200 characters"}],
-        )
-    title = data.get("title")
-    if not isinstance(title, str) or not title.strip() or len(title) > 200:
-        raise errors.ValidationError(
-            f"webhook {name!r} title must be 1..200 characters",
-            field_errors=[{"field": "title", "message": "must be 1..200 characters"}],
-        )
-    if not isinstance(data.get("target_url"), str):
-        raise errors.ValidationError(
-            f"webhook {name!r} target_url must be a string",
-            field_errors=[{"field": "target_url", "message": "must be a string"}],
-        )
-    if type(data.get("active")) is not bool:
-        raise errors.ValidationError(
-            f"webhook {name!r} active must be true or false",
-            field_errors=[{"field": "active", "message": "must be true or false"}],
-        )
-    try:
-        _validate_webhook_target_url(str(data.get("target_url")))
-        event_types = _validate_webhook_event_types(data.get("event_types"))
-    except errors.ValidationError as exc:
-        raise errors.ValidationError(str(exc), field_errors=exc.field_errors) from exc
-    return {
-        "name": name,
-        "title": title.strip(),
-        "target_url": str(data.get("target_url")),
-        "event_types": sorted(str(item) for item in event_types),
-        "active": bool(data.get("active")),
-    }
-
-
-async def _apply_webhook(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
-    validated = _validate_webhook_data(data)
-    name = validated["name"]
-    installed = await ctx.connection.fetchval("select to_regclass('webhooks.webhook_subscription')")
-    if installed is None:
-        raise errors.ValidationError(
-            f"webhook {name!r} cannot be applied: {_WEBHOOKS_NOT_INSTALLED}",
-            field_errors=[{"field": "name", "message": "webhooks module is not installed"}],
-        )
-    if action == "delete":
-        deleted = await ctx.connection.execute(
-            "delete from webhooks.webhook_subscription where tenant_id = $1 and name = $2",
-            ctx.tenant_id,
-            name,
-        )
-        if deleted.split()[-1] == "0":
-            return "skipped: subscription already absent"
-        return "deleted"
-    ref = data.get("secret_ref")
-    if ref is None:
-        raise errors.ValidationError(
-            f"webhook {name!r} needs a 'secret_ref' (e.g. 'env:WEBHOOK_SECRET_X');"
-            " secrets are never stored in the export",
-            field_errors=[{"field": "secret_ref", "message": "a secret reference is required"}],
-        )
-    row = await ctx.connection.fetchrow(
-        "select id from webhooks.webhook_subscription where tenant_id = $1 and name = $2",
-        ctx.tenant_id,
-        name,
-    )
-    if row is None:
-        # Creates always provision from the target's store: a subscription
-        # without a secret cannot sign, so a create without a resolvable
-        # reference fails instead of leaving a dead subscription.
-        plaintext = resolve_secret(str(ref), ctx.secrets)
-        if plaintext is None:
-            raise errors.ValidationError(
-                f"webhook {name!r} secret reference {ref!r} cannot be resolved"
-                " in the target (set the variable or pass an explicit secret)",
-                field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
-            )
-        created = await ctx.connection.fetchrow(
-            "insert into webhooks.webhook_subscription"
-            " (tenant_id, name, title, target_url, event_types, active, created_by)"
-            " values ($1, $2, $3, $4, $5, $6, $7) returning id",
-            ctx.tenant_id,
-            name,
-            validated["title"],
-            validated["target_url"],
-            validated["event_types"],
-            validated["active"],
-            ctx.actor,
-        )
-        assert created is not None
-        await ctx.connection.execute(
-            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
-            created["id"],
-            ctx.tenant_id,
-            _encrypt_webhook_secret(plaintext),
-        )
-        return "created"
-    await ctx.connection.execute(
-        "update webhooks.webhook_subscription set title = $1, target_url = $2,"
-        " event_types = $3, active = $4, modified_at = now(), version = version + 1"
-        " where id = $5",
-        validated["title"],
-        validated["target_url"],
-        validated["event_types"],
-        validated["active"],
-        row["id"],
-    )
-    has_secret = await ctx.connection.fetchval(
-        "select exists (select 1 from webhooks.webhook_secret where subscription_id = $1)",
-        row["id"],
-    )
-    if not bool(has_secret):
-        # Adopt the target store's secret for subscriptions that never had
-        # one; an existing secret is never overwritten by an apply.
-        plaintext = resolve_secret(str(ref), ctx.secrets)
-        if plaintext is None:
-            raise errors.ValidationError(
-                f"webhook {name!r} has no secret and {ref!r} cannot be resolved",
-                field_errors=[{"field": "secret_ref", "message": "cannot be resolved"}],
-            )
-        await ctx.connection.execute(
-            "insert into webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
-            " values ($1, $2, $3) on conflict (subscription_id) do update"
-            " set secret_cipher = excluded.secret_cipher, tenant_id = excluded.tenant_id,"
-            " rotated_at = now()",
-            row["id"],
-            ctx.tenant_id,
-            _encrypt_webhook_secret(plaintext),
-        )
-        return "updated (secret adopted)"
-    return "updated (secret kept)"
-
-
-# ---------------------------------------------------------------------------
 # Kind: modules (per-tenant enablement flags).
 # ---------------------------------------------------------------------------
 
@@ -1672,7 +1288,7 @@ async def _apply_module(ctx: ApplyContext, data: Mapping[str, Any], action: str)
 
 
 # ---------------------------------------------------------------------------
-# Registry.
+# Kernel registration.
 # ---------------------------------------------------------------------------
 
 
@@ -1680,8 +1296,13 @@ def _fingerprint_data(data: Mapping[str, Any]) -> str:
     return hash_canonical(dict(data))
 
 
-KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
-    "modules": ConfigKind(
+#: The six kernel-owned kinds, in apply order (see ``_KERNEL_KIND_NAMES``).
+#: A module contributes further kinds through
+#: :attr:`Module.config_kinds
+#: <erp_core.modules.registration.Module.config_kinds>`; the engine
+#: iterates kernel kinds first, contributions after, sorted by name.
+KERNEL_KINDS: Final[tuple[ConfigKind, ...]] = (
+    ConfigKind(
         name="modules",
         file="modules.yaml",
         export=_export_modules,
@@ -1689,7 +1310,7 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         fingerprint=lambda data: hash_canonical({"module": data.get("module")}),
         apply_item=_apply_module,
     ),
-    "roles": ConfigKind(
+    ConfigKind(
         name="roles",
         file="roles.yaml",
         export=_export_roles,
@@ -1699,7 +1320,7 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         ),
         apply_item=_apply_role,
     ),
-    "role_profiles": ConfigKind(
+    ConfigKind(
         name="role_profiles",
         file="role_profiles.yaml",
         export=_export_role_profiles,
@@ -1707,7 +1328,7 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         fingerprint=_fingerprint_profile,
         apply_item=_apply_role_profile,
     ),
-    "module_profiles": ConfigKind(
+    ConfigKind(
         name="module_profiles",
         file="module_profiles.yaml",
         export=_export_module_profiles,
@@ -1715,7 +1336,7 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         fingerprint=_fingerprint_profile,
         apply_item=_apply_module_profile,
     ),
-    "customizations": ConfigKind(
+    ConfigKind(
         name="customizations",
         file="customizations.yaml",
         export=_export_customizations,
@@ -1723,7 +1344,7 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         fingerprint=_fingerprint_customization,
         apply_item=_apply_customization,
     ),
-    "settings": ConfigKind(
+    ConfigKind(
         name="settings",
         file="settings.yaml",
         export=_export_settings,
@@ -1733,12 +1354,15 @@ KIND_REGISTRY: Final[dict[str, ConfigKind]] = {
         ),
         apply_item=_apply_settings,
     ),
-    "webhooks": ConfigKind(
-        name="webhooks",
-        file="webhooks.yaml",
-        export=_export_webhooks,
-        identifier=lambda data: str(data.get("name")),
-        fingerprint=_fingerprint_webhook,
-        apply_item=_apply_webhook,
-    ),
-}
+)
+
+
+def register_kernel_kinds() -> None:
+    """Register the six kernel-owned kinds (idempotent, module ``"core"``).
+
+    Runs at import of :mod:`erp_core.config_kinds` so the kernel kinds
+    exist in every process — including builds without the optional
+    ``config_as_code`` module, where they simply stay unused.
+    """
+    for kind in KERNEL_KINDS:
+        register_config_kind(kind, module="core")

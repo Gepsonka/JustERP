@@ -1,4 +1,4 @@
-"""Tenant configuration as code over the public API (issue #106).
+"""Tenant configuration as code over the public API (issues #106, #224).
 
 ``GET /api/v1/config/export`` returns the caller's tenant as one JSON
 document (the merged shape of an export directory: ``config.yaml`` plus
@@ -6,14 +6,21 @@ every kind file); ``POST /api/v1/config/plan`` dry-runs an uploaded
 document and returns the change plan with conflict detection;
 ``POST /api/v1/config/apply`` runs the plan transactionally per kind.
 
+Owned by the optional ``config_as_code`` module (``ARCHITECTURE.md``
+§9.11): the routes below are relative — the module registers this
+router, and the API mounts it at the stable ``api_prefix``
+(``/api/v1/config``) plus the default module mount
+(``/api/v1/m/config_as_code``).
+
 Tenant Admin only and tenant-scoped: the tenant always comes from the
 request context, never from a parameter, so one tenant can never export
 or apply another's. The uploaded document is untrusted input — it is
-size-limited, validated against ``schemas/config.schema.json`` first,
-then parsed and applied by :mod:`erp_core.config` (safe YAML is a CLI
-concern; the API speaks JSON only). Secret references (``env:VAR``) are
-resolved from the API process environment; secret values never appear in
-any response.
+size-limited, validated against the module's
+``schemas/config.schema.json`` first, then parsed and applied by
+:mod:`erp_config_as_code.engine` (safe YAML is a CLI concern; the API
+speaks JSON only). Secret references (``env:VAR``) are resolved from
+the API process environment; secret values never appear in any
+response.
 """
 
 from __future__ import annotations
@@ -24,25 +31,27 @@ from typing import Annotated, Any, Final
 from uuid import UUID
 
 import jsonschema
+from erp_api.ratelimit import require_rate_limit
 from erp_core import errors
-from erp_core.config import (
-    apply_plan,
-    export_tenant,
-    parse_desired,
-    plan_for_apply,
-)
-from erp_core.config.files import to_document
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.registration import Module
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
-from erp_api.ratelimit import require_rate_limit
-
-router = APIRouter(
-    prefix="/api/v1/config", tags=["config"], dependencies=[Depends(require_rate_limit)]
+from erp_config_as_code.engine import (
+    apply_plan,
+    export_tenant,
+    parse_desired,
+    plan_for_apply,
 )
+from erp_config_as_code.files import to_document
+
+#: Module router with paths relative to the mount point (``ARCHITECTURE.md``
+#: §10.6): authentication, tenant scoping, rate limits and the per-tenant
+#: enablement guard come from the mount itself, so routes only declare
+#: their own permission grants.
+router = APIRouter(tags=["config"], dependencies=[Depends(require_rate_limit)])
 
 _ADMIN_ROLE: Final = "Tenant Admin"
 
@@ -67,11 +76,11 @@ def _load_module_instances() -> dict[str, Module]:
 
 
 def _schema_path() -> Path:
-    """Locate ``schemas/config.schema.json`` (same search as the modules dir)."""
-    repo_dir = Path(__file__).resolve().parents[4] / "schemas" / "config.schema.json"
-    if repo_dir.is_file():
-        return repo_dir
-    image_path = Path("/app/schemas/config.schema.json")
+    """Locate the module's ``schemas/config.schema.json`` (repo or image)."""
+    module_schemas = Path(__file__).resolve().parents[2] / "schemas" / "config.schema.json"
+    if module_schemas.is_file():
+        return module_schemas
+    image_path = Path("/app/modules/config_as_code/schemas/config.schema.json")
     return image_path
 
 

@@ -17,6 +17,7 @@ members = [
     "erp-remote-sdk",
     "erp-worker",
     "justerp",
+    "justerp-module-config-as-code",
     "justerp-module-crm",
     "justerp-module-import-export",
     "justerp-module-inventory",
@@ -607,7 +608,6 @@ dependencies = [
     { name = "erp-core" },
     { name = "fastapi" },
     { name = "jinja2" },
-    { name = "jsonschema" },
     { name = "pydantic-settings" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -626,7 +626,6 @@ requires-dist = [
     { name = "erp-core", editable = "packages/erp-core" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "jinja2", specifier = ">=3.1" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
@@ -682,7 +681,6 @@ source = { editable = "tools/erp-cli" }
 dependencies = [
     { name = "asyncpg" },
     { name = "erp-core" },
-    { name = "jsonschema" },
     { name = "packaging" },
     { name = "pyyaml" },
     { name = "typer" },
@@ -699,7 +697,6 @@ dev = [
 requires-dist = [
     { name = "asyncpg", specifier = ">=0.29" },
     { name = "erp-core", editable = "packages/erp-core" },
-    { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "packaging", specifier = ">=24" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "typer", specifier = ">=0.12" },
@@ -1275,6 +1272,17 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pip-audit", specifier = ">=2.10" }]
+
+[[package]]
+name = "justerp-module-config-as-code"
+version = "0.1.0"
+source = { editable = "modules/config_as_code" }
+dependencies = [
+    { name = "jsonschema" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "jsonschema", specifier = ">=4.26.0" }]
 
 [[package]]
 name = "justerp-module-crm"

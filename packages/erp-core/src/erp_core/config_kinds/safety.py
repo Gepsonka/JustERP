@@ -6,25 +6,32 @@ depth limits plus a ban on anchors and aliases (the classic billion-laughs
 bomb). Values are still validated by each kind's normal validators after
 loading — this module only makes parsing itself safe. Secret values are
 never part of any document handled here (webhooks carry ``secret_ref``
-references; see :mod:`erp_core.config.kinds`).
+references; see :mod:`erp_core.config_kinds.kinds`).
 """
 
 from __future__ import annotations
 
+import os
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Final
 
 import yaml
+
+from erp_core import errors
 
 __all__ = [
     "MAX_CONFIG_BYTES",
     "MAX_DEPTH",
     "MAX_FILE_BYTES",
     "MAX_NODES",
+    "SECRET_REF_PREFIX",
     "ConfigFileError",
     "dump_yaml",
     "load_yaml_document",
     "read_kind_dir",
+    "resolve_secret",
 ]
 
 #: Largest single YAML file accepted (per-file bomb guard).
@@ -35,6 +42,15 @@ MAX_CONFIG_BYTES: Final = 5_000_000
 
 #: Deepest nesting accepted in a loaded document.
 MAX_DEPTH: Final = 50
+
+#: Secret reference prefix. A webhook item carries e.g.
+#: ``secret_ref: "env:WEBHOOK_SECRET_ORDERS_HOOK"``: the name of an
+#: environment variable on the **target** that holds the signing secret.
+#: The value is resolved at plan time (missing or empty fails the plan)
+#: and never appears in any export, plan, report, log or error message.
+SECRET_REF_PREFIX: Final = "env:"
+
+_ENV_VAR: Final = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 
 #: Most nodes (mappings, lists, scalars) accepted in one document.
 MAX_NODES: Final = 100_000
@@ -96,6 +112,37 @@ def dump_yaml(document: Any) -> str:
         document, sort_keys=True, default_flow_style=False, allow_unicode=True
     )
     return rendered
+
+
+def _check_secret_ref_format(ref: Any) -> str:
+    """Validate the reference syntax (``env:VAR_NAME``); returns the variable."""
+    if not isinstance(ref, str) or not ref.startswith(SECRET_REF_PREFIX):
+        raise errors.ValidationError(
+            f"webhook secret_ref must look like 'env:VAR_NAME', got {ref!r}",
+            field_errors=[{"field": "secret_ref", "message": "expected 'env:VAR_NAME'"}],
+        )
+    variable = ref[len(SECRET_REF_PREFIX) :]
+    if _ENV_VAR.match(variable) is None:
+        raise errors.ValidationError(
+            f"webhook secret_ref names an invalid variable {variable!r}",
+            field_errors=[{"field": "secret_ref", "message": "must be a valid variable name"}],
+        )
+    return variable
+
+
+def resolve_secret(ref: str, explicit: Mapping[str, str] | None) -> str | None:
+    """Resolve a secret reference without ever logging the value.
+
+    Explicit values (the CLI ``--secret`` map, the API caller) win over
+    the process environment. Returns ``None`` when the variable is
+    missing or empty — the planner turns that into a blocking error, so
+    apply never runs with an unresolvable reference.
+    """
+    variable = _check_secret_ref_format(ref)
+    if explicit is not None and variable in explicit and explicit[variable]:
+        return explicit[variable]
+    value = os.environ.get(variable)
+    return value if value else None
 
 
 def read_kind_dir(directory: Path, *, allowed: frozenset[str]) -> dict[str, Any]:
