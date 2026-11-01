@@ -183,6 +183,9 @@ async def _run_table(
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
     grants = await _bundle_for(engine, entity_key)
+    # NOTE: the grant gate runs before field validation (like the list
+    # endpoint): callers without any read grant read 403, never a 400
+    # that leaks which fields exist.
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
