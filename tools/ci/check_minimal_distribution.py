@@ -37,6 +37,16 @@ TRANSFER_RE = re.compile(
     r"|/api/v1/import_export|/api/v1/import\b|/api/v1/export\b"
 )
 
+#: The notifications module (issue #225): a minimal boot has no inbox
+#: table, route, job, entity, navigation entry or bell. The pattern names
+#: the module (not bare "notification": the kernel's comment mention
+#: path calls the `notifications.send` feature id, which a minimal build
+#: keeps as an unprovided feature string).
+NOTIFICATIONS_RE = re.compile(
+    r"(?i)erp_notifications|module-notifications|notification_template"
+    r"|notifications\.notification|/api/v1/notifications"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -205,6 +215,13 @@ def check_build(
                     "the optional import_export module must leave no trace"
                     " in a minimal build"
                 )
+            notification = NOTIFICATIONS_RE.search(text)
+            if notification:
+                failures.append(
+                    f"{label} mentions notifications ({notification.group(0)!r}): "
+                    "the optional notifications module must leave no trace"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -258,6 +275,11 @@ def check_build(
                 failures.append(
                     f"backend requirements mention import/export ({transfer.group(0)!r})"
                 )
+            notification = NOTIFICATIONS_RE.search(req_text)
+            if notification:
+                failures.append(
+                    f"backend requirements mention notifications ({notification.group(0)!r})"
+                )
             if re.search(r"(?i)openpyxl", req_text):
                 failures.append(
                     "backend requirements mention openpyxl: the XLSX dependency is"
@@ -276,6 +298,8 @@ def check_build(
             failures.append("helm values mention webhooks")
         if TRANSFER_RE.search(helm_text):
             failures.append("helm values mention import/export")
+        if NOTIFICATIONS_RE.search(helm_text):
+            failures.append("helm values mention notifications")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):

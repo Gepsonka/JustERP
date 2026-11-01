@@ -21,3 +21,5 @@ modules:
     source: builtin
   - name: import_export
     source: builtin
+  - name: notifications
+    source: builtin
