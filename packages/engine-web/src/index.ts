@@ -113,6 +113,7 @@ export {
   negotiateLanguage,
   parseAcceptLanguage,
   englishCatalog,
+  registerKernelCatalogs,
   registerModuleCatalogs,
   registeredModules,
   resetI18nWarnings,

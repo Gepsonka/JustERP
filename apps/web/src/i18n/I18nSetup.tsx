@@ -22,6 +22,7 @@ import {
   type Catalog,
 } from "@justerp/engine";
 import { getApi } from "../app/api.js";
+import "./kernelCatalogs.js";
 import { useAuth } from "../app/auth.js";
 
 const STORAGE_KEY = "justerp-language";

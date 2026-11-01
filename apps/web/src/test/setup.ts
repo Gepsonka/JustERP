@@ -4,6 +4,7 @@ import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
 import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
+import "../i18n/kernelCatalogs.js";
 import { preloadTestMessages } from "./render.js";
 
 expect.extend(axeMatchers);

@@ -34,6 +34,7 @@ export type { Catalog, CatalogLoader } from "./catalog.js";
 export {
   englishCatalog,
   loadMessages,
+  registerKernelCatalogs,
   registerModuleCatalogs,
   registeredModules,
   resetModuleCatalogs,

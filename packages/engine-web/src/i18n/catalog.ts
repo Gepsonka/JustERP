@@ -19,10 +19,19 @@ export type CatalogLoader = () => Promise<{ default: Catalog } | Catalog>;
 const { _meta: _ignored, ...englishMessages } = englishSource as Record<string, unknown>;
 export const englishCatalog: Catalog = englishMessages as Catalog;
 
-/** Kernel catalog loaders, one chunk per language (code-split by Vite). */
-const kernelLoaders: Record<string, CatalogLoader> = import.meta.glob(
-  "../../../erp-core/src/erp_core/i18n/catalogs/*.json",
-) as Record<string, CatalogLoader>;
+/**
+ * Kernel catalog loaders, one chunk per language. The APP registers them at startup
+ * (`registerKernelCatalogs(import.meta.glob(...))` in `apps/web/src/i18n/kernelCatalogs.ts`):
+ * this package is also built by esbuild into the shared modules that runtime-loaded bundles import
+ * (issue 67), where `import.meta.glob` does not exist, so the library never calls a bundler API.
+ * Without registration only the static English source is available (the provider falls back to it).
+ */
+let kernelLoaders: Record<string, CatalogLoader> = {};
+
+/** Register the kernel catalog loaders (path ending in `<language>.json` -> loader). */
+export function registerKernelCatalogs(loaders: Record<string, CatalogLoader>): void {
+  kernelLoaders = loaders;
+}
 
 /** Module catalog loaders registered by frontend modules. */
 const moduleLoaders: Map<string, Record<string, CatalogLoader>> = new Map();
