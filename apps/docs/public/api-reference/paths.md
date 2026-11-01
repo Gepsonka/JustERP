@@ -1838,6 +1838,31 @@ Tags: `users`
 | `204` | Every session revoked. |
 | `401` | Missing or invalid token. |
 
+## `/api/v1/purchasing/orders/{order_id}/make-receipt`
+
+### `POST /api/v1/purchasing/orders/{order_id}/make-receipt`
+
+Draft a receipt for an approved order
+
+Operation ID: `purchasing_order_make_receipt`
+
+Tags: `purchasing`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `order_id` | path | yes | `string (uuid)` |
+
+Request body: `MakeReceiptRequest`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Order not approved, over-receipt, or bad options |
+| `403` | No read grant on orders, or no write grant on this order |
+| `404` | Unknown order in this tenant |
+| `409` | Order already fully received |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`

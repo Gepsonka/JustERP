@@ -113,20 +113,20 @@ def compute_line_amount(
     line: OrderLineInput | Mapping[str, Any],
     round_amount: Callable[[Decimal], Decimal] = _quantize_2,
 ) -> Decimal:
-    """One line's amount: ``qty x rate`` plus tax, rounded once.
+    """One line's amount: the rounded pre-tax net (``qty x rate``).
 
-    Takes either an :class:`OrderLineInput` or a mapping with
-    ``qty``/``rate``/``tax_rate`` keys (a stored row or an API payload),
-    so the order hooks and the tests share this single formula.
+    Tax lives at the header (see :func:`compute_order_totals`), so
+    line amounts always sum to the subtotal exactly. Takes either an
+    :class:`OrderLineInput` or a mapping with ``qty``/``rate`` keys (a
+    stored row or an API payload), so the order hooks and the tests
+    share this single formula.
     """
     if isinstance(line, Mapping):
         qty = line["qty"]
         rate = line.get("rate") or 0
-        tax_rate = line.get("tax_rate") or 0
     else:
-        qty, rate, tax_rate = line.qty, line.rate or 0, line.tax_rate or 0
-    base = to_decimal(qty) * to_decimal(rate)
-    return round_amount(base + base * to_decimal(tax_rate) / Decimal(100))
+        qty, rate = line.qty, line.rate or 0
+    return round_amount(to_decimal(qty) * to_decimal(rate))
 
 
 def compute_order_totals(
