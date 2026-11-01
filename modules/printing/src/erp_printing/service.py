@@ -1,0 +1,339 @@
+"""Print orchestration: formats, snapshots, HTML, storage, job claims.
+
+The API and the worker share this module so both sides pin the same
+semantics:
+
+- :func:`wrap_document_html` embeds the rendered body plus header/footer
+  in a full page with the ``@page`` rule from the format row.
+- :func:`build_template_context` is the exact variable set a template
+  sees: the permission-filtered ``doc`` snapshot, ``format`` facts,
+  ``tenant`` facts, and nothing else.
+- :func:`emit_render_requested` writes the transactional outbox row that
+  wakes the worker (``ARCHITECTURE.md`` §13.1): the API runs as
+  ``erp_engine``, which cannot touch pgmq directly, so the handoff goes
+  through ``events.outbox`` in the same transaction as the job row — a
+  rollback discards both, and the dispatcher redelivers at least once.
+- :func:`claim_job` / :func:`finish_job` / :func:`fail_job` serialize the
+  worker side: exactly one render per idempotent triple.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Final
+from uuid import UUID
+
+from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
+
+from erp_printing.pdf import PageOptions, PdfUnavailableError
+from erp_printing.sandbox import render_html_async
+
+__all__ = [
+    "MAX_SNAPSHOT_BYTES",
+    "RENDER_EVENT_TYPE",
+    "PrintJobState",
+    "build_template_context",
+    "claim_job",
+    "download_url_for_job",
+    "emit_render_requested",
+    "fail_job",
+    "finish_job",
+    "load_format_for_render",
+    "page_options_from_format",
+    "pdf_storage_key",
+    "render_job_html",
+    "snapshot_size_ok",
+    "upload_pdf_bytes",
+    "wrap_document_html",
+]
+
+#: Custom outbox event that wakes the worker for a queued print job.
+#: Custom events route to the ``default`` queue (§13.3); the runner
+#: dedupes redeliveries by the outbox row id (``event_id``).
+RENDER_EVENT_TYPE: Final[str] = "printing.render_requested"
+
+#: Snapshots are pinned document JSON; cap them so one render request
+#: cannot bloat the job row.
+MAX_SNAPSHOT_BYTES: Final[int] = 256_000
+
+
+@dataclass(frozen=True, slots=True)
+class PrintJobState:
+    """One ``printing.print_job`` row as the worker sees it."""
+
+    id: UUID
+    tenant_id: UUID
+    status: str
+    format_id: UUID
+    entity_key: str
+    document_id: UUID
+    document_version: int
+    format_version: int
+    snapshot: dict[str, Any]
+    requested_by: UUID | None
+
+
+def wrap_document_html(
+    body_html: str,
+    *,
+    header_html: str = "",
+    footer_html: str = "",
+    options: PageOptions | None = None,
+    title: str = "",
+) -> str:
+    """Embed a rendered body in a full page with ``@page`` geometry.
+
+    ``header_html`` / ``footer_html`` become CSS running elements
+    (``position: running(header)``), so WeasyPrint repeats them per page
+    while the test double (which has no layout engine) keeps them inline
+    at the top and bottom.
+    """
+    page = options or PageOptions()
+    safe_title = title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (
+        '<!DOCTYPE html><html><head><meta charset="utf-8">'
+        f"<title>{safe_title}</title>"
+        f"<style>{page.page_css}\n"
+        "@media print { .print-header { position: running(header); }"
+        " .print-footer { position: running(footer); }"
+        " @page { @top-center { content: element(header); }"
+        " @bottom-center { content: element(footer); } } }"
+        ".print-header { position: running(header); }"
+        ".print-footer { position: running(footer); }"
+        "body { font-family: sans-serif; font-size: 11pt; color: #111; }"
+        "table { border-collapse: collapse; width: 100%; }"
+        "th, td { border: 1px solid #999; padding: 4px 6px; text-align: left; }"
+        "</style></head><body>"
+        f'<div class="print-header">{header_html}</div>'
+        f'<main class="print-body">{body_html}</main>'
+        f'<div class="print-footer">{footer_html}</div>'
+        "</body></html>"
+    )
+
+
+def build_template_context(
+    document: Mapping[str, Any],
+    *,
+    format_title: str,
+    entity_key: str,
+    template_version: int,
+    tenant_id: UUID,
+    tenant_name: str,
+    document_version: int = 1,
+) -> dict[str, Any]:
+    """Build the exact variable set a template renders with.
+
+    ``doc`` is the permission-filtered snapshot pinned at request time
+    (field and record rules already applied by the single read path), so
+    templates can never reach a field the caller could not see. ``tenant``
+    carries only the id and name from ``core.tenant``.
+    """
+    return {
+        "doc": dict(document),
+        "format": {
+            "title": format_title,
+            "entity": entity_key,
+            "template_version": template_version,
+        },
+        "tenant": {"id": str(tenant_id), "name": tenant_name},
+        "document_version": document_version,
+    }
+
+
+async def load_format_for_render(
+    connection: Any, *, tenant_id: UUID, format_id: UUID
+) -> dict[str, Any]:
+    """Load a format row for rendering (RLS scopes it to the tenant).
+
+    Raises :class:`LookupError` when the format is gone or belongs to
+    another tenant (the caller maps it to 404).
+    """
+    row = await connection.fetchrow(
+        "SELECT id, name, entity_key, title, template, header_html, footer_html,"
+        " paper_size, orientation, margin_top_mm, margin_bottom_mm,"
+        " margin_left_mm, margin_right_mm, is_default, disabled, is_system,"
+        " template_version, version"
+        " FROM printing.print_format WHERE id = $1 AND deleted_at IS NULL",
+        format_id,
+    )
+    if row is None:
+        raise LookupError(f"unknown print format {format_id}")
+    return dict(row)
+
+
+def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
+    """Page geometry from a format row (validated by check constraints)."""
+    return PageOptions(
+        paper_size=str(format_row.get("paper_size") or "A4"),
+        orientation=str(format_row.get("orientation") or "portrait"),
+        margin_top_mm=int(format_row.get("margin_top_mm") or 15),
+        margin_bottom_mm=int(format_row.get("margin_bottom_mm") or 15),
+        margin_left_mm=int(format_row.get("margin_left_mm") or 15),
+        margin_right_mm=int(format_row.get("margin_right_mm") or 15),
+    )
+
+
+async def render_job_html(
+    format_row: Mapping[str, Any],
+    snapshot: Mapping[str, Any],
+    *,
+    tenant_id: UUID,
+    tenant_name: str,
+    document_version: int = 1,
+    timeout: float | None = None,
+) -> str:
+    """Render a pinned snapshot through the format into a full HTML page."""
+    from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS
+
+    context = build_template_context(
+        snapshot,
+        format_title=str(format_row.get("title") or ""),
+        entity_key=str(format_row.get("entity_key") or ""),
+        template_version=int(format_row.get("template_version") or 1),
+        tenant_id=tenant_id,
+        tenant_name=tenant_name,
+        document_version=document_version,
+    )
+    kwargs: dict[str, Any] = {}
+    if timeout is not None:
+        kwargs["timeout"] = timeout
+    else:
+        kwargs["timeout"] = RENDER_TIMEOUT_SECONDS
+    body = await render_html_async(str(format_row.get("template") or ""), context, **kwargs)
+    header_source = str(format_row.get("header_html") or "")
+    footer_source = str(format_row.get("footer_html") or "")
+    header = await render_html_async(header_source, context, **kwargs) if header_source else ""
+    footer = await render_html_async(footer_source, context, **kwargs) if footer_source else ""
+    return wrap_document_html(
+        body,
+        header_html=header,
+        footer_html=footer,
+        options=page_options_from_format(format_row),
+        title=str(format_row.get("title") or ""),
+    )
+
+
+def pdf_storage_key(tenant_id: UUID, job_id: UUID) -> str:
+    """Tenant-namespaced object key for a finished PDF (§20 storage layer)."""
+    return attachment_key(str(tenant_id), "printing", str(job_id), "document.pdf")
+
+
+def upload_pdf_bytes(
+    settings: S3Settings,
+    key: str,
+    pdf: bytes,
+    *,
+    content_type: str = "application/pdf",
+) -> None:
+    """PUT finished PDF bytes to the configured S3 endpoint."""
+    if not settings.endpoint_url or not settings.bucket:
+        raise PdfUnavailableError(
+            "PDF storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
+            " the render cannot be stored."
+        )
+    client = get_s3_client(settings)
+    client.put_object(Bucket=settings.bucket, Key=key, Body=pdf, ContentType=content_type)
+
+
+def download_url_for_job(settings: S3Settings, key: str, *, expires_in: int = 3600) -> str:
+    """Presigned GET URL for a finished PDF (the API returns it, never bytes)."""
+    client = get_s3_client(settings)
+    return presigned_get_url(client, settings.bucket, key, expires_in=expires_in)
+
+
+async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:
+    """Emit the wake-up event for a queued print job (same transaction).
+
+    The row lands in ``events.outbox`` next to the job row: commit makes
+    both visible, rollback discards both. Returns the outbox row id (the
+    runner's ``event_id`` for idempotent redelivery).
+    """
+    from erp_core.outbox import emit_event
+
+    return await emit_event(
+        connection,
+        tenant_id=tenant_id,
+        event_type=RENDER_EVENT_TYPE,
+        payload={"job_id": str(job_id)},
+        entity_key="printing.PrintJob",
+        document_id=job_id,
+    )
+
+
+async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJobState | None:
+    """Claim a queued job for rendering (``queued`` -> ``rendering``).
+
+    Returns ``None`` when another worker already claimed, rendered, or
+    failed it, so redelivered messages never render twice.
+    """
+    row = await connection.fetchrow(
+        "UPDATE printing.print_job SET status = 'rendering', modified_at = now()"
+        " WHERE id = $1 AND tenant_id = $2 AND status = 'queued' AND deleted_at IS NULL"
+        " RETURNING id, tenant_id, status, format_id, entity_key, document_id,"
+        " document_version, format_version, document_snapshot, requested_by",
+        job_id,
+        tenant_id,
+    )
+    if row is None:
+        return None
+    # asyncpg delivers jsonb as text (like ``meta`` rows in the compiler):
+    # coerce before handing the snapshot to the template.
+    raw_snapshot = row["document_snapshot"]
+    if isinstance(raw_snapshot, str):
+        try:
+            snapshot: dict[str, Any] = json.loads(raw_snapshot)
+        except json.JSONDecodeError:
+            snapshot = {}
+    elif isinstance(raw_snapshot, dict):
+        snapshot = dict(raw_snapshot)
+    else:
+        snapshot = {}
+    return PrintJobState(
+        id=row["id"],
+        tenant_id=row["tenant_id"],
+        status=row["status"],
+        format_id=row["format_id"],
+        entity_key=row["entity_key"],
+        document_id=row["document_id"],
+        document_version=row["document_version"] or 1,
+        format_version=row["format_version"] or 1,
+        snapshot=snapshot,
+        requested_by=row["requested_by"],
+    )
+
+
+async def finish_job(
+    connection: Any, *, job_id: UUID, tenant_id: UUID, pdf_key: str, pdf_size: int
+) -> None:
+    """Mark a claimed job done with its stored file."""
+    await connection.execute(
+        "UPDATE printing.print_job SET status = 'done', pdf_key = $3, pdf_size = $4,"
+        " finished_at = now(), modified_at = now(), version = version + 1"
+        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+        job_id,
+        tenant_id,
+        pdf_key,
+        pdf_size,
+    )
+
+
+async def fail_job(connection: Any, *, job_id: UUID, tenant_id: UUID, error: str) -> None:
+    """Mark a claimed job failed with the (truncated) render error."""
+    await connection.execute(
+        "UPDATE printing.print_job SET status = 'failed', error = $3,"
+        " finished_at = now(), modified_at = now(), version = version + 1"
+        " WHERE id = $1 AND tenant_id = $2 AND status = 'rendering'",
+        job_id,
+        tenant_id,
+        error[:2000],
+    )
+
+
+def snapshot_size_ok(snapshot: Mapping[str, Any]) -> bool:
+    """Whether a pinned snapshot fits the job row cap."""
+    try:
+        return len(json.dumps(snapshot, default=str)) <= MAX_SNAPSHOT_BYTES
+    except (TypeError, ValueError):
+        return False

@@ -1,0 +1,88 @@
+"""Printing module registration tests (issue #51, ARCHITECTURE.md §9.4).
+
+Pins what the platform discovers without importing the module: the
+``erp.modules`` entry point resolves to a module named ``printing``
+that registers the API router under ``/api/v1/m/printing``, the
+``printing.render_pdf`` event handler for the worker, and the
+``printing.render`` feature. Pure tests: no database needed.
+"""
+
+from __future__ import annotations
+
+from erp_core.events import discover_event_handlers
+from erp_core.jobs import discover_jobs
+
+
+def test_entry_point_resolves_to_printing_module() -> None:
+    from importlib.metadata import entry_points
+
+    found = [
+        entry_point
+        for entry_point in entry_points(group="erp.modules")
+        if entry_point.name == "printing"
+    ]
+    assert len(found) == 1
+    assert found[0].value == "erp_printing:module"
+    assert found[0].load().name == "printing"
+
+
+def test_worker_handler_is_discoverable() -> None:
+    from erp_printing import jobs
+
+    handlers = discover_event_handlers(jobs)
+    assert [(spec.event_type, fn.__name__) for spec, fn in handlers] == [
+        ("printing.render_requested", "render_pdf")
+    ]
+    spec = handlers[0][0]
+    assert spec.timeout_seconds == 300.0
+    # Jobs are events here (the API cannot pgmq.send as erp_engine): no
+    # bare @job functions should exist in the module.
+    assert discover_jobs(jobs) == []
+
+
+def test_router_paths_are_relative() -> None:
+    from erp_printing import api
+
+    paths = sorted({route.path for route in api.router.routes if hasattr(route, "path")})
+    assert "/formats" in paths
+    assert "/formats/{format_id}/render" in paths
+    assert "/formats/{format_id}/preview" in paths
+    assert "/jobs/{job_id}" in paths
+    assert "/formats/fields" in paths
+
+
+def test_module_provides_render_feature_and_routes() -> None:
+    from erp_printing import module
+
+    assert module.name == "printing"
+    registrations: list[tuple[str, object]] = []
+    handlers: list[tuple[str, object]] = []
+
+    class Routers:
+        def add(self, router: object, **kwargs: object) -> None:
+            registrations.append(("router", router))
+
+    class Jobs:
+        def load(self, source: object) -> None:
+            from erp_core.events import discover_event_handlers as discover
+
+            handlers.extend(("handler", fn) for _spec, fn in discover(source))
+
+    class Features:
+        def __init__(self) -> None:
+            self.provided: list[str] = []
+
+        def provide(self, feature: str, *args: object, **kwargs: object) -> None:
+            self.provided.append(feature)
+
+    provided = Features()
+
+    class Ctx:
+        routers = Routers()
+        jobs = Jobs()
+        features = provided
+
+    module.register(Ctx())  # type: ignore[arg-type]
+    assert len(registrations) == 1
+    assert len(handlers) == 1
+    assert provided.provided == ["printing.render"]

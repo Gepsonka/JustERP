@@ -1,0 +1,17 @@
+# Print Format list view (ARCHITECTURE.md §7.4). Column elements carry
+# stable ids; the table element pins the default sort (newest first).
+view: PrintFormat.list
+entity: printing.PrintFormat
+type: list
+layout:
+  - table:
+      id: tbl_print_formats
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_title, field: title }
+      - column: { id: c_entity_key, field: entity_key }
+      - column: { id: c_paper_size, field: paper_size }
+      - column: { id: c_orientation, field: orientation }
+      - column: { id: c_is_default, field: is_default }
+      - column: { id: c_disabled, field: disabled }

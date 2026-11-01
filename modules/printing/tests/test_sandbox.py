@@ -1,0 +1,345 @@
+"""Sandboxed Jinja rendering tests (issue #51).
+
+Templates are tenant-editable, so they are treated as hostile: every
+server-side template injection payload must be rejected (a
+:class:`PrintTemplateError`) or bounded (capped range, capped output,
+killed child process). Rendering always runs in the killable child
+process — no test below may leave a child behind (``_ACTIVE_CHILDREN``
+is asserted empty after every bomb). Pure tests: no database needed.
+"""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import os
+import time
+from pathlib import Path
+
+import pytest
+from erp_printing.sandbox import (
+    _ACTIVE_CHILDREN,
+    MAX_RANGE_ITERATIONS,
+    PrintTemplateError,
+    TemplateRenderError,
+    TemplateSecurityError,
+    TemplateSyntaxError,
+    build_environment,
+    format_currency,
+    format_date,
+    format_number,
+    render_html,
+    render_html_async,
+    validate_templates,
+    validate_templates_async,
+)
+
+
+def test_renders_variables_and_filters() -> None:
+    out = render_html(
+        "Hello {{ doc.name|upper }}, total {{ doc.total|format_number(2) }}.",
+        {"doc": {"name": "acme", "total": 1234.5}},
+    )
+    assert out == "Hello ACME, total 1,234.50."
+
+
+def test_autoescape_on() -> None:
+    out = render_html("{{ doc.notes }}", {"doc": {"notes": "<script>alert(1)</script>"}})
+    assert "<script>" not in out
+    assert "&lt;script&gt;" in out
+
+
+def test_unknown_name_fails_loudly() -> None:
+    with pytest.raises(PrintTemplateError, match="unknown name"):
+        render_html("{{ doc.nam }}", {"doc": {"name": "Acme"}})
+
+
+def test_syntax_error_is_typed() -> None:
+    with pytest.raises(TemplateSyntaxError):
+        render_html("{{ doc.name ", {"doc": {"name": "Acme"}})
+
+
+def test_dunder_walk_rejected() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ ''.__class__.__mro__ }}", {"doc": {}})
+
+
+def test_subclass_walk_rejected() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ [].__class__.__base__.__subclasses__() }}", {"doc": {}})
+
+
+def test_cycler_globals_rejected() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ cycler.__init__.__globals__ }}", {"doc": {}})
+
+
+def test_joiner_namespace_lipsum_dict_removed() -> None:
+    for payload in (
+        "{{ joiner() }}",
+        "{{ namespace(x=1) }}",
+        "{{ lipsum() }}",
+        "{{ dict(a=1) }}",
+    ):
+        with pytest.raises(PrintTemplateError):
+            render_html(payload, {"doc": {}})
+
+
+def test_attr_filter_removed() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ doc|attr('name') }}", {"doc": {"name": "Acme"}})
+
+
+def test_include_extends_import_blocked() -> None:
+    for payload in (
+        "{% include '/etc/passwd' %}",
+        "{% extends 'base.html' %}",
+        "{% import 'x.html' as x %}",
+        "{% from 'x.html' import y %}",
+    ):
+        with pytest.raises(PrintTemplateError):
+            render_html(payload, {"doc": {}})
+
+
+def test_self_cannot_walk_attributes() -> None:
+    # `self` renders an inert template reference; attribute walks off it
+    # are blocked like every other private access.
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ self.__class__ }}", {"doc": {}})
+
+
+def test_config_and_request_unavailable() -> None:
+    for payload in ("{{ config }}", "{{ request }}", "{{ g }}"):
+        with pytest.raises(PrintTemplateError):
+            render_html(payload, {"doc": {}})
+
+
+def test_capped_range_raises() -> None:
+    with pytest.raises(TemplateRenderError, match="range"):
+        render_html("{% for i in range(10**9) %}{{ i }}{% endfor %}", {"doc": {}})
+
+
+def test_small_range_works() -> None:
+    out = render_html("{% for i in range(3) %}{{ i }}{% endfor %}", {"doc": {}})
+    assert out == "012"
+
+
+def test_range_cap_constant() -> None:
+    assert MAX_RANGE_ITERATIONS == 1_000
+
+
+def test_huge_output_rejected() -> None:
+    # The repetition guard fires before allocating (message names the cap).
+    with pytest.raises(TemplateRenderError, match="exceeds"):
+        render_html("{{ 'x' * 10000000 }}", {"doc": {}}, max_output=1_000)
+    # Accumulated output past the cap is rejected after rendering.
+    with pytest.raises(TemplateRenderError, match="at most"):
+        render_html(
+            "{% for i in range(100) %}{{ 'y' * 50 }}{% endfor %}", {"doc": {}}, max_output=1_000
+        )
+
+
+def test_oversized_template_rejected() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("x" * 600_000, {"doc": {}})
+
+
+async def test_render_timeout_bounded() -> None:
+    # Nested capped loops still multiply (10**6 iterations): the wall-time
+    # cap must fire instead of the test hanging.
+    nested = "{% for i in range(1000) %}{% for j in range(1000) %}{{ i }}{{ j }}"
+    nested += "{% endfor %}{% endfor %}"
+    with pytest.raises(TemplateRenderError, match="exceeded"):
+        await render_html_async(nested, {"doc": {}}, timeout=0.05)
+
+
+async def test_async_renders_normally() -> None:
+    out = await render_html_async("Hi {{ doc.name }}", {"doc": {"name": "Acme"}})
+    assert out == "Hi Acme"
+
+
+def test_format_date_filter() -> None:
+    assert format_date("2026-03-04") == "2026-03-04"
+    assert format_date("2026-03-04T05:06:07", "%d.%m.%Y") == "04.03.2026"
+    assert format_date(None) == ""
+    assert format_date("") == ""
+    assert format_date("not a date") == "not a date"
+
+
+def test_format_number_filter() -> None:
+    assert format_number(1234567.891, 2) == "1,234,567.89"
+    assert format_number(3, 0) == "3"
+    assert format_number(None) == ""
+
+
+def test_format_currency_filter() -> None:
+    assert format_currency(1234.5, "USD") == "$1,234.50"
+    assert format_currency(1234.5, "EUR") == "€1,234.50"
+    assert format_currency(1000, "JPY") == "¥1,000"
+    assert format_currency(10, "XXQ") == "XXQ 10.00"
+
+
+def test_environment_allowlists_are_exact() -> None:
+    env = build_environment()
+    assert set(env.globals) == {"range", "now"}
+    assert "attr" not in env.filters
+    assert "cycler" not in env.filters
+    for name in ("format_date", "format_number", "format_currency"):
+        assert name in env.filters
+
+
+def test_security_errors_are_typed() -> None:
+    with pytest.raises(TemplateSecurityError):
+        render_html("{{ ''.__class__ }}", {"doc": {}})
+
+
+# ---------------------------------------------------------------------------
+# Allocation bombs: rejected BEFORE allocating, fast, with no child left.
+# ---------------------------------------------------------------------------
+
+
+def _assert_no_children_remain() -> None:
+    assert not _ACTIVE_CHILDREN, f"orphaned render children: {sorted(_ACTIVE_CHILDREN)}"
+
+
+def test_memory_string_bomb_rejected_before_allocating() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="exceeds"):
+        render_html("{{ 'x' * (3 * 10**8) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_format_width_bomb_refused() -> None:
+    start = time.monotonic()
+    with pytest.raises(PrintTemplateError, match="format"):
+        render_html("{{ '{:>300000000}'.format('') }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_percent_width_bombs_rejected() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="width"):
+        render_html("{{ '%0300000000d' % 1 }}", {"doc": {}})
+    with pytest.raises(TemplateRenderError, match="width"):
+        render_html("{{ '%*d' % (10**9, 1) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_padding_method_bombs_rejected() -> None:
+    start = time.monotonic()
+    for payload in (
+        "{{ 'x'.center(10**9) }}",
+        "{{ 'x'.ljust(10**9) }}",
+        "{{ 'x'.rjust(10**9) }}",
+        "{{ 'x'.zfill(10**9) }}",
+        "{{ 'x'.expandtabs(10**9) }}",
+    ):
+        with pytest.raises(TemplateRenderError, match="not allowed"):
+            render_html(payload, {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_power_bomb_rejected_without_evaluating() -> None:
+    start = time.monotonic()
+    with pytest.raises(TemplateRenderError, match="exponent"):
+        render_html("{{ 9**(9**9) }}", {"doc": {}})
+    assert time.monotonic() - start < 25
+    _assert_no_children_remain()
+
+
+def test_format_map_refused() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ '{a}'.format_map(doc) }}", {"doc": {"a": "x"}})
+    _assert_no_children_remain()
+
+
+async def test_triple_nested_loops_killed_with_no_orphans() -> None:
+    nested = (
+        "{% for i in range(1000) %}{% for j in range(1000) %}"
+        "{% for k in range(1000) %}.{% endfor %}{% endfor %}{% endfor %}"
+    )
+    start = time.monotonic()
+    task = asyncio.create_task(render_html_async(nested, {"doc": {}}, timeout=3))
+    await asyncio.sleep(0.5)
+    live = set(_ACTIVE_CHILDREN)
+    assert live, "expected a live render child mid-flight"
+    with pytest.raises(TemplateRenderError, match="killed"):
+        await task
+    assert time.monotonic() - start < 3 + 12
+    _assert_no_children_remain()
+    for pid in live:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
+def test_output_just_under_and_over_the_cap() -> None:
+    assert render_html("{{ 'y' * 999 }}", {"doc": {}}, max_output=1000) == "y" * 999
+    with pytest.raises(TemplateRenderError, match="at most"):
+        render_html("{{ 'y' * 1001 }}", {"doc": {}}, max_output=1000)
+    _assert_no_children_remain()
+
+
+def test_legitimate_invoice_template_renders() -> None:
+    lines = [
+        {"sku": f"SKU-{index:04d}", "qty": index % 7 + 1, "price": 19.99 + index}
+        for index in range(200)
+    ]
+    template = (
+        "<h1>Invoice {{ doc.name }}</h1>"
+        "<p>Date {{ doc.posting_date|format_date }} — total"
+        " {{ doc.total|format_currency(doc.currency) }}</p>"
+        "<table>{% for line in doc.lines %}"
+        "<tr><td>{{ line.sku }}</td><td>{{ line.qty|format_number(0) }}</td>"
+        "<td>{{ (line.qty * line.price)|format_currency(doc.currency, 2) }}</td></tr>"
+        "{% endfor %}</table>"
+    )
+    context = {
+        "doc": {
+            "name": "INV-1",
+            "posting_date": "2026-03-04",
+            "currency": "EUR",
+            "total": 1234.5,
+            "lines": lines,
+        }
+    }
+    out = render_html(template, context)
+    assert "Invoice INV-1" in out
+    assert "2026-03-04" in out
+    assert "€1,234.50" in out
+    assert out.count("<tr>") == 200
+    _assert_no_children_remain()
+
+
+def test_validate_templates_ok_and_bad() -> None:
+    validate_templates("Hello {{ doc.name }}", "{% if x %}y{% endif %}")
+    with pytest.raises(TemplateSyntaxError):
+        validate_templates("Hello {{ doc.name ")
+    with pytest.raises(TemplateSyntaxError):
+        validate_templates("ok", "{{ broken ")
+    _assert_no_children_remain()
+
+
+async def test_validate_templates_async_ok_and_bad() -> None:
+    await validate_templates_async("Hello {{ doc.name }}")
+    with pytest.raises(TemplateSyntaxError):
+        await validate_templates_async("Hello {{ doc.name ")
+    _assert_no_children_remain()
+
+
+def test_sandbox_module_has_no_relative_or_package_imports() -> None:
+    """The child loads ``sandbox.py`` by path: any relative or ``erp_*``
+    import would silently re-enter the package (API, engine, settings).
+    """
+    source = Path(__file__).resolve().parents[1] / "src" / "erp_printing" / "sandbox.py"
+    tree = ast.parse(source.read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            assert node.level == 0, f"relative import in sandbox.py: {ast.dump(node)}"
+            assert not (node.module or "").startswith("erp_"), f"package import: {node.module}"
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                assert not alias.name.startswith("erp_"), f"package import: {alias.name}"

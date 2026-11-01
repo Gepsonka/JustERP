@@ -3,12 +3,14 @@
 import type { FrontendModule } from "@justerp/engine";
 import coreModule from "@justerp/module-core";
 import crmModule from "@justerp/module-crm";
+import printingModule from "@justerp/module-printing";
 import webhooksModule from "@justerp/module-webhooks";
 
 /** Every installed frontend module, in module dependency order. */
 export const frontendModules: FrontendModule[] = [
   coreModule,
   crmModule,
+  printingModule,
   webhooksModule,
 ];
 

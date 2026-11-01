@@ -1,0 +1,98 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+entity: PrintFormat
+module: printing
+table: printing.print_format
+label: Print Format
+submittable: false
+naming:
+  series: "PRINTF-.#####"
+title_field: title
+search_fields: [title, entity_key]
+fields:
+  - name: entity_key
+    type: data
+    label: Entity
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: title
+    type: data
+    label: Title
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: template
+    type: long_text
+    label: Template (Jinja HTML)
+    required: true
+
+  - name: header_html
+    type: long_text
+    label: Header HTML
+
+  - name: footer_html
+    type: long_text
+    label: Footer HTML
+
+  - name: paper_size
+    type: select
+    label: Paper size
+    options: { choices: [A4, A5, Letter, Legal] }
+    default: A4
+    required: true
+    in_list_view: true
+
+  - name: orientation
+    type: select
+    label: Orientation
+    options: { choices: [portrait, landscape] }
+    default: portrait
+    required: true
+    in_list_view: true
+
+  - name: margin_top_mm
+    type: int
+    label: Top margin (mm)
+    default: 15
+
+  - name: margin_bottom_mm
+    type: int
+    label: Bottom margin (mm)
+    default: 15
+
+  - name: margin_left_mm
+    type: int
+    label: Left margin (mm)
+    default: 15
+
+  - name: margin_right_mm
+    type: int
+    label: Right margin (mm)
+    default: 15
+
+  - name: is_default
+    type: check
+    label: Default for entity
+    default: false
+    in_list_view: true
+
+  - name: disabled
+    type: check
+    label: Disabled
+    default: false
+    in_list_view: true
+
+  - name: is_system
+    type: check
+    label: Module format
+    default: false
+    read_only: true
+    in_list_view: true
+
+  - name: template_version
+    type: int
+    label: Template version
+    default: 1
+    read_only: true

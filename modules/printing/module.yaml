@@ -1,0 +1,20 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: printing
+title: Print Formats
+version: 0.1.0
+python_package: erp_printing
+frontend_package: "@justerp/module-printing"
+depends:
+  - core >=0
+application: false
+category: Productivity
+summary: "Jinja HTML document templates rendered to PDF in the worker, with an editor and live preview."
+icon: Printer
+provides:
+  entities: [PrintFormat, PrintJob]
+  features: [printing.render]
+navigation:
+  - label: Print Formats
+    icon: Printer
+    entity: printing.PrintFormat
+    section: Administration
