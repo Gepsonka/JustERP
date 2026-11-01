@@ -278,7 +278,7 @@ async def _visible_run(engine: EngineHandle, run_id: UUID) -> dict[str, Any]:
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )
-    return dict(row)
+    return {**dict(row), "expired": _service.run_expired(dict(row))}
 
 
 @router.get("/runs/{run_id}")
@@ -298,8 +298,9 @@ async def report_run_status(
             "kind": row["kind"],
             "format": row["format"],
             "total_rows": row["total_rows"],
-            "result_size": row["result_size"],
+            "result_size": row["result_size"] if not row["expired"] else None,
             "error": row["error"],
+            "expired": row["expired"],
         }
     )
 
@@ -318,7 +319,9 @@ async def download_report_run(
 
     engine = _engine(ctx, tx, registries)
     row = await _visible_run(engine, run_id)
-    if row["status"] != "done" or not row["result_key"]:
+    # NOTE: result links stop working after the 7-day expiry (runs table
+    # keeps the row; a maintenance job may delete the bytes afterwards).
+    if row["expired"] or row["status"] != "done" or not row["result_key"]:
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )

@@ -1,7 +1,8 @@
 """Long reports and exports as jobs (issue #53, ARCHITECTURE.md §18).
 
-Runs above a row/time threshold — and every export (CSV, XLSX; PDF
-through the printing feature) — execute as worker jobs: the API creates
+Interactive runs answer inline within the server-side caps; every
+export (CSV, XLSX) executes as a worker job (PDF is rejected at
+enqueue until it is wired): the API creates
 a ``reporting.report_run`` row plus an outbox wake-up event in the same
 transaction, the worker renders the file into S3-compatible storage
 under the tenant prefix, and the requester polls the status endpoint
@@ -34,7 +35,6 @@ from erp_core.storage import (
 __all__ = [
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
-    "RUN_INLINE_ROW_THRESHOLD",
     "ExportFile",
     "cache_key_for",
     "download_url_for_run",
@@ -51,10 +51,6 @@ EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
 
 #: Hard cap for any export file (server-side, §18 performance).
 EXPORT_MAX_ROWS = 25_000
-
-#: Table runs at or below this size answer inline; anything larger — and
-#: every export — becomes a job row the caller polls.
-RUN_INLINE_ROW_THRESHOLD = 500
 
 #: Read replicas are the documented home for heavy reports (§24): the
 #: setting extension point the authoring guide describes. The engine

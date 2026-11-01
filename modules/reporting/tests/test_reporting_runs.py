@@ -197,29 +197,8 @@ async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
-async def test_failed_run_surfaces_error(seed: dict[str, Any]) -> None:
-    app = app_for(seed["tenant_a"])
-    created = await _request(
-        app,
-        "POST",
-        RUNS,
-        {"kind": "run", "format": "pdf", "entity_key": WIDGET, "definition": _definition()},
-    )
-    assert created.status_code == 202, created.text
-    run_id = UUID(created.json()["run_id"])
-    worker_conn = await _admin()
-    try:
-        outcome = await _run_handler(worker_conn, seed["tenant_a"]["tenant_id"], run_id)
-        assert outcome["status"] == "failed", outcome
-        assert "printing" in outcome["error"]
-        status = await _request(app, "GET", f"{RUNS}/{run_id}")
-        assert status.json()["status"] == "failed"
-        assert status.json()["error"]
-    finally:
-        await worker_conn.close()
-
-
-async def test_pdf_export_needs_printing_feature(seed: dict[str, Any]) -> None:
+async def test_pdf_export_rejected_at_create(seed: dict[str, Any]) -> None:
+    """PDF is not wired in this slice: rejected at enqueue, never queued."""
     app = app_for(seed["tenant_a"])
     created = await _request(
         app,
@@ -227,7 +206,33 @@ async def test_pdf_export_needs_printing_feature(seed: dict[str, Any]) -> None:
         RUNS,
         {"kind": "export", "format": "pdf", "entity_key": WIDGET, "definition": _definition()},
     )
-    assert created.status_code == 202, created.text
+    assert created.status_code == 400, created.text
+    assert "PDF" in created.text
+
+
+async def test_expired_run_hides_results(seed: dict[str, Any]) -> None:
+    """Result links stop working after the 7-day expiry window."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": "run", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        assert created.status_code == 202, created.text
+        run_id = UUID(created.json()["run_id"])
+        await admin.execute(
+            "UPDATE reporting.report_run SET expires_at = now() - interval '1 day'"
+            " WHERE id = $1",
+            run_id,
+        )
+        status = await _request(app, "GET", f"{RUNS}/{run_id}")
+        assert status.json()["expired"] is True
+        assert (await _request(app, "GET", f"{RUNS}/{run_id}/download")).status_code == 404
+    finally:
+        await admin.close()
 
 
 def test_csv_neutralizes_formulas() -> None:

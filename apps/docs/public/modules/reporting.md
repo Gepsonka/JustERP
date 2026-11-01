@@ -49,13 +49,14 @@ before the run.
 
 ## Long reports and exports
 
-Small runs answer inline. Anything larger — and every export (CSV,
-XLSX) — becomes a **job**: the viewer polls its status while the worker
-renders the file into storage, then downloads it from a short-lived
-link. Only the requester (or a Tenant Admin) can download a finished
-run; everyone else reads the id as not found. PDF exports render
-through the printing module when it is enabled, and are refused with a
-clear error when it is not.
+Small runs answer inline within the server-side row caps, and every
+export (CSV, XLSX) becomes a **job**: the viewer polls its status
+while the worker renders the file into storage, then downloads it
+from a short-lived link. Only the requester (or a Tenant Admin) can
+download a finished run; everyone else reads the id as not found.
+Result links stop working after 7 days. PDF export is rejected when
+enqueued in this slice (wiring it to the printing module is a
+follow-up).
 
 A completion notice is sent through the notifications module when it is
 installed; without it the run still works, only the notice is skipped.

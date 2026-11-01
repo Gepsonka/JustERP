@@ -7,8 +7,9 @@ later role changes never leak rows into an old run), re-runs the report
 (record rules apply exactly as in the interactive run), renders CSV/XLSX
 into the tenant-namespaced S3 layout, marks the row ``done`` (or
 ``failed`` with the error), and notifies through ``notifications.send``
-with ``fallback="skip"``. PDF runs delegate to the printing feature and
-fail deterministically when it is unavailable. The status claim makes
+with ``fallback="skip"``. PDF runs are rejected at enqueue in this
+slice (see ``create_run``); the worker keeps its deterministic failure
+for direct callers. The status claim makes
 the handler idempotent, so a redelivered event never renders twice.
 """
 

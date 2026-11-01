@@ -125,6 +125,21 @@ async def resolve_saved_report(engine: Any, report_id: UUID) -> dict[str, Any]:
     return saved
 
 
+def run_expired(row: dict[str, Any]) -> bool:
+    """True when the run's 7-day result window has passed."""
+    from datetime import UTC, datetime
+
+    expires_at = row.get("expires_at")
+    if expires_at is None:
+        return False
+    if isinstance(expires_at, str):
+        expires_at = datetime.fromisoformat(expires_at)
+    now = datetime.now(UTC)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return now >= expires_at
+
+
 def _check_allowed_roles(engine: Any, saved: dict[str, Any]) -> None:
     """Refuse reports whose ``allowed_roles`` exclude the caller (as 404).
 
@@ -332,6 +347,14 @@ async def create_run(
         raise errors.ValidationError(
             f"Invalid format {format!r}: must be one of csv, xlsx, pdf",
             field_errors=[{"field": "format", "message": "must be one of csv, xlsx, pdf"}],
+        )
+    if format == "pdf":
+        # NOTE: PDF rendering is not wired in this slice: the printing
+        # feature renders documents, not report tables. Reject at
+        # enqueue (400) instead of queueing a job that must fail.
+        raise errors.ValidationError(
+            "PDF export is not available in this slice: export CSV or XLSX instead",
+            field_errors=[{"field": "format", "message": "PDF export is not wired yet"}],
         )
     targets = [bool(report_id), bool(query_name), bool(definition and definition != {})]
     if sum(targets) != 1:

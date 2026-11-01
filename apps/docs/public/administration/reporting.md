@@ -40,4 +40,5 @@ groups, 5000 query rows and 25000 export rows, with a 10-second
 statement timeout. Long reports and exports run as worker jobs
 (`reporting.export_requested` on the default queue); a completion
 notice goes through the notifications module when it is installed and
-is skipped otherwise; PDF rendering needs the printing module.
+is skipped otherwise; PDF export is rejected at enqueue until it is
+wired (follow-up).

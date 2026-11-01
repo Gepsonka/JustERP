@@ -13,29 +13,35 @@ record rules wrapped around every row.
 ## The YAML shape
 
 ```yaml
-name: widgets_by_status
-title: Widgets by status
-entity: t99.Widget
+name: runs_by_status
+title: Report runs by status
+entity: reporting.ReportRun
 scope: rows
 record_id_column: id
-reads: [t99.Widget]
-description: Open widgets grouped by status.
-parameters:
-  - name: status
-    type: text # text | int | decimal | boolean | date | datetime | uuid
-    required: false
-    default: null
-columns: [id, widget_name, status]
+reads: [reporting.ReportRun]
+description: Finished report runs by status for this tenant.
+parameters: []
+columns: [id, status, format, total_rows]
 # Roles that may run this report. Query reports do NOT apply field
 # permission levels (see below), so this list is the access gate.
 # It defaults to Tenant Admin only when omitted.
 allowed_roles: [Tenant Admin]
 sql: |
-  SELECT id, widget_name, status FROM t99.widget
-  WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)
+  SELECT id, status, format, total_rows FROM reporting.report_run
+  WHERE tenant_id = :tenant_id AND deleted_at IS NULL
 ```
 
+(The module ships exactly this report as `reporting.runs_by_status`:
+it reads only its own run table, so it needs no dependency.)
+
 - `entity` is the entity the rows belong to (`Module.Entity`).
+- `name` must equal the file name, `reads` must be non-empty and
+  include `entity`, and (rows scope) `columns` must include
+  `record_id_column`. Only `SELECT`/`UNION` roots pass —
+  `INTERSECT`, `EXCEPT`, `VALUES` and parenthesized roots are
+  rejected, as are references to the `meta`, `core`, `audit`, `auth`,
+  `information_schema`, `pg_catalog` and `pg_toast` schemas in any
+  quoting or case.
 - `allowed_roles` lists the roles that may run the report
   (default: Tenant Admin only). A caller outside the list reads the
   report as not found — the same 404 a hidden saved report reads.
@@ -48,9 +54,12 @@ sql: |
   document ids). It declares every entity in `reads`, requires read
   permission on each, and is refused for any caller who has a record
   rule on _any_ of them.
-- Parameters are type-checked (`400` on mismatch) and bound positionally
-  with an explicit cast — never interpolated. `:tenant_id` is always
-  engine-provided; every other `:name` must be declared.
+- Parameters are type-checked (`400` on mismatch, including NUL
+  bytes in strings and integers outside the bigint range) and bound
+  positionally with an explicit cast — never interpolated.
+  `:tenant_id` is always engine-provided; every other `:name` must be
+  declared, and the SQL must actually filter on the `:tenant_id`
+  predicate (selecting a column merely named `tenant_id` is refused).
 
 ## Field levels are not applied — roles are
 
@@ -85,24 +94,28 @@ rejected outright), then checks the `sqlglot` AST (Postgres dialect):
   case,
 - placeholders are rewritten from the token stream, so a `:name`
   inside a string literal or a comment stays text and never binds,
-- rows must be scoped by `tenant_id` (RLS stays the safety net).
-
-A report that touches an undeclared table cannot be detected
-statically, so keep `reads:` honest and write the adversarial test
-below.
+- the SQL must filter on the `:tenant_id` predicate (selecting a
+  column merely named `tenant_id` is refused; RLS stays the safety
+  net underneath),
+- every selected column is checked against the AST: a declared
+  `record_id_column` or `columns` entry the SQL never produces is
+  rejected at registration instead of failing at run time.
 
 ## Bounds and extension points
 
 Runs carry a 10-second statement timeout, a 5000-row cap, and a
-read-only transaction. Table runs above the inline threshold and every
-export become worker jobs (CSV/XLSX always; PDF through the printing
-feature when it is enabled). Results are not cached across callers in
-this slice: a correct cache key must fold in tenant, user, roles and
-the record-rule digest (see `cache_key_for` in the module) — when in
-doubt, do not cache. Heavy reports belong on a read replica
-(`reporting.read_replica_url`, documented but not wired); expensive
-repeating aggregates belong in a materialized view refreshed by pg_cron
-(a documented follow-up).
+read-only transaction. Interactive runs answer inline within those
+caps; every export (CSV, XLSX) becomes a worker job. PDF export is
+rejected at enqueue in this slice — the printing feature renders
+documents, not report tables, so wiring it is a follow-up. Results
+are not cached across callers: a correct cache key must fold in
+tenant, user, roles and the record-rule digest — when in doubt, do
+not cache. Result links stop working after the 7-day expiry; rows
+themselves are kept until a maintenance job deletes them. Heavy
+reports belong on a read replica (a `reporting.read_replica_url`
+setting, documented but not wired); expensive repeating aggregates
+belong in a materialized view refreshed by pg_cron (a documented
+follow-up).
 
 ## Testing a report
 
