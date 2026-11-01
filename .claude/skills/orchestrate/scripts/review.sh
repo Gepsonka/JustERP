@@ -105,7 +105,12 @@ if [[ -n "$E2E" ]]; then
   # Its own port (the same one serve.sh uses), so it neither needs the dev server stopped nor collides with
   # an agent's e2e run on 5173.
   read -r E2E_PORT _ <<<"$(ports "$ISSUE")"
-  check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 PLAYWRIGHT_PORT=$E2E_PORT pnpm exec playwright test"
+  # A dev server left over from the agent's own e2e run (or from serve.sh) in THIS ticket's worktree holds the
+  # port and makes Playwright refuse to start; stop it. Anything running from another directory is left alone.
+  for pid in $(lsof -nP -tiTCP:"$E2E_PORT" -sTCP:LISTEN 2>/dev/null); do
+    if lsof -p "$pid" 2>/dev/null | awk '$4=="cwd"{print $9}' | grep -q "^$WT"; then kill "$pid" 2>/dev/null || true; sleep 1; fi
+  done
+  check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 PLAYWRIGHT_PORT=$E2E_PORT pnpm exec playwright test --workers=\${ORCH_E2E_WORKERS:-3}"
 fi
 if [[ "$DB" == "--db" ]]; then
   # The branch's own Supabase stack (see branch-stack.sh): its migrations are applied from scratch on the first
