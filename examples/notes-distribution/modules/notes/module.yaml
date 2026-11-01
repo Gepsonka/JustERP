@@ -2,8 +2,6 @@
 name: notes
 title: Notes
 version: 0.1.0
-depends:
-  - core >=0.1
 application: true
 category: Collaboration
 summary: Tiny example custom module for the notes-demo distribution (issue #85)

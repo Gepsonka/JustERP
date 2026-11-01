@@ -50,7 +50,7 @@ def discover_modules(group: str = ENTRY_POINT_GROUP) -> dict[str, Module]:
             raise ModuleLoadError(
                 f"Entry point '{entry_point.name}' in group '{group}' must expose a "
                 f"Module instance, got {type(loaded).__name__} "
-                f"({entry_point.value}). Export 'module = MyModule()' like core does."
+                f"({entry_point.value}). Export 'module = MyModule()'."
             )
         if loaded.name != entry_point.name:
             raise ModuleLoadError(

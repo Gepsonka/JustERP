@@ -11,7 +11,6 @@ and runs ``on_install`` / ``on_upgrade`` (``ARCHITECTURE.md`` §9.7).
 
 from __future__ import annotations
 
-from erp_core.modules.core import CoreModule
 from erp_core.modules.discovery import (
     ENTRY_POINT_GROUP,
     discover,
@@ -93,7 +92,6 @@ __all__ = [
     "BoundJobs",
     "BoundRouters",
     "BoundServices",
-    "CoreModule",
     "DependencyCycleError",
     "DuplicateRouterPrefixError",
     "EnableOutcome",

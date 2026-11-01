@@ -1,11 +1,12 @@
-"""Verify a distribution build contains only its modules (issues #177, #219).
+"""Verify a distribution build contains only its modules (issues #177, #219, #218).
 
 Reads the files ``erp build`` generated and fails with a readable message
-when an unexpected module leaks in. For ``minimal`` no non-``core`` module
-code, migration, entity, route, nav entry, or sample data may be present.
-For ``standard`` (or any named distribution) only the distribution's listed
-modules plus the kernel may appear. Booting the stack stays a documented
-local check; this script is the offline CI gate.
+when an unexpected module leaks in. For ``minimal`` no module code,
+migration, entity, route, nav entry, or sample data may be present: the
+kernel is not a module and never appears as one. For ``standard`` (or any
+named distribution) only the distribution's listed modules may appear.
+Booting the stack stays a documented local check; this script is the
+offline CI gate.
 
 Standard library only, so it runs before any dependency is installed.
 """
@@ -17,10 +18,9 @@ import re
 import sys
 from pathlib import Path
 
-#: Modules that must never appear in a core-only build (all repo modules
-#: except ``core`` are discovered from the manifest, but these names are the
-#: regression tripwire: the first business module and the sales/accounting
-#: names from ARCHITECTURE.md §9.7).
+#: Modules that must never appear in a minimal build: the first business
+#: module and the sales/accounting names from ARCHITECTURE.md §9.7 are the
+#: regression tripwire (discovered repo modules are also checked below).
 FORBIDDEN_RE = re.compile(r"(?i)\bcrm\b|customer|sales|inventory|accounting")
 
 #: The first extracted optional module (issue #222): a minimal boot has no
@@ -97,8 +97,11 @@ def _parse_named_modules(path: Path) -> tuple[str | None, list[str]]:
 
 
 def allowed_modules(distribution: str, repo_root: Path) -> set[str]:
-    """Kernel plus the named distribution's members (following ``extends:``)."""
-    allowed = {"core"}
+    """The named distribution's members (following ``extends:``).
+
+    The kernel is never listed (§9.11): ``minimal`` allows the empty set.
+    """
+    allowed: set[str] = set()
     current: str | None = distribution
     seen_chain: set[str] = set()
     while current is not None:
@@ -106,6 +109,11 @@ def allowed_modules(distribution: str, repo_root: Path) -> set[str]:
             break
         seen_chain.add(current)
         extends, members = _parse_named_modules(repo_root / "distributions" / f"{current}.yaml")
+        if "core" in members:
+            raise SystemExit(
+                f"error: distributions/{current}.yaml lists 'core': core is the kernel "
+                "and is always present (§9.11, issue #218); remove it."
+            )
         allowed.update(members)
         current = extends
     return allowed
@@ -122,8 +130,8 @@ def check_build(
 ) -> list[str]:
     """Return failures (empty when the build contains only the distribution).
 
-        ``minimal`` asserts nothing of any module exists; any other named
-    distribution asserts only its listed modules (plus the kernel) do.
+        ``minimal`` asserts no module exists at all; any other named
+    distribution asserts only its listed modules do.
     """
     root = repo_root or Path(__file__).resolve().parents[2]
     allowed = allowed_modules(distribution, root)
@@ -155,11 +163,12 @@ def check_build(
             failures.append(f"{label} builder misses the workspace COPY")
         if "COPY modules ./modules" in runtime:
             failures.append(f"{label} runtime copies every module (COPY modules ./modules)")
-    if "COPY --from=builder /src/modules/core ./modules/core" not in backend_text:
-        failures.append("Dockerfile.backend runtime misses the core module COPY")
+    # The kernel is not a module: no core COPY is ever expected.
+    if re.search(r"/src/modules/core[\\s/]", backend_text):
+        failures.append("Dockerfile.backend runtime references the kernel as a module (core)")
     # Every allowed module must be copied into the runtime; no other repo
     # module may be referenced anywhere in the generated file set.
-    for mod in sorted(allowed - {"core"}):
+    for mod in sorted(allowed):
         if f"/src/modules/{mod} ./modules/{mod}" not in backend_text:
             failures.append(f"Dockerfile.backend runtime misses allowed module {mod!r}")
     for label, text in (
@@ -171,12 +180,12 @@ def check_build(
         if distribution == "minimal":
             match = FORBIDDEN_RE.search(text)
             if match:
-                failures.append(f"{label} mentions a non-core module ({match.group(0)!r})")
+                failures.append(f"{label} mentions a module ({match.group(0)!r}) in a minimal build")
             webhook = WEBHOOK_RE.search(text)
             if webhook:
                 failures.append(
                     f"{label} mentions webhooks ({webhook.group(0)!r}): "
-                    "the optional webhooks module must leave no trace in a core-only build"
+                    "the optional webhooks module must leave no trace in a minimal build"
                 )
         else:
             for forbidden in forbidden_mods:
@@ -196,14 +205,19 @@ def check_build(
         if imported not in allowed_vars:
             failures.append(f"frontend index imports non-{distribution} module ({imported!r})")
             break
-    if "CoreModule" not in index_text:
-        failures.append("frontend index misses CoreModule")
     # Compose lists the resolved set: exactly the allowed modules.
     compose_mods: set[str] = set()
     match = re.search(r"# Modules:\s*(.*)\.", compose_text)
     if match:
         compose_mods = {m.strip() for m in match.group(1).split(",") if m.strip()}
-    if compose_mods != allowed:
+    # An empty distribution renders "(none)" or an empty list comment.
+    if not allowed:
+        if compose_mods:
+            failures.append(
+                f"compose file lists {sorted(compose_mods)}; "
+                f"distribution '{distribution}' allows no modules"
+            )
+    elif compose_mods != allowed:
         failures.append(
             f"compose file lists {sorted(compose_mods) or '(none)'}; "
             f"distribution '{distribution}' allows {sorted(allowed)}"
@@ -227,7 +241,7 @@ def check_build(
     helm_text = _read(helm)
     if distribution == "minimal":
         if FORBIDDEN_RE.search(helm_text):
-            failures.append("helm values mention a non-core module")
+            failures.append("helm values mention a module in a minimal build")
         if WEBHOOK_RE.search(helm_text):
             failures.append("helm values mention webhooks")
     else:
@@ -262,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
     if failures:
         return 1
     if args.distribution == "minimal":
-        print("core-only distribution is clean: no non-core module content found")
+        print("minimal distribution is clean: no module content found")
     else:
         allowed = sorted(allowed_modules(args.distribution, root))
         print(f"distribution '{args.distribution}' is clean: only {allowed} present")

@@ -4,8 +4,6 @@ title: CRM
 version: 0.3.0
 python_package: erp_crm
 frontend_package: "@justerp/module-crm"
-depends:
-  - core >=0.1
 application: true
 category: Sales
 summary: Customer master data and sales pipeline
