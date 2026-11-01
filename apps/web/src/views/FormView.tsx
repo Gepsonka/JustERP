@@ -3,8 +3,10 @@ import type { ComponentType, JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
+  activityKeys,
   ApiError,
   availableTransitions,
   buildZodSchema,
@@ -12,9 +14,11 @@ import {
   fieldLabel,
   lockedFieldsForState,
   recordTitle,
+  resourceKeys,
   shouldShowField,
   Slot,
   stateStyleTone,
+  useI18n,
   useSessionStore,
   useUiStore,
   useWidget,
@@ -76,6 +80,16 @@ import {
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
+import {
+  AmendedFromLink,
+  amendedFromOf,
+  DocStatusBadge,
+  docStatusOf,
+  LifecycleButtons,
+  newIdempotencyKey,
+  type DocLifecycleStatus,
+  type LifecycleActionName,
+} from "./LifecycleActions.js";
 import { reportError } from "../app/reportError.js";
 import { ShareDialog } from "../access/ShareDialog.js";
 import { useShareRight } from "../access/useAccess.js";
@@ -371,6 +385,12 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
     workflowState !== null && meta.workflow !== undefined && meta.workflow !== null
       ? stateStyleTone(workflowStyle)
       : toneForStatus(statusValue ?? "");
+  // Document lifecycle (§11, issue 272): engine-managed `docstatus`,
+  // the submittable flag from metadata and the amendment marker. New
+  // documents and settings forms carry no lifecycle state.
+  const docstatus = settings ? null : docStatusOf(doc);
+  const amendedFrom = settings ? null : amendedFromOf(doc?.["amended_from"]);
+  const isSubmittable = settings ? false : meta.is_submittable === true;
 
   return (
     <FormBody
@@ -387,6 +407,9 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       statusValue={workflowState ?? statusValue}
       statusTone={statusTone}
       workflowState={settings ? null : workflowState}
+      docstatus={docstatus}
+      amendedFrom={amendedFrom}
+      isSubmittable={isSubmittable}
       reloadDocument={
         settings
           ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
@@ -423,6 +446,12 @@ interface FormBodyProps {
   statusTone?: StatusTone;
   /** Current workflow state for transitions and locks, null when none. */
   workflowState?: string | null;
+  /** Engine-managed lifecycle state (§11), null for new/settings docs. */
+  docstatus?: DocLifecycleStatus | null;
+  /** Amendment source marker when set (`{ id, name }` or bare name). */
+  amendedFrom?: { id?: string; name: string } | null;
+  /** True when the entity moves through Draft → Submitted → Cancelled. */
+  isSubmittable?: boolean;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -560,14 +589,27 @@ function FormBody({
   statusValue,
   statusTone,
   workflowState = null,
+  docstatus = null,
+  amendedFrom = null,
+  isSubmittable = false,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
+  const { t } = useI18n();
+  const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
   const [currentVersion, setCurrentVersion] = useState<number | null>(version);
   const [transitioning, setTransitioning] = useState(false);
+  // Lifecycle (§11, issue 272): the header badge and action buttons
+  // follow the engine-managed `docstatus`; the local copy refreshes on
+  // every action so the badge never goes stale between refetches.
+  const [lifecycleStatus, setLifecycleStatus] = useState<DocLifecycleStatus | null>(docstatus);
+  // Announced through the `aria-live` region after every action.
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  // A failed action keeps its idempotency key so the retry replays it.
+  const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
   // fall back to open so the page keeps working without localStorage.
@@ -580,8 +622,8 @@ function FormBody({
   // this only decides which buttons and locks the form shows.
   const workflow = settingsMode ? null : (meta.workflow ?? null);
   const docForConditions = useMemo(
-    () => ({ ...initial, workflow_state: workflowState }),
-    [initial, workflowState],
+    () => ({ ...initial, workflow_state: workflowState, docstatus: lifecycleStatus }),
+    [initial, workflowState, lifecycleStatus],
   );
   const transitions = useMemo(
     () =>
@@ -590,47 +632,189 @@ function FormBody({
         : availableTransitions(workflow, workflowState ?? undefined, docForConditions, roles),
     [workflow, documentId, workflowState, docForConditions, roles],
   );
+  // Fields the metadata lets change after submit (§11): everything
+  // else freezes once the document leaves Draft. Cancelled documents
+  // freeze entirely (the server rejects every change but amend).
+  const allowOnSubmit = useMemo(
+    () => new Set(meta.fields.filter((field) => field.allow_on_submit === true).map((field) => field.name)),
+    [meta],
+  );
   const lock = useMemo<WorkflowLock>(() => {
-    if (workflow === null || documentId === null)
-      return { lockedFields: new Set(), lockReason: null };
-    const locked = new Set(lockedFieldsForState(workflow, workflowState ?? undefined));
-    return {
-      lockedFields: locked,
-      lockReason:
-        locked.size > 0 && workflowState !== null ? `Read-only in ${workflowState}.` : null,
-    };
-  }, [workflow, documentId, workflowState]);
+    const locked = new Set<string>();
+    let lockReason: string | null = null;
+    if (workflow !== null && documentId !== null) {
+      for (const name of lockedFieldsForState(workflow, workflowState ?? undefined)) {
+        locked.add(name);
+      }
+      if (locked.size > 0 && workflowState !== null) {
+        lockReason = `Read-only in ${workflowState}.`;
+      }
+    }
+    if (isSubmittable && documentId !== null && lifecycleStatus !== null) {
+      if (lifecycleStatus === 1) {
+        for (const field of meta.fields) {
+          if (field.read_only !== true && allowOnSubmit.has(field.name) !== true) {
+            locked.add(field.name);
+          }
+        }
+        const hint = t("form.lifecycle.readonly_submitted_hint");
+        lockReason = lockReason === null ? hint : `${lockReason} ${hint}`;
+      } else if (lifecycleStatus === 2) {
+        for (const field of meta.fields) locked.add(field.name);
+        const hint = t("form.lifecycle.readonly_cancelled_hint");
+        lockReason = lockReason === null ? hint : `${lockReason} ${hint}`;
+      }
+    }
+    return { lockedFields: locked, lockReason };
+  }, [workflow, documentId, workflowState, isSubmittable, lifecycleStatus, meta, allowOnSubmit, t]);
   const stateEditable = useMemo(
     () =>
-      workflow === null ||
-      documentId === null ||
-      canEditInState(workflow, workflowState ?? undefined, roles),
-    [workflow, documentId, workflowState, roles],
+      (workflow === null ||
+        documentId === null ||
+        canEditInState(workflow, workflowState ?? undefined, roles)) &&
+      (isSubmittable !== true || documentId === null || lifecycleStatus !== 2),
+    [workflow, documentId, workflowState, roles, isSubmittable, lifecycleStatus],
   );
 
-  async function onTransition(action: string, comment?: string): Promise<void> {
-    if (documentId === null || currentVersion === null) return;
+  /**
+   * Run one document action — lifecycle or workflow transition — with
+   * the loaded `version` and one idempotency key per user-confirmed
+   * attempt (§11, issue 272). 409 reuses the conflict banner and
+   * changes nothing; 400 maps field errors onto the form; a network
+   * failure keeps the form state and offers a retry with the SAME key.
+   * Success refreshes the document, list, timeline and linked-document
+   * caches so the status badge never goes stale.
+   */
+  async function runDocAction(
+    action: string,
+    options?: { comment?: string; idempotencyKey?: string; successMessage?: string; versionOverride?: number },
+  ): Promise<Document | null> {
+    const actionVersion = options?.versionOverride ?? currentVersion;
+    if (documentId === null || actionVersion === null) return null;
+    const key = options?.idempotencyKey ?? newIdempotencyKey();
     setTransitioning(true);
     setServerError(null);
+    setRetryAction(null);
     try {
-      const saved = await getApi().runTransition(entity, documentId, action, {
-        version: currentVersion,
-        ...(comment !== undefined ? { comment } : {}),
-      });
+      const saved = await getApi().runTransition(
+        entity,
+        documentId,
+        action,
+        {
+          version: actionVersion,
+          ...(options?.comment !== undefined ? { comment: options.comment } : {}),
+        },
+        { idempotencyKey: key },
+      );
       const nextVersion: unknown = saved["version"];
       setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
+      const nextStatus = docStatusOf(saved);
+      if (nextStatus !== null) setLifecycleStatus(nextStatus);
       reset(documentValues(meta, saved));
       clearLinkLabelCache();
-      pushToast({ title: `${action} done`, variant: "success" });
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) });
+      void queryClient.invalidateQueries({
+        queryKey: activityKeys.timeline(entity, documentId),
+      });
+      void queryClient.invalidateQueries({
+        queryKey: activityKeys.comments(entity, documentId),
+      });
+      const doneMessage = options?.successMessage ?? t("form.lifecycle.transition_done", { action });
+      pushToast({ title: doneMessage, variant: "success" });
+      setAnnouncement(doneMessage);
       await reloadDocument();
+      return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
         setConflict(true);
-        return;
+        return null;
       }
-      setServerError(caught instanceof Error ? caught.message : "Transition failed.");
+      if (caught instanceof ApiError && caught.status === 400) {
+        const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
+        if (stray.length > 0 || caught.fieldErrors.length === 0) {
+          setServerError([caught.message, ...stray].join(" "));
+        }
+        return null;
+      }
+      if (caught instanceof ApiError && caught.status === 403) {
+        setServerError(caught.message);
+        return null;
+      }
+      // Network failure (or 5xx): keep the form state, offer a retry
+      // with the same idempotency key so it replays, never duplicates.
+      setServerError(t("form.lifecycle.network_failed"));
+      const comment = options?.comment;
+      const successMessage = options?.successMessage;
+      setRetryAction(() => () => runDocAction(action, { comment, idempotencyKey: key, successMessage }).then(() => undefined));
+      return null;
     } finally {
       setTransitioning(false);
+    }
+  }
+
+  async function onTransition(action: string, comment?: string): Promise<void> {
+    await runDocAction(action, comment !== undefined ? { comment } : undefined);
+  }
+
+  /**
+   * Confirmed lifecycle action from `LifecycleButtons`. Submit saves
+   * unsaved changes first (one explicit step), cancel posts an optional
+   * reason as a comment, amend navigates to the created draft.
+   */
+  async function onLifecycleAction(action: LifecycleActionName, options?: { reason?: string }): Promise<void> {
+    if (documentId === null || currentVersion === null) {
+      setServerError(t("form.lifecycle.no_version"));
+      return;
+    }
+    if (action === "submit") {
+      // Save-then-submit: validate and persist first so the submit
+      // carries the fresh version; a failed save aborts the submit.
+      const savedValues = await new Promise<Record<string, unknown> | null>((resolve) => {
+        void handleSubmit(
+          (values) => resolve(values),
+          () => resolve(null),
+        )();
+      });
+      if (savedValues === null) return;
+      let submitVersion = currentVersion;
+      if (isDirty) {
+        const savedDoc = await onSubmit(savedValues);
+        if (savedDoc === null) return;
+        const nextVersion: unknown = savedDoc["version"];
+        submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
+      }
+      if (submitVersion === null) {
+        setServerError(t("form.lifecycle.no_version"));
+        return;
+      }
+      await runDocAction("submit", {
+        successMessage: t("form.lifecycle.submitted"),
+        versionOverride: submitVersion,
+      });
+      return;
+    }
+    if (action === "cancel") {
+      const saved = await runDocAction("cancel", { successMessage: t("form.lifecycle.cancelled") });
+      if (saved !== null && options?.reason !== undefined) {
+        try {
+          await getApi().createComment(entity, documentId, { body: options.reason });
+          void queryClient.invalidateQueries({
+            queryKey: activityKeys.comments(entity, documentId),
+          });
+          void queryClient.invalidateQueries({
+            queryKey: activityKeys.timeline(entity, documentId),
+          });
+        } catch {
+          // The cancel already succeeded; a failed reason comment only toasts.
+          pushToast({ title: t("form.lifecycle.cancelled"), variant: "success" });
+        }
+      }
+      return;
+    }
+    const amended = await runDocAction("amend", { successMessage: t("form.lifecycle.amended") });
+    const nextId: unknown = amended?.["id"];
+    if (typeof nextId === "string" && nextId !== "") {
+      navigate(`/app/${entity}/${encodeURIComponent(nextId)}`, { replace: false });
     }
   }
 
@@ -649,7 +833,7 @@ function FormBody({
     handleSubmit,
     setError,
     reset,
-    formState: { isDirty, isSubmitting },
+    formState: { isDirty, isSubmitting, errors },
   } = form;
   // Attachment fields resolve stored ids to widget references (§20): the
   // read embeds `files: [ids]`, but the widget renders references with
@@ -714,10 +898,18 @@ function FormBody({
     };
   }, [entity, documentId, currentVersion, hydrateNonce, meta, settingsMode, form]);
 
-  async function onSubmit(values: Record<string, unknown>): Promise<void> {
+  async function onSubmit(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
     setConflict(false);
-    const payload = submitPayload(meta, values);
+    // A submitted document only accepts `allow_on_submit` fields: strip
+    // everything else client-side so an untouched frozen field can never
+    // fail the save (the server enforces the same set).
+    const payload =
+      isSubmittable && lifecycleStatus === 1
+        ? Object.fromEntries(
+            Object.entries(submitPayload(meta, values)).filter(([key]) => allowOnSubmit.has(key)),
+          )
+        : submitPayload(meta, values);
     try {
       if (!settingsMode && documentId === null) {
         const created = await getApi().createDocument(entity, payload);
@@ -726,11 +918,15 @@ function FormBody({
         if (typeof id === "string" && id !== "") {
           navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
         }
-        return;
+        return created;
       }
       if (currentVersion === null) {
-        setServerError("This record has no version — reload and try again.");
-        return;
+        setServerError(t("form.lifecycle.no_version"));
+        return null;
+      }
+      if (isSubmittable && lifecycleStatus === 2) {
+        setServerError(t("form.lifecycle.readonly_cancelled_hint"));
+        return null;
       }
       const saved = settingsMode
         ? await getApi().patchSettings(entity, { ...payload, version: currentVersion })
@@ -745,13 +941,14 @@ function FormBody({
       // triggers pointing at it refetch instead of showing the old name.
       clearLinkLabelCache();
       pushToast({ title: "Saved", variant: "success" });
+      return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
         if (stray.length > 0 || caught.fieldErrors.length === 0) {
           setServerError([caught.message, ...stray].join(" "));
         }
-        return;
+        return null;
       }
       if (caught instanceof ApiError && caught.status === 409) {
         // A duplicate carries field errors (details.field); only a version
@@ -761,18 +958,20 @@ function FormBody({
           if (stray.length > 0) {
             setServerError([caught.message, ...stray].join(" "));
           }
-          return;
+          return null;
         }
         setConflict(true);
-        return;
+        return null;
       }
       setServerError(caught instanceof Error ? caught.message : "Save failed.");
+      return null;
     }
   }
 
   async function onReload(): Promise<void> {
     setConflict(false);
     setServerError(null);
+    setRetryAction(null);
     // Refetch may resolve with a reference-equal cache snapshot, which would
     // not retrigger the reset effect — reset explicitly from fresh data.
     const { data } = await reloadDocument();
@@ -780,6 +979,8 @@ function FormBody({
       reset(documentValues(meta, data));
       const nextVersion: unknown = data["version"];
       setCurrentVersion(typeof nextVersion === "number" ? nextVersion : null);
+      const nextStatus = docStatusOf(data);
+      if (nextStatus !== null) setLifecycleStatus(nextStatus);
       // A reload resets attachment fields to raw ids; rehydrate them.
       setHydrateNonce((nonce) => nonce + 1);
     }
@@ -813,6 +1014,11 @@ function FormBody({
               {docName ?? documentId}
             </code>
           )}
+          {/* Document lifecycle (§11): the engine-managed state badge.
+              The workflow state keeps its own badge next to it. */}
+          {isSubmittable && lifecycleStatus !== null && (
+            <DocStatusBadge status={lifecycleStatus} />
+          )}
           {statusValue !== null && (
             <StatusBadge
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
@@ -820,6 +1026,9 @@ function FormBody({
             >
               {statusValue}
             </StatusBadge>
+          )}
+          {isSubmittable && amendedFrom !== null && (
+            <AmendedFromLink entity={entity} value={amendedFrom} />
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -843,12 +1052,28 @@ function FormBody({
             </Button>
             <Button
               type="button"
-              disabled={isSubmitting || !stateEditable}
+              disabled={isSubmitting || !stateEditable || transitioning}
               title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
-              onClick={() => void handleSubmit((values) => onSubmit(values))()}
+              onClick={() => void handleSubmit((values) => void onSubmit(values))()}
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
+            {/* Document lifecycle (§11): Submit / Cancel / Amend for
+                saved drafts of submittable entities. Workflow
+                transitions render next to them with the same confirm
+                and error handling. */}
+            {isSubmittable && documentId !== null && lifecycleStatus !== null && (
+              <LifecycleButtons
+                entity={entity}
+                docName={docName}
+                documentId={documentId}
+                docstatus={lifecycleStatus}
+                isDirty={isDirty}
+                hasValidationErrors={Object.keys(errors).length > 0}
+                busy={transitioning || isSubmitting}
+                onAction={(action, options) => void onLifecycleAction(action, options)}
+              />
+            )}
             {transitions.length > 0 && (
               <TransitionBar
                 transitions={transitions}
@@ -905,10 +1130,19 @@ function FormBody({
         </div>
       )}
       {serverError !== null && (
-        <p role="alert" className="mb-3 text-sm text-destructive">
-          {serverError}
-        </p>
+        <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive">
+          <p className="min-w-0 flex-1 basis-48">{serverError}</p>
+          {retryAction !== null && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void retryAction()}>
+              {t("form.lifecycle.retry")}
+            </Button>
+          )}
+        </div>
       )}
+      {/* Action results are announced to assistive tech (§11). */}
+      <p aria-live="polite" role="status" className="sr-only">
+        {announcement}
+      </p>
       {/* Single mount: stacks below the form on narrow screens, sits beside
           it on wide ones. A duplicate mount would double the landmarks for
           assistive tech, so the layout switches with flex direction. */}
