@@ -21,6 +21,13 @@ reports (record rules do), so only list roles that may see every
 column the SQL selects. A saved query report with an empty roles list
 runs for Tenant Admins only.
 
+Report and dashboard _rows_ stay listable through the generic API by
+anyone with the read grant (that is how sharing pickers and the
+dashboard layout find them); what `Allowed roles` gates is execution —
+running, exporting and rendering widgets. The query catalog
+(`GET /reports/query`) additionally hides unrunnable reports
+entirely.
+
 ## Storage and bounds
 
 Finished exports live in S3-compatible storage under the tenant prefix.

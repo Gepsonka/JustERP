@@ -84,9 +84,19 @@ async def list_query_reports(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """List the registered query reports (module YAML, validated at load)."""
-    del tx, registries, ctx
+    """List the registered query reports the caller may run.
+
+    Reports whose ``allowed_roles`` exclude the caller are omitted
+    entirely (like a hidden saved report reads 404): the catalog
+    leaks no titles, parameters or columns to unrunnable roles.
+    """
+    del tx, registries
     reports = _queries.discover_query_reports()
+    visible = [
+        report
+        for report in sorted(reports.values(), key=lambda item: item.key)
+        if not set(ctx.roles).isdisjoint(report.allowed_roles)
+    ]
     return JSONResponse(
         content={
             "reports": [
@@ -110,7 +120,7 @@ async def list_query_reports(
                     "columns": list(report.columns),
                     "allowed_roles": list(report.allowed_roles),
                 }
-                for report in sorted(reports.values(), key=lambda item: item.key)
+                for report in visible
             ]
         }
     )

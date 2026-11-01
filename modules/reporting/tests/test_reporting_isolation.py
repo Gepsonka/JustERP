@@ -18,7 +18,14 @@ import asyncpg
 import httpx
 import pytest
 from erp_api.main import create_app
-from reporting_helpers import ADMIN_DSN, REPORTING_PREFIXES, WIDGET, app_for, make_widget
+from reporting_helpers import (
+    ADMIN_DSN,
+    REPORTING_PREFIXES,
+    WIDGET,
+    app_for,
+    make_widget,
+    write_query_repo,
+)
 
 pytestmark = pytest.mark.db
 
@@ -152,6 +159,31 @@ async def test_catalog_routes_carry_no_tenant_rows(seed: dict[str, Any]) -> None
             },
         )
         assert checked.status_code == 200, (prefix, checked.text)
+
+async def test_catalog_hides_unrunnable_reports(
+    seed: dict[str, Any], tmp_path: Any, monkeypatch: Any
+) -> None:
+    """Roles outside ``allowed_roles`` never see the report in the catalog."""
+    from erp_reporting import query_reports as _queries
+
+    write_query_repo(
+        tmp_path, "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id",
+        columns=["id"],
+        allowed_roles=["Tenant Admin"],
+    )
+    monkeypatch.setattr(_queries, "_repo_root", lambda: tmp_path)
+    import erp_reporting.service as _service
+
+    monkeypatch.setattr(_service._queries, "_repo_root", lambda: tmp_path)
+    for prefix in REPORTING_PREFIXES:
+        admin_app = app_for(seed["tenant_a"])
+        admin_listed = await _request(admin_app, "GET", f"{prefix}/reports/query")
+        assert [report["key"] for report in admin_listed.json()["reports"]] == [
+            "t99.widgets_by_status"
+        ]
+        seller_app = app_for(seed["seller"], ("Sales User",))
+        seller_listed = await _request(seller_app, "GET", f"{prefix}/reports/query")
+        assert seller_listed.json()["reports"] == []
 
 
 ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
