@@ -41,9 +41,7 @@ def test_round_money_rejects_float_and_bad_rules() -> None:
 
 
 def test_price_line_math() -> None:
-    priced = price_line(
-        {"qty": "3", "rate": "10", "discount_percent": "10", "tax_rate": "20"}
-    )
+    priced = price_line({"qty": "3", "rate": "10", "discount_percent": "10", "tax_rate": "20"})
     assert priced.base == Decimal("30.00")
     assert priced.discount == Decimal("3.00")
     assert priced.tax == Decimal("5.40")
@@ -141,28 +139,22 @@ async def test_default_pricing_picks_latest_covering_row() -> None:
             },
         ]
     )
-    assert (
-        await service.price_for(
-            connection,  # type: ignore[arg-type]
-            tenant_id,
-            item,
-            uuid4(),
-            Decimal("1"),
-            date(2025, 6, 1),
-        )
-        == Decimal("10")
-    )
-    assert (
-        await service.price_for(
-            connection,  # type: ignore[arg-type]
-            tenant_id,
-            item,
-            uuid4(),
-            Decimal("1"),
-            date(2026, 6, 1),
-        )
-        == Decimal("12")
-    )
+    assert await service.price_for(
+        connection,  # type: ignore[arg-type]
+        tenant_id,
+        item,
+        uuid4(),
+        Decimal("1"),
+        date(2025, 6, 1),
+    ) == Decimal("10")
+    assert await service.price_for(
+        connection,  # type: ignore[arg-type]
+        tenant_id,
+        item,
+        uuid4(),
+        Decimal("1"),
+        date(2026, 6, 1),
+    ) == Decimal("12")
     assert (
         await service.price_for(
             connection,  # type: ignore[arg-type]

@@ -12,7 +12,6 @@ the module get bare 404s on both route prefixes and the generic API.
 from __future__ import annotations
 
 from typing import Any
-from uuid import UUID
 
 import asyncpg
 import pytest
@@ -116,7 +115,9 @@ async def test_seller_writes_own_and_manager_holds_full_set(
         )
     ).status_code == 200
     deleted = await api_request(
-        manager, "DELETE", f"/api/v1/resource/{QUOTATION}/{theirs['id']}",
+        manager,
+        "DELETE",
+        f"/api/v1/resource/{QUOTATION}/{theirs['id']}",
         json={"version": theirs["version"] + 1},
     )
     assert deleted.status_code in (200, 204), deleted.text
@@ -128,15 +129,11 @@ async def test_seller_converts_own_quote_but_not_others(
     """Flow actions judge write on the source: only owners (and managers) pass."""
     admin = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
     seller = app_for(sales_tenants["users"]["seller"], ("Sales User", "Stock User"))
-    manager = app_for(
-        sales_tenants["users"]["manager"], ("Sales Manager", "Stock User")
-    )
+    manager = app_for(sales_tenants["users"]["manager"], ("Sales Manager", "Stock User"))
     customer = await _seed_customer(admin)
     item = await _seed_item(admin, "OWN-002")
 
-    mine = await _accept(
-        seller, await _seed_quotation(seller, customer["id"], item["id"])
-    )
+    mine = await _accept(seller, await _seed_quotation(seller, customer["id"], item["id"]))
     assert (
         await api_request(seller, "POST", MAKE_ORDER.format(id=mine["id"]), json={})
     ).status_code == 201
@@ -161,13 +158,17 @@ async def test_seller_submits_but_never_cancels(sales_tenants: dict[str, Any]) -
     order = made.json()
 
     submitted = await api_request(
-        seller, "POST", f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
+        seller,
+        "POST",
+        f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
         json={"version": 1},
     )
     assert submitted.status_code == 200, submitted.text
 
     cancelled = await api_request(
-        seller, "POST", f"/api/v1/resource/{ORDER}/{order['id']}/actions/cancel",
+        seller,
+        "POST",
+        f"/api/v1/resource/{ORDER}/{order['id']}/actions/cancel",
         json={"version": 2},
     )
     assert cancelled.status_code == 403, cancelled.text
@@ -195,7 +196,9 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
     )
     assert (
         await api_request(
-            admin, "POST", f"/api/v1/resource/{ENTRY}/{receipt['id']}/actions/submit",
+            admin,
+            "POST",
+            f"/api/v1/resource/{ENTRY}/{receipt['id']}/actions/submit",
             json={"version": 1},
         )
     ).status_code == 200
@@ -210,7 +213,9 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
     )
     assert (
         await api_request(
-            admin, "POST", f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
+            admin,
+            "POST",
+            f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
             json={"version": 1},
         )
     ).status_code == 200
@@ -234,14 +239,18 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
         },
     )
     shipped = await api_request(
-        stocker, "POST", f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/submit",
+        stocker,
+        "POST",
+        f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/submit",
         json={"version": 1},
     )
     assert shipped.status_code == 200, shipped.text
     assert shipped.json()["stock_entry"] is not None
 
     cancelled = await api_request(
-        stocker, "POST", f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/cancel",
+        stocker,
+        "POST",
+        f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/cancel",
         json={"version": 2},
     )
     assert cancelled.status_code == 403, cancelled.text
@@ -250,7 +259,9 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
     # order write rights cannot drive it.
     assert (
         await api_request(
-            stocker, "POST", MAKE_DELIVERY.format(id=order["id"]),
+            stocker,
+            "POST",
+            MAKE_DELIVERY.format(id=order["id"]),
             json={"warehouse": warehouse["id"]},
         )
     ).status_code == 403
@@ -296,7 +307,9 @@ async def test_visitor_is_refused_everywhere(sales_tenants: dict[str, Any]) -> N
     ).status_code == 403
     assert (
         await api_request(
-            visitor, "POST", f"/api/v1/resource/{QUOTATION}",
+            visitor,
+            "POST",
+            f"/api/v1/resource/{QUOTATION}",
             json={"customer": customer["id"], "valid_until": "2027-01-01", "lines": []},
         )
     ).status_code == 403
@@ -366,13 +379,17 @@ async def test_strict_absence_without_the_module(sales_tenants: dict[str, Any]) 
             app = app_for(plain, ("Tenant Admin",))
             assert (
                 await api_request(
-                    app, "POST", MAKE_ORDER.format(id="00000000-0000-0000-0000-000000000000"),
+                    app,
+                    "POST",
+                    MAKE_ORDER.format(id="00000000-0000-0000-0000-000000000000"),
                     json={},
                 )
             ).status_code == 404
             assert (
                 await api_request(
-                    app, "POST", MAKE_ORDER.format(id="00000000-0000-0000-0000-000000000000").replace(
+                    app,
+                    "POST",
+                    MAKE_ORDER.format(id="00000000-0000-0000-0000-000000000000").replace(
                         "/api/v1/sales/", "/api/v1/m/sales/"
                     ),
                     json={},
@@ -431,6 +448,7 @@ async def test_tenant_isolation_of_orders_and_notes(sales_tenants: dict[str, Any
         await api_request(mine, "GET", f"/api/v1/resource/{DELIVERY}/{note['id']}")
     ).status_code == 404
     assert (
-        await api_request(mine, "POST", MAKE_DELIVERY.format(id=order["id"]),
-                          json={"warehouse": warehouse["id"]})
+        await api_request(
+            mine, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
+        )
     ).status_code == 404

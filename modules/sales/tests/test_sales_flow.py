@@ -105,7 +105,9 @@ async def _seed_quotation(
 
 
 async def _accept(app: Any, quotation: dict[str, Any]) -> dict[str, Any]:
-    response = await _patch(app, QUOTATION, quotation["id"], quotation["version"], {"status": "Sent"})
+    response = await _patch(
+        app, QUOTATION, quotation["id"], quotation["version"], {"status": "Sent"}
+    )
     assert response.status_code == 200, response.text
     resent = response.json()
     response = await _patch(
@@ -140,9 +142,7 @@ async def test_quotation_to_delivery_end_to_end(sales_tenants: dict[str, Any]) -
     await _seed_price(app, item["id"], price="42.50")
     await _receipt(app, item["id"], warehouse["id"], "10")
 
-    quotation = await _seed_quotation(
-        app, customer["id"], [{"item": item["id"], "qty": "3"}]
-    )
+    quotation = await _seed_quotation(app, customer["id"], [{"item": item["id"], "qty": "3"}])
     # The rate defaulted from the price list; the amount and header
     # totals are exact: 3 x 42.50, no discount, no tax.
     assert quotation["lines"][0]["rate"] == "42.50"

@@ -12,9 +12,10 @@ after every create and update, when the child rows are in the database.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import ROUND_DOWN, ROUND_HALF_EVEN, ROUND_HALF_UP, ROUND_UP, Decimal
-from typing import Any, Final, Mapping, Sequence
+from typing import Any, Final
 
 __all__ = [
     "DEFAULT_DECIMAL_PLACES",
@@ -61,7 +62,10 @@ class Totals:
 
 
 def round_money(
-    amount: Decimal, *, decimal_places: int = DEFAULT_DECIMAL_PLACES, rounding: str = DEFAULT_ROUNDING
+    amount: Decimal,
+    *,
+    decimal_places: int = DEFAULT_DECIMAL_PLACES,
+    rounding: str = DEFAULT_ROUNDING,
 ) -> Decimal:
     """Round ``amount`` to ``decimal_places`` with the ``rounding`` rule.
 
@@ -121,7 +125,7 @@ def price_line(
     """Price one line: base, discount, tax and amount, each rounded.
 
     ``line`` carries ``qty`` (> 0), ``rate`` and the optional
-    ``discount_percent`` / ``tax_rate`` percents (0–100). Every step
+    ``discount_percent`` / ``tax_rate`` percents (0-100). Every step
     rounds with the document currency's rule, so the header totals below
     are exact sums of rounded lines.
     """

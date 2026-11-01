@@ -18,9 +18,10 @@ header guards that need no lines (dates that must order).
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from datetime import date
 from decimal import Decimal
-from typing import Any, Mapping, Sequence
+from typing import Any
 
 from erp_core.controllers import Controller
 

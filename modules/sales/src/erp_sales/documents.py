@@ -13,10 +13,11 @@ so a refused document leaves no trace.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final, Mapping, Sequence
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
@@ -156,7 +157,7 @@ async def recalculate_totals(
     on it is never valid.
     """
     parent = await connection.fetchrow(
-        f"SELECT id, customer, currency_code"
+        "SELECT id, customer, currency_code"
         + (f", {kind.date_field}" if kind.date_field else "")
         + f" FROM {kind.parent_table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         document_id,
@@ -185,11 +186,7 @@ async def recalculate_totals(
     customer = parent["customer"]
     if kind.date_field:
         priced_on = parent[kind.date_field]
-        pricing_date = (
-            priced_on
-            if isinstance(priced_on, date)
-            else (on_date or date.today())
-        )
+        pricing_date = priced_on if isinstance(priced_on, date) else (on_date or date.today())
     else:
         pricing_date = on_date or date.today()
     if customer is not None:
@@ -236,7 +233,10 @@ async def recalculate_totals(
                     field_errors=[
                         {
                             "field": f"{where}.rate",
-                            "message": f"no {currency_code} price for this item on {pricing_date.isoformat()}",
+                            "message": (
+                                f"no {currency_code} price for this item"
+                                f" on {pricing_date.isoformat()}"
+                            ),
                         }
                     ],
                 )
@@ -254,9 +254,7 @@ async def recalculate_totals(
             "tax_rate": row["tax_rate"] or 0,
         }
         try:
-            priced = price_line(
-                line, where=where, decimal_places=decimal_places, rounding=rounding
-            )
+            priced = price_line(line, where=where, decimal_places=decimal_places, rounding=rounding)
         except ValueError as exc:
             raise errors.ValidationError(
                 f"Invalid {kind.entity} document: {exc}",
@@ -269,9 +267,7 @@ async def recalculate_totals(
             row["id"],
             tenant_id,
         )
-    totals = compute_totals(
-        priced_lines, decimal_places=decimal_places, rounding=rounding
-    )
+    totals = compute_totals(priced_lines, decimal_places=decimal_places, rounding=rounding)
     await connection.execute(
         f"UPDATE {kind.parent_table}"
         " SET subtotal = $1, discount_total = $2, tax_total = $3, grand_total = $4,"

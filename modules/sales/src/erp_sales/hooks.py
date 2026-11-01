@@ -164,8 +164,9 @@ async def guard_delivery_link_on_update(doc: Any, ctx: Any) -> None:
 def _engine_state(ctx: Any, entity: str) -> tuple[Any, UUID]:
     """Connection and tenant from a request hook context (§10.3 contract)."""
     engine = getattr(ctx, "engine", None)
-    connection = getattr(getattr(engine, "tx", None), "connection", None)
-    if connection is None:
+    tx = getattr(engine, "tx", None)
+    connection = getattr(tx, "connection", None)
+    if engine is None or connection is None:
         raise errors.IntegrationError(f"{entity} hooks need the request transaction connection")
     try:
         tenant_id = engine.tenant_id
@@ -545,9 +546,7 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
             tenant_id,
         )
         if entry is not None and int(entry["docstatus"]) == 1:
-            await cancel_document(
-                engine, STOCK_ENTRY, entry_id, {"version": int(entry["version"])}
-            )
+            await cancel_document(engine, STOCK_ENTRY, entry_id, {"version": int(entry["version"])})
     order_id = UUID(str(note["sales_order"]))
     status = await connection.fetchval(
         "SELECT status FROM sales.sales_order WHERE id = $1 AND tenant_id = $2",

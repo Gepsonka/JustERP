@@ -4,7 +4,7 @@
 on; ``POST .../enable`` / ``.../disable`` preview and apply the same
 dependency closure, auto-install bridge, and cascade plans the CLI uses.
 The manifests live in a throwaway ``JUSTERP_MODULES_DIR`` with neutral
-scratch modules (``sales``/``inventory``/``sales_inventory`` — never a
+scratch modules (``shop``/``stock``/``shop_stock`` — never a
 business module), so the bridge acceptance case runs end to end without
 touching the real distribution.
 """
@@ -32,22 +32,22 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-MODULES = ("core", "sales", "inventory", "sales_inventory")
+MODULES = ("core", "shop", "stock", "shop_stock")
 
 _MANIFESTS = {
     "core": ("name: core\ntitle: Core\nversion: 1.0.0\napplication: false\nicon: Building2\n",),
-    "sales": (
-        "name: sales\ntitle: Sales\nversion: 1.0.0\napplication: true\ncategory: Sales\n"
+    "shop": (
+        "name: shop\ntitle: Shop\nversion: 1.0.0\napplication: true\ncategory: Shop\n"
         "summary: Quotes and orders\nicon: ShoppingCart\ndepends: [core]\n"
-        "provides:\n  entities: [sales.Order]\n  roles: [Sales User]\n",
+        "provides:\n  entities: [shop.Order]\n  roles: [Shop User]\n",
     ),
-    "inventory": (
-        "name: inventory\ntitle: Inventory\nversion: 1.0.0\napplication: true\n"
+    "stock": (
+        "name: stock\ntitle: Stock\nversion: 1.0.0\napplication: true\n"
         "category: Inventory\nsummary: Stock on hand\nicon: Boxes\ndepends: [core]\n",
     ),
-    "sales_inventory": (
-        "name: sales_inventory\ntitle: Sales Inventory Bridge\nversion: 1.0.0\n"
-        "application: false\ndepends: [sales, inventory]\nauto_install: true\n",
+    "shop_stock": (
+        "name: shop_stock\ntitle: Shop Stock Bridge\nversion: 1.0.0\n"
+        "application: false\ndepends: [shop, stock]\nauto_install: true\n",
     ),
     "spare": (
         "name: spare\ntitle: Spare\nversion: 1.0.0\napplication: true\ndepends: [core]\n"
@@ -154,11 +154,11 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
 async def test_catalog_lists_manifest_fields_and_states(shop: dict[str, Any]) -> None:
     body = (await _request(_app_for(shop, ("Tenant Admin",)), "GET", "/api/v1/modules")).json()
     by_name = {row["name"]: row for row in body}
-    assert set(by_name) == {"core", "sales", "inventory", "sales_inventory", "spare"}
-    sales = by_name["sales"]
-    assert sales["title"] == "Sales"
+    assert set(by_name) == {"core", "shop", "stock", "shop_stock", "spare"}
+    sales = by_name["shop"]
+    assert sales["title"] == "Shop"
     assert sales["application"] is True
-    assert sales["category"] == "Sales"
+    assert sales["category"] == "Shop"
     assert sales["summary"] == "Quotes and orders"
     assert sales["icon"] == "ShoppingCart"
     assert sales["installed"] is True
@@ -171,8 +171,8 @@ async def test_catalog_lists_manifest_fields_and_states(shop: dict[str, Any]) ->
 
 async def test_detail_and_unknown_module(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
-    bridge = (await _request(app, "GET", "/api/v1/modules/sales_inventory")).json()
-    assert bridge["depends"] == ["sales", "inventory"]
+    bridge = (await _request(app, "GET", "/api/v1/modules/shop_stock")).json()
+    assert bridge["depends"] == ["shop", "stock"]
     assert bridge["auto_install"] is True
     response = await _request(app, "GET", "/api/v1/modules/nope")
     assert response.status_code == 404
@@ -180,38 +180,38 @@ async def test_detail_and_unknown_module(shop: dict[str, Any]) -> None:
 
 async def test_enable_requires_tenant_admin(shop: dict[str, Any]) -> None:
     response = await _request(
-        _app_for(shop, ("Sales User",)), "POST", "/api/v1/modules/sales/enable", json={}
+        _app_for(shop, ("Shop User",)), "POST", "/api/v1/modules/shop/enable", json={}
     )
     assert response.status_code == 403
 
 
 async def test_enable_resolves_dependencies_first(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
-    body = (await _request(app, "POST", "/api/v1/modules/sales/enable", json={})).json()
+    body = (await _request(app, "POST", "/api/v1/modules/shop/enable", json={})).json()
     assert body["applied"] is True
-    assert body["to_enable"] == ["core", "sales"]
+    assert body["to_enable"] == ["core", "shop"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert {"core", "sales"} <= enabled
+    assert {"core", "shop"} <= enabled
 
 
 async def test_sequential_enable_auto_enables_bridge(shop: dict[str, Any]) -> None:
-    """The acceptance case: ``sales`` then ``inventory`` enables the bridge."""
+    """The acceptance case: ``shop`` then ``stock`` enables the bridge."""
     app = _app_for(shop, ("Tenant Admin",))
-    await _request(app, "POST", "/api/v1/modules/sales/enable", json={})
+    await _request(app, "POST", "/api/v1/modules/shop/enable", json={})
     preview = (
-        await _request(app, "POST", "/api/v1/modules/inventory/enable", json={"preview": True})
+        await _request(app, "POST", "/api/v1/modules/stock/enable", json={"preview": True})
     ).json()
     assert preview["applied"] is False
-    assert preview["to_enable"] == ["inventory", "sales_inventory"]
+    assert preview["to_enable"] == ["stock", "shop_stock"]
     # Preview changed nothing.
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
-    assert {row["name"] for row in catalog if row["enabled"]} == {"core", "sales"}
-    applied = (await _request(app, "POST", "/api/v1/modules/inventory/enable", json={})).json()
-    assert applied["to_enable"] == ["inventory", "sales_inventory"]
+    assert {row["name"] for row in catalog if row["enabled"]} == {"core", "shop"}
+    applied = (await _request(app, "POST", "/api/v1/modules/stock/enable", json={})).json()
+    assert applied["to_enable"] == ["stock", "shop_stock"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert enabled == {"core", "sales", "inventory", "sales_inventory"}
+    assert enabled == {"core", "shop", "stock", "shop_stock"}
 
 
 async def test_enable_not_installed_is_refused(shop: dict[str, Any]) -> None:
@@ -223,41 +223,41 @@ async def test_enable_not_installed_is_refused(shop: dict[str, Any]) -> None:
 
 async def test_disable_preview_conflict_and_force(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
-    await _request(app, "POST", "/api/v1/modules/sales/enable", json={})
-    await _request(app, "POST", "/api/v1/modules/inventory/enable", json={})
+    await _request(app, "POST", "/api/v1/modules/shop/enable", json={})
+    await _request(app, "POST", "/api/v1/modules/stock/enable", json={})
 
     preview = (
-        await _request(app, "POST", "/api/v1/modules/inventory/disable", json={"preview": True})
+        await _request(app, "POST", "/api/v1/modules/stock/disable", json={"preview": True})
     ).json()
     assert preview["applied"] is False
-    assert preview["to_disable"] == ["inventory", "sales_inventory"]
-    assert preview["unaffected"] == ["core", "sales"]
+    assert preview["to_disable"] == ["stock", "shop_stock"]
+    assert preview["unaffected"] == ["core", "shop"]
     # Preview changed nothing.
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     assert {row["name"] for row in catalog if row["enabled"]} == {
         "core",
-        "sales",
-        "inventory",
-        "sales_inventory",
+        "shop",
+        "stock",
+        "shop_stock",
     }
 
-    conflict = await _request(app, "POST", "/api/v1/modules/inventory/disable", json={})
+    conflict = await _request(app, "POST", "/api/v1/modules/stock/disable", json={})
     assert conflict.status_code == 409
-    assert conflict.json()["details"]["to_disable"] == ["inventory", "sales_inventory"]
+    assert conflict.json()["details"]["to_disable"] == ["stock", "shop_stock"]
 
     forced = (
-        await _request(app, "POST", "/api/v1/modules/inventory/disable", json={"force": True})
+        await _request(app, "POST", "/api/v1/modules/stock/disable", json={"force": True})
     ).json()
     assert forced["applied"] is True
-    assert forced["to_disable"] == ["inventory", "sales_inventory"]
+    assert forced["to_disable"] == ["stock", "shop_stock"]
     catalog = (await _request(app, "GET", "/api/v1/modules")).json()
     enabled = {row["name"] for row in catalog if row["enabled"]}
-    assert enabled == {"core", "sales"}
+    assert enabled == {"core", "shop"}
 
 
 async def test_disable_core_is_refused(shop: dict[str, Any]) -> None:
     app = _app_for(shop, ("Tenant Admin",))
-    await _request(app, "POST", "/api/v1/modules/sales/enable", json={})
+    await _request(app, "POST", "/api/v1/modules/shop/enable", json={})
     response = await _request(app, "POST", "/api/v1/modules/core/disable", json={})
     assert response.status_code == 400
 
@@ -302,28 +302,28 @@ async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any
     )
     await admin.execute(
         "INSERT INTO meta.entity (key, module, table_name, label)"
-        " VALUES ('sales.Order', 'sales', 'sales_order', 'Orders')"
+        " VALUES ('shop.Order', 'shop', 'shop_order', 'Orders')"
     )
     await admin.execute(
         "INSERT INTO meta.permission (entity_key, role, module, can_read)"
-        " VALUES ('sales.Order', 'Tenant Admin', 'sales', true)"
+        " VALUES ('shop.Order', 'Tenant Admin', 'shop', true)"
     )
     try:
         admin_app = _app_for(shop, ("Tenant Admin",))
-        sales = (await _request(admin_app, "GET", "/api/v1/modules/sales")).json()
-        assert sales["provides_entities"] == [{"key": "sales.Order", "label": "Orders"}]
-        assert sales["provides_roles"] == ["Sales User"]
+        sales = (await _request(admin_app, "GET", "/api/v1/modules/shop")).json()
+        assert sales["provides_entities"] == [{"key": "shop.Order", "label": "Orders"}]
+        assert sales["provides_roles"] == ["Shop User"]
 
         # A member whose role has no read grant sees no entities (roles stay).
-        member_app = _app_for(shop, ("Sales User",))
-        member = (await _request(member_app, "GET", "/api/v1/modules/sales")).json()
+        member_app = _app_for(shop, ("Shop User",))
+        member = (await _request(member_app, "GET", "/api/v1/modules/shop")).json()
         assert member["provides_entities"] == []
-        assert member["provides_roles"] == ["Sales User"]
+        assert member["provides_roles"] == ["Shop User"]
 
         # Same for a caller in another tenant with an ungranted role.
         other = {"tenant_id": other_tenant_id, "user_id": other_user_id}
         stranger = (
-            await _request(_app_for(other, ("Support",)), "GET", "/api/v1/modules/sales")
+            await _request(_app_for(other, ("Support",)), "GET", "/api/v1/modules/shop")
         ).json()
         assert stranger["provides_entities"] == []
         assert stranger["enabled"] is False
@@ -334,8 +334,8 @@ async def test_detail_provides_entities_roles_and_visibility(shop: dict[str, Any
         assert spare["provides_entities"] == []
         assert spare["provides_roles"] == ["Spare Keeper"]
     finally:
-        await admin.execute("DELETE FROM meta.permission WHERE entity_key = 'sales.Order'")
-        await admin.execute("DELETE FROM meta.entity WHERE key = 'sales.Order'")
+        await admin.execute("DELETE FROM meta.permission WHERE entity_key = 'shop.Order'")
+        await admin.execute("DELETE FROM meta.entity WHERE key = 'shop.Order'")
         await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", other_tenant_id)
         await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", other_tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', other_user_id)

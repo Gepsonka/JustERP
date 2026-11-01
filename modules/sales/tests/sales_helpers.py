@@ -170,9 +170,7 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
     await admin.execute("DELETE FROM inventory.reorder_state WHERE tenant_id = $1", tenant_id)
     for table in ("customer", "contact"):
         await admin.execute(f"DELETE FROM crm.{table} WHERE tenant_id = $1", tenant_id)
-    await admin.execute(
-        "DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id
-    )
+    await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)

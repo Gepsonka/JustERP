@@ -57,12 +57,8 @@ class SalesModule(Module):
         # Server-managed fields stay visible (writable metadata, so
         # reads, lists and prints see them) but only hooks move them:
         # the guards reset them on insert and refuse client edits.
-        ctx.hooks.register(
-            SALES_ORDER, "before_insert", sales_hooks.guard_order_status_on_insert
-        )
-        ctx.hooks.register(
-            SALES_ORDER, "before_update", sales_hooks.guard_order_status_on_update
-        )
+        ctx.hooks.register(SALES_ORDER, "before_insert", sales_hooks.guard_order_status_on_insert)
+        ctx.hooks.register(SALES_ORDER, "before_update", sales_hooks.guard_order_status_on_update)
         ctx.hooks.register(
             DELIVERY_NOTE, "before_insert", sales_hooks.guard_delivery_link_on_insert
         )
@@ -77,12 +73,8 @@ class SalesModule(Module):
             ctx.hooks.register(entity, "after_insert", sales_hooks.recalculate(entity))
             ctx.hooks.register(entity, "after_update", sales_hooks.recalculate(entity))
         # Order status follows the lifecycle.
-        ctx.hooks.register(
-            SALES_ORDER, "on_submit", sales_hooks.mark_order_to_deliver_on_submit
-        )
-        ctx.hooks.register(
-            SALES_ORDER, "before_cancel", sales_hooks.mark_order_cancelled_on_cancel
-        )
+        ctx.hooks.register(SALES_ORDER, "on_submit", sales_hooks.mark_order_to_deliver_on_submit)
+        ctx.hooks.register(SALES_ORDER, "before_cancel", sales_hooks.mark_order_cancelled_on_cancel)
         # Deliveries guard quantities, then post (and reverse) stock.
         ctx.hooks.register(
             DELIVERY_NOTE, "before_submit", sales_hooks.refuse_empty_delivery_before_submit
@@ -113,9 +105,7 @@ class SalesModule(Module):
     async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
         """Insert print formats a newer version ships (existing rows untouched)."""
         del from_version
-        await ensure_default_sales_formats(
-            tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id
-        )
+        await ensure_default_sales_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = SalesModule()

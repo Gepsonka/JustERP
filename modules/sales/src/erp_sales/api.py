@@ -142,9 +142,7 @@ class MakeDeliveryRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     warehouse: UUID = Field(description="Warehouse the shipment leaves from")
-    posting_date: date | None = Field(
-        default=None, description="Posting date (defaults to today)"
-    )
+    posting_date: date | None = Field(default=None, description="Posting date (defaults to today)")
     lines: list[DeliveryLineRequest] | None = Field(
         default=None,
         description="Partial shipment (defaults to every undelivered quantity)",
@@ -282,9 +280,7 @@ async def make_delivery(
     await read_document(engine, WAREHOUSE_KEY, body.warehouse)
 
     connection = engine.tx.connection
-    order_lines = {
-        UUID(str(line["id"])): line for line in (order.get("lines") or [])
-    }
+    order_lines = {UUID(str(line["id"])): line for line in (order.get("lines") or [])}
     if not order_lines:
         raise errors.ValidationError(
             f"{ORDER_KEY} {order['name']} has no lines to deliver",
@@ -305,8 +301,10 @@ async def make_delivery(
                     ],
                 )
             try:
-                qty = requested.qty if isinstance(requested.qty, Decimal) else Decimal(
-                    str(requested.qty)
+                qty = (
+                    requested.qty
+                    if isinstance(requested.qty, Decimal)
+                    else Decimal(str(requested.qty))
                 )
             except Exception as exc:
                 raise errors.ValidationError(

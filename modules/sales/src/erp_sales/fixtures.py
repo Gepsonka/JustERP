@@ -23,9 +23,7 @@ import asyncpg
 __all__ = ["DEFAULT_FORMATS", "ensure_default_sales_formats"]
 
 _HEADER: Final[str] = "<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"
-_FOOTER: Final[str] = (
-    "<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"
-)
+_FOOTER: Final[str] = "<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"
 
 _LINES_TABLE: Final[str] = """<h2>Lines</h2>
 <table>
@@ -44,18 +42,25 @@ _TOTALS_TABLE: Final[str] = """<table>
   <tr><td>Grand total {{ doc.currency_code|default('') }}</td><td>{{ doc.grand_total }}</td></tr>
 </table>"""
 
-QUOTATION_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
+QUOTATION_TEMPLATE: Final[str] = (
+    """<h1>{{ tenant.name }}</h1>
 <p>Quotation {{ doc.name }} &mdash; valid until {{ doc.valid_until }}</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
   <tr><td>Status</td><td>{{ doc.status }}</td></tr>
   <tr><td>Currency</td><td>{{ doc.currency_code|default('') }}</td></tr>
 </table>
-""" + _LINES_TABLE + "\n" + _TOTALS_TABLE + """
+"""
+    + _LINES_TABLE
+    + "\n"
+    + _TOTALS_TABLE
+    + """
 {% if doc.notes|default('') %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
 """
+)
 
-ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
+ORDER_TEMPLATE: Final[str] = (
+    """<h1>{{ tenant.name }}</h1>
 <p>Sales Order {{ doc.name }} &mdash; ordered {{ doc.order_date }}</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
@@ -63,20 +68,31 @@ ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
   <tr><td>Delivery date</td><td>{{ doc.delivery_date|default('') }}</td></tr>
   <tr><td>Currency</td><td>{{ doc.currency_code|default('') }}</td></tr>
 </table>
-""" + _LINES_TABLE + "\n" + _TOTALS_TABLE + """
+"""
+    + _LINES_TABLE
+    + "\n"
+    + _TOTALS_TABLE
+    + """
 {% if doc.notes|default('') %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
 """
+)
 
-DELIVERY_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
+DELIVERY_TEMPLATE: Final[str] = (
+    """<h1>{{ tenant.name }}</h1>
 <p>Delivery Note {{ doc.name }} &mdash; posted {{ doc.posting_date }}</p>
 <table>
   <tr><th>Field</th><th>Value</th></tr>
   <tr><td>Sales order</td><td>{{ doc.sales_order }}</td></tr>
   <tr><td>Currency</td><td>{{ doc.currency_code|default('') }}</td></tr>
 </table>
-""" + _LINES_TABLE + "\n" + _TOTALS_TABLE + """
+"""
+    + _LINES_TABLE
+    + "\n"
+    + _TOTALS_TABLE
+    + """
 {% if doc.notes|default('') %}<h2>Notes</h2><p>{{ doc.notes }}</p>{% endif %}
 """
+)
 
 #: ``(entity_key, title, template, header, footer)`` module defaults.
 DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
@@ -86,9 +102,7 @@ DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
 )
 
 
-async def ensure_default_sales_formats(
-    connection: Any, *, tenant_id: UUID
-) -> list[str]:
+async def ensure_default_sales_formats(connection: Any, *, tenant_id: UUID) -> list[str]:
     """Insert missing sales defaults for entities the tenant has.
 
     Returns the titles that were inserted (empty when everything already

@@ -61,9 +61,7 @@ async def _seed_warehouse(app: Any, name: str) -> dict[str, Any]:
 
 
 async def _seed_price(app: Any, item_id: str, price: str = "10") -> dict[str, Any]:
-    return await _create(
-        app, PRICE, {"item": item_id, "currency_code": "USD", "price": price}
-    )
+    return await _create(app, PRICE, {"item": item_id, "currency_code": "USD", "price": price})
 
 
 async def _receipt(app: Any, item_id: str, warehouse_id: str, qty: str) -> None:
@@ -124,8 +122,7 @@ async def _ledger_count(tenant_id: UUID, item_id: str) -> int:
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         return await admin.fetchval(
-            "SELECT COUNT(*) FROM inventory.stock_ledger_entry"
-            " WHERE tenant_id = $1 AND item = $2",
+            "SELECT COUNT(*) FROM inventory.stock_ledger_entry WHERE tenant_id = $1 AND item = $2",
             tenant_id,
             UUID(item_id),
         )

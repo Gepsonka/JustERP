@@ -145,9 +145,7 @@ async def test_no_formats_without_printing(sales_tenants: dict[str, Any]) -> Non
     """Printing disabled or uninstalled: the seeder inserts nothing."""
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        inserted = await ensure_default_sales_formats(
-            admin, tenant_id=sales_tenants["tenant_id"]
-        )
+        inserted = await ensure_default_sales_formats(admin, tenant_id=sales_tenants["tenant_id"])
     finally:
         await admin.close()
     assert inserted == []
