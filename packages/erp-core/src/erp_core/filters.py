@@ -546,7 +546,13 @@ def _compile_tree(
         tenant_id=tenant,
         name=f"tree_{budget.trees}",
     )
-    match: ColumnElement[bool] = cte.c.id == sa.column("id")
+    # The outer id MUST be table-qualified: a bare ``id`` would resolve to
+    # the CTE's own ``id`` (the innermost scope), turning the EXISTS into
+    # a constant TRUE whenever the CTE is non-empty. The caller always
+    # queries the unaliased base table (tree operators never compile under
+    # a dot-path alias), so the qualified name resolves to the outer row.
+    outer_id = sa.literal_column(f'"{scope.schema}"."{scope.table}"."id"')
+    match: ColumnElement[bool] = cte.c.id == outer_id
     if not include_self:
         match = sa.and_(match, cte.c.id != root_id)
     return sa.exists(sa.select(sa.literal(1)).select_from(cte).where(match))
