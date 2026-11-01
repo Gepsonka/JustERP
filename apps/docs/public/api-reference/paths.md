@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # REST endpoints
 
-Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant differences — grant-gated operations, custom fields, module routes — are described in the [API guide](../api/index.md).
+Every path of the distribution OpenAPI document. Per-tenant differences — grant-gated operations and custom fields — are described in the [API guide](../api/index.md); each optional module's operations also have their own page (see the [reference index](index.md)).
 
 OpenAPI version: `3.1.0`.
 
@@ -534,158 +534,6 @@ Tags: `access`
 | `403` | Caller is not a tenant admin. |
 | `422` | Validation Error |
 
-## `/api/v1/accounting/balance`
-
-### `GET /api/v1/accounting/balance`
-
-Balance of one account and its subtree
-
-Operation ID: `accounting_account_balance`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `account` | query | yes | `string (uuid)` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | Missing or invalid account id |
-| `403` | No read grant on account balances |
-| `404` | Unknown account in this tenant |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/periods/generate`
-
-### `POST /api/v1/accounting/periods/generate`
-
-Generate the monthly periods of a fiscal year
-
-Operation ID: `accounting_generate_periods`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `fiscal_year` | query | yes | `string (uuid)` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `403` | No write grant on fiscal periods |
-| `404` | Unknown fiscal year in this tenant |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/periods/{period_id}/close`
-
-### `POST /api/v1/accounting/periods/{period_id}/close`
-
-Close one fiscal period
-
-Operation ID: `accounting_close_period`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `period_id` | path | yes | `string (uuid)` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | An earlier period is still open |
-| `403` | No write grant on fiscal periods |
-| `404` | Unknown period in this tenant |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/periods/{period_id}/reopen`
-
-### `POST /api/v1/accounting/periods/{period_id}/reopen`
-
-Reopen one closed fiscal period
-
-Operation ID: `accounting_reopen_period`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `period_id` | path | yes | `string (uuid)` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `403` | No write grant on fiscal periods |
-| `404` | Unknown period in this tenant |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/trial_balance`
-
-### `GET /api/v1/accounting/trial_balance`
-
-Trial balance over posted entries
-
-Operation ID: `accounting_trial_balance`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `as_of` | query | no | `string (date) \| null` |
-| `fiscal_year` | query | no | `string (uuid) \| null` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `403` | No read grant on account balances |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/years/{year_id}/close`
-
-### `POST /api/v1/accounting/years/{year_id}/close`
-
-Close a fiscal year with a closing journal
-
-Operation ID: `accounting_close_year`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `year_id` | path | yes | `string (uuid)` |
-| `retained_earnings_account` | query | yes | `string (uuid)` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | An open period remains, or no retained-earnings account |
-| `403` | No write grant on fiscal years |
-| `404` | Unknown fiscal year in this tenant |
-| `422` | Validation Error |
-
-## `/api/v1/accounting/years/{year_id}/reopen`
-
-### `POST /api/v1/accounting/years/{year_id}/reopen`
-
-Reopen a closed fiscal year
-
-Operation ID: `accounting_reopen_year`
-
-Tags: `accounting`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `year_id` | path | yes | `string (uuid)` |
-| `cancel_closing_entry` | query | no | `boolean` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `403` | No write grant on fiscal years |
-| `404` | Unknown fiscal year in this tenant |
-| `422` | Validation Error |
-
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`
@@ -913,29 +761,6 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `404` | Unknown import |
 | `409` | A row conflicts (atomic import) |
-| `422` | Validation Error |
-
-## `/api/v1/inventory/stock`
-
-### `GET /api/v1/inventory/stock`
-
-Stock balances for one item
-
-Operation ID: `inventory_stock_balance`
-
-Tags: `inventory`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `item` | query | yes | `string (uuid)` |
-| `warehouse` | query | no | `string (uuid) \| null` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | Missing or invalid item id |
-| `403` | No read grant on stock balances |
-| `404` | Unknown item (or warehouse) in this tenant |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations`
@@ -2233,31 +2058,6 @@ Tags: `users`
 | `204` | Every session revoked. |
 | `401` | Missing or invalid token. |
 
-## `/api/v1/purchasing/orders/{order_id}/make-receipt`
-
-### `POST /api/v1/purchasing/orders/{order_id}/make-receipt`
-
-Draft a receipt for an approved order
-
-Operation ID: `purchasing_order_make_receipt`
-
-Tags: `purchasing`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `order_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeReceiptRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Order not approved, over-receipt, or bad options |
-| `403` | No read grant on orders, or no write grant on this order |
-| `404` | Unknown order in this tenant |
-| `409` | Order already fully received |
-| `422` | Validation Error |
-
 ## `/api/v1/resource/{entity}`
 
 ### `GET /api/v1/resource/{entity}`
@@ -2781,56 +2581,6 @@ Tags: `resource`
 | `200` | Successful Response |
 | `400` | Bad limit or cursor |
 | `404` | Unknown entity or document |
-| `422` | Validation Error |
-
-## `/api/v1/sales/orders/{order_id}/make-delivery`
-
-### `POST /api/v1/sales/orders/{order_id}/make-delivery`
-
-Create a delivery note for the undelivered quantities
-
-Operation ID: `sales_order_make_delivery`
-
-Tags: `sales`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `order_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeDeliveryRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Order not submitted, bad warehouse, or over-delivery |
-| `403` | No read grant on orders, or no write grant on this order |
-| `404` | Unknown order (or warehouse) in this tenant |
-| `409` | Order is fully delivered |
-| `422` | Validation Error |
-
-## `/api/v1/sales/quotations/{quotation_id}/make-order`
-
-### `POST /api/v1/sales/quotations/{quotation_id}/make-order`
-
-Convert an accepted quotation to a sales order
-
-Operation ID: `sales_quotation_make_order`
-
-Tags: `sales`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `quotation_id` | path | yes | `string (uuid)` |
-
-Request body: `MakeOrderRequest`
-
-| Status | Description |
-| --- | --- |
-| `201` | Successful Response |
-| `400` | Quotation is not accepted, or the dates do not order |
-| `403` | No read grant on quotations, or no write grant on this quotation |
-| `404` | Unknown quotation in this tenant |
-| `409` | Quotation already converted to a sales order |
 | `422` | Validation Error |
 
 ## `/api/v1/session/switch-tenant`

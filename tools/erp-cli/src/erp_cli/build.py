@@ -24,6 +24,7 @@ from typing import Annotated, Any, Literal
 
 import typer
 import yaml
+from erp_core.modules.api_prefixes import ApiPrefixCollisionError, validate_api_prefixes
 from erp_core.modules.errors import DuplicateFeatureError, ModuleResolutionError
 from erp_core.modules.features import (
     DegradationEntry,
@@ -1138,6 +1139,54 @@ def apply_module_selection(
     return filtered, order, filtered_fetched
 
 
+def kernel_route_paths_best_effort() -> tuple[set[str] | None, str | None]:
+    """Kernel route paths via the API app, or ``(None, reason)`` when unavailable.
+
+    ``erp build`` runs offline without a database, and the API app builds
+    without one too (``create_app`` only pools on serve), so the kernel
+    shadow rule (§9.11) is checked whenever ``erp_api`` is importable.
+    When it is not, module-module collisions and the reserved namespace
+    still fail the build; only the kernel overlap is skipped, with a
+    warning naming why.
+    """
+    try:
+        from erp_api.main import create_app
+    except ImportError as exc:
+        return None, f"erp_api is not importable ({exc})"
+    try:
+        from fastapi.routing import APIRoute
+
+        app = create_app(module_routers=())
+        paths = {route.path for route in app.routes if isinstance(route, APIRoute) and route.path}
+    except Exception as exc:
+        return None, f"cannot build the kernel app ({exc})"
+    return paths, None
+
+
+def check_api_prefix_collisions(order: list[str], fetched: dict[str, FetchedModule]) -> None:
+    """Fail the build on any ``api_prefix`` collision (issue #221, §9.11).
+
+    Validates the final selected set (after ``--without`` exclusions), so
+    excluding a colliding module un-breaks the build. A collision names
+    both owners. The kernel shadow rule needs the kernel routes: they come
+    from a module-free app build when ``erp_api`` is importable, otherwise
+    the check degrades to module-module collisions with a warning.
+    """
+    manifests = _load_fetched_manifests(fetched)
+    selected = {name: manifests[name] for name in order if name in manifests}
+    kernel_paths, reason = kernel_route_paths_best_effort()
+    if kernel_paths is None:
+        typer.echo(
+            f"warning: skipping the api_prefix kernel-shadow check ({reason}); "
+            "module-module collisions are still enforced."
+        )
+        kernel_paths = set()
+    try:
+        validate_api_prefixes(selected, kernel_paths)
+    except ApiPrefixCollisionError as exc:
+        raise BuildError(f"distribution build failed: {exc}") from exc
+
+
 def check_metadata(fetched: dict[str, FetchedModule]) -> None:
     """Statically check metadata: entities parse, patch targets resolve.
 
@@ -1896,6 +1945,7 @@ def run_build(
         if mod_name not in origins:
             origins[mod_name] = explicit_origins.get(mod_name, "deploy manifest")
     check_metadata(fetched)
+    check_api_prefix_collisions(order, fetched)
     check_feature_degradation(
         {name: fetched[name] for name in order}, catalog, strict=strict_features
     )

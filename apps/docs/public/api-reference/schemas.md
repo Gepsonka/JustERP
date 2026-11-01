@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # Schemas
 
-Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
+Component schemas of the distribution OpenAPI document. Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
 ## `AcceptIn`
 
@@ -43,18 +43,6 @@ Required: `roles`, `role_profiles`, `module_profiles`
 | `module_profiles` | `array[object]` |
 | `role_profiles` | `array[object]` |
 | `roles` | `array[object]` |
-
-## `BalanceResponse`
-
-Type: `object`
-
-Required: `account`, `balance`, `subtree_balance`
-
-| Property | Type |
-| --- | --- |
-| `account` | `string` |
-| `balance` | `string` |
-| `subtree_balance` | `string` |
 
 ## `Body_preview_import_file_api_v1_import_export_import__entity__post`
 
@@ -208,17 +196,6 @@ Required: `kind`
 | `value` | `object` |
 | `view` | `string \| null` |
 | `workflow` | `object \| null` |
-
-## `DeliveryLineRequest`
-
-Type: `object`
-
-Required: `sales_order_line`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `qty` | `number \| string` |
-| `sales_order_line` | `string (uuid)` |
 
 ## `DisableRequest`
 
@@ -521,72 +498,6 @@ Required: `dimensions`, `amounts`
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
 
-## `MadeRef`
-
-Type: `object`
-
-Required: `id`, `name`
-
-| Property | Type |
-| --- | --- |
-| `id` | `string (uuid)` |
-| `name` | `string` |
-
-## `MakeDeliveryRequest`
-
-Type: `object`
-
-Required: `warehouse`
-
-| Property | Type |
-| --- | --- |
-| `lines` | `array[DeliveryLineRequest] \| null` |
-| `notes` | `string \| null` |
-| `posting_date` | `string (date) \| null` |
-| `warehouse` | `string (uuid)` |
-
-## `MakeOrderRequest`
-
-Type: `object`
-
-| Property | Type |
-| --- | --- |
-| `delivery_date` | `string (date) \| null` |
-| `notes` | `string \| null` |
-| `order_date` | `string (date) \| null` |
-
-## `MakeReceiptLine`
-
-Type: `object`
-
-Required: `purchase_order_line`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `purchase_order_line` | `string (uuid)` |
-| `qty` | `number \| string` |
-
-## `MakeReceiptRequest`
-
-Type: `object`
-
-| Property | Type |
-| --- | --- |
-| `lines` | `array[MakeReceiptLine] \| null` |
-| `posting_date` | `string (date) \| null` |
-| `warehouse` | `string (uuid) \| null` |
-
-## `MakeReceiptResponse`
-
-Type: `object`
-
-Required: `receipt`, `order`
-
-| Property | Type |
-| --- | --- |
-| `order` | `MadeRef` |
-| `receipt` | `MadeRef` |
-
 ## `MatrixCellSave`
 
 Type: `object`
@@ -767,17 +678,6 @@ Required: `invitation_id`, `tenant_id`, `tenant_name`, `tenant_slug`
 | `tenant_name` | `string` |
 | `tenant_slug` | `string` |
 | `user_type` | `string` |
-
-## `PeriodResponse`
-
-Type: `object`
-
-Required: `id`, `is_closed`
-
-| Property | Type |
-| --- | --- |
-| `id` | `string` |
-| `is_closed` | `boolean` |
 
 ## `PlatformModuleOut`
 
@@ -1035,19 +935,6 @@ Required: `field`
 | `direction` | `string` |
 | `field` | `string` |
 
-## `StockBalanceResponse`
-
-Type: `object`
-
-Required: `item`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `balances` | `array[WarehouseBalance]` |
-| `item` | `string` |
-| `qty` | `string` |
-| `warehouse` | `string \| null` |
-
 ## `StringOverrideCreate`
 
 Type: `object`
@@ -1266,34 +1153,6 @@ Required: `parent`
 | `max_depth` | `integer` |
 | `parent` | `string` |
 
-## `TrialBalanceResponse`
-
-Type: `object`
-
-Required: `rows`, `total_debit`, `total_credit`
-
-| Property | Type |
-| --- | --- |
-| `rows` | `array[TrialBalanceRow]` |
-| `total_credit` | `string` |
-| `total_debit` | `string` |
-
-## `TrialBalanceRow`
-
-Type: `object`
-
-Required: `account`, `account_code`, `account_name`, `root_type`, `account_type`, `debit`, `credit`
-
-| Property | Type |
-| --- | --- |
-| `account` | `string` |
-| `account_code` | `string` |
-| `account_name` | `string` |
-| `account_type` | `string` |
-| `credit` | `string` |
-| `debit` | `string` |
-| `root_type` | `string` |
-
 ## `UninstallPreviewOut`
 
 Type: `object`
@@ -1485,17 +1344,6 @@ Required: `operations`
 | --- | --- |
 | `operations` | `array[object]` |
 
-## `WarehouseBalance`
-
-Type: `object`
-
-Required: `warehouse`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `qty` | `string` |
-| `warehouse` | `string` |
-
 ## `WorkflowPutRequest`
 
 Type: `object`
@@ -1522,15 +1370,3 @@ Required: `entity`, `workflow`, `base`
 | `orphan_reason` | `string \| null` |
 | `orphaned` | `boolean` |
 | `workflow` | `object \| null` |
-
-## `YearCloseResponse`
-
-Type: `object`
-
-Required: `fiscal_year`, `is_closed`
-
-| Property | Type |
-| --- | --- |
-| `closing_entry` | `string \| null` |
-| `fiscal_year` | `string` |
-| `is_closed` | `boolean` |
