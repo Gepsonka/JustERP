@@ -390,6 +390,21 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
             " ledger posting links (source_entity, source_id, reversal_of,"
             " is_reversal) and cannot be declared on a ledger entity"
         )
+    personal = sorted(
+        str(item["name"])
+        for item in fields
+        if isinstance(item, dict)
+        and isinstance(item.get("name"), str)
+        and bool(item.get("personal_data", False))
+    )
+    if personal:
+        raise MetadataValidationError(
+            f"{source}: field(s) {', '.join(personal)} of ledger entity"
+            f" {entity_name!r} are flagged personal_data: the anonymization"
+            " trigger exception never opens ledger fields, so a flagged"
+            " ledger field could never be anonymized -- unflag it or move"
+            " the personal value to a non-ledger entity"
+        )
     dimensions = ledger.get("dimensions")
     amounts = ledger.get("amounts")
     for key, value in (("dimensions", dimensions), ("amounts", amounts)):

@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(46);
+select plan(48);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -47,10 +47,17 @@ select is(
   true, 'change_log has RLS enabled and forced');
 select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_isolation policy kept');
 
--- UPDATE serves the compliance anonymization scrub of superseded personal
--- values (issue #71, platform migration 0056); only that service writes.
+-- UPDATE serves the anonymization scrub of superseded personal values
+-- (issue #71, platform migration 0056): the diff column only, gated by a
+-- trigger that additionally requires the anonymization setting.
 select table_privs_are('audit', 'change_log', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps select+insert+update on change_log');
+-- Table-level grants apply to every column, so the column pin lists all
+-- three (UPDATE is effectively diff-only through the column grant).
+select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
+  array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps update on the diff column only');
+select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
+  'change_log carries the scrub guard');
 select table_privs_are('audit', 'change_log', 'erp_worker',
   array[]::text[], 'worker has no privileges on change_log');
 select table_privs_are('audit', 'change_log', 'anon',

@@ -19,6 +19,8 @@ __all__ = [
     "RunNotFound",
     "cancel_export",
     "cancel_run",
+    "claim_download",
+    "claim_run",
     "create_export_job",
     "create_run",
     "expire_stale_previews",
@@ -42,7 +44,6 @@ __all__ = [
     "request_export_cancel",
     "request_run_cancel",
     "start_export",
-    "start_run",
 ]
 
 _EXPORT_COLUMNS = (
@@ -144,16 +145,32 @@ async def get_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[
 
 
 async def list_exports(
-    connection: Any, *, tenant_id: UUID, limit: int = 100, offset: int = 0
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    requested_by: UUID | None = None,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Newest-first export jobs for the tenant (bounded page)."""
-    rows = await connection.fetch(
-        f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-        " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-        tenant_id,
-        limit,
-        offset,
-    )
+    """Newest-first export jobs (requester-only unless asked otherwise)."""
+    if requested_by is None:
+        rows = await connection.fetch(
+            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
+            " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
+            tenant_id,
+            limit,
+            offset,
+        )
+    else:
+        rows = await connection.fetch(
+            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
+            " WHERE tenant_id = $1 AND requested_by = $2"
+            " ORDER BY created_at DESC LIMIT $3 OFFSET $4",
+            tenant_id,
+            requested_by,
+            limit,
+            offset,
+        )
     return [_render(row) for row in rows]
 
 
@@ -283,8 +300,9 @@ async def get_export_for_download(
 ) -> dict[str, Any]:
     """Fetch a finished export for download, enforcing expiry and one-time use."""
     row = await connection.fetchrow(
-        "SELECT id, tenant_id, status, storage_key, result_data, result_name,"
-        " file_size, file_sha256, download_count, max_downloads, expires_at"
+        "SELECT id, tenant_id, requested_by, status, storage_key, result_data,"
+        " result_name, file_size, file_sha256, download_count, max_downloads,"
+        " expires_at"
         " FROM compliance.export_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
@@ -295,13 +313,31 @@ async def get_export_for_download(
 
 
 async def record_download(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
-    """Count a download (one-time links read the count to refuse replays)."""
+    """Count a download (unlimited links; one-time links use claim_download)."""
     await connection.execute(
         "UPDATE compliance.export_job SET download_count = download_count + 1,"
         " updated_at = now() WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
+
+
+async def claim_download(connection: Any, *, tenant_id: UUID, job_id: UUID) -> bool:
+    """Atomically claim one download of a one-time link (first caller wins).
+
+    Returns True exactly once per link: the ``UPDATE ... WHERE
+    download_count < max_downloads RETURNING`` serializes concurrent
+    downloads on the row lock, so replays read back no row.
+    """
+    row = await connection.fetchrow(
+        "UPDATE compliance.export_job SET download_count = download_count + 1,"
+        " updated_at = now() WHERE id = $1 AND tenant_id = $2"
+        " AND max_downloads IS NOT NULL AND download_count < max_downloads"
+        " RETURNING id",
+        job_id,
+        tenant_id,
+    )
+    return row is not None
 
 
 async def mark_expired(
@@ -364,16 +400,32 @@ async def get_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str
 
 
 async def list_runs(
-    connection: Any, *, tenant_id: UUID, limit: int = 100, offset: int = 0
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    requested_by: UUID | None = None,
+    limit: int = 100,
+    offset: int = 0,
 ) -> list[dict[str, Any]]:
-    """Newest-first anonymization runs for the tenant (bounded page)."""
-    rows = await connection.fetch(
-        f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
-        " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-        tenant_id,
-        limit,
-        offset,
-    )
+    """Newest-first anonymization runs (requester-only unless asked otherwise)."""
+    if requested_by is None:
+        rows = await connection.fetch(
+            f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
+            " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
+            tenant_id,
+            limit,
+            offset,
+        )
+    else:
+        rows = await connection.fetch(
+            f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
+            " WHERE tenant_id = $1 AND requested_by = $2"
+            " ORDER BY created_at DESC LIMIT $3 OFFSET $4",
+            tenant_id,
+            requested_by,
+            limit,
+            offset,
+        )
     return [_render(row) for row in rows]
 
 
@@ -399,14 +451,23 @@ async def mark_run_preview(
     )
 
 
-async def start_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> None:
-    """Mark a preview run as running (the preview hash was already verified)."""
-    await connection.execute(
+async def claim_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any] | None:
+    """Atomically claim a preview run (exactly one executor leaves preview).
+
+    The ``UPDATE ... WHERE status = 'preview' RETURNING`` serializes
+    concurrent executes on the row lock: the winner proceeds, losers get
+    no row and fail closed with 409.
+    """
+    row = await connection.fetchrow(
         "UPDATE compliance.anonymization_run SET status = 'running', updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2 AND status = 'preview'",
+        " WHERE id = $1 AND tenant_id = $2 AND status = 'preview'"
+        " RETURNING id, scope, preview, preview_hash, confirmation, status,"
+        " cancel_requested, result, error, created_at, updated_at, expires_at,"
+        " finished_at, tenant_id, requested_by",
         run_id,
         tenant_id,
     )
+    return _render(row) if row is not None else None
 
 
 async def finish_run(

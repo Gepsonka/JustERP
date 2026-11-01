@@ -15,8 +15,9 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
-from erp_core.storage import delete_object, get_s3_client, s3_settings_from_env
+from erp_core.storage import get_s3_client, s3_settings_from_env
 
+from erp_compliance import common
 from erp_compliance import tables as compliance_tables
 
 __all__ = ["PURGE_JOB", "jobs", "purge_expired", "schedules"]
@@ -56,14 +57,17 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
     for row in expired:
         key = row.get("storage_key")
         if key:
-            try:
-                delete_object(get_s3_client(settings), settings.bucket, str(key))
-            except Exception as exc:
+            ok, error = await common.delete_key(
+                get_s3_client(settings), settings.bucket, str(key)
+            )
+            if not ok:
+                # Keep the key so the next run retries; the file is still
+                # there and the job must not pretend otherwise.
                 logger.warning(
                     "compliance purge: cannot delete %s for tenant %s: %s",
                     key,
                     tenant_id,
-                    exc,
+                    error,
                 )
                 continue
         await compliance_tables.mark_expired(

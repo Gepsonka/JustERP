@@ -1228,6 +1228,19 @@ def _compile_ledger(
                 layer=layer,
             )
     assert isinstance(dimensions, list) and isinstance(amounts, list)
+    personal = sorted(
+        {str(name) for name in (*dimensions, *amounts)}
+        & {fld.name for fld in fields if fld.personal_data}
+    )
+    if personal:
+        raise MetadataCompileError(
+            f"ledger field(s) {', '.join(personal)} of {entity_key!r} are flagged"
+            " personal_data: the anonymization trigger exception never opens"
+            " ledger fields, so a flagged ledger field could never be"
+            " anonymized",
+            entity_key=entity_key,
+            layer=layer,
+        )
     overlap = sorted(set(dimensions) & set(amounts))
     if overlap:
         raise MetadataCompileError(

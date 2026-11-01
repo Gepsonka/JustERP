@@ -2,17 +2,20 @@
 --
 -- `meta.field.personal_data` flags GDPR personal data (§19): the metadata
 -- sync carries it from `personal_data: true` in entity YAML, and the
--- compliance anonymization job (optional module, never kernel code) is the
+-- anonymization service (optional module code, never kernel code) is the
 -- ONLY writer the `core.enforce_lifecycle_immutable` guard lets touch
--- submitted/cancelled rows — and then only for `personal_data` columns and
+-- submitted/cancelled rows -- and then only for `personal_data` columns and
 -- custom keys, with `docstatus` pinned, after the service set the
--- transaction-local `app.anonymize_entity` GUC to the entity key.
+-- transaction-local `app.anonymize_entity` setting to the entity key.
 -- Every other column (ledger amounts included) stays immutable, deletes
--- stay rejected, and client roles hold no grants on business tables, so a
--- client cannot set the GUC through the API to bypass the guard.
+-- stay rejected, and client roles hold no grants on business tables, so
+-- the setting is unreachable through the API (no endpoint exposes
+-- set_config, and every API write runs as erp_engine after the permission
+-- check, never as the client role). The child-table guard carries the
+-- same exception for child rows of submitted parents.
 -- Run with `supabase test db`.
 begin;
-select plan(23);
+select plan(29);
 
 -- Catalog: the flag the trigger, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',
@@ -29,6 +32,8 @@ alter table t44.doc
   add column status text not null default 'New';
 insert into core.tenant (id, name, slug)
   values ('00000000-0000-0000-0000-000000000044', 'T44', 't44-test');
+insert into core.tenant (id, name, slug)
+  values ('00000000-0000-0000-0000-000000000045', 'T45', 't45-test');
 -- The child entity needs the parent's `table` field mapping so the child
 -- guard can resolve the parent (migration 0013); it reads `is_child`.
 insert into meta.entity (key, module, table_name, label, is_child, definition)
@@ -39,6 +44,15 @@ insert into meta.entity (key, module, table_name, label, is_child, definition)
 create schema if not exists t44;
 select core.create_entity_table('t44', 'line', true);
 alter table t44.line add column label text, add column ssn text;
+-- A real ledger table (append-only, no lifecycle): the anonymization
+-- window must not open it, even for personal-looking columns.
+select core.create_entity_table('t44', 'ledgerentry', false);
+alter table t44.ledgerentry
+  add column amount numeric not null default 0,
+  add column memo text;
+select core.apply_ledger_standards('t44', 'ledgerentry');
+insert into meta.entity (key, module, table_name, label, is_child, definition)
+  values ('t44.LedgerEntry', 't44', 't44.ledgerentry', 'LedgerEntry', false, '{}');
 insert into meta.field
   (entity_key, fieldname, module, fieldtype, label, storage, personal_data)
   values
@@ -57,15 +71,27 @@ select is(
     where entity_key = 't44.Doc' and personal_data and is_active), 3,
   'three t44.Doc fields are flagged personal_data');
 
+-- The audit scrub guard exists and stays out of client hands.
+select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
+  'change_log carries the scrub guard');
+select ok(
+  not has_function_privilege('anon', 'audit.reject_unsafe_change_log_update()', 'execute'),
+  'anon cannot execute the scrub guard');
+
 -- RLS as the engine role, like the API path.
 grant usage on schema extensions to erp_engine; -- pgTAP functions; rolled back with the test
 set local role erp_engine;
 select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
-select set_config('app.user_id', '00000000-0000-0000-0000-000000000045', true);
+select set_config('app.user_id', '00000000-0000-0000-0000-000000000046', true);
 
 insert into t44.doc (tenant_id, name, email, phone, amount, status, custom)
   values ('00000000-0000-0000-0000-000000000044', 'DOC-44-1',
     'ada@example.com', '+31-6-12345678', 100, 'New', '{"nickname": "Ada"}');
+select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000045', true);
+insert into t44.doc (tenant_id, name, email, phone, amount, status, custom)
+  values ('00000000-0000-0000-0000-000000000045', 'DOC-44-B',
+    'bob@example.com', '+31-6-99999999', 50, 'New', '{"nickname": "Bob"}');
+select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 insert into t44.line (tenant_id, parent_id, parent_field, idx, label, ssn)
   values ('00000000-0000-0000-0000-000000000044',
     (select id from t44.doc where name = 'DOC-44-1'), 'lines', 0,
@@ -74,23 +100,25 @@ update t44.doc set docstatus = 1 where name = 'DOC-44-1';
 select is(
   (select docstatus from t44.doc where name = 'DOC-44-1')::int, 1,
   'scratch document submits to docstatus 1');
+insert into t44.ledgerentry (tenant_id, name, amount, memo)
+  values ('00000000-0000-0000-0000-000000000044', 'LED-1', 50, 'posting');
 
--- Without the GUC even a personal column stays immutable once submitted.
+-- Without the setting even a personal column stays immutable once submitted.
 select throws_ok(
   $$update t44.doc set email = 'x@example.com' where name = 'DOC-44-1'$$,
-  'P0001', null, 'submitted: personal column without the GUC is rejected');
+  'P0001', null, 'submitted: personal column without the setting is rejected');
 
--- With the GUC set to the entity key, personal columns and personal
+-- With the setting at the entity key, personal columns and personal
 -- custom keys may change on a submitted row.
 select set_config('app.anonymize_entity', 't44.Doc', true);
 update t44.doc set email = '[redacted]' where name = 'DOC-44-1';
 select is(
   (select email from t44.doc where name = 'DOC-44-1'), '[redacted]',
-  'anonymization GUC: personal column update on a submitted row succeeds');
+  'anonymization setting: personal column update on a submitted row succeeds');
 update t44.doc set custom = '{"nickname": "[redacted]"}' where name = 'DOC-44-1';
 select is(
   (select custom->>'nickname' from t44.doc where name = 'DOC-44-1'), '[redacted]',
-  'anonymization GUC: personal custom key update on a submitted row succeeds');
+  'anonymization setting: personal custom key update on a submitted row succeeds');
 
 -- A tenant-declared custom field flagged personal_data joins the allowed
 -- custom keys through meta.customization (same tenant, via RLS).
@@ -101,27 +129,27 @@ update t44.doc set custom = '{"nickname": "[redacted]", "t_note": "call me"}'
   where name = 'DOC-44-1';
 select is(
   (select custom->>'t_note' from t44.doc where name = 'DOC-44-1'), 'call me',
-  'anonymization GUC: tenant personal custom key update succeeds');
+  'anonymization setting: tenant personal custom key update succeeds');
 
--- A child row inserted while the parent is a draft; of a submitted
--- parent it opens only through the child-side exception below.
+-- A child row of a submitted parent opens only through the child-side
+-- exception naming the child entity.
 select throws_ok(
   $$update t44.line set ssn = '[redacted]'$$,
-  'P0001', null, 'child of submitted: personal column without the GUC is rejected');
+  'P0001', null, 'child of submitted: personal column without the setting is rejected');
 select set_config('app.anonymize_entity', 't44.Line', true);
 update t44.line set ssn = '[redacted]';
 select is(
   (select ssn from t44.line), '[redacted]',
-  'anonymization GUC: child personal column update succeeds');
+  'anonymization setting: child personal column update succeeds');
 select throws_ok(
   $$update t44.line set label = 'second'$$,
   'P0001', null, 'anonymization: child ordinary column stays immutable');
-select set_config('app.anonymize_entity', '', true);
+select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set custom = '{"nickname": "x", "t_note": "y", "other": 1}' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: unflagged tenant custom key stays immutable');
 
--- Every other column stays immutable during anonymization: the ordinary
+-- Every other column stays immutable with the window open: the ordinary
 -- column (a ledger amount stand-in), the status, and mixed writes.
 select throws_ok(
   $$update t44.doc set amount = 0 where name = 'DOC-44-1'$$,
@@ -136,12 +164,25 @@ select throws_ok(
   $$update t44.doc set custom = '{"nickname": "x", "tier": "gold"}' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: non-personal custom key stays immutable');
 
--- A GUC naming another entity, or a lifecycle transition alongside the
+-- A real ledger table never opens: the ledger guard has no exception.
+select throws_ok(
+  $$update t44.ledgerentry set amount = 0 where name = 'LED-1'$$,
+  'P0001', null, 'anonymization: ledger entries stay append-only under the setting');
+
+-- The other tenant's rows are untouched by this tenant's setting (RLS).
+-- (Read back under tenant B: tenant A's session cannot see the row at all.)
+select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000045', true);
+select is(
+  (select email from t44.doc where name = 'DOC-44-B'), 'bob@example.com',
+  'anonymization: other tenant rows are untouched');
+select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
+
+-- A setting naming another entity, or a lifecycle transition alongside the
 -- write, does not open the exception.
 select set_config('app.anonymize_entity', 'other.Entity', true);
 select throws_ok(
   $$update t44.doc set phone = '[redacted]' where name = 'DOC-44-1'$$,
-  'P0001', null, 'anonymization: GUC for another entity is ignored');
+  'P0001', null, 'anonymization: setting for another entity is ignored');
 select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set docstatus = 2, phone = '[redacted]' where name = 'DOC-44-1'$$,
@@ -151,25 +192,25 @@ select throws_ok(
   'P0001', null, 'anonymization: hard delete stays rejected');
 select set_config('app.anonymize_entity', '', true);
 
--- Cancelled rows follow the same rule: personal only, with the GUC.
+-- Cancelled rows follow the same rule: personal only, with the setting.
 update t44.doc set docstatus = 2 where name = 'DOC-44-1';
 select is(
   (select docstatus from t44.doc where name = 'DOC-44-1')::int, 2,
   'scratch document cancels to docstatus 2');
 select throws_ok(
   $$update t44.doc set phone = '[redacted]' where name = 'DOC-44-1'$$,
-  'P0001', null, 'cancelled: personal column without the GUC is rejected');
+  'P0001', null, 'cancelled: personal column without the setting is rejected');
 select set_config('app.anonymize_entity', 't44.Doc', true);
 update t44.doc set phone = '[redacted]' where name = 'DOC-44-1';
 select is(
   (select phone from t44.doc where name = 'DOC-44-1'), '[redacted]',
-  'anonymization GUC: personal column update on a cancelled row succeeds');
+  'anonymization setting: personal column update on a cancelled row succeeds');
 select throws_ok(
   $$update t44.doc set amount = 0 where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: ledger amount stays immutable on cancelled rows');
 select set_config('app.anonymize_entity', '', true);
 
--- Client roles hold no grants on business tables: even WITH the GUC set,
+-- Client roles hold no grants on business tables: even WITH the setting,
 -- the write fails on grants, so the setting is unreachable through the API
 -- (no endpoint exposes set_config, and every API write runs as erp_engine
 -- after the permission check, never as the client role).
@@ -178,7 +219,23 @@ select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true)
 select set_config('app.anonymize_entity', 't44.Doc', true);
 select throws_ok(
   $$update t44.doc set email = 'mallory@example.com' where name = 'DOC-44-1'$$,
-  '42501', null, 'client role cannot write business tables even with the GUC');
+  '42501', null, 'client role cannot write business tables even with the setting');
+reset role;
+-- Clear the deliberately-set client window: the probe below pins the
+-- reset discipline (every set pairs with a reset; a fresh window rejects).
+select set_config('app.anonymize_entity', '', true);
+
+-- The setting never leaks into the next transaction: a fresh session sees
+-- it empty, and a plain write is rejected again.
+select is(
+  nullif(current_setting('app.anonymize_entity', true), ''),
+  null,
+  'anonymization setting does not leak across transactions');
+set local role erp_engine;
+select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
+select throws_ok(
+  $$update t44.doc set phone = '[redacted-2]' where name = 'DOC-44-1'$$,
+  'P0001', null, 'leaked window stays shut: plain write rejected in a new transaction');
 reset role;
 
 select * from finish();

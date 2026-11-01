@@ -1,166 +1,93 @@
 """Tenant data export: full-tenant ZIP and data-subject JSON (issue #71, §19).
 
 The full export is the GDPR access path and the hosted offboarding path,
-so correctness and isolation matter more than speed. The table set comes
+so correctness and isolation matter more than speed. Entity tables come
 from the metadata of the modules enabled for the tenant (strict
-enablement: the kernel's own entities plus ``meta.tenant_module`` rows in
-state ``enabled``) — never from a hardcoded list and never from
-``information_schema`` guessing. Reads run inside the request-scoped
-tenant transaction/RLS in keyset-paged chunks and stream into a ZIP in
-S3 (bounded memory: rows and attachment blobs are never loaded whole);
-progress and cancellation are reported through a side connection between
-chunks, because the request transaction itself stays invisible to pollers
-until it commits.
+enablement), plus an explicit list of non-entity tenant tables (identity,
+RBAC, module enablement, tenant customizations, notification and print
+logs, transfer jobs); everything deliberately left out is named in the
+manifest under ``excluded`` with its reason. Reads run inside the
+request-scoped tenant transaction/RLS in keyset-paged chunks and stream
+into a ZIP in S3 (bounded memory: rows and attachment blobs are never
+loaded whole); progress and cancellation are reported through the side
+channel between files, because the request transaction itself stays
+invisible to pollers until it commits.
 
-``meta`` customizations (custom fields, layouts, themes, workflows,
-string overrides) join the export in the config-as-code format when that
-module is enabled, through ``ctx.features`` with ``fallback="skip"`` —
-otherwise they are left out, never guessed.
+``meta`` customizations also join the export in the config-as-code format
+when that module is enabled, through ``ctx.features`` with
+``fallback="skip"`` — otherwise they are left out, never guessed.
 """
 
 from __future__ import annotations
 
-import base64
+import asyncio
 import hashlib
 import io
 import json
-import re
 import tempfile
 import zipfile
-from contextlib import asynccontextmanager
-from datetime import UTC, date, datetime, time
-from importlib import metadata as importlib_metadata
-from typing import Any, Final
+from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.storage import attachment_key
 
+from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
 
 __all__ = [
-    "DEFAULT_RETENTION_DAYS",
-    "DOWNLOAD_URL_TTL_SECONDS",
-    "EXPORT_CHUNK_ROWS",
+    "EXCLUDED_TABLES",
+    "EXTRA_TABLES",
     "ExportCancelled",
-    "export_storage_key",
+    "installed_module_versions",
     "list_export_entities",
     "run_full_export",
     "run_subject_export",
 ]
-
-#: Default export file retention (days); overridable per export at creation.
-DEFAULT_RETENTION_DAYS: Final = 7
-
-#: Presigned download URLs stay valid for 15 minutes (short-lived).
-DOWNLOAD_URL_TTL_SECONDS: Final = 900
-
-#: Rows per keyset page: bounded memory no matter how large the tenant is.
-EXPORT_CHUNK_ROWS: Final = 500
-
-#: Largest single attachment streamed into the export (larger ones are
-#: listed in the manifest as skipped instead of exhausting disk).
-MAX_ATTACHMENT_BYTES: Final = 500 * 1024 * 1024
-
-#: Data-subject exports ride on the job row (bounded by the row cap below).
-SUBJECT_INLINE_MAX_BYTES: Final = 10 * 1024 * 1024
-
-#: S3 streaming read size (attachments are never loaded whole).
-_STREAM_CHUNK: Final = 65536
-
-_SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 
 class ExportCancelled(RuntimeError):
     """The tenant cancelled the export between chunks (status persisted)."""
 
 
-class _HashWriter:
-    """File-like tee: everything written also feeds a SHA-256 digest."""
+#: Non-entity tenant tables in the export (schema, table). Existence is
+#: checked per database (a missing table means its module was never
+#: installed); rows are always tenant-scoped. Tables without an ``id``
+#: column stream in one bounded query instead of keyset pages.
+EXTRA_TABLES: tuple[tuple[str, str], ...] = (
+    ("meta", "customization"),
+    ("meta", "tenant_module"),
+    ("core", "role"),
+    ("core", "user_role"),
+    ("core", "tenant_member"),
+    ("core", "user_permission"),
+    ("core", "doc_share"),
+    ("core", "naming_counter"),
+    ("core", "service_account"),
+    ("core", "invitation"),
+    ("notifications", "notification"),
+    ("notifications", "notification_email"),
+    ("printing", "print_format"),
+    ("printing", "print_job"),
+    ("import_export", "transfer_job"),
+    ("webhooks", "delivery_log"),
+)
 
-    def __init__(self, dest: Any) -> None:
-        self._dest = dest
-        self._hash = hashlib.sha256()
-        self.bytes_written = 0
-
-    def write(self, data: bytes) -> int:
-        self._hash.update(data)
-        self.bytes_written += len(data)
-        return self._dest.write(data)
-
-    def hexdigest(self) -> str:
-        """Hex digest of everything written so far."""
-        return self._hash.hexdigest()
-
-
-def _sanitize_segment(value: str) -> str:
-    """Make one ZIP path segment safe: no traversal, no separators, non-empty."""
-    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", value).strip("._")
-    return cleaned or "unnamed"
-
-
-def _zip_name(*parts: str) -> str:
-    """Join sanitized segments into a ZIP arcname that cannot escape.
-
-    Every segment is sanitized (``..``, ``/`` and backslash become ``_``),
-    so hostile entity or attachment names can never write outside the
-    archive -- the ZIP-slip backstop, proven by the adversarial-names test.
-    """
-    name = "/".join(_sanitize_segment(part) for part in parts)
-    assert ".." not in name.split("/") and not name.startswith("/")
-    return name
-
-
-def _qi(identifier: str) -> str:
-    """Quote a SQL identifier from metadata (defense in depth)."""
-    if not _SEGMENT.match(identifier):
-        raise errors.ValidationError(f"Invalid identifier {identifier!r}")
-    return '"' + identifier + '"'
-
-
-def _jsonable(value: Any) -> Any:
-    """Render one database value JSON-safe (asyncpg has no JSONB codec here)."""
-    if value is None or isinstance(value, (bool, int, float, str)):
-        return value
-    if isinstance(value, UUID):
-        return str(value)
-    if isinstance(value, datetime):
-        return value.isoformat()
-    if isinstance(value, (date, time)):
-        return value.isoformat()
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return {"$bytes_base64": base64.b64encode(bytes(value)).decode("ascii")}
-    text = str(value)
-    try:
-        return json.loads(text)
-    except (json.JSONDecodeError, ValueError):
-        return text
-
-
-def _row_to_json(row: Any) -> bytes:
-    """One NDJSON line for a table row (sorted keys: stable hashes).
-
-    ``dict(row)`` is deliberate, not ``for key in row``: iterating an
-    asyncpg Record yields its VALUES, so indexing back by key raises
-    KeyError (ruff SIM118 suggests the broken form here; do not apply it).
-    """
-    mapping = dict(row)
-    return (
-        json.dumps({key: _jsonable(mapping[key]) for key in mapping}, sort_keys=True) + "\n"
-    ).encode("utf-8")
-
-
-def platform_version() -> str:
-    """JustERP version for the manifest (the ``erp-core`` package version)."""
-    try:
-        return importlib_metadata.version("erp-core")
-    except importlib_metadata.PackageNotFoundError:
-        return "unknown"
-
-
-def export_storage_key(tenant_id: UUID, job_id: UUID) -> str:
-    """Tenant-namespaced S3 key for a finished export ZIP (section 20 layout)."""
-    return attachment_key(str(tenant_id), "compliance", str(job_id), "export.zip")
+#: Deliberately NOT exported (tenant data that must never leave this way,
+#: or transient platform state). Pinned in the manifest, the README, the
+#: operator docs and a test.
+EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
+    ("auth", "users", "credential store: Supabase Auth owns identities and secrets"),
+    (
+        "webhooks",
+        "webhook_subscription",
+        "may carry signing secrets in its custom payload",
+    ),
+    ("events", "outbox", "transient queue, not tenant data at rest"),
+    ("events", "schedule_state", "transient worker state"),
+    ("core", "platform_job", "platform-global operator surface, not tenant data"),
+    ("meta", "installed_module", "platform-global module registry, not tenant data"),
+)
 
 
 async def list_export_entities(connection: Any, tenant_id: UUID) -> list[dict[str, Any]]:
@@ -192,88 +119,32 @@ async def installed_module_versions(connection: Any) -> dict[str, str]:
     return {str(row["name"]): str(row["version"]) for row in rows}
 
 
-@asynccontextmanager
-async def _side_connection(tenant_id: UUID) -> Any:
-    """Second engine connection for progress writes and cancel checks.
-
-    The request transaction stays invisible to pollers until it commits,
-    so progress and the cancel flag live on this autocommitted side
-    channel (tenant-scoped like the request: the same RLS policies
-    apply). Yields a connection inside an explicit transaction with the
-    tenant GUC set transaction-locally, so pooled connections stay clean.
-    """
-    from erp_core.db import get_pool
-
-    pool = await get_pool()
-    conn = await pool.acquire()
-    try:
-        async with conn.transaction():
-            await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
-            yield conn
-    finally:
-        await pool.release(conn)
+async def table_exists(connection: Any, schema: str, table: str) -> bool:
+    """Whether a table exists (extra tables ride on module installation)."""
+    return bool(
+        await connection.fetchval("SELECT to_regclass($1) IS NOT NULL", schema + "." + table)
+    )
 
 
-async def _cancel_requested(tenant_id: UUID, *, job_id: UUID, kind: str) -> bool:
-    """Whether the tenant cancelled the job (side channel, committed read)."""
-    table = "compliance.export_job" if kind == "export" else "compliance.anonymization_run"
-    async with _side_connection(tenant_id) as conn:
-        row = await conn.fetchrow(
-            "SELECT cancel_requested, status FROM " + table + " WHERE id = $1 AND tenant_id = $2",
-            job_id,
-            tenant_id,
-        )
-    if row is None:
-        return True
-    return bool(row["cancel_requested"]) or str(row["status"]) == "cancelled"
+async def _cancel(connection: Any, tenant_id: UUID, *, job_id: UUID) -> None:
+    """Mark the job cancelled through the side channel."""
+    await common.write_job(tenant_id, "cancel_export", job_id=job_id)
 
 
-async def _report_export_progress(
-    tenant_id: UUID,
-    *,
-    job_id: UUID,
-    done_entities: int,
-    row_counts: dict[str, Any],
-) -> None:
-    """Persist export progress where pollers can see it (side channel)."""
-    async with _side_connection(tenant_id) as conn:
-        await compliance_tables.report_export_progress(
-            conn,
-            tenant_id=tenant_id,
-            job_id=job_id,
-            done_entities=done_entities,
-            row_counts=row_counts,
-        )
-
-
-async def _job_write(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
-    """Mutate an export job row through the side channel (committed at once).
-
-    The request transaction only ever READS the job row: every mutation
-    (start, progress, cancel, finish, fail) commits immediately on a
-    second connection, so pollers see progress and the runner can never
-    deadlock against its own row lock.
-    """
-    async with _side_connection(tenant_id) as conn:
-        return await getattr(compliance_tables, op)(conn, tenant_id=tenant_id, **kwargs)
-
-
-async def _iter_table_rows(
-    connection: Any, schema: str, table: str, tenant_id: UUID, chunk: int = EXPORT_CHUNK_ROWS
-) -> Any:
+async def _iter_entity_rows(connection: Any, schema: str, table: str, tenant_id: UUID) -> Any:
     """Yield pages of one tenant table, keyset-ordered on id."""
     last: UUID | None = None
     while True:
         rows = await connection.fetch(
             "SELECT * FROM "
-            + _qi(schema)
+            + common.qi(schema)
             + "."
-            + _qi(table)
+            + common.qi(table)
             + " WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id > $2::uuid)"
             + " ORDER BY id LIMIT $3",
             tenant_id,
             last,
-            chunk,
+            limits.EXPORT_CHUNK_ROWS,
         )
         if not rows:
             return
@@ -281,53 +152,98 @@ async def _iter_table_rows(
         last = rows[-1]["id"]
 
 
-async def _write_ndjson_file(zf: Any, arcname: str, rows_pages: Any) -> dict[str, Any]:
+async def _fetch_small_table(
+    connection: Any, schema: str, table: str, tenant_id: UUID
+) -> list[dict[str, Any]]:
+    """Read a small id-less table in one bounded query (roles, counters)."""
+    rows = await connection.fetch(
+        "SELECT * FROM "
+        + common.qi(schema)
+        + "."
+        + common.qi(table)
+        + " WHERE tenant_id = $1 LIMIT $2",
+        tenant_id,
+        limits.EXTRA_TABLE_PAGE_ROWS,
+    )
+    return [dict(row) for row in rows]
+
+
+async def _write_ndjson_file(
+    zf: zipfile.ZipFile,
+    arcname: str,
+    rows_pages: Any,
+    types: dict[str, str],
+) -> dict[str, Any]:
     """Stream pages of rows into one ZIP entry; return rows/deleted/sha256."""
     total = 0
     deleted = 0
     with zf.open(arcname, "w", force_zip64=True) as raw:
-        writer = _HashWriter(raw)
+        writer = common.HashWriter(raw)
         async for rows in rows_pages:
             for row in rows:
-                writer.write(_row_to_json(row))
+                mapping = dict(row)
+                writer.write(common.row_to_json(mapping, types))
                 total += 1
-                if "deleted_at" in row and row["deleted_at"] is not None:
+                if mapping.get("deleted_at") is not None:
                     deleted += 1
         digest = writer.hexdigest()
     return {"rows": total, "deleted": deleted, "sha256": digest, "file": arcname}
 
 
-def _export_readme() -> str:
+def _export_readme(excluded: list[dict[str, str]]) -> str:
     """Human-readable format description shipped as ``README.txt``."""
-    return """JustERP tenant export (issue #71, ARCHITECTURE.md section 19)
-=====================================================
-One ZIP per export. Every `*.ndjson` file holds one JSON object per
-line with the row's columns as stored (UUIDs and timestamps as text,
-`deleted_at` set on soft-deleted rows, which are included and marked
-by their `deleted_at` value, never dropped).
+    lines = [
+        "JustERP tenant export (issue #71, ARCHITECTURE.md section 19)",
+        "=====================================================",
+        "One ZIP per export. Every `*.ndjson` file holds one JSON object per",
+        "line with the row's columns as stored: numerics encode as strings",
+        "(exact, never float), arrays stay JSON arrays, `json`/`jsonb`",
+        "columns embed as parsed JSON, UUIDs and timestamps as text,",
+        "binary as base64. Soft-deleted rows are included and marked by",
+        "their `deleted_at` value, never dropped.",
+        "",
+        "- entities/<Entity>.ndjson ... one file per entity table of the modules",
+        "  enabled for the tenant at export time (kernel entities plus enabled",
+        "  modules; parents and child tables each get their own file),",
+        "  keyset-ordered by id.",
+        "- tables/<schema>.<table>.ndjson ... non-entity tenant tables:",
+        "  tenant customizations, module enablement, roles and memberships,",
+        "  counters, invitations, notifications, print logs, transfer jobs,",
+        "  webhook deliveries.",
+        "- audit/change_log.ndjson ... the tenant's audit trail rows",
+        "  (tenant, entity, document, action, JSON diff, actor, timestamp).",
+        "- attachments.ndjson ... metadata of finalized attachments (no storage",
+        "  keys: the blobs live under attachments/files/ and the keys that",
+        "  address them in storage are never exported).",
+        "- attachments/files/<id>_<filename> ... the stored blobs, streamed",
+        "  byte-identical (SHA-256 in the manifest proves it).",
+        "- meta/config-as-code.json ... tenant customizations in the",
+        "  config-as-code format, only when the config_as_code module is",
+        "  enabled for the tenant; otherwise absent (see manifest",
+        "  config_as_code.included).",
+        "- manifest.json ... tenant, created_at, JustERP version, module list",
+        "  and versions, per-table row counts and the SHA-256 of every file,",
+        "  plus the `excluded` list below. Verify with: sha256sum of each",
+        "  extracted file against its entry.",
+        "",
+        "Deliberately NOT exported:",
+    ]
+    for entry in excluded:
+        lines.append("- " + entry["table"] + ": " + entry["reason"])
+    lines += [
+        "",
+        "The export file is deleted after the retention window (default 7 days);",
+        "download links are short-lived (15 minutes) and optionally one-time-use.",
+    ]
+    return "\n".join(lines) + "\n"
 
-- entities/<Entity>.ndjson ... one file per entity table of the modules
-  enabled for the tenant at export time (kernel entities plus enabled
-  modules; parents and child tables each get their own file),
-  keyset-ordered by id.
-- audit/change_log.ndjson ... the tenant's audit trail rows
-  (tenant, entity, document, action, JSON diff, actor, timestamp).
-- attachments.ndjson ... metadata of finalized attachments (no storage
-  keys: the blobs live under attachments/files/ and the keys that
-  address them in storage are never exported).
-- attachments/files/<id>_<filename> ... the stored blobs, streamed
-  byte-identical (SHA-256 in the manifest proves it).
-- meta/config-as-code.json ... tenant customizations (custom fields,
-  layouts, themes, workflows, string overrides) in the config-as-code
-  format, only when the config_as_code module is enabled for the
-  tenant; otherwise absent (see manifest config_as_code.included).
-- manifest.json ... tenant, created_at, JustERP version, module list
-  and versions, per-entity row counts and the SHA-256 of every file.
-  Verify with: sha256sum of each extracted file against its entry.
 
-The export file is deleted after the retention window (default 7 days);
-download links are short-lived (15 minutes) and optionally one-time-use.
-"""
+def _excluded_entries() -> list[dict[str, str]]:
+    """Manifest/README/docs exclusion list (pinned by test)."""
+    return [
+        {"table": schema + "." + table, "reason": reason}
+        for schema, table, reason in EXCLUDED_TABLES
+    ]
 
 
 async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
@@ -343,181 +259,270 @@ async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
     try:
         from dataclasses import asdict, is_dataclass
 
-        from erp_config_as_code.engine import export_tenant
+        config = await engine.tx.connection.fetchval("SELECT 1")
+        _ = config
+        from erp_config_as_code.engine import export_tenant as _export
 
-        config = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
+        payload_config = await _export(engine.tx.connection, tenant_id=tenant_id)
     except Exception as exc:
         return False, None, "config export failed and was skipped: " + str(exc)
-    payload = asdict(config) if is_dataclass(config) else dict(config)
+    payload = asdict(payload_config) if is_dataclass(payload_config) else dict(payload_config)
     return True, payload, "exported with the tenant's enabled config kinds"
 
 
-async def run_full_export(
+async def _export_entities(
+    zf: zipfile.ZipFile,
     engine: Any,
-    job_id: UUID,
+    entities: list[dict[str, Any]],
+    files: dict[str, Any],
+    row_counts: dict[str, Any],
+    progress: Any,
+) -> None:
+    """Stream every enabled entity table (parents and children) into the ZIP."""
+    from erp_compliance import service as _self  # noqa: F401  # chunked iterator below
+
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    for entity in entities:
+        if await progress.cancelled():
+            await progress.cancel()
+            raise ExportCancelled(str(progress.job_id))
+        schema, _, table = str(entity["table_name"]).partition(".")
+        arcname = common.zip_name("entities", str(entity["key"]) + ".ndjson")
+        types = await common.column_types(connection, schema, table)
+        stats = await _write_ndjson_file(
+            zf, arcname, _iter_entity_rows(connection, schema, table, tenant_id), types
+        )
+        stats["table"] = entity["table_name"]
+        files[str(entity["key"])] = stats
+        row_counts[str(entity["key"])] = {"rows": stats["rows"], "deleted": stats["deleted"]}
+        await progress.advanced(row_counts)
+
+
+async def _export_audit(
+    zf: zipfile.ZipFile,
+    engine: Any,
+    files: dict[str, Any],
+    row_counts: dict[str, Any],
+    progress: Any,
+) -> None:
+    """Append the tenant's audit trail (section 19: every entry included)."""
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    if await progress.cancelled():
+        await progress.cancel()
+        raise ExportCancelled(str(progress.job_id))
+    types = await common.column_types(connection, "audit", "change_log")
+    stats = await _write_ndjson_file(
+        zf,
+        "audit/change_log.ndjson",
+        _iter_entity_rows(connection, "audit", "change_log", tenant_id),
+        types,
+    )
+    stats["table"] = "audit.change_log"
+    files["audit.change_log"] = stats
+    row_counts["audit.change_log"] = {"rows": stats["rows"], "deleted": 0}
+    await progress.advanced(row_counts)
+
+
+async def _export_extra_tables(
+    zf: zipfile.ZipFile,
+    engine: Any,
+    files: dict[str, Any],
+    row_counts: dict[str, Any],
+    progress: Any,
+) -> None:
+    """Append the non-entity tenant tables (identity, RBAC, logs, jobs)."""
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    for schema, table in EXTRA_TABLES:
+        if not await table_exists(connection, schema, table):
+            continue
+        if await progress.cancelled():
+            await progress.cancel()
+            raise ExportCancelled(str(progress.job_id))
+        key = schema + "." + table
+        arcname = common.zip_name("tables", key + ".ndjson")
+        types = await common.column_types(connection, schema, table)
+        if "id" in types:
+            pages = _iter_entity_rows(connection, schema, table, tenant_id)
+        else:
+
+            async def _one_page(
+                _connection: Any = connection,
+                _schema: str = schema,
+                _table: str = table,
+                _tenant_id: UUID = tenant_id,
+            ) -> Any:
+                yield await _fetch_small_table(_connection, _schema, _table, _tenant_id)
+
+            pages = _one_page()
+        stats = await _write_ndjson_file(zf, arcname, pages, types)
+        stats["table"] = key
+        files[key] = stats
+        row_counts[key] = {"rows": stats["rows"], "deleted": stats["deleted"]}
+        await progress.advanced(row_counts)
+
+
+async def _export_identity(
+    zf: zipfile.ZipFile,
+    engine: Any,
+    files: dict[str, Any],
+    row_counts: dict[str, Any],
+    progress: Any,
+) -> None:
+    """Append the tenant row itself and its member users (no credentials)."""
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    if await progress.cancelled():
+        await progress.cancel()
+        raise ExportCancelled(str(progress.job_id))
+    tenant_rows = await connection.fetch("SELECT * FROM core.tenant WHERE id = $1", tenant_id)
+    user_rows = await connection.fetch(
+        'SELECT u.* FROM core."user" AS u'
+        " JOIN core.tenant_member AS m ON m.user_id = u.id"
+        " WHERE m.tenant_id = $1",
+        tenant_id,
+    )
+    tenant_types = await common.column_types(connection, "core", "tenant")
+    user_types = await common.column_types(connection, "core", "user")
+
+    async def _tenant_page() -> Any:
+        yield tenant_rows
+
+    async def _user_page() -> Any:
+        yield user_rows
+
+    for key, _schema, _table, pages, types in (
+        ("core.tenant", "core", "tenant", _tenant_page(), tenant_types),
+        ("core.user", "core", "user", _user_page(), user_types),
+    ):
+        arcname = common.zip_name("tables", key + ".ndjson")
+        stats = await _write_ndjson_file(zf, arcname, pages, types)
+        stats["table"] = key
+        files[key] = stats
+        row_counts[key] = {"rows": stats["rows"], "deleted": stats["deleted"]}
+        await progress.advanced(row_counts)
+
+
+class _Progress:
+    """Per-run progress over the side channel (visible to pollers)."""
+
+    def __init__(self, tenant_id: UUID, job_id: UUID, total: int) -> None:
+        self.tenant_id = tenant_id
+        self.job_id = job_id
+        self.total = total
+        self.done = 0
+
+    async def cancelled(self) -> bool:
+        """Whether the tenant cancelled (committed side-channel read)."""
+        return await common.cancel_requested(self.tenant_id, job_id=self.job_id, kind="export")
+
+    async def cancel(self) -> None:
+        """Persist the cancellation."""
+        await common.write_job(self.tenant_id, "cancel_export", job_id=self.job_id)
+
+    async def advanced(self, row_counts: dict[str, Any]) -> None:
+        """Record one more finished file."""
+        self.done += 1
+        async with common.side_connection(self.tenant_id) as conn:
+            await compliance_tables.report_export_progress(
+                conn,
+                tenant_id=self.tenant_id,
+                job_id=self.job_id,
+                done_entities=self.done,
+                row_counts=row_counts,
+            )
+
+
+async def _write_attachments(
+    zf: zipfile.ZipFile,
+    engine: Any,
+    skipped: list[dict[str, Any]],
+    progress: _Progress,
     *,
     s3: Any,
     s3_settings: Any,
-    include_attachments: bool = True,
 ) -> dict[str, Any]:
-    """Run a full-tenant export inline and store the ZIP in S3 (issue #71).
+    """Stream finalized attachment blobs into the ZIP (bounded memory).
 
-    Created by ``POST /compliance/exports`` and executed by
-    ``POST /compliance/exports/{id}/run`` in the request: keyset-paged
-    reads inside the request transaction/RLS stream into a ZIP on local
-    disk (bounded memory), progress and cancellation flow through the side
-    channel between files, and the finished ZIP uploads to the tenant
-    prefix. Raises :class:`ExportCancelled` when the tenant cancels (the
-    job row already says ``cancelled``); any other failure marks the job
-    ``failed`` and re-raises.
+    The metadata file carries everything except ``storage_key``
+    (server-side addressing never leaves the tenant); blobs stream
+    S3 to ZIP off the event loop, never loaded whole. Missing objects are
+    recorded in the manifest and skipped, never fatal; oversized ones
+    are skipped by policy. Cancellation is honored between blobs.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
-    try:
-        job = await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
-    except compliance_tables.ExportJobNotFound as exc:
-        raise errors.NotFound("Unknown export " + str(job_id)) from exc
-    if job["kind"] != "full":
-        raise errors.ValidationError(
-            "Export " + str(job_id) + " is not a full export",
-            field_errors=[{"field": "kind", "message": "expected a full export"}],
-        )
-    if job["status"] == "cancelled":
-        raise ExportCancelled(str(job_id))
-    if job["status"] not in ("queued", "running", "failed"):
-        raise errors.ValidationError(
-            "Export " + str(job_id) + " already finished (status " + str(job["status"]) + ")",
-            field_errors=[{"field": "job", "message": "this export already finished"}],
-        )
-    if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-        await _job_write(tenant_id, "cancel_export", job_id=job_id)
-        raise ExportCancelled(str(job_id))
-
-    entities = await list_export_entities(connection, tenant_id)
-    total_files = len(entities) + 2
-    await _job_write(tenant_id, "start_export", job_id=job_id, total_entities=total_files)
-    row_counts: dict[str, Any] = {}
-    files: dict[str, dict[str, Any]] = {}
-    skipped_attachments: list[dict[str, Any]] = []
-    done = 0
-    with tempfile.TemporaryFile(prefix="compliance-export-") as tmp:
-        try:
-            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                for entity in entities:
-                    if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-                        await _job_write(tenant_id, "cancel_export", job_id=job_id)
-                        raise ExportCancelled(str(job_id))
-                    schema, _, table = str(entity["table_name"]).partition(".")
-                    arcname = _zip_name("entities", str(entity["key"]) + ".ndjson")
-                    stats = await _write_ndjson_file(
-                        zf, arcname, _iter_table_rows(connection, schema, table, tenant_id)
-                    )
-                    files[str(entity["key"])] = {"table": entity["table_name"]}
-                    files[str(entity["key"])].update(stats)
-                    row_counts[str(entity["key"])] = {
-                        "rows": stats["rows"],
-                        "deleted": stats["deleted"],
-                    }
-                    done += 1
-                    await _report_export_progress(
-                        tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
-                    )
-                audit_stats = await _write_ndjson_file(
-                    zf,
-                    "audit/change_log.ndjson",
-                    _iter_table_rows(connection, "audit", "change_log", tenant_id),
-                )
-                files["audit.change_log"] = {"table": "audit.change_log"}
-                files["audit.change_log"].update(audit_stats)
-                row_counts["audit.change_log"] = {"rows": audit_stats["rows"], "deleted": 0}
-                done += 1
-                await _report_export_progress(
-                    tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
-                )
-                if include_attachments:
-                    attachment_stats = await _write_attachments(
-                        zf, engine, skipped_attachments, s3=s3, s3_settings=s3_settings
-                    )
-                else:
-                    attachment_stats = {
-                        "rows": 0,
-                        "sha256": hashlib.sha256(b"").hexdigest(),
-                        "file": "attachments.ndjson",
-                        "blob_bytes": 0,
-                        "blob_sha256": {},
-                    }
-                    with zf.open("attachments.ndjson", "w", force_zip64=True):
-                        pass
-                    skipped_attachments.append(
-                        {"id": "*", "reason": "attachments excluded by request"}
-                    )
-                files["core.attachment"] = {"table": "core.attachment"}
-                files["core.attachment"].update(attachment_stats)
-                row_counts["core.attachment"] = {"rows": attachment_stats["rows"], "deleted": 0}
-                done += 1
-                await _report_export_progress(
-                    tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
-                )
-                included, payload, reason = await _config_as_code_payload(engine, tenant_id)
-                if included:
-                    blob = (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
-                    arcname = "meta/config-as-code.json"
-                    with zf.open(arcname, "w", force_zip64=True) as dest:
-                        dest.write(blob)
-                    files["meta.config-as-code"] = {
-                        "sha256": hashlib.sha256(blob).hexdigest(),
-                        "rows": len(payload.get("kinds", {})),
-                        "file": arcname,
-                    }
-                versions = await installed_module_versions(connection)
-                modules = [{"name": "core", "version": platform_version()}]
-                for module in sorted({str(item["module"]) for item in entities} - {"core"}):
-                    modules.append({"name": module, "version": versions.get(module, "unknown")})
-                manifest = {
-                    "format": "justerp-tenant-export",
-                    "format_version": 1,
-                    "tenant": str(tenant_id),
-                    "created_at": datetime.now(UTC).isoformat(),
-                    "justerp_version": platform_version(),
-                    "modules": modules,
-                    "entities": files,
-                    "attachments_skipped": skipped_attachments,
-                    "config_as_code": {"included": included, "reason": reason},
-                    "row_counts": row_counts,
-                }
-                manifest_blob = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
-                with zf.open("manifest.json", "w") as dest:
-                    dest.write(manifest_blob)
-                with zf.open("README.txt", "w") as dest:
-                    dest.write(_export_readme().encode("utf-8"))
-            file_size = _temp_size(tmp)
-            file_sha256 = _temp_sha256(tmp)
-            key = export_storage_key(tenant_id, job_id)
-            _require_storage(s3_settings)
-            tmp.seek(0)
-            s3.put_object(
-                Bucket=s3_settings.bucket, Key=key, Body=tmp, ContentType="application/zip"
-            )
-            await _job_write(
+    types = await common.column_types(connection, "core", "attachment")
+    count = 0
+    blob_bytes = 0
+    blob_digests: dict[str, str] = {}
+    meta_arcname = "attachments.ndjson"
+    with zf.open(meta_arcname, "w", force_zip64=True) as raw:
+        writer = common.HashWriter(raw)
+        last: UUID | None = None
+        while True:
+            page = await connection.fetch(
+                "SELECT id, parent_entity, parent_id, filename, content_type,"
+                " size_bytes, checksum_sha256, created_at"
+                " FROM core.attachment"
+                " WHERE tenant_id = $1 AND status = 'attached'"
+                " AND ($2::uuid IS NULL OR id > $2::uuid)"
+                " ORDER BY id LIMIT 200",
                 tenant_id,
-                "finish_export",
-                job_id=job_id,
-                row_counts=row_counts,
-                manifest=dict(manifest, **{"file": key, "size": file_size, "sha256": file_sha256}),
-                storage_key=key,
-                result_data=None,
-                result_name=None,
-                file_size=file_size,
-                file_sha256=file_sha256,
+                last,
             )
-            return await compliance_tables.get_export(
-                connection, tenant_id=tenant_id, job_id=job_id
+            if not page:
+                break
+            for row in page:
+                mapping = dict(row)
+                writer.write(common.row_to_json(mapping, types))
+                count += 1
+            last = page[-1]["id"]
+        meta_digest = writer.hexdigest()
+    if count and await progress.cancelled():
+        await progress.cancel()
+        raise ExportCancelled(str(progress.job_id))
+    if count:
+        rows = await connection.fetch(
+            "SELECT id, parent_entity, parent_id, filename, size_bytes, storage_key"
+            " FROM core.attachment"
+            " WHERE tenant_id = $1 AND status = 'attached'"
+            " ORDER BY created_at, id",
+            tenant_id,
+        )
+        for row in rows:
+            if await progress.cancelled():
+                await progress.cancel()
+                raise ExportCancelled(str(progress.job_id))
+            size = int(row["size_bytes"] or 0)
+            if size > limits.MAX_ATTACHMENT_BYTES:
+                skipped.append(
+                    {"id": str(row["id"]), "reason": str(size) + " bytes exceed the export cap"}
+                )
+                continue
+            arcname = common.zip_name(
+                "attachments", "files", str(row["id"]) + "_" + str(row["filename"] or "file")
             )
-        except ExportCancelled:
-            raise
-        except Exception as exc:
-            await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
-            raise
+            try:
+                digest = await common.stream_blob_to_zip(
+                    s3, s3_settings.bucket, str(row["storage_key"]), zf, arcname
+                )
+            except Exception as exc:
+                skipped.append(
+                    {"id": str(row["id"]), "reason": "unreadable in storage: " + str(exc)}
+                )
+                continue
+            blob_digests[str(row["id"])] = digest
+            blob_bytes += size
+    return {
+        "rows": count,
+        "sha256": meta_digest,
+        "file": meta_arcname,
+        "blob_bytes": blob_bytes,
+        "blob_sha256": blob_digests,
+    }
 
 
 def _temp_size(tmp: Any) -> int:
@@ -526,6 +531,35 @@ def _temp_size(tmp: Any) -> int:
     size = tmp.tell()
     tmp.seek(0)
     return size
+
+
+async def _check_size_cap(tmp: Any) -> None:
+    """Abort the export when the ZIP outgrows the configured ceiling."""
+    size = await asyncio.to_thread(_temp_size, tmp)
+    if size > limits.MAX_EXPORT_BYTES:
+        raise errors.ValidationError(
+            "Export exceeds the size cap of " + str(limits.MAX_EXPORT_BYTES) + " bytes;"
+            " narrow the tenant data or raise COMPLIANCE_MAX_EXPORT_BYTES",
+            field_errors=[{"field": "export", "message": "export is too large"}],
+        )
+
+
+async def _finalize_zip(
+    tmp: Any,
+    manifest: dict[str, Any],
+    excluded: list[dict[str, str]],
+) -> None:
+    """Append the manifest and README (manifest hashes every file above)."""
+    manifest_blob = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+    readme_blob = _export_readme(excluded).encode("utf-8")
+    await asyncio.to_thread(_append_final_files, tmp, manifest_blob, readme_blob)
+
+
+def _append_final_files(tmp: Any, manifest_blob: bytes, readme_blob: bytes) -> None:
+    """Blocking ZIP appends (always called in a thread)."""
+    with zipfile.ZipFile(tmp, "a", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("manifest.json", manifest_blob)
+        zf.writestr("README.txt", readme_blob)
 
 
 def _temp_sha256(tmp: Any) -> str:
@@ -550,132 +584,156 @@ def _require_storage(s3_settings: Any) -> None:
         )
 
 
-async def _write_attachments(
-    zf: Any,
+async def _load_job(connection: Any, tenant_id: UUID, job_id: UUID, kind: str) -> dict[str, Any]:
+    """Fetch the job or raise 404; reject wrong kinds and finished runs."""
+    try:
+        job = await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
+    except compliance_tables.ExportJobNotFound as exc:
+        raise errors.NotFound("Unknown export " + str(job_id)) from exc
+    if job["kind"] != kind:
+        raise errors.ValidationError(
+            "Export " + str(job_id) + " is not a " + kind + " export",
+            field_errors=[{"field": "kind", "message": "expected a " + kind + " export"}],
+        )
+    if job["status"] == "cancelled":
+        raise ExportCancelled(str(job_id))
+    if job["status"] not in ("queued", "running", "failed"):
+        raise errors.ValidationError(
+            "Export " + str(job_id) + " already finished (status " + str(job["status"]) + ")",
+            field_errors=[{"field": "job", "message": "this export already finished"}],
+        )
+    return job
+
+
+async def run_full_export(
     engine: Any,
-    skipped: list[dict[str, Any]],
+    job_id: UUID,
     *,
     s3: Any,
     s3_settings: Any,
+    include_attachments: bool = True,
 ) -> dict[str, Any]:
-    """Stream finalized attachment blobs into the ZIP (bounded memory).
+    """Run a full-tenant export inline and store the ZIP in S3 (issue #71).
 
-    The metadata file carries everything except ``storage_key``
-    (server-side addressing never leaves the tenant); blobs stream
-    S3 to ZIP in 64 KiB chunks, never loaded whole. Missing objects are
-    recorded in the manifest and skipped, never fatal; oversized ones
-    are skipped by policy.
+    Created by ``POST /compliance/exports`` and executed by
+    ``POST /compliance/exports/{id}/run`` in the request: keyset-paged
+    reads inside the request transaction/RLS stream into a ZIP on local
+    disk (bounded memory), progress and cancellation flow through the side
+    channel between files, and the finished ZIP uploads to the tenant
+    prefix. Raises :class:`ExportCancelled` when the tenant cancels (the
+    job row already says ``cancelled``); any other failure marks the job
+    ``failed`` and re-raises.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
-    settings = s3_settings
-    count = 0
-    blob_bytes = 0
-    blob_digests: dict[str, str] = {}
-    meta_arcname = "attachments.ndjson"
-    with zf.open(meta_arcname, "w", force_zip64=True) as raw:
-        writer = _HashWriter(raw)
-        last: UUID | None = None
-        while True:
-            page = await connection.fetch(
-                "SELECT id, parent_entity, parent_id, filename, content_type,"
-                " size_bytes, checksum_sha256, created_at"
-                " FROM core.attachment"
-                " WHERE tenant_id = $1 AND status = 'attached'"
-                " AND ($2::uuid IS NULL OR id > $2::uuid)"
-                " ORDER BY id LIMIT 200",
+    await _load_job(connection, tenant_id, job_id, "full")
+    if await common.cancel_requested(tenant_id, job_id=job_id, kind="export"):
+        await common.write_job(tenant_id, "cancel_export", job_id=job_id)
+        raise ExportCancelled(str(job_id))
+
+    entities = await list_export_entities(connection, tenant_id)
+    total_files = len(entities) + 2
+    for schema, table in EXTRA_TABLES:
+        if await table_exists(connection, schema, table):
+            total_files += 1
+    total_files += 2  # identity tables (tenant row + member users)
+    await common.write_job(tenant_id, "start_export", job_id=job_id, total_entities=total_files)
+    progress = _Progress(tenant_id, job_id, total_files)
+    row_counts: dict[str, Any] = {}
+    files: dict[str, dict[str, Any]] = {}
+    skipped_attachments: list[dict[str, Any]] = []
+    try:
+        with tempfile.TemporaryFile(prefix="compliance-export-") as tmp:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                await _export_entities(zf, engine, entities, files, row_counts, progress)
+                await _check_size_cap(tmp)
+                await _export_audit(zf, engine, files, row_counts, progress)
+                await _check_size_cap(tmp)
+                await _export_extra_tables(zf, engine, files, row_counts, progress)
+                await _check_size_cap(tmp)
+                await _export_identity(zf, engine, files, row_counts, progress)
+                if include_attachments:
+                    stats = await _write_attachments(
+                        zf, engine, skipped_attachments, progress, s3=s3, s3_settings=s3_settings
+                    )
+                else:
+                    with zf.open("attachments.ndjson", "w", force_zip64=True):
+                        pass
+                    stats = {
+                        "rows": 0,
+                        "sha256": hashlib.sha256(b"").hexdigest(),
+                        "file": "attachments.ndjson",
+                        "blob_bytes": 0,
+                        "blob_sha256": {},
+                    }
+                    skipped_attachments.append(
+                        {"id": "*", "reason": "attachments excluded by request"}
+                    )
+                stats["table"] = "core.attachment"
+                files["core.attachment"] = stats
+                row_counts["core.attachment"] = {"rows": stats["rows"], "deleted": 0}
+                await progress.advanced(row_counts)
+                await _check_size_cap(tmp)
+                included, payload, reason = await _config_as_code_payload(engine, tenant_id)
+                if included:
+                    blob = (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
+                    arcname = "meta/config-as-code.json"
+                    with zf.open(arcname, "w", force_zip64=True) as dest:
+                        dest.write(blob)
+                    files["meta.config-as-code"] = {
+                        "sha256": hashlib.sha256(blob).hexdigest(),
+                        "rows": len(payload.get("kinds", {})),
+                        "file": arcname,
+                    }
+                versions = await installed_module_versions(connection)
+                modules = [{"name": "core", "version": common.platform_version()}]
+                for module in sorted({str(item["module"]) for item in entities} - {"core"}):
+                    modules.append({"name": module, "version": versions.get(module, "unknown")})
+                excluded = _excluded_entries()
+                manifest = {
+                    "format": "justerp-tenant-export",
+                    "format_version": 1,
+                    "tenant": str(tenant_id),
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "justerp_version": common.platform_version(),
+                    "modules": modules,
+                    "entities": files,
+                    "attachments_skipped": skipped_attachments,
+                    "config_as_code": {"included": included, "reason": reason},
+                    "excluded": excluded,
+                    "row_counts": row_counts,
+                }
+            await _finalize_zip(tmp, manifest, excluded)
+            file_size = await asyncio.to_thread(_temp_size, tmp)
+            if file_size > limits.MAX_EXPORT_BYTES:
+                raise errors.ValidationError(
+                    "Export exceeds the size cap: narrow the tenant data",
+                    field_errors=[{"field": "export", "message": "export is too large"}],
+                )
+            file_sha256 = await asyncio.to_thread(_temp_sha256, tmp)
+            key = common.export_storage_key(tenant_id, job_id)
+            _require_storage(s3_settings)
+            await common.upload_fileobj(s3, s3_settings.bucket, key, tmp, "application/zip")
+            await common.write_job(
                 tenant_id,
-                last,
+                "finish_export",
+                job_id=job_id,
+                row_counts=row_counts,
+                manifest=dict(manifest, **{"file": key, "size": file_size, "sha256": file_sha256}),
+                storage_key=key,
+                result_data=None,
+                result_name=None,
+                file_size=file_size,
+                file_sha256=file_sha256,
             )
-            if not page:
-                break
-            for row in page:
-                writer.write(_row_to_json(row))
-                count += 1
-            last = page[-1]["id"]
-        meta_digest = writer.hexdigest()
-    if count:
-        client = s3
-        rows = await connection.fetch(
-            "SELECT id, parent_entity, parent_id, filename, size_bytes, storage_key"
-            " FROM core.attachment"
-            " WHERE tenant_id = $1 AND status = 'attached'"
-            " ORDER BY created_at, id",
-            tenant_id,
-        )
-        for row in rows:
-            size = int(row["size_bytes"] or 0)
-            if size > MAX_ATTACHMENT_BYTES:
-                skipped.append(
-                    {"id": str(row["id"]), "reason": str(size) + " bytes exceed the export cap"}
-                )
-                continue
-            arcname = _zip_name(
-                "attachments", "files", str(row["id"]) + "_" + str(row["filename"] or "file")
+            return await compliance_tables.get_export(
+                connection, tenant_id=tenant_id, job_id=job_id
             )
-            try:
-                response = client.get_object(Bucket=settings.bucket, Key=row["storage_key"])
-                body = response["Body"]
-                digest = hashlib.sha256()
-                with zf.open(arcname, "w", force_zip64=True) as dest:
-                    while True:
-                        chunk = body.read(_STREAM_CHUNK)
-                        if not chunk:
-                            break
-                        if isinstance(chunk, str):
-                            chunk = chunk.encode("utf-8")
-                        digest.update(chunk)
-                        dest.write(chunk)
-                blob_digests[str(row["id"])] = digest.hexdigest()
-                blob_bytes += size
-            except Exception as exc:
-                skipped.append(
-                    {"id": str(row["id"]), "reason": "unreadable in storage: " + str(exc)}
-                )
-    return {
-        "rows": count,
-        "sha256": meta_digest,
-        "file": meta_arcname,
-        "blob_bytes": blob_bytes,
-        "blob_sha256": blob_digests,
-    }
-
-
-async def _link_targets(connection: Any, tenant_id: UUID, entity_key: str) -> list:
-    """Entities with a ``link`` field targeting ``entity_key`` (one hop).
-
-    Read from the entity ``definition`` JSON of the tenant's enabled
-    modules (kernel included) -- the metadata link graph, never guessed.
-    Child tables are covered separately through their parent's ``table``
-    fields, so ``table``-typed fields are excluded here.
-    """
-    rows = await connection.fetch(
-        "SELECT e.key, e.definition FROM meta.entity AS e"
-        " WHERE e.is_active"
-        " AND (e.module = 'core' OR e.module IN ("
-        "   SELECT module FROM meta.tenant_module"
-        "   WHERE tenant_id = $1 AND state = 'enabled'))",
-        tenant_id,
-    )
-    targets: list = []
-    for row in rows:
-        if str(row["key"]) == entity_key:
-            continue
-        try:
-            raw = row["definition"]
-            definition = json.loads(raw) if isinstance(raw, str) else dict(raw)
-        except (json.JSONDecodeError, ValueError, TypeError):
-            continue
-        fields = definition.get("fields", [])
-        if not isinstance(fields, list):
-            continue
-        for field in fields:
-            if not isinstance(field, dict):
-                continue
-            if field.get("type") == "link" and field.get("target") == entity_key:
-                targets.append({"entity": str(row["key"]), "field": str(field.get("name"))})
-    targets.sort(key=lambda item: (item["entity"], item["field"]))
-    return targets
+    except ExportCancelled:
+        raise
+    except Exception as exc:
+        await common.write_job(tenant_id, "fail_export", job_id=job_id, error=str(exc))
+        raise
 
 
 async def run_subject_export(
@@ -691,130 +749,171 @@ async def run_subject_export(
     foreign-tenant id reads as 404 and field permissions apply; rows that
     link to it page through the list endpoint with the caller's grants,
     record rules and field levels. Child rows ride with the document (raw
-    SQL under RLS, like the full export). The JSON fits on the job row
-    (bounded); larger histories belong to a full export.
+    SQL under RLS, like the full export). Sizes accumulate per section so
+    an oversized history aborts before the 10 MB cap is hit.
     """
-    from erp_api.resource.read import list_documents, read_document
-    from erp_core.metadata.compiler import get_compiled_entity, sql_column_map
+    from erp_api.resource.read import read_document
 
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
+    await _load_job(connection, tenant_id, job_id, "subject")
+    await common.write_job(tenant_id, "start_export", job_id=job_id, total_entities=1)
     try:
-        job = await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
-    except compliance_tables.ExportJobNotFound as exc:
-        raise errors.NotFound("Unknown export " + str(job_id)) from exc
-    if job["kind"] != "subject":
-        raise errors.ValidationError(
-            "Export " + str(job_id) + " is not a data-subject export",
-            field_errors=[{"field": "kind", "message": "expected a subject export"}],
-        )
-    if job["status"] not in ("queued", "running", "failed"):
-        raise errors.ValidationError(
-            "Export " + str(job_id) + " already finished (status " + str(job["status"]) + ")",
-            field_errors=[{"field": "job", "message": "this export already finished"}],
-        )
-    await _job_write(tenant_id, "start_export", job_id=job_id, total_entities=1)
-    try:
-        if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-            await _job_write(tenant_id, "cancel_export", job_id=job_id)
+        if await common.cancel_requested(tenant_id, job_id=job_id, kind="export"):
+            await common.write_job(tenant_id, "cancel_export", job_id=job_id)
             raise ExportCancelled(str(job_id))
         document = await read_document(engine, entity_key, document_id)
-        compiled, _ = await get_compiled_entity(
-            engine.tx, tenant_id=tenant_id, entity_key=entity_key
-        )
-        children_map = sql_column_map(compiled)["children"]
-        children: dict[str, Any] = {}
-        for field_name, child_key in children_map.items():
-            child_compiled, _ = await get_compiled_entity(
-                engine.tx, tenant_id=tenant_id, entity_key=str(child_key)
-            )
-            schema, _, table = child_compiled.table.partition(".")
-            rows = await connection.fetch(
-                "SELECT * FROM "
-                + _qi(schema)
-                + "."
-                + _qi(table)
-                + " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
-                + " AND deleted_at IS NULL ORDER BY idx, id",
-                tenant_id,
-                document_id,
-                field_name,
-            )
-            children[str(child_key)] = [
-                {key: _jsonable(value) for key, value in dict(child).items()} for child in rows
-            ]
-        linked: dict[str, Any] = {}
-        for target in await _link_targets(connection, tenant_id, entity_key):
-            items: list[Any] = []
-            cursor: str | None = None
-            while True:
-                page = await list_documents(
-                    engine,
-                    target["entity"],
-                    filters=json.dumps(
-                        {"field": target["field"], "op": "=", "value": str(document_id)}
-                    ),
-                    fields=None,
-                    order_by=None,
-                    limit=200,
-                    cursor=cursor,
-                )
-                items.extend(page["items"])
-                cursor = page["next_cursor"]
-                if cursor is None:
-                    break
-            linked[target["entity"] + "#" + target["field"]] = items
-        payload = {
-            "format": "justerp-subject-export",
-            "format_version": 1,
-            "subject": {"entity": entity_key, "id": str(document_id)},
-            "exported_at": datetime.now(UTC).isoformat(),
-            "justerp_version": platform_version(),
-            "document": {key: _jsonable(value) for key, value in document.items()},
-            "children": children,
-            "linked": linked,
-        }
-        blob = (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
-        if len(blob) > SUBJECT_INLINE_MAX_BYTES:
-            raise errors.ValidationError(
-                "Subject export is "
-                + str(len(blob))
-                + " bytes (cap "
-                + str(SUBJECT_INLINE_MAX_BYTES)
-                + "): run a full tenant export instead",
-                field_errors=[{"field": "scope", "message": "subject history is too large"}],
-            )
+        compiled = await _subject_compiled(engine, entity_key)
+        children = await _subject_children(engine, compiled, document_id)
+        linked, skipped_entities = await _subject_linked(engine, entity_key, document_id)
         row_counts = {entity_key: 1}
         for key, items in children.items():
             row_counts[key] = len(items)
         for key, items in linked.items():
             row_counts[key] = len(items)
-        name = _sanitize_segment("subject-" + entity_key + "-" + str(document_id) + ".json")
+        name = common.sanitize_segment("subject-" + entity_key + "-" + str(document_id) + ".json")
+        payload = _subject_payload(entity_key, document_id, document, children, linked)
         manifest = {
             "format": "justerp-subject-export",
             "format_version": 1,
             "tenant": str(tenant_id),
             "created_at": datetime.now(UTC).isoformat(),
-            "justerp_version": platform_version(),
+            "justerp_version": common.platform_version(),
             "subject": {"entity": entity_key, "id": str(document_id)},
             "row_counts": row_counts,
-            "sha256": hashlib.sha256(blob).hexdigest(),
+            "sha256": hashlib.sha256(payload).hexdigest(),
+            "skipped_entities": skipped_entities,
         }
-        await _job_write(
+        await common.write_job(
             tenant_id,
             "finish_export",
             job_id=job_id,
             row_counts=row_counts,
             manifest=manifest,
             storage_key=None,
-            result_data=blob,
+            result_data=payload,
             result_name=name,
-            file_size=len(blob),
+            file_size=len(payload),
             file_sha256=manifest["sha256"],
         )
         return await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
     except ExportCancelled:
         raise
     except Exception as exc:
-        await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
+        await common.write_job(tenant_id, "fail_export", job_id=job_id, error=str(exc))
         raise
+
+
+async def _subject_compiled(engine: Any, entity_key: str) -> Any:
+    """Compiled metadata for the subject root (404 for unknown entities)."""
+    from erp_core.metadata.compiler import get_compiled_entity
+
+    try:
+        compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+        )
+    except errors.NotFound as exc:
+        raise errors.NotFound("Unknown entity " + entity_key) from exc
+    return compiled
+
+
+async def _subject_children(engine: Any, compiled: Any, document_id: UUID) -> dict[str, Any]:
+    """Child rows of the subject, keyed by child entity."""
+    from erp_core.metadata.compiler import get_compiled_entity, sql_column_map
+
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    children: dict[str, Any] = {}
+    for field_name, child_key in sql_column_map(compiled)["children"].items():
+        child_compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=tenant_id, entity_key=str(child_key)
+        )
+        schema, _, table = child_compiled.table.partition(".")
+        rows = await common.fetch_child_rows(
+            connection,
+            tenant_id,
+            schema=schema,
+            table=table,
+            parent_id=document_id,
+            parent_field=field_name,
+        )
+        items = [{key: common.jsonable(value, None) for key, value in row.items()} for row in rows]
+        children[str(child_key)] = _check_section_size(items)
+    return children
+
+
+async def _subject_linked(
+    engine: Any, entity_key: str, document_id: UUID
+) -> tuple[dict[str, Any], list[str]]:
+    """Rows that link to the subject, permission-checked as the caller.
+
+    Entities the caller may not read contribute nothing: they are
+    skipped (and named in the manifest) instead of failing the export.
+    """
+    import json as _json
+
+    linked: dict[str, Any] = {}
+    skipped: list[str] = []
+    for target in await common.link_targets(engine, entity_key):
+        try:
+            items: list[Any] = []
+            async for page in common.paged_list(
+                engine,
+                target.entity,
+                filters=_json.dumps(
+                    {"field": target.field, "op": "=", "value": str(document_id)}
+                ),
+                fields=None,
+            ):
+                items.extend(page)
+        except (errors.NotFound, errors.PermissionDenied):
+            skipped.append(target.entity)
+            continue
+        linked[target.entity + "#" + target.field] = _check_section_size(items)
+    return linked, skipped
+
+
+def _check_section_size(items: list[Any]) -> list[Any]:
+    """Abort an oversized subject history before the inline cap is hit."""
+    blob = (json.dumps(items, sort_keys=True, default=str) + "\n").encode("utf-8")
+    if len(blob) > limits.SUBJECT_INLINE_MAX_BYTES:
+        raise errors.ValidationError(
+            "Subject export is "
+            + str(len(blob))
+            + " bytes (cap "
+            + str(limits.SUBJECT_INLINE_MAX_BYTES)
+            + "): run a full tenant export instead",
+            field_errors=[{"field": "scope", "message": "subject history is too large"}],
+        )
+    return items
+
+
+def _subject_payload(
+    entity_key: str,
+    document_id: UUID,
+    document: dict[str, Any],
+    children: dict[str, Any],
+    linked: dict[str, Any],
+) -> bytes:
+    """Assemble, size-check and encode the subject JSON."""
+    payload = {
+        "format": "justerp-subject-export",
+        "format_version": 1,
+        "subject": {"entity": entity_key, "id": str(document_id)},
+        "exported_at": datetime.now(UTC).isoformat(),
+        "justerp_version": common.platform_version(),
+        "document": {key: common.jsonable(value, None) for key, value in document.items()},
+        "children": children,
+        "linked": linked,
+    }
+    blob = (json.dumps(payload, sort_keys=True, indent=2, default=str) + "\n").encode("utf-8")
+    if len(blob) > limits.SUBJECT_INLINE_MAX_BYTES:
+        raise errors.ValidationError(
+            "Subject export is "
+            + str(len(blob))
+            + " bytes (cap "
+            + str(limits.SUBJECT_INLINE_MAX_BYTES)
+            + "): run a full tenant export instead",
+            field_errors=[{"field": "scope", "message": "subject history is too large"}],
+        )
+    return blob

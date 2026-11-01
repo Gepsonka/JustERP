@@ -1,26 +1,33 @@
 """Personal data anonymization: dry-run preview plus irreversible execute (issue #71).
 
-Anonymization replaces every ``personal_data`` field value in scope with a
-type-aware, non-reversible placeholder (fixed markers, never a hash of the
-original -- low-entropy values like phone numbers must not be
-brute-forceable), then scrubs the same values from ``audit.change_log``
-JSON diffs (the version history reads from the audit trail: no separate
-store exists). Search indexes need no scrubbing: the platform keeps none
-for these fields (no FTS columns, no stored title or activity caches --
-versions and the timeline derive from the audit trail). Out of scope and
-listed in the operator docs: notification deliveries, print-job snapshots
-and rendered PDFs, outbox event payloads, comment and free-text bodies,
-and attachments unless explicitly requested.
+Anonymization replaces every ``personal_data`` value in scope with a
+type-aware, non-reversible placeholder, then scrubs the same values from
+``audit.change_log`` JSON diffs (the version history reads from the audit
+trail: no separate store exists). Search indexes need no scrubbing: the
+platform keeps none for these fields (no FTS columns, no stored title or
+activity caches -- versions and the timeline derive from the audit
+trail). Out of scope and listed in the operator docs: notification
+deliveries, print-job snapshots and rendered PDFs, outbox event payloads,
+comment and free-text bodies, earlier exports until retention, transfer
+job payloads, webhook delivery logs, and attachments unless explicitly
+requested.
 
 Immutability (section 19): submitted documents and ledger entries are
 protected by triggers; the anonymization path is the ONLY exception -- a
-transaction-local ``app.anonymize_entity`` GUC the trigger honours
+transaction-local ``app.anonymize_entity`` setting the triggers honour
 solely for ``personal_data`` columns and custom keys (platform migration
-0056), set here only after the Tenant Admin check in the API layer. Every
-other column of a submitted document stays immutable during the run
-(ledger amounts included), proven by the pgTAP suite. Every execution is
-audited in the append-only ``app.anonymize_entity_log`` (who, when,
-scope, entity, counts, field NAMES -- never values).
+0056), set here only after the Tenant Admin check in the API layer. The
+service writes a unique random marker per row for unique or required
+fields (nullable fields become NULL, which never collides), so unique
+indexes can never abort a run. Every other column of a submitted
+document stays immutable during the run (ledger amounts included),
+proven by the pgTAP suite. Every execution is audited in the append-only
+``compliance.anonymization_log`` (who, when, scope shape, entity,
+counts, field NAMES -- never values).
+
+Scopes store only the filter SHAPE (fields and operators, never values),
+so a personal value used to select rows can never end up permanently in
+a job or log row.
 
 Irreversible means irreversible: no soft-delete, no undo. The test suite
 proves the original value is unrecoverable from the row, the audit diffs
@@ -29,26 +36,24 @@ and the version history.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
+import re
+import secrets
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.db import EngineConnection
 
+from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
-from erp_compliance.service import (
-    _cancel_requested,
-    _job_write,
-    _link_targets,
-    _qi,
-    list_export_entities,
-)
 
 __all__ = [
+    "REDACTED_TEXT",
     "AnonymizationCancelled",
     "build_preview",
     "execute_run",
@@ -58,33 +63,69 @@ __all__ = [
 #: Fixed marker for text-like personal values (never a hash of the original).
 REDACTED_TEXT: Final = "[redacted]"
 
-#: How many ids resolve per page while enumerating a scope.
-_SCOPE_PAGE: Final = 200
-
-#: Preview tokens live 30 minutes; execute re-verifies the preview anyway.
-PREVIEW_TTL_MINUTES: Final = 30
+AnonymizeKind = Literal["document", "entity", "subject"]
 
 
 class AnonymizationCancelled(RuntimeError):
     """The tenant cancelled the run between entities (status persisted)."""
 
 
+@dataclass(frozen=True)
+class PersonalColumn:
+    """One personal column field and its per-row placeholder."""
+
+    name: str
+    placeholder: common.Placeholder
+
+
+@dataclass(frozen=True)
+class PersonalCustom:
+    """One personal custom key and its per-row placeholder."""
+
+    name: str
+    placeholder: common.Placeholder
+
+
+@dataclass(frozen=True)
+class EntityPersonals:
+    """Everything anonymizable on one entity: columns, custom keys, skips."""
+
+    schema: str
+    table: str
+    columns: tuple[PersonalColumn, ...]
+    custom: tuple[PersonalCustom, ...]
+    skipped: tuple[str, ...]
+
+
 def placeholder_for(
-    field_type: str, *, nullable: bool, options: dict[str, Any] | None
-) -> tuple[Any, bool]:
+    field_type: str,
+    *,
+    nullable: bool,
+    unique: bool,
+    options: dict[str, Any] | None,
+    salt: str = "",
+) -> tuple[common.Placeholder, bool]:
     """Type-aware, non-reversible placeholder for one personal field.
 
-    Returns ``(value, skipped)``: fixed markers per type (never derived
-    from the original, so low-entropy values cannot be brute-forced back),
-    ``None`` for nullable fields where the absence of a value is the
-    cleanest redaction. ``skipped`` is True when the field cannot be
+    Returns ``(value, skipped)``. Nullable fields become NULL (which never
+    collides, not even under a unique index). Non-nullable fields on a
+    unique column -- or required fields whose fixed marker could collide
+    with a sibling row -- get a unique random marker per row (never
+    derived from the original, so low-entropy values cannot be
+    brute-forced back). ``skipped`` is True when the field cannot be
     replaced safely (relations that must stay non-null, virtual fields):
     the run reports those instead of breaking referential integrity.
     """
     options = options or {}
+    if nullable:
+        return None, False
     if field_type in ("data", "text", "long_text", "rich_text", "email"):
+        if unique:
+            return "redacted-" + (salt or secrets.token_hex(4)), False
         return REDACTED_TEXT, False
     if field_type in ("int", "decimal", "currency", "percent", "quantity"):
+        if unique:
+            return int.from_bytes(secrets.token_bytes(8), "big") % 10**12, False
         return 0, False
     if field_type == "check":
         return False, False
@@ -95,25 +136,82 @@ def placeholder_for(
     if field_type == "time":
         return time(0, 0), False
     if field_type == "select":
-        if nullable:
-            return None, False
         choices = options.get("choices")
         if isinstance(choices, list) and choices:
+            if unique:
+                index = int((salt or secrets.token_hex(4)), 16) % len(choices)
+                return choices[index], False
             return choices[0], False
+        if unique:
+            return "redacted-" + (salt or secrets.token_hex(4)), False
         return REDACTED_TEXT, False
     if field_type == "multi_select":
-        if nullable:
-            return None, False
         return [], False
     if field_type in ("link", "dynamic_link"):
-        if nullable:
-            return None, False
         return None, True
     if field_type == "json":
-        if nullable:
-            return None, False
+        if unique:
+            return "redacted-" + (salt or secrets.token_hex(4)), False
         return REDACTED_TEXT, False
     return None, True
+
+
+def _value_type_name(value: Any) -> str:
+    """JSON type name of a filter value (shape only, never the value)."""
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    if isinstance(value, list):
+        return "array"
+    return "object"
+
+
+def _sanitize_filter_shape(node: Any) -> Any:
+    """Filter DSL with every ``value`` replaced by its type name."""
+    if isinstance(node, list):
+        return [_sanitize_filter_shape(item) for item in node]
+    if not isinstance(node, dict):
+        return node
+    shape: dict[str, Any] = {}
+    for key, item in node.items():
+        if key == "value":
+            shape["value_type"] = _value_type_name(item)
+        else:
+            shape[key] = _sanitize_filter_shape(item)
+    return shape
+
+
+def sanitize_scope(scope: dict[str, Any]) -> dict[str, Any]:
+    """Scope safe for permanent storage: filter shape only, never values.
+
+    ``kind``, ``entity``, ``document_id`` and ``include_attachments`` pass
+    through (surrogate ids are not personal data); ``filters`` keeps the
+    fields and operators with every value replaced by its type name, so a
+    personal value used to select rows can never sit in a job or log row.
+    """
+    clean: dict[str, Any] = {
+        "kind": scope.get("kind"),
+        "entity": scope.get("entity"),
+        "include_attachments": bool(scope.get("include_attachments", False)),
+    }
+    if scope.get("document_id") is not None:
+        clean["document_id"] = str(scope["document_id"])
+    if scope.get("filters") is not None:
+        raw = scope["filters"]
+        try:
+            parsed = json.loads(raw) if isinstance(raw, str) else raw
+        except (json.JSONDecodeError, ValueError, TypeError) as exc:
+            raise errors.ValidationError(
+                "Invalid filters for anonymization scope",
+                field_errors=[{"field": "filters", "message": "must be a filter DSL string"}],
+            ) from exc
+        clean["filters"] = _sanitize_filter_shape(parsed)
+    return clean
 
 
 def _confirmation_phrase(total_rows: int) -> str:
@@ -122,31 +220,82 @@ def _confirmation_phrase(total_rows: int) -> str:
     return "ANONYMIZE " + str(total_rows) + " " + unit
 
 
-def _canonical_preview(scope: dict[str, Any], counts: dict[str, Any]) -> str:
+def _canonical_preview(
+    scope: dict[str, Any], counts: dict[str, Any], ids: dict[str, list[str]]
+) -> str:
     """Canonical preview rendering the execute hash binds to."""
-    return json.dumps({"scope": scope, "counts": counts}, sort_keys=True, separators=(",", ":"))
+    return json.dumps(
+        {"scope": scope, "counts": counts, "ids": ids},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
 
 
-def _preview_hash(scope: dict[str, Any], counts: dict[str, Any]) -> str:
+def _preview_hash(scope: dict[str, Any], counts: dict[str, Any], ids: dict[str, list[str]]) -> str:
     """Content hash tying the execute confirmation to one exact preview."""
-    return hashlib.sha256(_canonical_preview(scope, counts).encode("utf-8")).hexdigest()
+    return hashlib.sha256(_canonical_preview(scope, counts, ids).encode("utf-8")).hexdigest()
 
 
-async def _enabled_entity_keys(connection: Any, tenant_id: UUID) -> set[str]:
-    """Entity keys in export scope (kernel plus enabled modules)."""
-    return {item["key"] for item in await list_export_entities(connection, tenant_id)}
+async def _enabled_entity_keys(connection: EngineConnection, tenant_id: UUID) -> set[str]:
+    """Entity keys in scope (kernel plus enabled modules)."""
+    rows = await connection.fetch(
+        "SELECT e.key FROM meta.entity AS e"
+        " WHERE e.is_active"
+        " AND (e.module = 'core' OR e.module IN ("
+        "   SELECT module FROM meta.tenant_module"
+        "   WHERE tenant_id = $1 AND state = 'enabled'))",
+        tenant_id,
+    )
+    return {str(row["key"]) for row in rows}
 
 
-async def _resolve_ids(engine: Any, scope: dict[str, Any]) -> dict[str, list[UUID]]:
+async def _unique_columns(connection: EngineConnection, schema: str, table: str) -> set[str]:
+    """Single columns guarded by a unique index (plain and ``lower()``)."""
+    rows = await connection.fetch(
+        "SELECT indexdef FROM pg_indexes WHERE schemaname = $1 AND tablename = $2",
+        schema,
+        table,
+    )
+    unique: set[str] = set()
+    for row in rows:
+        definition = str(row["indexdef"])
+        if "UNIQUE" not in definition.upper():
+            continue
+        match = re.search(r"\((.*)\)\s*$", definition)
+        if match is None:
+            continue
+        columns = match.group(1)
+        # Plain single column: ("email") or (email).
+        simple = re.fullmatch(r'\s*"?(?P<name>[A-Za-z_][A-Za-z0-9_]*)"?\s*', columns)
+        if simple is not None:
+            unique.add(simple.group("name"))
+            continue
+        # Expression index on lower(col): (lower((email)::text)).
+        lowered = re.fullmatch(
+            r"\s*lower\(\(?\"?(?P<name>[A-Za-z_][A-Za-z0-9_]*)\"?(?:::text)?\)?(?:::text)?\)\s*",
+            columns,
+        )
+        if lowered is not None:
+            unique.add(lowered.group("name"))
+    return unique
+
+
+async def _resolve_ids(
+    engine: Any, scope: dict[str, Any]
+) -> tuple[dict[str, list[UUID]], list[str]]:
     """Resolve a scope to per-entity document ids (permission-checked).
 
     ``document``: the one document (404 when missing, hidden or foreign).
     ``entity``: every row of one entity, optionally narrowed by a filter
     DSL string (enumerated through the list endpoint, so record rules
     apply). ``subject``: the document plus its child rows plus the rows
-    that link to it (one hop through the metadata link graph).
+    that link to it (one hop through the compiled metadata link graph).
+    Soft-deleted rows are out of scope and documented as such.
+
+    Returns ``(resolved, skipped_entities)``: per-entity id lists plus
+    the linked entities the caller may not read (left out, never failed).
     """
-    from erp_api.resource.read import list_documents, read_document
+    from erp_api.resource.read import read_document
 
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
@@ -161,7 +310,7 @@ async def _resolve_ids(engine: Any, scope: dict[str, Any]) -> dict[str, list[UUI
                 field_errors=[{"field": "document_id", "message": "must be a UUID"}],
             ) from exc
         await read_document(engine, entity_key, document_id)
-        return {entity_key: [document_id]}
+        return {entity_key: [document_id]}, []
     if kind == "entity":
         entity_key = str(scope.get("entity", ""))
         filters = scope.get("filters")
@@ -171,23 +320,13 @@ async def _resolve_ids(engine: Any, scope: dict[str, Any]) -> dict[str, list[UUI
                 field_errors=[{"field": "filters", "message": "must be a filter DSL string"}],
             )
         ids: list[UUID] = []
-        cursor: str | None = None
-        while True:
-            page = await list_documents(
-                engine,
-                entity_key,
-                filters=filters,
-                fields="id",
-                order_by=None,
-                limit=_SCOPE_PAGE,
-                cursor=cursor,
-            )
-            ids.extend(UUID(str(item["id"])) for item in page["items"])
-            cursor = page["next_cursor"]
-            if cursor is None:
-                break
-        return {entity_key: ids}
+        async for page in common.paged_list(
+            engine, entity_key, filters=filters, fields="id", page_size=limits.SCOPE_PAGE_ROWS
+        ):
+            ids.extend(UUID(str(item["id"])) for item in page)
+        return {entity_key: ids}, []
     if kind == "subject":
+        skipped: list[str] = []
         entity_key = str(scope.get("entity", ""))
         try:
             document_id = UUID(str(scope.get("document_id", "")))
@@ -197,126 +336,154 @@ async def _resolve_ids(engine: Any, scope: dict[str, Any]) -> dict[str, list[UUI
                 field_errors=[{"field": "document_id", "message": "must be a UUID"}],
             ) from exc
         await read_document(engine, entity_key, document_id)
-        from erp_core.metadata.compiler import get_compiled_entity, sql_column_map
-
         resolved: dict[str, list[UUID]] = {entity_key: [document_id]}
-        compiled, _ = await get_compiled_entity(
-            engine.tx, tenant_id=tenant_id, entity_key=entity_key
-        )
+        compiled = await _compiled(engine, entity_key)
+        from erp_core.metadata.compiler import sql_column_map
+
         for field_name, child_key in sql_column_map(compiled)["children"].items():
-            child_compiled, _ = await get_compiled_entity(
-                engine.tx, tenant_id=tenant_id, entity_key=str(child_key)
-            )
+            child_compiled = await _compiled(engine, str(child_key))
             schema, _, table = child_compiled.table.partition(".")
-            rows = await connection.fetch(
-                "SELECT id FROM "
-                + _qi(schema)
-                + "."
-                + _qi(table)
-                + " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
-                + " AND deleted_at IS NULL",
+            rows = await common.fetch_child_rows(
+                connection,
                 tenant_id,
-                document_id,
-                field_name,
+                schema=schema,
+                table=table,
+                parent_id=document_id,
+                parent_field=field_name,
             )
             if rows:
                 resolved.setdefault(str(child_key), []).extend(row["id"] for row in rows)
-        for target in await _link_targets(connection, tenant_id, entity_key):
-            linked_ids: list[UUID] = []
-            cursor = None
-            while True:
-                page = await list_documents(
+        for target in await common.link_targets(engine, entity_key):
+            try:
+                linked_ids: list[UUID] = []
+                async for page in common.paged_list(
                     engine,
-                    target["entity"],
+                    target.entity,
                     filters=json.dumps(
-                        {"field": target["field"], "op": "=", "value": str(document_id)}
+                        {"field": target.field, "op": "=", "value": str(document_id)}
                     ),
                     fields="id",
-                    order_by=None,
-                    limit=_SCOPE_PAGE,
-                    cursor=cursor,
-                )
-                linked_ids.extend(UUID(str(item["id"])) for item in page["items"])
-                cursor = page["next_cursor"]
-                if cursor is None:
-                    break
+                    page_size=limits.SCOPE_PAGE_ROWS,
+                ):
+                    linked_ids.extend(UUID(str(item["id"])) for item in page)
+            except (errors.NotFound, errors.PermissionDenied):
+                skipped.append(target.entity)
+                continue
             if linked_ids:
-                resolved.setdefault(target["entity"], []).extend(linked_ids)
-        return resolved
+                resolved.setdefault(target.entity, []).extend(linked_ids)
+        return resolved, skipped
     raise errors.ValidationError(
         "Invalid anonymization scope kind " + repr(kind),
         field_errors=[{"field": "kind", "message": "expected document, entity or subject"}],
     )
 
 
-async def _personal_columns(engine: Any, entity_key: str) -> tuple:
-    """Personal column fields, personal custom fields and skips for one entity."""
+async def _compiled(engine: Any, entity_key: str) -> Any:
+    """Compiled metadata for one entity (404 for unknown entities)."""
     from erp_core.metadata.compiler import get_compiled_entity
 
-    compiled, _ = await get_compiled_entity(
-        engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
-    )
+    try:
+        compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+        )
+    except errors.NotFound as exc:
+        raise errors.NotFound("Unknown entity " + entity_key) from exc
+    return compiled
+
+
+async def _personals(engine: Any, entity_key: str) -> EntityPersonals:
+    """Personal column fields, personal custom fields and skips for one entity."""
+    connection = engine.tx.connection
+    compiled = await _compiled(engine, entity_key)
     schema, _, table = compiled.table.partition(".")
-    columns: list[tuple] = []
-    custom: list[tuple] = []
+    unique = await _unique_columns(connection, schema, table)
+    columns: list[PersonalColumn] = []
+    custom: list[PersonalCustom] = []
     skipped: list[str] = []
-    for field in compiled.fields:
-        if not field.personal_data:
+    for fld in compiled.fields:
+        if not fld.personal_data:
             continue
-        nullable = not field.required
+        nullable = not fld.required
+        salt = secrets.token_hex(4)
         value, skip = placeholder_for(
-            field.type, nullable=nullable, options=dict(field.options or {})
+            fld.type,
+            nullable=nullable,
+            unique=fld.name in unique,
+            options=dict(fld.options or {}),
+            salt=salt,
         )
         if skip:
-            skipped.append(field.name)
+            skipped.append(fld.name)
             continue
-        if field.storage == "custom":
-            custom.append((field.name, value))
-        elif field.type not in ("table", "computed", "attachment", "image"):
-            columns.append((field.name, value))
+        if fld.storage == "custom":
+            custom.append(PersonalCustom(name=fld.name, placeholder=value))
+        elif fld.type not in ("table", "computed", "attachment", "image"):
+            columns.append(PersonalColumn(name=fld.name, placeholder=value))
         else:
-            skipped.append(field.name)
-    return schema, table, columns, custom, skipped
+            skipped.append(fld.name)
+    return EntityPersonals(
+        schema=schema,
+        table=table,
+        columns=tuple(columns),
+        custom=tuple(custom),
+        skipped=tuple(skipped),
+    )
 
 
 async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
     """Dry-run preview: per-entity rows plus per-field non-null counts.
 
-    Never writes. The counts (plus the scope) hash into the confirmation
-    token execute must replay, so a changed dataset fails closed instead
-    of anonymizing something the admin never reviewed.
+    Never writes. The counts plus the sorted id set hash into the
+    confirmation token execute must replay, so a changed dataset fails
+    closed instead of anonymizing something the admin never reviewed.
     """
+    resolved, skipped = await _resolve_ids(engine, scope)
+    counts, ids_by_entity = await _count_preview(engine, resolved)
+    counts["skipped_entities"] = skipped
+    return {
+        "counts": counts,
+        "ids": ids_by_entity,
+        "confirmation": _confirmation_phrase(counts["total_rows"]),
+        "hash": _preview_hash(scope, counts, ids_by_entity),
+    }
+
+
+async def _count_preview(
+    engine: Any, resolved: dict[str, list[UUID]]
+) -> tuple[dict[str, Any], dict[str, list[str]]]:
+    """Count preview rows per entity/field plus the sorted id set."""
     connection = engine.tx.connection
-    resolved = await _resolve_ids(engine, scope)
     entities: dict[str, Any] = {}
+    ids_by_entity: dict[str, list[str]] = {}
     total = 0
     for entity_key in sorted(resolved):
         ids = resolved[entity_key]
-        schema, table, columns, custom, skipped = await _personal_columns(engine, entity_key)
+        ids_by_entity[entity_key] = sorted(str(item) for item in ids)
+        personals = await _personals(engine, entity_key)
         field_counts: dict[str, int] = {}
-        if ids and (columns or custom):
-            column_names = [name for name, _ in columns]
-            select_list = ", ".join([_qi("id")] + [_qi(name) for name in column_names])
-            if custom:
+        if ids and (personals.columns or personals.custom):
+            column_names = [col.name for col in personals.columns]
+            select_list = ", ".join([common.qi("id")] + [common.qi(name) for name in column_names])
+            if personals.custom:
                 select_list += ", custom"
-            for start in range(0, len(ids), _SCOPE_PAGE):
-                chunk = ids[start : start + _SCOPE_PAGE]
+            for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
+                chunk = ids[start : start + limits.SCOPE_PAGE_ROWS]
                 rows = await connection.fetch(
                     "SELECT "
                     + select_list
                     + " FROM "
-                    + _qi(schema)
+                    + common.qi(personals.schema)
                     + "."
-                    + _qi(table)
+                    + common.qi(personals.table)
                     + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
                     engine.tenant_id,
                     chunk,
                 )
                 for row in rows:
-                    for name, _ in columns:
+                    for name in column_names:
                         if row[name] is not None:
                             field_counts[name] = field_counts.get(name, 0) + 1
-                    if custom:
+                    if personals.custom:
                         try:
                             custom_doc = (
                                 json.loads(row["custom"])
@@ -325,24 +492,22 @@ async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
                             )
                         except (json.JSONDecodeError, ValueError, TypeError):
                             custom_doc = {}
-                        for name, _ in custom:
-                            if custom_doc.get(name) is not None:
-                                field_counts[name] = field_counts.get(name, 0) + 1
+                        for custom in personals.custom:
+                            if custom_doc.get(custom.name) is not None:
+                                field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
         entities[entity_key] = {
             "rows": len(ids),
             "fields": dict(sorted(field_counts.items())),
             "personal_fields": sorted(
-                [name for name, _ in columns] + [name for name, _ in custom] + skipped
+                [col.name for col in personals.columns]
+                + [custom.name for custom in personals.custom]
+                + list(personals.skipped)
             ),
-            "skipped": sorted(skipped),
+            "skipped": sorted(personals.skipped),
         }
         total += len(ids)
     counts = {"entities": entities, "total_rows": total}
-    return {
-        "counts": counts,
-        "confirmation": _confirmation_phrase(total),
-        "hash": _preview_hash(scope, counts),
-    }
+    return counts, ids_by_entity
 
 
 async def execute_run(
@@ -355,12 +520,14 @@ async def execute_run(
 ) -> dict[str, Any]:
     """Execute a previewed anonymization run, irreversibly (issue #71).
 
-    Verifies the run is still a live preview, the typed confirmation
-    matches, and the dataset still hashes to the previewed counts --
-    anything else fails closed with 409. Then replaces every personal
-    value in scope (GUC-gated, the ONLY trigger exception), scrubs the
-    audit diffs, optionally deletes attachments, and appends the audit
-    rows. Raises :class:`AnonymizationCancelled` on tenant cancel.
+    Claims the preview atomically and re-verifies the dataset (sorted id
+    set included): anything the preview did not cover fails closed with
+    409. Then replaces every personal value in scope (setting-gated, the
+    ONLY trigger exception), scrubs the audit diffs, optionally deletes
+    attachments, and appends the audit rows -- all in the request
+    transaction, so a failure rolls everything back and the log never
+    claims erasures that did not happen. Raises
+    :class:`AnonymizationCancelled` on tenant cancel.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
@@ -377,135 +544,183 @@ async def execute_run(
             field_errors=[{"field": "run", "message": "preview, confirm, then execute once"}],
         )
     if run["expires_at"] and datetime.fromisoformat(str(run["expires_at"])) < datetime.now(UTC):
-        await _job_write(tenant_id, "fail_run", run_id=run_id, error="preview expired")
         raise errors.ConflictError("Anonymization preview expired: build a new preview")
     if not confirmation or confirmation != run["confirmation"]:
         raise errors.ValidationError(
             "Confirmation phrase does not match the preview",
             field_errors=[{"field": "confirmation", "message": "type the shown phrase exactly"}],
         )
-    scope = dict(run["scope"])
-    resolved = await _resolve_ids(engine, scope)
-    fresh = await build_preview(engine, scope)
-    if fresh["hash"] != run["preview_hash"]:
-        await _job_write(tenant_id, "fail_run", run_id=run_id, error="preview is stale")
+    scope = sanitize_scope(dict(run["scope"]))
+    if await common.cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
+        await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
+        raise AnonymizationCancelled(str(run_id))
+    # Atomic claim: exactly one executor leaves preview (concurrent
+    # executes serialize on the row lock; losers see no row and get 409).
+    claimed = await compliance_tables.claim_run(connection, tenant_id=tenant_id, run_id=run_id)
+    if claimed is None:
+        raise errors.ConflictError(
+            "Anonymization run " + str(run_id) + " is already claimed: fetch it for the result"
+        )
+    # Execute operates exactly on the previewed ids (stored in the run):
+    # the hash binds the sorted id set, so swapped rows fail closed, and
+    # new matching rows are never swept in unreviewed.
+    stored_ids = (run.get("preview") or {}).get("ids", {})
+    resolved: dict[str, list[UUID]] = {
+        entity: [UUID(item) for item in ids] for entity, ids in stored_ids.items()
+    }
+    if not resolved:
+        raise errors.ConflictError("Preview has no stored id set: review and confirm a new preview")
+    await _verify_ids_present(engine, resolved)
+    counts, ids_by_entity = await _count_preview(engine, resolved)
+    if _preview_hash(scope, counts, ids_by_entity) != run["preview_hash"]:
         raise errors.ConflictError(
             "Dataset changed since the preview: review and confirm a new preview"
         )
-    if await _cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
-        await _job_write(tenant_id, "cancel_run", run_id=run_id)
-        raise AnonymizationCancelled(str(run_id))
-    await _job_write(tenant_id, "start_run", run_id=run_id)
 
     result_entities: dict[str, Any] = {}
     affected: dict[str, list[UUID]] = {}
     total_rows = 0
-    try:
-        for entity_key in sorted(resolved):
-            if await _cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
-                await _job_write(tenant_id, "cancel_run", run_id=run_id)
-                raise AnonymizationCancelled(str(run_id))
-            schema, table, columns, custom, skipped = await _personal_columns(engine, entity_key)
-            ids = resolved[entity_key]
-            rows_done = 0
-            # The ONLY trigger exception (platform migration 0056): this GUC
-            # lets exactly the personal_data columns and custom keys change
-            # on submitted and cancelled rows, with docstatus pinned. The
-            # API layer sets it only after the Tenant Admin check, and the
-            # setting is transaction-local: commit or rollback clears it.
+    for entity_key in sorted(resolved):
+        if await common.cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
+            await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
+            raise AnonymizationCancelled(str(run_id))
+        personals = await _personals(engine, entity_key)
+        ids = resolved[entity_key]
+        rows_done = 0
+        # One savepoint per entity: a failing entity rolls back only its
+        # own writes, and the outer transaction (with the log rows) rolls
+        # back as a whole on any error -- nothing is ever half-claimed.
+        async with connection.transaction():
+            # The ONLY trigger exception (platform migration 0056): this
+            # setting lets exactly the personal_data columns and custom
+            # keys change on submitted and cancelled rows, with docstatus
+            # pinned. Set per entity, cleared after; the API layer sets it
+            # only after the Tenant Admin check, and the setting is
+            # transaction-local: commit or rollback clears it. Never set
+            # on an aborted transaction (it would mask the real error).
             await connection.execute(
-                "SELECT set_config('app.anonymize_entity', $1, true)", entity_key
+                "SELECT set_config($1, $2, true)", common.ANONYMIZE_SETTING, entity_key
             )
             try:
-                for start in range(0, len(ids), _SCOPE_PAGE):
-                    chunk = ids[start : start + _SCOPE_PAGE]
-                    old_rows = await _fetch_personal_rows(
-                        connection, tenant_id, schema, table, column_names(columns), chunk
-                    )
+                for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
+                    chunk = ids[start : start + limits.SCOPE_PAGE_ROWS]
+                    old_rows = await _fetch_personal_rows(connection, tenant_id, personals, chunk)
                     for old in old_rows:
-                        replacements = _replacements(old, columns, custom)
-                        if not replacements[0] and not replacements[1]:
+                        column_sets, custom_sets, custom_doc = _replacements(old, personals)
+                        if not column_sets and not custom_sets:
                             continue
                         await _update_personal_row(
-                            connection, tenant_id, user_id, schema, table, old["id"], replacements
+                            connection,
+                            tenant_id,
+                            user_id,
+                            personals,
+                            old["id"],
+                            column_sets,
+                            custom_sets,
+                            custom_doc,
                         )
                         affected.setdefault(entity_key, []).append(old["id"])
                         rows_done += 1
-                    await _report_run_progress(tenant_id, run_id=run_id)
+                # Scrub while the setting is still open: the audit guard
+                # requires it, and the trigger would reject a scrub after
+                # the reset below.
+                scrubbed = await _scrub_audit_diffs(
+                    connection, tenant_id, affected.get(entity_key, []), personals
+                )
             finally:
-                await connection.execute("SELECT set_config('app.anonymize_entity', '', true)")
-            scrubbed = await _scrub_audit_diffs(
-                connection, tenant_id, affected.get(entity_key, []), columns, custom
-            )
-            fields = sorted([name for name, _ in columns] + [name for name, _ in custom] + skipped)
-            await _job_write(
-                tenant_id,
-                "log_execution",
-                run_id=run_id,
-                requested_by=user_id,
-                scope=scope,
-                entity_key=entity_key,
-                document_id=ids[0] if len(ids) == 1 and scope.get("kind") != "entity" else None,
-                rows_affected=rows_done,
-                fields=fields,
-            )
-            result_entities[entity_key] = {
-                "rows": rows_done,
-                "fields": sorted([name for name, _ in columns] + [name for name, _ in custom]),
-                "skipped": sorted(skipped),
-                "audit_rows_scrubbed": scrubbed,
-            }
-            total_rows += rows_done
-        attachments_deleted = 0
-        if scope.get("include_attachments"):
-            attachments_deleted = await _delete_scope_attachments(
-                engine, affected, s3=s3, s3_settings=s3_settings
-            )
-        result = {
-            "entities": result_entities,
-            "total_rows": total_rows,
-            "attachments_deleted": attachments_deleted,
+                if not connection.is_closed():
+                    await connection.execute(
+                        "SELECT set_config($1, '', true)", common.ANONYMIZE_SETTING
+                    )
+        fields = sorted(
+            [col.name for col in personals.columns]
+            + [custom.name for custom in personals.custom]
+            + list(personals.skipped)
+        )
+        await compliance_tables.log_execution(
+            connection,
+            tenant_id=tenant_id,
+            run_id=run_id,
+            requested_by=user_id,
+            scope=scope,
+            entity_key=entity_key,
+            document_id=ids[0] if len(ids) == 1 and scope.get("kind") != "entity" else None,
+            rows_affected=rows_done,
+            fields=fields,
+        )
+        result_entities[entity_key] = {
+            "rows": rows_done,
+            "fields": sorted(
+                [col.name for col in personals.columns]
+                + [custom.name for custom in personals.custom]
+            ),
+            "skipped": sorted(personals.skipped),
+            "audit_rows_scrubbed": scrubbed,
         }
-        await _job_write(tenant_id, "finish_run", run_id=run_id, result=result)
-        return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
-    except (AnonymizationCancelled, errors.DomainError):
-        raise
-    except Exception as exc:
-        await _job_write(tenant_id, "fail_run", run_id=run_id, error=str(exc))
-        raise
+        total_rows += rows_done
+    attachments_deleted: list[str] = []
+    attachments_failed: list[dict[str, str]] = []
+    if scope.get("include_attachments"):
+        attachments_deleted, attachments_failed = await _delete_scope_attachments(
+            engine, affected, s3=s3, s3_settings=s3_settings
+        )
+    result = {
+        "entities": result_entities,
+        "total_rows": total_rows,
+        "attachments_deleted": attachments_deleted,
+        "attachments_failed": attachments_failed,
+    }
+    await compliance_tables.finish_run(
+        connection, tenant_id=tenant_id, run_id=run_id, result=result
+    )
+    return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
 
 
-def column_names(columns: list) -> list:
-    """Column names of the personal column replacements."""
-    return [name for name, _ in columns]
+async def _verify_ids_present(engine: Any, resolved: dict[str, list[UUID]]) -> None:
+    """Every previewed id must still exist (deleted rows fail closed, not silently)."""
+    connection = engine.tx.connection
+    for entity_key, ids in resolved.items():
+        personals = await _personals(engine, entity_key)
+        rows = await connection.fetch(
+            "SELECT id FROM "
+            + common.qi(personals.schema)
+            + "."
+            + common.qi(personals.table)
+            + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
+            engine.tenant_id,
+            ids,
+        )
+        if {row["id"] for row in rows} != set(ids):
+            raise errors.ConflictError(
+                "Dataset changed since the preview: review and confirm a new preview"
+            )
 
 
 async def _fetch_personal_rows(
-    connection: Any,
+    connection: EngineConnection,
     tenant_id: UUID,
-    schema: str,
-    table: str,
-    column_names_list: list,
+    personals: EntityPersonals,
     chunk: list[UUID],
-) -> list:
+) -> list[dict[str, Any]]:
     """Fetch one chunk with the personal columns plus custom payload."""
-    select_list = ", ".join([_qi("id")] + [_qi(name) for name in column_names_list] + ["custom"])
+    column_names = [col.name for col in personals.columns]
+    select_list = ", ".join(
+        [common.qi("id")] + [common.qi(name) for name in column_names] + ["custom"]
+    )
     rows = await connection.fetch(
         "SELECT "
         + select_list
         + " FROM "
-        + _qi(schema)
+        + common.qi(personals.schema)
         + "."
-        + _qi(table)
+        + common.qi(personals.table)
         + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
         tenant_id,
         chunk,
     )
-    out = []
+    out: list[dict[str, Any]] = []
     for row in rows:
-        old_values: dict[str, Any] = {}
-        for name in column_names_list:
-            old_values[name] = row[name]
+        old_values: dict[str, Any] = {name: row[name] for name in column_names}
         try:
             custom_doc = (
                 json.loads(row["custom"])
@@ -519,7 +734,9 @@ async def _fetch_personal_rows(
     return out
 
 
-def _replacements(old: dict, columns: list, custom: list) -> tuple:
+def _replacements(
+    old: dict[str, Any], personals: EntityPersonals
+) -> tuple[list[tuple[str, Any]], list[tuple[str, Any]], dict[str, Any]]:
     """Split one row's personal values into column and custom replacements.
 
     Assignments whose old value is already NULL and whose placeholder is
@@ -529,42 +746,46 @@ def _replacements(old: dict, columns: list, custom: list) -> tuple:
     old_values = old.get("_old_values", {})
     custom_doc = dict(old_values.get("_custom", {}))
     column_sets = [
-        (name, value)
-        for name, value in columns
-        if old_values.get(name) is not None or value is not None
+        (col.name, col.placeholder)
+        for col in personals.columns
+        if old_values.get(col.name) is not None or col.placeholder is not None
     ]
-    custom_sets = [(name, value) for name, value in custom if custom_doc.get(name) is not None]
+    custom_sets = [
+        (custom.name, custom.placeholder)
+        for custom in personals.custom
+        if custom_doc.get(custom.name) is not None
+    ]
     return column_sets, custom_sets, custom_doc
 
 
 async def _update_personal_row(
-    connection: Any,
+    connection: EngineConnection,
     tenant_id: UUID,
     user_id: UUID,
-    schema: str,
-    table: str,
+    personals: EntityPersonals,
     row_id: UUID,
-    replacements: tuple,
+    column_sets: list[tuple[str, Any]],
+    custom_sets: list[tuple[str, Any]],
+    custom_doc: dict[str, Any],
 ) -> None:
-    """Replace one row's personal values (GUC-gated: the trigger allows it)."""
-    columns, custom, custom_doc = replacements
-    sets: list = []
+    """Replace one row's personal values (setting-gated: the trigger allows it)."""
+    sets: list[str] = []
     params: list[Any] = []
-    for name, value in columns:
+    for name, value in column_sets:
         params.append(_to_db(value))
-        sets.append(_qi(name) + " = $" + str(len(params)))
-    if custom:
+        sets.append(common.qi(name) + " = $" + str(len(params)))
+    if custom_sets:
         merged = dict(custom_doc)
-        for name, value in custom:
+        for name, value in custom_sets:
             merged[name] = _to_json(value)
         params.append(json.dumps(merged))
         sets.append("custom = $" + str(len(params)) + "::jsonb")
     params.extend([user_id, tenant_id, row_id])
     await connection.execute(
         "UPDATE "
-        + _qi(schema)
+        + common.qi(personals.schema)
         + "."
-        + _qi(table)
+        + common.qi(personals.table)
         + " SET "
         + ", ".join(sets)
         + ", version = version + 1, modified_at = now(),"
@@ -585,7 +806,7 @@ def _to_db(value: Any) -> Any:
     return value
 
 
-def _to_json(value: Any) -> Any:
+def _to_json(value: Any) -> common.JsonValue:
     """Render a placeholder JSON-safe for the ``custom`` payload."""
     if value is None or isinstance(value, (bool, int, float, str)):
         return value
@@ -596,17 +817,11 @@ def _to_json(value: Any) -> Any:
     return str(value)
 
 
-async def _report_run_progress(tenant_id: UUID, *, run_id: UUID) -> None:
-    """Heartbeat a running anonymization where pollers can see it (side channel)."""
-    await _job_write(tenant_id, "report_run_progress", run_id=run_id)
-
-
 async def _scrub_audit_diffs(
-    connection: Any,
+    connection: EngineConnection,
     tenant_id: UUID,
-    doc_ids: list,
-    columns: list,
-    custom: list,
+    doc_ids: list[UUID],
+    personals: EntityPersonals,
 ) -> int:
     """Replace personal old values inside ``audit.change_log`` diffs.
 
@@ -619,11 +834,11 @@ async def _scrub_audit_diffs(
     """
     if not doc_ids:
         return 0
-    column_ph = {name: _to_json(value) for name, value in columns}
-    custom_ph = {name: _to_json(value) for name, value in custom}
+    column_ph = {col.name: _to_json(col.placeholder) for col in personals.columns}
+    custom_ph = {custom.name: _to_json(custom.placeholder) for custom in personals.custom}
     rewritten = 0
-    for start in range(0, len(doc_ids), _SCOPE_PAGE):
-        chunk = doc_ids[start : start + _SCOPE_PAGE]
+    for start in range(0, len(doc_ids), limits.SCOPE_PAGE_ROWS):
+        chunk = doc_ids[start : start + limits.SCOPE_PAGE_ROWS]
         rows = await connection.fetch(
             "SELECT id, action, document_id, diff FROM audit.change_log"
             " WHERE tenant_id = $1 AND document_id = ANY($2::uuid[])",
@@ -650,18 +865,20 @@ async def _scrub_audit_diffs(
     return rewritten
 
 
-def _scrub_one(action: str, diff: dict, column_ph: dict, custom_ph: dict) -> tuple:
+def _scrub_one(
+    action: str, diff: dict[str, Any], column_ph: dict[str, Any], custom_ph: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
     """Scrub one audit diff; return ``(diff, changed)``."""
     changed = False
     if action == "update":
-        for field, placeholder in column_ph.items():
-            node = diff.get(field)
+        for fld, placeholder in column_ph.items():
+            node = diff.get(fld)
             if (
                 isinstance(node, dict)
                 and ("old" in node or "new" in node)
                 and (node.get("old") != placeholder or node.get("new") != placeholder)
             ):
-                diff[field] = {"old": placeholder, "new": placeholder}
+                diff[fld] = {"old": placeholder, "new": placeholder}
                 changed = True
         node = diff.get("custom")
         if isinstance(node, dict):
@@ -673,9 +890,9 @@ def _scrub_one(action: str, diff: dict, column_ph: dict, custom_ph: dict) -> tup
                             payload[key] = placeholder
                             changed = True
     else:
-        for field, placeholder in column_ph.items():
-            if field in diff and diff[field] != placeholder:
-                diff[field] = placeholder
+        for fld, placeholder in column_ph.items():
+            if fld in diff and diff[fld] != placeholder:
+                diff[fld] = placeholder
                 changed = True
         payload = diff.get("custom")
         if isinstance(payload, dict):
@@ -687,22 +904,27 @@ def _scrub_one(action: str, diff: dict, column_ph: dict, custom_ph: dict) -> tup
 
 
 async def _delete_scope_attachments(
-    engine: Any, affected: dict, *, s3: Any = None, s3_settings: Any = None
-) -> int:
+    engine: Any,
+    affected: dict[str, list[UUID]],
+    *,
+    s3: Any = None,
+    s3_settings: Any = None,
+) -> tuple[list[str], list[dict[str, str]]]:
     """Delete the scope's attachment blobs and rows (explicit request only).
 
     Attachments are the one store the anonymization touches beyond the
-    database, and only when the scope asked for it: objects are deleted
-    best-effort from S3, rows move to ``deleted`` so the file disappears
-    from the UI and from future exports. Returns the rows retired.
+    database, and only when the scope asked for it. Every object deletes
+    best-effort from S3; only confirmed deletions retire their rows and
+    count as deleted, failures are reported for retry. Returns
+    ``(deleted_ids, failures)``.
     """
-    from erp_core.storage import delete_object, get_s3_client, s3_settings_from_env
+    from erp_core.storage import get_s3_client, s3_settings_from_env
 
     doc_ids: list[UUID] = []
     for ids in affected.values():
         doc_ids.extend(ids)
     if not doc_ids:
-        return 0
+        return [], []
     if s3_settings is None:
         s3_settings = s3_settings_from_env()
     if s3 is None:
@@ -715,13 +937,19 @@ async def _delete_scope_attachments(
         doc_ids,
     )
     if not rows:
-        return 0
+        return [], []
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
     for row in rows:
-        with contextlib.suppress(Exception):
-            delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
-    await connection.execute(
-        "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
-        " WHERE id = ANY($1::uuid[])",
-        [row["id"] for row in rows],
-    )
-    return len(rows)
+        ok, error = await common.delete_key(s3, s3_settings.bucket, str(row["storage_key"]))
+        if ok:
+            deleted.append(row["id"])
+        else:
+            failed.append({"id": str(row["id"]), "reason": error or "delete failed"})
+    if deleted:
+        await connection.execute(
+            "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
+            " WHERE id = ANY($1::uuid[])",
+            deleted,
+        )
+    return [str(item) for item in deleted], failed

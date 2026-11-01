@@ -171,10 +171,41 @@ begin
 end $$;
 
 -- The anonymization service scrubs superseded personal values out of
--- `audit.change_log` diffs (section 19): the engine needs UPDATE there.
--- No other writer updates the audit trail (the log trigger only inserts),
--- and client roles keep no grant at all.
-grant select, insert, update on audit.change_log to erp_engine;
+-- `audit.change_log` diffs (section 19): the engine needs UPDATE on the
+-- `diff` column only. The grant names the column, and the trigger below
+-- additionally requires the transaction-local anonymization setting and
+-- rejects any change outside `diff` -- even the engine cannot rewrite
+-- who did what and when. No other writer updates the audit trail (the
+-- log trigger only inserts), and client roles keep no grant at all.
+grant select, insert on audit.change_log to erp_engine;
+grant update (diff) on audit.change_log to erp_engine;
+
+-- Scrub guard: `audit.change_log` rows accept UPDATEs only from the
+-- anonymization service (setting present) and only on the `diff`
+-- column. The column grant above is the first gate; this trigger is the
+-- second, so a compromised engine session without the setting still
+-- cannot touch history.
+create or replace function audit.reject_unsafe_change_log_update()
+returns trigger language plpgsql as $$
+begin
+  if nullif(current_setting('app.anonymize_entity', true), '') is null then
+    raise exception 'audit.change_log may only be updated by the anonymization service'
+      using errcode = 'P0001',
+            hint = 'Anonymization sets app.anonymize_entity transaction-locally; nothing else updates the audit trail';
+  end if;
+  if (to_jsonb(old) - 'diff') is distinct from (to_jsonb(new) - 'diff') then
+    raise exception 'audit.change_log updates may only rewrite the diff'
+      using errcode = 'P0001',
+            hint = 'Actor, action, entity and timestamps are immutable';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists change_log_scrub_guard on audit.change_log;
+create trigger change_log_scrub_guard
+  before update on audit.change_log
+  for each row execute function audit.reject_unsafe_change_log_update();
+revoke all on function audit.reject_unsafe_change_log_update() from public, anon, authenticated;
 
 -- The trigger helper must stay out of client hands (as in 0012).
 revoke all on function core.enforce_lifecycle_immutable() from public, anon, authenticated;

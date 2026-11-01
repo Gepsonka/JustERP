@@ -23,23 +23,25 @@ from importlib import metadata as importlib_metadata
 from typing import Any, Final, Literal, Protocol
 from uuid import UUID
 
+from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.db import EngineConnection
 from erp_core.storage import attachment_key
 
-from erp_compliance import limits, tables as compliance_tables
-
-from erp_api.resource.compiled import EngineHandle
+from erp_compliance import limits
+from erp_compliance import tables as compliance_tables
 
 __all__ = [
     "ANONYMIZE_SETTING",
     "EngineHandle",
     "ExportKind",
+    "HashWriter",
     "JsonValue",
     "LinkTarget",
     "Placeholder",
     "S3Client",
     "ScopeKind",
+    "cancel_requested",
     "column_types",
     "delete_key",
     "export_storage_key",
@@ -86,7 +88,6 @@ class LinkTarget:
 
     entity: str
     field: str
-    dynamic: bool = False
 
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
@@ -221,6 +222,23 @@ def export_storage_key(tenant_id: UUID, job_id: UUID) -> str:
     return attachment_key(str(tenant_id), "compliance", str(job_id), "export.zip")
 
 
+class HashWriter:
+    """File-like tee: everything written also feeds a SHA-256 digest."""
+
+    def __init__(self, dest: Any) -> None:
+        self._dest = dest
+        self._hash = hashlib.sha256()
+
+    def write(self, data: bytes) -> int:
+        """Write through while digesting (returns bytes written)."""
+        self._hash.update(data)
+        return self._dest.write(data)
+
+    def hexdigest(self) -> str:
+        """Hex digest of everything written so far."""
+        return self._hash.hexdigest()
+
+
 @asynccontextmanager
 async def side_connection(tenant_id: UUID) -> Any:
     """Second engine connection for progress writes and cancel checks.
@@ -241,6 +259,20 @@ async def side_connection(tenant_id: UUID) -> Any:
             yield conn
     finally:
         await pool.release(conn)
+
+
+async def cancel_requested(tenant_id: UUID, *, job_id: UUID, kind: str) -> bool:
+    """Whether the tenant cancelled the job (side channel, committed read)."""
+    table = "compliance.export_job" if kind == "export" else "compliance.anonymization_run"
+    async with side_connection(tenant_id) as conn:
+        row = await conn.fetchrow(
+            "SELECT cancel_requested, status FROM " + table + " WHERE id = $1 AND tenant_id = $2",
+            job_id,
+            tenant_id,
+        )
+    if row is None:
+        return True
+    return bool(row["cancel_requested"]) or str(row["status"]) == "cancelled"
 
 
 async def write_job(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
@@ -312,9 +344,10 @@ async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget
 
     Read from the COMPILED metadata of the tenant's enabled modules, so
     module-patch-added and tenant custom link fields count, and
-    ``dynamic_link`` fields are included (their runtime value may point
-    at the subject). A compile failure fails closed instead of silently
-    dropping links.
+    ``dynamic_link`` fields are deliberately excluded: their target is
+    only known at runtime and the list endpoint cannot filter on them,
+    so following them would be guessing. A compile failure fails closed
+    instead of silently dropping links.
     """
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -334,16 +367,13 @@ async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget
         if key == entity_key:
             continue
         try:
-            compiled, _ = await get_compiled_entity(
-                engine.tx, tenant_id=tenant_id, entity_key=key
-            )
+            compiled, _ = await get_compiled_entity(engine.tx, tenant_id=tenant_id, entity_key=key)
         except errors.DomainError:
             raise
         for field in compiled.fields:
             if field.type == "link" and field.target == entity_key:
                 targets.append(LinkTarget(entity=key, field=field.name))
-            elif field.type == "dynamic_link":
-                targets.append(LinkTarget(entity=key, field=field.name, dynamic=True))
+            # dynamic_link is excluded (see docstring).
     targets.sort(key=lambda item: (item.entity, item.field))
     return targets
 
@@ -396,9 +426,7 @@ async def stream_blob_to_zip(
         return await asyncio.to_thread(_copy_blob_sync, s3, bucket, key, dest)
 
 
-async def upload_fileobj(
-    s3: S3Client, bucket: str, key: str, fp: Any, content_type: str
-) -> None:
+async def upload_fileobj(s3: S3Client, bucket: str, key: str, fp: Any, content_type: str) -> None:
     """PUT one file object (blocking boto3 call runs in a thread)."""
     fp.seek(0)
     await asyncio.to_thread(
