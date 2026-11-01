@@ -321,8 +321,10 @@ def _catalog_completeness(path: Path) -> str:
     except (OSError, ValueError):
         return "complete"
     meta = document.get("_meta")
-    if isinstance(meta, dict) and isinstance(meta.get("completeness"), str):
-        return meta["completeness"]
+    if isinstance(meta, dict):
+        completeness = meta.get("completeness")
+        if isinstance(completeness, str):
+            return completeness
     return "complete"
 
 
