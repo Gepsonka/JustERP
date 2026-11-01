@@ -25,6 +25,7 @@ function detail(overrides: Partial<ModuleDetail> = {}): ModuleDetail {
     installed: true,
     enabled: false,
     dependents: [],
+    unmet_uses: [],
     description: "Full pipeline management for sales teams.",
     author: "JustERP",
     website: "https://example.com/crm",
@@ -34,6 +35,8 @@ function detail(overrides: Partial<ModuleDetail> = {}): ModuleDetail {
     demo: [],
     provides_entities: [{ key: "crm.Customer", label: "Customers" }],
     provides_roles: ["Sales User"],
+    provides_features: ["crm.pipeline"],
+    uses: [],
     ...overrides,
   };
 }
@@ -130,11 +133,35 @@ describe("AppDetailPage", () => {
   });
 
   it("shows an empty state when the module provides nothing", async () => {
-    stubBackend(detail({ provides_entities: [], provides_roles: [] }), []);
+    stubBackend(detail({ provides_entities: [], provides_roles: [], provides_features: [] }), []);
     renderDetail();
 
     expect(await screen.findByText("Provides")).toBeVisible();
-    expect(screen.getByText("This module does not provide entities or roles.")).toBeVisible();
+    expect(
+      screen.getByText("This module does not provide entities, roles or features."),
+    ).toBeVisible();
+  });
+
+  it("shows which features are off and which app would provide them", async () => {
+    stubBackend(
+      detail({
+        unmet_uses: [{ feature: "post.send", fallback: "skip", providers: ["courier"] }],
+      }),
+      [],
+    );
+    renderDetail();
+
+    expect(await screen.findByText("Works without")).toBeVisible();
+    expect(screen.getByText(/post\.send/)).toBeVisible();
+    expect(screen.getByText(/add courier for full functionality/)).toBeVisible();
+  });
+
+  it("says every optional feature is available when nothing is unmet", async () => {
+    stubBackend(detail(), []);
+    renderDetail();
+
+    expect(await screen.findByText("Works without")).toBeVisible();
+    expect(screen.getByText("Every optional feature this app uses is available.")).toBeVisible();
   });
 
   it("shows the operator note instead of Enable for not-installed modules", async () => {

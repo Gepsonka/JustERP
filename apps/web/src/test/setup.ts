@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
-import { useSessionStore, useUiStore } from "@justerp/engine";
+import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
 import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
 
@@ -44,6 +44,10 @@ beforeAll(() => {
 afterEach(() => {
   server.resetHandlers();
   useSessionStore.getState().clearSession();
+  // Feature verdicts (§9.12) are process-wide like the session: reset so
+  // no test leaks gating state into the next file's suites.
+  useFeatureStore.getState().reset();
+  frontendRegistry.setAvailableFeatures(null);
   useUiStore.getState().clearToasts();
   // Every test starts with the shell chrome closed. The Radix-based
   // palette/sheet are modal (background gets aria-hidden while open), so a

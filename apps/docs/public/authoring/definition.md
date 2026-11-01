@@ -20,26 +20,29 @@ that case.
 Validated by `schemas/module.schema.json`. Only `name` and `version` are
 required; everything else unlocks a capability:
 
-| Field                      | Type                       | What it does                                                      |
-| -------------------------- | -------------------------- | ----------------------------------------------------------------- |
-| `name`                     | string `^[a-z][a-z0-9_]*$` | Module identity: directory, entry point, table schema, URL prefix |
-| `version`                  | string                     | Shipped version; bump on every change (forward-only upgrades)     |
-| `title`                    | string                     | Human-readable name shown in the UI                               |
-| `license`                  | string                     | SPDX identifier, e.g. `Apache-2.0`                                |
-| `python_package`           | string                     | Import package of the backend (entry-point target)                |
-| `frontend_package`         | string                     | npm package name of the frontend in `frontend/`                   |
-| `depends`                  | string[]                   | PEP 440 requirements on other modules, e.g. `core >=0.1`          |
-| `optional_depends`         | string[]                   | Soft dependencies: used when present, not required                |
-| `application` / `category` | string                     | Grouping in module lists                                          |
-| `summary` / `description`  | string                     | Short / long description                                          |
-| `icon`                     | string                     | Lucide component name for navigation entries                      |
-| `author` / `website`       | string                     | Provenance                                                        |
-| `auto_install`             | boolean                    | Installed alongside its dependencies automatically                |
-| `demo`                     | boolean                    | Whether `demo/*.yaml` rows load with `--with-sample-data`         |
-| `provides`                 | string[]                   | Capabilities this module satisfies                                |
-| `trust`                    | `first_party` \| `remote`  | First-party code vs. remote module                                |
-| `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav   |
-| `platform`                 | string                     | Platform version range this module supports                       |
+| Field                      | Type                       | What it does                                                           |
+| -------------------------- | -------------------------- | ---------------------------------------------------------------------- |
+| `name`                     | string `^[a-z][a-z0-9_]*$` | Module identity: directory, entry point, table schema, URL prefix      |
+| `version`                  | string                     | Shipped version; bump on every change (forward-only upgrades)          |
+| `title`                    | string                     | Human-readable name shown in the UI                                    |
+| `license`                  | string                     | SPDX identifier, e.g. `Apache-2.0`                                     |
+| `python_package`           | string                     | Import package of the backend (entry-point target)                     |
+| `frontend_package`         | string                     | npm package name of the frontend in `frontend/`                        |
+| `depends`                  | string[]                   | PEP 440 requirements on other modules, e.g. `core >=0.1`               |
+| `optional_depends`         | string[]                   | Soft dependencies: used when present, not required                     |
+| `application` / `category` | string                     | Grouping in module lists                                               |
+| `summary` / `description`  | string                     | Short / long description                                               |
+| `icon`                     | string                     | Lucide component name for navigation entries                           |
+| `author` / `website`       | string                     | Provenance                                                             |
+| `auto_install`             | boolean                    | Installed alongside its dependencies automatically                     |
+| `demo`                     | boolean                    | Whether `demo/*.yaml` rows load with `--with-sample-data`              |
+| `provides`                 | string[]                   | Capabilities this module satisfies                                     |
+| `provides.features`        | string[]                   | Feature ids offered (`<owner>.<capability>`), one provider each        |
+| `uses`                     | object[]                   | Feature dependencies: `{feature, fallback: skip\|log\|error, reason?}` |
+| `available_when`           | object[]                   | `{config: NAME}` / `{setting: NAME}` gates for provided features       |
+| `trust`                    | `first_party` \| `remote`  | First-party code vs. remote module                                     |
+| `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav        |
+| `platform`                 | string                     | Platform version range this module supports                            |
 
 ## Entities (`metadata/entities/*.yaml`)
 

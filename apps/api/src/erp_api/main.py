@@ -22,6 +22,7 @@ from erp_api.access import router as access_router
 from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
+from erp_api.features import router as features_router
 from erp_api.inspector import router as inspector_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -172,6 +173,7 @@ def create_app(
     # ``/{entity}/views/{view_type}/preferences`` sit under the generic
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
+    app.include_router(features_router)
     app.include_router(config_router)
     app.include_router(customization_router)
     app.include_router(access_router)
@@ -217,6 +219,12 @@ def create_app(
     @app.exception_handler(errors.PermissionDenied)
     async def forbidden_handler(_req: Request, exc: errors.PermissionDenied) -> JSONResponse:
         return problem_response(403, "forbidden", str(exc))
+
+    @app.exception_handler(errors.FeatureUnavailable)
+    async def feature_unavailable_handler(
+        _req: Request, exc: errors.FeatureUnavailable
+    ) -> JSONResponse:
+        return problem_response(503, "feature_unavailable", str(exc), details=exc.details or None)
 
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(_req: Request, exc: errors.ValidationError) -> JSONResponse:
