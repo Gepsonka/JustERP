@@ -16,6 +16,7 @@ import type { JSX } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, GitBranch, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
+  useI18n,
   useIsTenantAdmin,
   type WorkflowDefinition,
   type WorkflowResponse,
@@ -151,6 +152,7 @@ function WorkflowDiagram({ workflow }: { workflow: WorkflowDefinition }): JSX.El
 }
 
 export function WorkflowDesignerPage(): JSX.Element {
+  const { t } = useI18n();
   const { entity } = useParams<{ entity: string }>();
   const navigate = useNavigate();
   const isTenantAdmin = useIsTenantAdmin();
@@ -188,7 +190,12 @@ export function WorkflowDesignerPage(): JSX.Element {
         setTransitions((effective?.transitions ?? []).map(toEditableTransition));
       })
       .catch((caught: unknown) => {
-        if (!cancelled) setError(caught instanceof Error ? caught.message : "Could not load.");
+        if (!cancelled)
+          setError(
+            caught instanceof Error && caught.message !== ""
+              ? caught.message
+              : t("workflow.load_failed"),
+          );
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -203,7 +210,7 @@ export function WorkflowDesignerPage(): JSX.Element {
   if (!isTenantAdmin) {
     return (
       <div role="alert">
-        <p>Workflows need the Tenant Admin role.</p>
+        <p>{t("workflow.needs_admin")}</p>
       </div>
     );
   }
@@ -222,9 +229,13 @@ export function WorkflowDesignerPage(): JSX.Element {
       const effective = saved.workflow ?? saved.base;
       setStates((effective?.states ?? []).map(toEditableState));
       setTransitions((effective?.transitions ?? []).map(toEditableTransition));
-      setNotice("Workflow saved.");
+      setNotice(t("workflow.saved"));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Save failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("workflow.save_failed"),
+      );
     } finally {
       setSaving(false);
     }
@@ -244,10 +255,14 @@ export function WorkflowDesignerPage(): JSX.Element {
         },
       });
       setPreview(
-        data.kind === "workflow" ? "Preview passed the ceiling check." : "Preview passed.",
+        data.kind === "workflow" ? t("workflow.preview_ceiling") : t("workflow.preview_ok"),
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Preview failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("workflow.preview_failed"),
+      );
     }
   }
 
@@ -263,44 +278,48 @@ export function WorkflowDesignerPage(): JSX.Element {
       setTransitions(
         (data.workflow?.transitions ?? data.base?.transitions ?? []).map(toEditableTransition),
       );
-      setNotice("Reset to the module default.");
+      setNotice(t("workflow.reset_done"));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Reset failed.");
+      setError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("workflow.reset_failed"),
+      );
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <section aria-label="Workflow designer" className="mx-auto w-full max-w-5xl">
+    <section aria-label={t("workflow.designer_label")} className="mx-auto w-full max-w-5xl">
       <div className="mb-1 flex flex-wrap items-center gap-2">
         <Link
           to="/app/admin/access"
-          aria-label="Back to administration"
+          aria-label={t("workflow.back_label")}
           className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <ArrowLeft className="size-4" aria-hidden="true" />
         </Link>
         <h1 className="flex min-w-0 flex-1 items-center gap-2 break-words text-2xl font-semibold tracking-tight">
           <GitBranch className="size-5 shrink-0" aria-hidden="true" />
-          Workflows
+          {t("workflow.title")}
         </h1>
       </div>
       <form
-        aria-label="Entity"
+        aria-label={t("workflow.entity_form_label")}
         className="mb-4 flex max-w-full flex-col gap-1.5 sm:max-w-md"
         onSubmit={(event) => {
           event.preventDefault();
           if (entityInput.trim() !== "") navigate(`/app/admin/workflows/${entityInput.trim()}`);
         }}
       >
-        <Label htmlFor="workflow-entity">Entity (for example test.Customer)</Label>
+        <Label htmlFor="workflow-entity">{t("workflow.entity_label")}</Label>
         <div className="flex gap-2">
           <Input
             id="workflow-entity"
             value={entityInput}
             onChange={(event) => setEntityInput(event.target.value)}
-            placeholder="module.Entity"
+            placeholder={t("workflow.entity_placeholder")}
           />
           <Button type="submit" variant="outline">
             Load
@@ -310,13 +329,13 @@ export function WorkflowDesignerPage(): JSX.Element {
       {loading ? (
         <Card>
           <CardContent className="flex flex-col gap-2 p-4" role="status">
-            <span className="sr-only">Loading…</span>
+            <span className="sr-only">{t("workflow.loading")}</span>
             <Skeleton className="h-8 w-1/3" />
             <Skeleton className="h-[52px] w-full" />
           </CardContent>
         </Card>
       ) : entity === undefined || entity === "" ? (
-        <p className="text-sm text-muted-foreground">Enter an entity to design its workflow.</p>
+        <p className="text-sm text-muted-foreground">{t("workflow.empty")}</p>
       ) : error === null || response !== null ? (
         <div className="flex flex-col gap-4">
           {error !== null && (
@@ -335,13 +354,11 @@ export function WorkflowDesignerPage(): JSX.Element {
             </p>
           )}
           {response !== null && response.workflow === null && response.base === null && (
-            <p className="text-sm text-muted-foreground">
-              No module workflow for {entity}: the form below creates the tenant workflow.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("workflow.no_base", { entity })}</p>
           )}
           <Card>
             <CardHeader>
-              <CardTitle className="text-[15px]">States</CardTitle>
+              <CardTitle className="text-[15px]">{t("workflow.states_title")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {states.map((state, index) => (
@@ -350,11 +367,11 @@ export function WorkflowDesignerPage(): JSX.Element {
                   className="flex flex-col gap-2 rounded-md border border-border p-3"
                 >
                   <legend className="px-1 text-sm font-medium">
-                    {state.name === "" ? `State ${index + 1}` : state.name}
+                    {state.name === "" ? t("workflow.state_n", { n: index + 1 }) : state.name}
                   </legend>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`state-name-${index}`}>Name</Label>
+                      <Label htmlFor={`state-name-${index}`}>{t("workflow.state_name")}</Label>
                       <Input
                         id={`state-name-${index}`}
                         value={state.name}
@@ -369,7 +386,9 @@ export function WorkflowDesignerPage(): JSX.Element {
                     </div>
                     <div className="flex gap-2">
                       <div className="flex flex-1 flex-col gap-1.5">
-                        <Label htmlFor={`state-docstatus-${index}`}>Docstatus</Label>
+                        <Label htmlFor={`state-docstatus-${index}`}>
+                          {t("workflow.docstatus")}
+                        </Label>
                         <Select
                           value={String(state.docstatus)}
                           onValueChange={(value) =>
@@ -395,7 +414,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                         </Select>
                       </div>
                       <div className="flex flex-1 flex-col gap-1.5">
-                        <Label htmlFor={`state-style-${index}`}>Style</Label>
+                        <Label htmlFor={`state-style-${index}`}>{t("workflow.style")}</Label>
                         <Select
                           value={state.style ?? "neutral"}
                           onValueChange={(value) =>
@@ -425,11 +444,11 @@ export function WorkflowDesignerPage(): JSX.Element {
                       </div>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`state-edit-${index}`}>Edit roles (comma-separated)</Label>
+                      <Label htmlFor={`state-edit-${index}`}>{t("workflow.edit_roles")}</Label>
                       <Input
                         id={`state-edit-${index}`}
                         value={state.edit_roles_text}
-                        placeholder="Purchase User, Purchase Manager"
+                        placeholder={t("workflow.roles_placeholder")}
                         onChange={(event) =>
                           setStates((prev) =>
                             prev.map((item, at) =>
@@ -458,7 +477,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`state-sla-${index}`}>SLA hours (optional)</Label>
+                      <Label htmlFor={`state-sla-${index}`}>{t("workflow.sla")}</Label>
                       <Input
                         id={`state-sla-${index}`}
                         value={state.sla_text}
@@ -506,14 +525,14 @@ export function WorkflowDesignerPage(): JSX.Element {
                   }
                 >
                   <Plus className="size-4" aria-hidden="true" />
-                  Add state
+                  {t("workflow.add_state")}
                 </Button>
               </div>
             </CardContent>
           </Card>
           <Card>
             <CardHeader>
-              <CardTitle className="text-[15px]">Transitions</CardTitle>
+              <CardTitle className="text-[15px]">{t("workflow.transitions_title")}</CardTitle>
             </CardHeader>
             <CardContent className="flex flex-col gap-3">
               {transitions.map((transition, index) => (
@@ -526,7 +545,9 @@ export function WorkflowDesignerPage(): JSX.Element {
                   </legend>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`transition-name-${index}`}>Name</Label>
+                      <Label htmlFor={`transition-name-${index}`}>
+                        {t("workflow.transition_name")}
+                      </Label>
                       <Input
                         id={`transition-name-${index}`}
                         value={transition.name}
@@ -540,7 +561,9 @@ export function WorkflowDesignerPage(): JSX.Element {
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`transition-roles-${index}`}>Roles (comma-separated)</Label>
+                      <Label htmlFor={`transition-roles-${index}`}>
+                        {t("workflow.transition_roles")}
+                      </Label>
                       <Input
                         id={`transition-roles-${index}`}
                         value={transition.roles_text}
@@ -554,7 +577,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                       />
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`transition-from-${index}`}>From</Label>
+                      <Label htmlFor={`transition-from-${index}`}>{t("workflow.from")}</Label>
                       <Select
                         value={transition.from}
                         onValueChange={(value) =>
@@ -578,7 +601,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                       </Select>
                     </div>
                     <div className="flex flex-col gap-1.5">
-                      <Label htmlFor={`transition-to-${index}`}>To</Label>
+                      <Label htmlFor={`transition-to-${index}`}>{t("workflow.to")}</Label>
                       <Select
                         value={transition.to}
                         onValueChange={(value) =>
@@ -665,7 +688,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                   }
                 >
                   <Plus className="size-4" aria-hidden="true" />
-                  Add transition
+                  {t("workflow.add_transition")}
                 </Button>
               </div>
             </CardContent>
@@ -673,7 +696,7 @@ export function WorkflowDesignerPage(): JSX.Element {
           {(response?.workflow ?? response?.base) != null && (
             <Card>
               <CardHeader>
-                <CardTitle className="text-[15px]">Diagram</CardTitle>
+                <CardTitle className="text-[15px]">{t("workflow.diagram")}</CardTitle>
               </CardHeader>
               <CardContent>
                 <WorkflowDiagram
@@ -687,7 +710,7 @@ export function WorkflowDesignerPage(): JSX.Element {
               Preview
             </Button>
             <Button type="button" disabled={saving} onClick={() => void onSave()}>
-              {saving ? "Saving…" : "Save workflow"}
+              {saving ? t("access.common.saving") : t("workflow.save")}
             </Button>
             <Button
               type="button"
@@ -696,22 +719,17 @@ export function WorkflowDesignerPage(): JSX.Element {
               onClick={() => void onReset()}
             >
               <RotateCcw className="size-4" aria-hidden="true" />
-              Reset to default
+              {t("workflow.reset_btn")}
             </Button>
           </div>
           <div>
-            <Label htmlFor="workflow-yaml-note">Validation</Label>
-            <Textarea
-              id="workflow-yaml-note"
-              readOnly
-              rows={3}
-              value="Save validates the schema, the state graph and the tenant ceiling; problems name the field. Tenant edits may narrow step roles (never add approvers), add comments and conditions or tighten one as '(module) and (extra)', and add side stages looping through one module stage — never shortcuts between module stages."
-            />
+            <Label htmlFor="workflow-yaml-note">{t("workflow.validation")}</Label>
+            <Textarea id="workflow-yaml-note" readOnly rows={3} value={t("workflow.yaml_hint")} />
           </div>
         </div>
       ) : (
         <p role="alert" className="text-sm text-destructive">
-          {error ?? "Could not load."}
+          {error ?? t("workflow.load_failed_generic")}
         </p>
       )}
     </section>

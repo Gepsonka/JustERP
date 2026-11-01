@@ -78,6 +78,11 @@ _ALLOWED_TAGS: Final[frozenset[str]] = frozenset(
         "small",
         "sub",
         "sup",
+        # Inline SVG from the allowlisted barcode/QR filters (slice 1):
+        # static shapes only, no scripts or external refs.
+        "svg",
+        "g",
+        "rect",
     }
 )
 
@@ -107,6 +112,9 @@ _ALLOWED_ATTRS: Final[dict[str, frozenset[str]]] = {
     "th": frozenset({"colspan", "rowspan"}),
     "col": frozenset({"span", "width"}),
     "table": frozenset({"width", "cellpadding", "cellspacing", "border"}),
+    "svg": frozenset({"width", "height", "viewBox", "role", "aria-label", "xmlns"}),
+    "rect": frozenset({"x", "y", "width", "height", "fill"}),
+    "g": frozenset({"fill"}),
 }
 
 _SAFE_URL_SCHEMES: Final[frozenset[str]] = frozenset({"http", "https", "mailto"})

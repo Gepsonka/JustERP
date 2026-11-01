@@ -2,7 +2,13 @@ import { useEffect, useState } from "react";
 import type { FormEvent, JSX } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
-import { ApiError, type PendingInvitation } from "@justerp/engine";
+import {
+  ApiError,
+  formatDateTime,
+  formatList,
+  useI18n,
+  type PendingInvitation,
+} from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -21,8 +27,10 @@ import { Check, KeyRound } from "lucide-react";
 import { getApi } from "../app/api.js";
 import { getSupabase } from "../app/supabaseClient.js";
 
-function errorMessage(caught: unknown): string {
-  return caught instanceof ApiError ? caught.message : "Request failed.";
+function useErrorMessage(): (caught: unknown) => string {
+  const { t } = useI18n();
+  return (caught: unknown): string =>
+    caught instanceof ApiError ? caught.message : t("users.accept.request_failed");
 }
 
 /**
@@ -32,6 +40,8 @@ function errorMessage(caught: unknown): string {
  * sets a password, and joins the chosen tenant.
  */
 export function AcceptInvitationPage(): JSX.Element {
+  const { t, language } = useI18n();
+  const errorMessage = useErrorMessage();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [session, setSession] = useState<boolean | null>(null);
@@ -66,18 +76,22 @@ export function AcceptInvitationPage(): JSX.Element {
       if (error !== null) throw new Error(error.message);
     },
     onSuccess: () => {
-      toast.success("Password set.");
+      toast.success(t("users.accept.password_set"));
       setPassword("");
     },
     onError: (caught) =>
-      setPasswordError(caught instanceof Error ? caught.message : "Could not set the password."),
+      setPasswordError(
+        caught instanceof Error && caught.message !== ""
+          ? caught.message
+          : t("users.accept.password_failed"),
+      ),
   });
 
   if (session === null) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4">
         <p role="status" className="text-sm text-muted-foreground">
-          Checking your invitation…
+          {t("users.accept.checking")}
         </p>
       </main>
     );
@@ -87,19 +101,16 @@ export function AcceptInvitationPage(): JSX.Element {
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-4">
         <section
-          aria-label="Sign in required"
+          aria-label={t("users.accept.signin_label")}
           className="w-full max-w-sm rounded-lg border border-border bg-card p-6"
         >
-          <h1 className="text-xl font-semibold text-foreground">Accept your invitation</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Sign in first — use the link from your invitation email, or your existing account for a
-            second tenant.
-          </p>
+          <h1 className="text-xl font-semibold text-foreground">{t("users.accept.title")}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">{t("users.accept.signin_hint")}</p>
           <Link
             to="/login?next=/accept-invitation"
             className={cn(buttonVariants(), "mt-4 min-h-[44px] w-full")}
           >
-            Sign in
+            {t("users.accept.signin")}
           </Link>
         </section>
       </main>
@@ -110,7 +121,7 @@ export function AcceptInvitationPage(): JSX.Element {
     event.preventDefault();
     setPasswordError(null);
     if (password.length < 8) {
-      setPasswordError("Use at least 8 characters.");
+      setPasswordError(t("users.accept.password_short"));
       return;
     }
     setPasswordMutation.mutate();
@@ -120,18 +131,16 @@ export function AcceptInvitationPage(): JSX.Element {
   return (
     <main className="flex min-h-screen items-center justify-center bg-background px-4">
       <section
-        aria-label="Accept invitation"
+        aria-label={t("users.accept.section_label")}
         className="flex w-full max-w-md flex-col gap-6 rounded-lg border border-border bg-card p-6"
       >
         <div>
-          <h1 className="text-xl font-semibold text-foreground">Accept your invitation</h1>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Join a tenant with the roles your admin chose.
-          </p>
+          <h1 className="text-xl font-semibold text-foreground">{t("users.accept.title")}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t("users.accept.subtitle")}</p>
         </div>
 
         <form onSubmit={onPasswordSubmit} className="flex flex-col gap-2">
-          <Label htmlFor="accept-password">Set a password (optional)</Label>
+          <Label htmlFor="accept-password">{t("users.accept.password_label")}</Label>
           <div className="flex gap-2">
             <Input
               id="accept-password"
@@ -139,7 +148,7 @@ export function AcceptInvitationPage(): JSX.Element {
               autoComplete="new-password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="New password"
+              placeholder={t("users.accept.password_placeholder")}
             />
             <Button
               type="submit"
@@ -148,7 +157,7 @@ export function AcceptInvitationPage(): JSX.Element {
               disabled={setPasswordMutation.isPending}
             >
               <KeyRound className="size-4" aria-hidden="true" />
-              Set
+              {t("users.accept.set_password")}
             </Button>
           </div>
           {passwordError !== null ? (
@@ -160,7 +169,7 @@ export function AcceptInvitationPage(): JSX.Element {
 
         {invitationsQuery.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
-            Loading your invitations…
+            {t("users.accept.loading")}
           </p>
         ) : invitationsQuery.isError ? (
           <p role="alert" className="text-sm text-destructive">
@@ -168,7 +177,7 @@ export function AcceptInvitationPage(): JSX.Element {
           </p>
         ) : invitations.length === 0 ? (
           <p role="status" className="text-sm text-muted-foreground">
-            No pending invitations for your address.
+            {t("users.accept.empty")}
           </p>
         ) : (
           <ul className="flex flex-col gap-3">
@@ -198,10 +207,12 @@ function InvitationItem({
   invitation: PendingInvitation;
   onAccepted: () => void;
 }): JSX.Element {
+  const { t, language } = useI18n();
+  const errorMessage = useErrorMessage();
   const accept = useMutation({
     mutationFn: () => getApi().acceptInvitation(invitation.invitation_id),
     onSuccess: () => {
-      toast.success(`Joined ${invitation.tenant_name}.`);
+      toast.success(t("users.accept.joined", { tenant: invitation.tenant_name }));
       onAccepted();
     },
     onError: (caught) => toast.error(errorMessage(caught)),
@@ -212,9 +223,13 @@ function InvitationItem({
         <CardHeader>
           <CardTitle>{invitation.tenant_name}</CardTitle>
           <CardDescription>
-            Roles: {invitation.roles.join(", ") || "none"}
+            {t("users.accept.roles", {
+              roles: invitation.roles.length
+                ? formatList(invitation.roles, language)
+                : t("users.accept.roles_none"),
+            })}
             {invitation.role_profile_name !== null
-              ? ` · Profile: ${invitation.role_profile_name}`
+              ? t("users.accept.profile_suffix", { profile: invitation.role_profile_name ?? "" })
               : null}
           </CardDescription>
         </CardHeader>
@@ -226,13 +241,13 @@ function InvitationItem({
             onClick={() => accept.mutate()}
           >
             <Check className="size-4" aria-hidden="true" />
-            Accept and join
+            {t("users.accept.accept_join")}
           </Button>
           <p className="mt-2 text-xs text-muted-foreground">
-            Expires{" "}
+            {t("users.accept.expires")}{" "}
             {invitation.expires_at !== null
-              ? new Date(invitation.expires_at).toLocaleString()
-              : "soon"}{" "}
+              ? formatDateTime(invitation.expires_at, language)
+              : t("users.accept.expires_soon")}{" "}
             · <Badge variant="outline">{invitation.user_type}</Badge>
           </p>
         </CardContent>

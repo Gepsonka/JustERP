@@ -31,7 +31,8 @@ def test_worker_handler_is_discoverable() -> None:
 
     handlers = discover_event_handlers(jobs)
     assert [(spec.event_type, fn.__name__) for spec, fn in handlers] == [
-        ("printing.render_requested", "render_pdf")
+        ("printing.render_requested", "render_pdf"),
+        ("printing.batch_requested", "render_batch"),
     ]
     spec = handlers[0][0]
     assert spec.timeout_seconds == 300.0
@@ -49,6 +50,12 @@ def test_router_paths_are_relative() -> None:
     assert "/formats/{format_id}/preview" in paths
     assert "/jobs/{job_id}" in paths
     assert "/formats/fields" in paths
+    assert "/formats/{format_id}/versions" in paths
+    assert "/formats/{format_id}/html" in paths
+    assert "/logs" in paths
+    assert "/lists/render" in paths
+    assert "/batches/render" in paths
+    assert "/batches/{batch_id}" in paths
 
 
 def test_module_provides_render_feature_and_routes() -> None:
@@ -84,5 +91,5 @@ def test_module_provides_render_feature_and_routes() -> None:
 
     module.register(Ctx())  # type: ignore[arg-type]
     assert len(registrations) == 1
-    assert len(handlers) == 1
+    assert len(handlers) == 2
     assert provided.provided == ["printing.render"]

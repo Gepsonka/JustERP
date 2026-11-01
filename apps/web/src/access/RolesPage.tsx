@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent, JSX } from "react";
-import { ApiError, type AccessRole } from "@justerp/engine";
+import { ApiError, formatNumber, useI18n, type AccessRole } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -29,13 +29,6 @@ import {
 import { Pencil, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { useAccessRoles, useCreateRole, useDeleteRole, useUpdateRole } from "./useAccess.js";
 
-function roleError(message: string): string {
-  if (message.includes("last Administrator")) {
-    return "This is the last Administrator grant, so it cannot go. Give another member the Administrator role first.";
-  }
-  return message;
-}
-
 /** One row's edit dialog (create and rename share it). */
 function RoleDialog({
   role,
@@ -46,6 +39,7 @@ function RoleDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
+  const { t } = useI18n();
   const createRole = useCreateRole();
   const updateRole = useUpdateRole();
   const [name, setName] = useState(role?.name ?? "");
@@ -74,44 +68,59 @@ function RoleDialog({
       }
       onOpenChange(false);
     } catch (caught) {
-      setError(roleError(caught instanceof Error ? caught.message : "Saving failed."));
+      const message = caught instanceof Error ? caught.message : "";
+      setError(
+        message.includes("last Administrator")
+          ? t("access.roles.last_admin_error")
+          : message !== ""
+            ? message
+            : t("access.roles.save_failed"),
+      );
     }
   }
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label={role === null ? "Create role" : `Edit role ${role.name}`}>
+      <DialogContent
+        aria-label={
+          role === null
+            ? t("access.roles.dialog_create_label")
+            : t("access.roles.dialog_edit_label", { name: role.name })
+        }
+      >
         <DialogHeader>
-          <DialogTitle>{role === null ? "Create role" : `Edit ${role.name}`}</DialogTitle>
+          <DialogTitle>
+            {role === null
+              ? t("access.roles.dialog_create_title")
+              : t("access.roles.dialog_edit_title", { name: role.name })}
+          </DialogTitle>
           <DialogDescription>
             {role?.standard === true
-              ? "Standard roles keep their names; desk access stays editable."
-              : "Custom roles hold the rights the Permission matrix grants them."}
+              ? t("access.roles.dialog_standard_hint")
+              : t("access.roles.dialog_custom_hint")}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="role-name">Name</Label>
+            <Label htmlFor="role-name">{t("access.roles.field_name")}</Label>
             <Input
               id="role-name"
               value={name}
               disabled={role?.standard === true}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Warehouse Staff"
+              placeholder={t("access.roles.field_name_placeholder")}
             />
             {role?.standard === true && (
-              <p className="text-xs text-muted-foreground">
-                Standard roles cannot be renamed or deleted.
-              </p>
+              <p className="text-xs text-muted-foreground">{t("access.roles.standard_note")}</p>
             )}
           </div>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="role-description">Description</Label>
+            <Label htmlFor="role-description">{t("access.roles.field_description")}</Label>
             <Input
               id="role-description"
               value={description}
               onChange={(event) => setDescription(event.target.value)}
-              placeholder="What this role is for"
+              placeholder={t("access.roles.field_description_placeholder")}
             />
           </div>
           <label
@@ -123,7 +132,7 @@ function RoleDialog({
               checked={deskAccess}
               onCheckedChange={(checked) => setDeskAccess(checked === true)}
             />
-            Desk access (without it, the role never opens the desk UI)
+            {t("access.roles.desk_label")}
           </label>
           {error !== null && (
             <p role="alert" className="text-sm text-destructive">
@@ -132,10 +141,14 @@ function RoleDialog({
           )}
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              Cancel
+              {t("access.common.cancel")}
             </Button>
             <Button type="submit" disabled={pending || name.trim() === ""}>
-              {pending ? "Saving…" : role === null ? "Create role" : "Save role"}
+              {pending
+                ? t("access.common.saving")
+                : role === null
+                  ? t("access.roles.create_role")
+                  : t("access.roles.save_role")}
             </Button>
           </DialogFooter>
         </form>
@@ -150,6 +163,7 @@ function RoleDialog({
  * standard-role and last-Administrator guardrails as messages.
  */
 export function RolesPage(): JSX.Element {
+  const { t, language } = useI18n();
   const rolesQuery = useAccessRoles();
   const deleteRole = useDeleteRole();
   const [dialog, setDialog] = useState<{ role: AccessRole | null; open: boolean }>({
@@ -161,7 +175,7 @@ export function RolesPage(): JSX.Element {
   if (rolesQuery.isPending) {
     return (
       <p role="status" className="text-sm text-muted-foreground">
-        Loading roles…
+        {t("access.roles.loading")}
       </p>
     );
   }
@@ -169,9 +183,9 @@ export function RolesPage(): JSX.Element {
     const forbidden = rolesQuery.error instanceof ApiError && rolesQuery.error.isForbidden();
     return (
       <p role="alert" className="text-sm text-destructive">
-        {forbidden ? "Role management needs an admin role." : "Could not load roles."}{" "}
+        {forbidden ? t("access.roles.load_forbidden") : t("access.roles.load_failed")}{" "}
         <Button variant="outline" size="sm" onClick={() => void rolesQuery.refetch()}>
-          Retry
+          {t("access.common.retry")}
         </Button>
       </p>
     );
@@ -187,30 +201,29 @@ export function RolesPage(): JSX.Element {
     <Card>
       <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
         <div>
-          <CardTitle>Roles</CardTitle>
+          <CardTitle>{t("access.roles.title")}</CardTitle>
           <CardDescription>
-            {rolesQuery.data.length} roles. Standard roles are protected; the last Administrator
-            grant cannot go.
+            {t("access.roles.description", { count: rolesQuery.data.length })}
           </CardDescription>
         </div>
         <Button
           size="sm"
           onClick={() => setDialog({ role: null, open: true })}
-          aria-label="Create role"
+          aria-label={t("access.roles.create_label")}
         >
           <Plus className="size-4" aria-hidden="true" />
-          New role
+          {t("access.roles.new_role")}
         </Button>
       </CardHeader>
       <CardContent className="overflow-x-auto">
-        <Table aria-label="Tenant roles">
+        <Table aria-label={t("access.roles.table_label")}>
           <TableHeader>
             <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Members</TableHead>
-              <TableHead>Desk</TableHead>
+              <TableHead>{t("access.roles.col_name")}</TableHead>
+              <TableHead>{t("access.roles.col_members")}</TableHead>
+              <TableHead>{t("access.roles.col_desk")}</TableHead>
               <TableHead>
-                <span className="sr-only">Actions</span>
+                <span className="sr-only">{t("access.roles.col_actions")}</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -221,9 +234,12 @@ export function RolesPage(): JSX.Element {
                   <span className="flex flex-wrap items-center gap-2 font-medium">
                     {role.name}
                     {role.standard && (
-                      <Badge variant="secondary" aria-label={`${role.name} is a standard role`}>
+                      <Badge
+                        variant="secondary"
+                        aria-label={t("access.roles.standard_label", { name: role.name })}
+                      >
                         <ShieldCheck className="size-3" aria-hidden="true" />
-                        Standard
+                        {t("access.roles.standard_badge")}
                       </Badge>
                     )}
                   </span>
@@ -231,15 +247,17 @@ export function RolesPage(): JSX.Element {
                     <span className="block text-xs text-muted-foreground">{role.description}</span>
                   )}
                 </TableCell>
-                <TableCell>{role.member_count}</TableCell>
-                <TableCell>{role.desk_access ? "Yes" : "No"}</TableCell>
+                <TableCell>{formatNumber(role.member_count, language)}</TableCell>
+                <TableCell>
+                  {role.desk_access ? t("access.common.yes") : t("access.common.no")}
+                </TableCell>
                 <TableCell>
                   <span className="flex justify-end gap-1">
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={`Edit ${role.name}`}
+                      aria-label={t("access.roles.edit_label", { name: role.name })}
                       onClick={() => setDialog({ role, open: true })}
                     >
                       <Pencil className="size-4" aria-hidden="true" />
@@ -248,9 +266,9 @@ export function RolesPage(): JSX.Element {
                       type="button"
                       variant="ghost"
                       size="icon"
-                      aria-label={`Delete ${role.name}`}
+                      aria-label={t("access.roles.delete_label", { name: role.name })}
                       disabled={role.standard}
-                      title={role.standard ? "Standard roles cannot be deleted." : undefined}
+                      title={role.standard ? t("access.roles.delete_disabled") : undefined}
                       onClick={() => setConfirmDelete(role)}
                     >
                       <Trash2 className="size-4" aria-hidden="true" />
@@ -273,9 +291,11 @@ export function RolesPage(): JSX.Element {
         onOpenChange={(open) => {
           if (!open) setConfirmDelete(null);
         }}
-        title={`Delete ${confirmDelete?.name ?? "role"}?`}
-        description="Members lose every right that came only from this role. This cannot be undone."
-        confirmLabel="Delete role"
+        title={t("access.roles.delete_title", {
+          name: confirmDelete?.name ?? t("access.roles.fallback_name"),
+        })}
+        description={t("access.roles.delete_description")}
+        confirmLabel={t("access.roles.delete_confirm")}
         onConfirm={() => {
           if (confirmDelete !== null) onDelete(confirmDelete);
         }}

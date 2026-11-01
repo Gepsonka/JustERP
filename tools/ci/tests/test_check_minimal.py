@@ -142,3 +142,158 @@ def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
     (build / "backend-requirements.txt").write_text("openpyxl==3.1.5\n", encoding="utf-8")
     failures = check.check_build(build)
     assert any("openpyxl" in failure for failure in failures)
+
+
+# ---------------------------------------------------------------------------
+# Generic repo-derived loop (issue #221): any module, any dimension
+# ---------------------------------------------------------------------------
+
+FAKE_MANIFEST = """\
+name: fakeprobe
+version: 0.1.0
+api_prefix: /api/v1/fakeprobe
+python_package: erp_fakeprobe
+frontend_package: "@justerp/module-fakeprobe"
+provides:
+  entities:
+    - fakeprobe.Widget
+navigation:
+  - label: Widgets
+    icon: Box
+    entity: fakeprobe.Widget
+"""
+
+
+def _fake_repo(tmp_path: Path) -> Path:
+    """A checkout-shaped repo root with one optional module and two dists."""
+    root = tmp_path / "repo"
+    module_dir = root / "modules" / "fakeprobe"
+    module_dir.mkdir(parents=True)
+    (module_dir / "module.yaml").write_text(FAKE_MANIFEST, encoding="utf-8")
+    src = module_dir / "src" / "erp_fakeprobe"
+    src.mkdir(parents=True)
+    (src / "api.py").write_text("from fastapi import APIRouter\nrouter = APIRouter()\n")
+    dists = root / "distributions"
+    dists.mkdir(parents=True)
+    (dists / "tiny.yaml").write_text(
+        "apiVersion: justerp/v1\nkind: Distribution\nname: tiny\nmodules: []\n",
+        encoding="utf-8",
+    )
+    (dists / "full.yaml").write_text(
+        "apiVersion: justerp/v1\nkind: Distribution\nname: full\nmodules:\n"
+        "  - name: fakeprobe\n    source: builtin\n",
+        encoding="utf-8",
+    )
+    return root
+
+
+def _full_build(tmp_path: Path) -> Path:
+    """Generated files for a distribution containing only fakeprobe."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/fakeprobe ./modules/fakeprobe\n",
+        encoding="utf-8",
+    )
+    index = build / "frontend-modules" / "index.ts"
+    index.write_text(
+        index.read_text(encoding="utf-8")
+        + 'import FakeprobeModule from "@justerp/module-fakeprobe";\n',
+        encoding="utf-8",
+    )
+    compose = build / "docker-compose.yml"
+    compose.write_text("# Modules: fakeprobe.\n", encoding="utf-8")
+    helm = build / "helm-values.yaml"
+    helm.write_text("modules:\n- kind: builtin\n  name: fakeprobe\n", encoding="utf-8")
+    (build / "backend-requirements.txt").write_text("./modules/fakeprobe\n", encoding="utf-8")
+    return build
+
+
+def test_generic_loop_catches_backend_package_in_minimal(tmp_path: Path) -> None:
+    """The loop derives the module list from the repo, not hardcoded names."""
+    root = _fake_repo(tmp_path)
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "RUN uv pip install erp_fakeprobe\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "tiny", root)
+    assert any("fakeprobe" in failure for failure in failures)
+
+
+def test_generic_loop_catches_stable_prefix_and_entity(tmp_path: Path) -> None:
+    """Route prefixes and entity keys count as traces, from the manifest."""
+    root = _fake_repo(tmp_path)
+    build = _clean_build(tmp_path)
+    compose = build / "docker-compose.yml"
+    compose.write_text(
+        compose.read_text(encoding="utf-8") + "# route /api/v1/fakeprobe/hooks\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "tiny", root)
+    assert any("fakeprobe" in failure and "stable prefix" in failure for failure in failures)
+    helm = build / "helm-values.yaml"
+    helm.write_text(
+        helm.read_text(encoding="utf-8") + "# entity fakeprobe.Widget\n", encoding="utf-8"
+    )
+    failures = check.check_build(build, "tiny", root)
+    assert any("fakeprobe" in failure and "entity" in failure for failure in failures)
+
+
+def test_generic_loop_catches_forbidden_module_in_standard(tmp_path: Path) -> None:
+    """Non-minimal distributions reject unlisted repo modules in both directions."""
+    root = _fake_repo(tmp_path)
+    build = _full_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/other ./modules/other\n",
+        encoding="utf-8",
+    )
+    (root / "modules" / "other").mkdir(parents=True)
+    (root / "modules" / "other" / "module.yaml").write_text(
+        "name: other\nversion: 0.1.0\n", encoding="utf-8"
+    )
+    failures = check.check_build(build, "full", root)
+    assert any("other" in failure for failure in failures)
+
+
+def test_standard_presence_requires_full_module(tmp_path: Path) -> None:
+    """A listed module must be fully present: COPY, UI, requirements, snapshot."""
+    root = _fake_repo(tmp_path)
+    build = _full_build(tmp_path)
+    failures = check.check_build(build, "full", root)
+    assert any("snapshot" in failure and "fakeprobe" in failure for failure in failures)
+    # Committing the module snapshot completes the presence proof.
+    snapshot = root / "apps" / "api" / "openapi" / "modules" / "fakeprobe.json"
+    snapshot.parent.mkdir(parents=True)
+    snapshot.write_text(
+        '{"openapi": "3.1.0", "info": {"version": "0.1.0"}, "paths": {}}',
+        encoding="utf-8",
+    )
+    assert check.check_build(build, "full", root) == []
+
+
+def test_kernel_snapshot_scan_catches_module_path(tmp_path: Path) -> None:
+    """The kernel snapshot must be module-free in every distribution."""
+    import json
+
+    root = _fake_repo(tmp_path)
+    kernel = root / "apps" / "api" / "openapi" / "kernel.v1.json"
+    kernel.parent.mkdir(parents=True)
+    kernel.write_text(
+        json.dumps(
+            {
+                "openapi": "3.1.0",
+                "info": {"version": "1.0"},
+                "paths": {"/api/v1/fakeprobe/things": {"get": {"tags": ["fakeprobe"]}}},
+                "components": {"schemas": {}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    build = _clean_build(tmp_path)
+    failures = check.check_build(build, "tiny", root)
+    assert any("kernel snapshot" in failure and "fakeprobe" in failure for failure in failures)

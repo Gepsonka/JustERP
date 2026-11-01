@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # Schemas
 
-Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
+Component schemas of the distribution OpenAPI document. Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
 ## `AcceptIn`
 
@@ -31,31 +31,6 @@ Required: `tenant_id`
 | Property | Type |
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
-
-## `AnonymizationExecute`
-
-Type: `object`
-
-Required: `run_id`, `confirmation`
-
-| Property | Type |
-| --- | --- |
-| `confirmation` | `string` |
-| `run_id` | `string (uuid)` |
-
-## `AnonymizationScope`
-
-Type: `object`
-
-Required: `kind`, `entity`
-
-| Property | Type |
-| --- | --- |
-| `document_id` | `string (uuid) \| null` |
-| `entity` | `string` |
-| `filters` | `string \| null` |
-| `include_attachments` | `boolean` |
-| `kind` | `string` |
 
 ## `AssignablesOut`
 
@@ -223,17 +198,6 @@ Required: `kind`
 | `view` | `string \| null` |
 | `workflow` | `object \| null` |
 
-## `DeliveryLineRequest`
-
-Type: `object`
-
-Required: `sales_order_line`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `qty` | `number \| string` |
-| `sales_order_line` | `string (uuid)` |
-
 ## `DisableRequest`
 
 Type: `object`
@@ -296,21 +260,6 @@ Required: `requested`
 | `applied` | `boolean` |
 | `requested` | `string` |
 | `to_enable` | `array[string]` |
-
-## `ExportCreate`
-
-Type: `object`
-
-Required: `kind`
-
-| Property | Type |
-| --- | --- |
-| `document_id` | `string (uuid) \| null` |
-| `entity` | `string \| null` |
-| `include_attachments` | `boolean` |
-| `kind` | `string` |
-| `one_time_use` | `boolean` |
-| `retention_days` | `integer` |
 
 ## `FeatureStateOut`
 
@@ -549,72 +498,6 @@ Required: `dimensions`, `amounts`
 | `allow_negative` | `boolean` |
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
-
-## `MadeRef`
-
-Type: `object`
-
-Required: `id`, `name`
-
-| Property | Type |
-| --- | --- |
-| `id` | `string (uuid)` |
-| `name` | `string` |
-
-## `MakeDeliveryRequest`
-
-Type: `object`
-
-Required: `warehouse`
-
-| Property | Type |
-| --- | --- |
-| `lines` | `array[DeliveryLineRequest] \| null` |
-| `notes` | `string \| null` |
-| `posting_date` | `string (date) \| null` |
-| `warehouse` | `string (uuid)` |
-
-## `MakeOrderRequest`
-
-Type: `object`
-
-| Property | Type |
-| --- | --- |
-| `delivery_date` | `string (date) \| null` |
-| `notes` | `string \| null` |
-| `order_date` | `string (date) \| null` |
-
-## `MakeReceiptLine`
-
-Type: `object`
-
-Required: `purchase_order_line`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `purchase_order_line` | `string (uuid)` |
-| `qty` | `number \| string` |
-
-## `MakeReceiptRequest`
-
-Type: `object`
-
-| Property | Type |
-| --- | --- |
-| `lines` | `array[MakeReceiptLine] \| null` |
-| `posting_date` | `string (date) \| null` |
-| `warehouse` | `string (uuid) \| null` |
-
-## `MakeReceiptResponse`
-
-Type: `object`
-
-Required: `receipt`, `order`
-
-| Property | Type |
-| --- | --- |
-| `order` | `MadeRef` |
-| `receipt` | `MadeRef` |
 
 ## `MatrixCellSave`
 
@@ -1053,19 +936,6 @@ Required: `field`
 | `direction` | `string` |
 | `field` | `string` |
 
-## `StockBalanceResponse`
-
-Type: `object`
-
-Required: `item`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `balances` | `array[WarehouseBalance]` |
-| `item` | `string` |
-| `qty` | `string` |
-| `warehouse` | `string \| null` |
-
 ## `StringOverrideCreate`
 
 Type: `object`
@@ -1474,17 +1344,6 @@ Required: `operations`
 | Property | Type |
 | --- | --- |
 | `operations` | `array[object]` |
-
-## `WarehouseBalance`
-
-Type: `object`
-
-Required: `warehouse`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `qty` | `string` |
-| `warehouse` | `string` |
 
 ## `WorkflowPutRequest`
 

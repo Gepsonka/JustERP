@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { JSX, KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, Eye, EyeOff, RotateCcw, Save } from "lucide-react";
-import { fieldLabel, type LayoutNode } from "@justerp/engine";
+import { fieldLabel, useI18n, type LayoutNode } from "@justerp/engine";
 import { Badge, Button, Input, Label } from "@justerp/ui";
 import { useEntityMeta, useEntityView } from "../engine/metadata.js";
 import {
@@ -30,8 +30,10 @@ export interface FormLayoutEditorProps {
   view?: string;
 }
 
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Request failed.";
+function useErrorMessage(): (error: unknown) => string {
+  const { t } = useI18n();
+  return (error: unknown): string =>
+    error instanceof Error ? error.message : t("custom.layout.request_failed");
 }
 
 function sectionLabel(draft: LayoutDraft, sectionId: string): string {
@@ -41,12 +43,14 @@ function sectionLabel(draft: LayoutDraft, sectionId: string): string {
 /**
  * Drag-and-drop layout editor for a record form (issue #41). The editor
  * diffs its working tree against the compiled layout and saves one
- * `view_patch`; "Reset to default" deletes the tenant's patches for the
+ * `view_patch`; "{t("custom.layout.reset")}" deletes the tenant's patches for the
  * view. Keyboard-first (arrow keys move the focused field, with a
  * live-region announcement); drag-and-drop is an enhancement. The preview
  * beside the editor renders the working tree the renderer consumes.
  */
 export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProps): JSX.Element {
+  const { t } = useI18n();
+  const errorMessage = useErrorMessage();
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, view);
   const { patch, isLoading: patchLoading } = useViewPatch(entity, view);
@@ -81,12 +85,12 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
     layout === null ||
     draft === null
   ) {
-    return <p className="text-sm text-muted-foreground">Loading the form layout…</p>;
+    return <p className="text-sm text-muted-foreground">{t("custom.layout.loading")}</p>;
   }
   if (metaQuery.isError || viewQuery.isError) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        Could not load the form layout.
+        {t("custom.layout.load_failed")}
       </p>
     );
   }
@@ -122,7 +126,10 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
     );
     const field = draft.fields[elementId];
     announce(
-      `${field === undefined ? elementId : effectiveLabel(field)} moved ${direction === -1 ? "up" : "down"}.`,
+      t("custom.layout.moved", {
+        label: field === undefined ? elementId : effectiveLabel(field),
+        direction: direction === -1 ? t("custom.layout.up") : t("custom.layout.down"),
+      }),
     );
   };
 
@@ -147,21 +154,21 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
   const reset = (): void => {
     deletePatch.mutate(view);
     setDraft((current) => (current === null ? current : resetDraft(current)));
-    announce("Layout reset to the module default.");
+    announce(t("custom.layout.reset_announce"));
   };
 
   const editor = (
     <div className="flex flex-col gap-4">
       <p className="text-sm text-muted-foreground">
-        Reorder, hide, and rename fields. The preview updates as you edit;{" "}
+        {t("custom.layout.hint")}{" "}
         {dirty
-          ? `${operations.length} unsaved ${operations.length === 1 ? "change" : "changes"}.`
-          : "there are no unsaved changes."}{" "}
+          ? t("custom.layout.unsaved", { count: operations.length })
+          : t("custom.layout.clean")}{" "}
         {patch === null
-          ? "This view has no saved patch yet."
+          ? t("custom.layout.no_patch")
           : patch.orphaned
-            ? "The saved patch is orphaned after a module upgrade — re-point or discard it on the Overrides tab."
-            : "A saved patch already exists; saving replaces it."}
+            ? t("custom.layout.orphaned_hint")
+            : t("custom.layout.has_patch")}
       </p>
       {draft.current.sectionOrder.map((sectionId) => {
         const ids = draft.current.sections[sectionId] ?? [];
@@ -177,12 +184,18 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                   size="sm"
                   className="min-h-11 min-w-11"
                   disabled={sectionIndex === 0}
-                  aria-label={`Move section ${sectionLabel(draft, sectionId)} up`}
+                  aria-label={t("custom.layout.move_section_up", {
+                    label: sectionLabel(draft, sectionId),
+                  })}
                   onClick={() => {
                     setDraft((current) =>
                       current === null ? current : moveSection(current, sectionId, -1),
                     );
-                    announce(`Section ${sectionLabel(draft, sectionId)} moved up.`);
+                    announce(
+                      t("custom.layout.section_moved_up", {
+                        label: sectionLabel(draft, sectionId),
+                      }),
+                    );
                   }}
                 >
                   <ArrowUp className="size-4" aria-hidden="true" />
@@ -193,12 +206,18 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                   size="sm"
                   className="min-h-11 min-w-11"
                   disabled={sectionIndex === draft.current.sectionOrder.length - 1}
-                  aria-label={`Move section ${sectionLabel(draft, sectionId)} down`}
+                  aria-label={t("custom.layout.move_section_down", {
+                    label: sectionLabel(draft, sectionId),
+                  })}
                   onClick={() => {
                     setDraft((current) =>
                       current === null ? current : moveSection(current, sectionId, 1),
                     );
-                    announce(`Section ${sectionLabel(draft, sectionId)} moved down.`);
+                    announce(
+                      t("custom.layout.section_moved_down", {
+                        label: sectionLabel(draft, sectionId),
+                      }),
+                    );
                   }}
                 >
                   <ArrowDown className="size-4" aria-hidden="true" />
@@ -214,7 +233,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                   <li
                     key={elementId}
                     tabIndex={0}
-                    aria-label={`Field ${label}`}
+                    aria-label={t("custom.layout.field_label", { label })}
                     className="flex min-h-11 flex-col gap-2 rounded-md border border-border bg-card p-2"
                     onKeyDown={(event) => onRowKeyDown(event, elementId)}
                     onDragOver={(event) => event.preventDefault()}
@@ -235,13 +254,13 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                       <span className="min-w-0 flex-1 truncate text-sm font-medium">
                         {label}
                         {field.hidden && (
-                          <Badge variant="secondary" className="ml-2">
-                            Hidden
+                          <Badge variant="secondary" className="ms-2">
+                            {t("custom.layout.hidden")}
                           </Badge>
                         )}
                         {field.label !== null && (
-                          <Badge variant="outline" className="ml-2">
-                            Renamed
+                          <Badge variant="outline" className="ms-2">
+                            {t("custom.layout.renamed")}
                           </Badge>
                         )}
                       </span>
@@ -252,14 +271,14 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                           size="sm"
                           className="min-h-11 min-w-11"
                           disabled={index === 0}
-                          aria-label={`Move ${label} up`}
+                          aria-label={t("custom.layout.move_up", { label })}
                           onClick={() => {
                             setDraft((current) =>
                               current === null
                                 ? current
                                 : moveFieldVertical(current, elementId, -1),
                             );
-                            announce(`${label} moved up.`);
+                            announce(t("custom.layout.moved_up", { label }));
                           }}
                         >
                           <ArrowUp className="size-4" aria-hidden="true" />
@@ -270,12 +289,12 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                           size="sm"
                           className="min-h-11 min-w-11"
                           disabled={index === ids.length - 1}
-                          aria-label={`Move ${label} down`}
+                          aria-label={t("custom.layout.move_down", { label })}
                           onClick={() => {
                             setDraft((current) =>
                               current === null ? current : moveFieldVertical(current, elementId, 1),
                             );
-                            announce(`${label} moved down.`);
+                            announce(t("custom.layout.moved_down", { label }));
                           }}
                         >
                           <ArrowDown className="size-4" aria-hidden="true" />
@@ -285,14 +304,22 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                           variant="ghost"
                           size="sm"
                           className="min-h-11 min-w-11"
-                          aria-label={field.hidden ? `Unhide ${label}` : `Hide ${label}`}
+                          aria-label={
+                            field.hidden
+                              ? t("custom.layout.unhide", { label })
+                              : t("custom.layout.hide", { label })
+                          }
                           onClick={() => {
                             setDraft((current) =>
                               current === null
                                 ? current
                                 : setFieldHidden(current, elementId, !field.hidden),
                             );
-                            announce(field.hidden ? `${label} unhidden.` : `${label} hidden.`);
+                            announce(
+                              field.hidden
+                                ? t("custom.layout.unhidden", { label })
+                                : t("custom.layout.hidden_announce", { label }),
+                            );
                           }}
                         >
                           {field.hidden ? (
@@ -306,7 +333,9 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                     <div className="flex flex-wrap items-center gap-2">
                       {renamingId === elementId ? (
                         <>
-                          <Label htmlFor={`rename-${elementId}`}>Label for {field.field}</Label>
+                          <Label htmlFor={`rename-${elementId}`}>
+                            {t("custom.layout.rename_for", { field: field.field })}
+                          </Label>
                           <Input
                             id={`rename-${elementId}`}
                             className="min-h-11 max-w-55"
@@ -323,7 +352,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                             className="min-h-11"
                             onClick={() => commitRename(elementId)}
                           >
-                            Apply
+                            {t("custom.layout.apply")}
                           </Button>
                           <Button
                             type="button"
@@ -332,7 +361,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                             className="min-h-11"
                             onClick={() => setRenamingId(null)}
                           >
-                            Cancel
+                            {t("access.common.cancel")}
                           </Button>
                         </>
                       ) : (
@@ -341,19 +370,19 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                           variant="link"
                           size="sm"
                           className="min-h-11 px-0"
-                          aria-label={`Rename ${label}`}
+                          aria-label={t("custom.layout.rename_label", { label })}
                           onClick={() => {
                             setRenamingId(elementId);
                             setRenameText(label);
                           }}
                         >
-                          Rename
+                          {t("custom.layout.rename")}
                         </Button>
                       )}
                       <label className="flex min-h-11 items-center gap-1 text-xs text-muted-foreground">
                         Move to
                         <select
-                          aria-label={`Move ${label} to section`}
+                          aria-label={t("custom.layout.move_section_label", { label })}
                           className="min-h-11 rounded-md border border-input bg-background px-2 text-sm"
                           value={sectionId}
                           onChange={(event) => {
@@ -363,7 +392,12 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                               const targetIds = current.current.sections[targetSection] ?? [];
                               return moveField(current, elementId, targetSection, targetIds.length);
                             });
-                            announce(`${label} moved to ${sectionLabel(draft, targetSection)}.`);
+                            announce(
+                              t("custom.layout.moved_to", {
+                                label,
+                                section: sectionLabel(draft, targetSection),
+                              }),
+                            );
                           }}
                         >
                           {draft.current.sectionOrder.map((optionId) => (
@@ -389,7 +423,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
       <div className="flex flex-wrap gap-2">
         <Button type="button" className="min-h-11" disabled={!dirty || saving} onClick={save}>
           <Save className="size-4" aria-hidden="true" />
-          Save layout
+          {t("custom.layout.save")}
         </Button>
         <Button
           type="button"
@@ -399,7 +433,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
           onClick={reset}
         >
           <RotateCcw className="size-4" aria-hidden="true" />
-          Reset to default
+          {t("custom.layout.reset")}
         </Button>
       </div>
     </div>
@@ -442,8 +476,8 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
   collectPreview(preview);
 
   const previewPane = (
-    <div aria-label="Layout preview">
-      <h3 className="mb-2 text-sm font-semibold">Preview</h3>
+    <div aria-label={t("custom.layout.preview_label")}>
+      <h3 className="mb-2 text-sm font-semibold">{t("custom.layout.preview")}</h3>
       <div className="flex flex-col gap-3">
         {previewSections.map((section) => {
           return (
@@ -459,7 +493,9 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
                       <span className={field.hidden ? "line-through" : undefined}>
                         {field.label}
                       </span>
-                      {field.hidden && <Badge variant="secondary">Hidden</Badge>}
+                      {field.hidden && (
+                        <Badge variant="secondary">{t("custom.layout.hidden")}</Badge>
+                      )}
                     </li>
                   );
                 })}
@@ -485,7 +521,7 @@ export function FormLayoutEditor({ entity, view = "form" }: FormLayoutEditorProp
         {previewPane}
       </div>
       <div className="sm:hidden">
-        <ul className="flex flex-col gap-2" aria-label="Fields in this form">
+        <ul className="flex flex-col gap-2" aria-label={t("custom.layout.fields_label")}>
           {previewSections.flatMap((section) =>
             section.fields.flatMap((field) =>
               field.hidden

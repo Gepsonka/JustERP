@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 import type { JSX, ReactNode } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import type { Session as SupabaseSession } from "@supabase/supabase-js";
-import { useSessionStore } from "@justerp/engine";
+import { useSessionStore, useI18n } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "./api.js";
 import { getSupabase } from "./supabaseClient.js";
@@ -12,8 +12,8 @@ type AuthStatus = "loading" | "signed-in" | "signed-out";
 interface AuthContextValue {
   status: AuthStatus;
   email: string | null;
-  signIn: (email: string, password: string) => Promise<void>;
-  signOut: () => Promise<void>;
+  signIn(email: string, password: string): Promise<void>;
+  signOut(): Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -136,10 +136,11 @@ export interface RequireAuthProps {
 
 /** Route guard: anything outside `/login` needs a session. */
 export function RequireAuth({ children }: RequireAuthProps): JSX.Element {
+  const { t } = useI18n();
   const { status } = useAuth();
   const location = useLocation();
   if (status === "loading") {
-    return <p role="status">Loading…</p>;
+    return <p role="status">{t("auth.require.loading")}</p>;
   }
   if (status === "signed-out") {
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;

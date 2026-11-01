@@ -1,7 +1,7 @@
 /**
  * Home page: the `/` landing and the rail's Home entry.
  *
- * A heading, "Your apps" tiles from the navigation response (icons via the
+ * A heading, "{t("home.apps_title")}" tiles from the navigation response (icons via the
  * shared `Icon` component), and up to two chart cards for entities the
  * caller can read that expose a groupable `select` field, fed by the
  * generic aggregate endpoint. Every number on screen comes from that
@@ -20,6 +20,7 @@ import {
   ErrorBoundary,
   type ChartDatum,
 } from "@justerp/ui";
+import { useI18n } from "@justerp/engine";
 import { useNavigation } from "../engine/navigation.js";
 import { reportError } from "./reportError.js";
 import { useEntityMeta } from "../engine/metadata.js";
@@ -53,6 +54,7 @@ interface EntityChartProps {
  * Errors and group-less entities settle empty so the page stays calm.
  */
 export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Element | null {
+  const { t } = useI18n();
   const metaQuery = useEntityMeta(entity);
   const field = groupableField(metaQuery.data?.data.fields);
   const aggregate = useAggregate(entity, { group_by: field?.name ?? "", measure: "count" });
@@ -74,8 +76,11 @@ export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Elemen
   }, [settled, hasData, entity, onSettled]);
 
   if (settled === false || hasData === false) return null;
-  const title = `${metaQuery.data?.data.label ?? entity} by ${field?.label ?? field?.name ?? ""}`;
-  const description = "Live counts from your workspace.";
+  const title = t("home.chart_title", {
+    label: metaQuery.data?.data.label ?? entity,
+    field: field?.label ?? field?.name ?? "",
+  });
+  const description = t("home.chart_description");
   if (groups.length <= 6) {
     return (
       <React.Suspense fallback={<Skeleton className="h-80 w-full" />}>
@@ -92,6 +97,7 @@ export function EntityChart({ entity, onSettled }: EntityChartProps): JSX.Elemen
 
 /** Home landing: apps tiles plus up to two live chart cards. */
 export function HomePage(): JSX.Element {
+  const { t } = useI18n();
   const navigation = useNavigation();
   const entries = navigation.data?.entries ?? [];
   const candidates = entityCandidates(entries.map((entry) => entry.path)).slice(0, 4);
@@ -108,11 +114,11 @@ export function HomePage(): JSX.Element {
 
   return (
     <div className="space-y-8">
-      <h1 className="text-2xl font-semibold tracking-tight">Home</h1>
+      <h1 className="text-2xl font-semibold tracking-tight">{t("home.title")}</h1>
 
       <section aria-labelledby="home-apps-heading">
         <h2 id="home-apps-heading" className="mb-3 text-lg font-medium">
-          Your apps
+          {t("home.apps_title")}
         </h2>
         {navigation.isLoading ? (
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
@@ -121,7 +127,7 @@ export function HomePage(): JSX.Element {
             ))}
           </div>
         ) : entries.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No apps available.</p>
+          <p className="text-sm text-muted-foreground">{t("home.no_apps")}</p>
         ) : (
           <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
             {entries.map((entry) => (
@@ -148,14 +154,12 @@ export function HomePage(): JSX.Element {
 
       <section aria-labelledby="home-overview-heading">
         <h2 id="home-overview-heading" className="mb-3 text-lg font-medium">
-          Overview
+          {t("home.overview_title")}
         </h2>
         {visible.length === 0 && allSettled && anyChart === false ? (
           <div className="flex flex-col items-center gap-2 rounded-lg border border-border bg-card py-10 text-center">
             <ChartColumn aria-hidden="true" className="size-8 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              Charts will appear here when there is data to summarize.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("home.empty_charts")}</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

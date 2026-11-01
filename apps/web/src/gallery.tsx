@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import type { JSX } from "react";
 import type { FieldDef } from "@justerp/engine";
-import { shouldShowField } from "@justerp/engine";
+import { shouldShowField, useI18n } from "@justerp/engine";
 import {
   AttachmentWidget,
   CheckWidget,
@@ -93,10 +93,11 @@ const REASON_DEF: FieldDef = {
  * Development-only: `App` renders it behind `import.meta.env.DEV` with a
  * dynamic `import()`, so it never ships in production bundles. */
 export function WidgetGallery(): JSX.Element {
+  const { t } = useI18n();
   const [doc, setDoc] = useState<Doc>({
     name: "Acme Corp",
     notes: "Line one\nLine two",
-    rich: "<b>Bold terms</b> apply.",
+    rich: `${"<b>"}Bold terms${"</b>"} apply.`,
     age: 41,
     price: 1999.5,
     total: 2399.4,
@@ -122,13 +123,12 @@ export function WidgetGallery(): JSX.Element {
 
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 sm:p-8">
-      <h1 className="text-2xl font-semibold tracking-tight text-foreground">Field widgets</h1>
-      <p className="text-sm text-muted-foreground">
-        Every default widget from the registry, bound to one document. Development-only preview
-        (open with ?gallery while running the dev server).
-      </p>
+      <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+        {t("gallery.title")}
+      </h1>
+      <p className="text-sm text-muted-foreground">{t("gallery.description")}</p>
 
-      <Section title="Text">
+      <Section title={t("gallery.section_text")}>
         <DataWidget
           def={{ name: "name", type: "data", label: "Name" }}
           value={doc.name}
@@ -146,7 +146,7 @@ export function WidgetGallery(): JSX.Element {
         />
       </Section>
 
-      <Section title="Numbers (locale formatted)">
+      <Section title={t("gallery.section_numbers")}>
         <IntWidget
           def={{ name: "age", type: "int", label: "Age" }}
           value={doc.age}
@@ -174,7 +174,7 @@ export function WidgetGallery(): JSX.Element {
         />
       </Section>
 
-      <Section title="Check, dates">
+      <Section title={t("gallery.section_dates")}>
         <CheckWidget
           def={{ name: "active", type: "check", label: "Active" }}
           value={doc.active}
@@ -202,7 +202,7 @@ export function WidgetGallery(): JSX.Element {
         />
       </Section>
 
-      <Section title="Choices and links">
+      <Section title={t("gallery.section_choices")}>
         <SelectWidget def={STATUS_DEF} value={doc.status} onChange={set("status")} />
         <MultiSelectWidget
           def={{
@@ -241,16 +241,14 @@ export function WidgetGallery(): JSX.Element {
         />
       </Section>
 
-      <Section title="Depends on">
-        <p className="text-sm text-muted-foreground">
-          The reason field appears only while status is To Bill.
-        </p>
+      <Section title={t("gallery.section_depends")}>
+        <p className="text-sm text-muted-foreground">{t("gallery.depends_hint")}</p>
         {shouldShowField(REASON_DEF.depends_on, doc) ? (
           <DataWidget def={REASON_DEF} value={doc.reason} onChange={set("reason")} />
         ) : null}
       </Section>
 
-      <Section title="Table, files, json, computed">
+      <Section title={t("gallery.section_table")}>
         <TableWidget
           def={{
             name: "lines",
