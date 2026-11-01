@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
         "administration/naming-and-audit",
         "administration/webhooks",
         "administration/notifications",
+        "administration/accounting",
       ],
     },
     {
@@ -33,6 +34,7 @@ const sidebars: SidebarsConfig = {
         "modules/crm",
         "modules/masterdata",
         "modules/inventory",
+        "modules/accounting",
         "modules/printing",
         "modules/import-export",
         "modules/config-as-code",
@@ -52,6 +54,7 @@ const sidebars: SidebarsConfig = {
         "authoring/ledgers",
         "authoring/trees",
         "authoring/translations",
+        "authoring/accounting",
       ],
     },
     {

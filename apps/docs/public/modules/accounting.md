@@ -1,0 +1,79 @@
+---
+title: Accounting
+sidebar_position: 4
+---
+
+The Accounting module (`accounting`, version 0.1.0) keeps the books:
+the chart of accounts, manual journal entries, the append-only general
+ledger behind them, and fiscal years with monthly open/close periods.
+When enabled, an **Accounting** section appears in the sidebar with
+Chart of Accounts, Journal Entries, General Ledger, Trial Balance,
+Fiscal Years and Periods.
+
+Record names are assigned automatically (`ACC-00001`, `JV-2026-00001`,
+`FY-00001`, and so on).
+
+## Chart of accounts
+
+One tree of accounts, five roots — **Asset**, **Liability**, **Equity**,
+**Income**, **Expense**. Every account has a code (unique, the business
+key), a name, a root type, and an operational type (`cash`, `bank`,
+`receivable`, `payable`, `stock`, `tax`, `depreciation`, `fixed_asset`,
+or `none`). Accounts nest: groups (for example `1000 · Assets`) organise
+the tree, and leaf accounts take the postings — groups never hold
+postings, the database refuses them. An optional **Currency** code
+(`USD`, …) marks accounts kept in a foreign currency, and **Disabled**
+accounts take no new postings.
+
+Enabling the module seeds a compact standard chart (groups `1000` to
+`5000` with cash, bank, receivable, stock, payable, tax, capital,
+retained earnings, sales and expense leaves). Rename it, extend it, or
+replace it — the seed only fills codes that do not exist yet, so your
+edits survive upgrades.
+
+## Journal entries
+
+The manual voucher (`JV-2026-00001`, …): a posting date, remarks, and
+the debit/credit lines. Each line names a leaf account with exactly one
+side non-zero; the voucher as a whole must balance (total debits equal
+total credits). Lines may also carry a transaction currency with its
+amount and rate (when the money moved in another currency than base) and
+a party (`Customer`, `Supplier`, … with its id).
+
+Entries start as drafts: edit and delete freely. **Submit** posts one
+general-ledger row per line and freezes the document — an unbalanced
+voucher is refused with a clear error and posts nothing, and the
+database itself rejects unbalanced commits, so the books can never hold
+half a voucher. **Cancel** appends reversing entries (never edits) and
+unfreezes nothing: amend the cancelled entry to try again.
+
+## General ledger and trial balance
+
+The ledger is the append-only history of every posting and reversal,
+for auditors. Entries are written only by submitting and cancelling
+vouchers — never edited or deleted. The **Trial Balance** page sums
+posted entries per account (optionally as of a date or for one fiscal
+year); its debit and credit columns always agree, because unbalanced
+vouchers cannot commit. Account balances shown elsewhere are a cache
+rebuilt from the ledger — never stored anywhere else, so they are
+always right. (Financial statements build on the trial balance in a
+later release.)
+
+Money is stored as exact decimals, never floats, and amounts travel
+through the API as strings. Rounding follows the currency's own decimal
+places and rounding rule from Master data when that module is enabled
+(`half_up` to 2 places otherwise).
+
+## Closing
+
+Periods close in calendar order — every earlier period of the year
+closes first — and postings dated in a closed period are refused (the
+database enforces it, not just the app). Closing a fiscal year posts one
+closing Journal Entry (every Income and Expense balance to zero, offset
+against the retained-earnings account you name) and marks the year
+closed with who closed it and when. Reopening a period or a year is
+explicit, limited to Accounts Managers, and recorded in the audit trail;
+reopening a year optionally cancels its closing journal too (appending
+reversals, never deleting history). See
+[Accounting administration](../administration/accounting.md) for the
+close procedure and the roles.

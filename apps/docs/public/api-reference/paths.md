@@ -534,6 +534,158 @@ Tags: `access`
 | `403` | Caller is not a tenant admin. |
 | `422` | Validation Error |
 
+## `/api/v1/accounting/balance`
+
+### `GET /api/v1/accounting/balance`
+
+Balance of one account and its subtree
+
+Operation ID: `accounting_account_balance`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account` | query | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Missing or invalid account id |
+| `403` | No read grant on account balances |
+| `404` | Unknown account in this tenant |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/periods/generate`
+
+### `POST /api/v1/accounting/periods/generate`
+
+Generate the monthly periods of a fiscal year
+
+Operation ID: `accounting_generate_periods`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `fiscal_year` | query | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No write grant on fiscal periods |
+| `404` | Unknown fiscal year in this tenant |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/periods/{period_id}/close`
+
+### `POST /api/v1/accounting/periods/{period_id}/close`
+
+Close one fiscal period
+
+Operation ID: `accounting_close_period`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `period_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | An earlier period is still open |
+| `403` | No write grant on fiscal periods |
+| `404` | Unknown period in this tenant |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/periods/{period_id}/reopen`
+
+### `POST /api/v1/accounting/periods/{period_id}/reopen`
+
+Reopen one closed fiscal period
+
+Operation ID: `accounting_reopen_period`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `period_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No write grant on fiscal periods |
+| `404` | Unknown period in this tenant |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/trial_balance`
+
+### `GET /api/v1/accounting/trial_balance`
+
+Trial balance over posted entries
+
+Operation ID: `accounting_trial_balance`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `as_of` | query | no | `string (date) \| null` |
+| `fiscal_year` | query | no | `string (uuid) \| null` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No read grant on account balances |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/years/{year_id}/close`
+
+### `POST /api/v1/accounting/years/{year_id}/close`
+
+Close a fiscal year with a closing journal
+
+Operation ID: `accounting_close_year`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `year_id` | path | yes | `string (uuid)` |
+| `retained_earnings_account` | query | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | An open period remains, or no retained-earnings account |
+| `403` | No write grant on fiscal years |
+| `404` | Unknown fiscal year in this tenant |
+| `422` | Validation Error |
+
+## `/api/v1/accounting/years/{year_id}/reopen`
+
+### `POST /api/v1/accounting/years/{year_id}/reopen`
+
+Reopen a closed fiscal year
+
+Operation ID: `accounting_reopen_year`
+
+Tags: `accounting`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `year_id` | path | yes | `string (uuid)` |
+| `cancel_closing_entry` | query | no | `boolean` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No write grant on fiscal years |
+| `404` | Unknown fiscal year in this tenant |
+| `422` | Validation Error |
+
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`

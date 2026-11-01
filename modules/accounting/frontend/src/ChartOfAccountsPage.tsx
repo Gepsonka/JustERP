@@ -30,7 +30,9 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
         )}
         <Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
         <span className="font-mono text-xs text-muted-foreground">{node.account.account_code}</span>
-        <span className="min-w-0 flex-1 truncate text-sm font-medium">{node.account.account_name}</span>
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">
+          {node.account.account_name}
+        </span>
         <span className="shrink-0 text-xs text-muted-foreground">{node.account.root_type}</span>
         {node.account.disabled && (
           <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">

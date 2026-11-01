@@ -44,6 +44,18 @@ Required: `roles`, `role_profiles`, `module_profiles`
 | `role_profiles` | `array[object]` |
 | `roles` | `array[object]` |
 
+## `BalanceResponse`
+
+Type: `object`
+
+Required: `account`, `balance`, `subtree_balance`
+
+| Property | Type |
+| --- | --- |
+| `account` | `string` |
+| `balance` | `string` |
+| `subtree_balance` | `string` |
+
 ## `Body_preview_import_file_api_v1_import_export_import__entity__post`
 
 Type: `object`
@@ -679,6 +691,17 @@ Required: `invitation_id`, `tenant_id`, `tenant_name`, `tenant_slug`
 | `tenant_slug` | `string` |
 | `user_type` | `string` |
 
+## `PeriodResponse`
+
+Type: `object`
+
+Required: `id`, `is_closed`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string` |
+| `is_closed` | `boolean` |
+
 ## `PlatformModuleOut`
 
 Type: `object`
@@ -1166,6 +1189,34 @@ Required: `parent`
 | `max_depth` | `integer` |
 | `parent` | `string` |
 
+## `TrialBalanceResponse`
+
+Type: `object`
+
+Required: `rows`, `total_debit`, `total_credit`
+
+| Property | Type |
+| --- | --- |
+| `rows` | `array[TrialBalanceRow]` |
+| `total_credit` | `string` |
+| `total_debit` | `string` |
+
+## `TrialBalanceRow`
+
+Type: `object`
+
+Required: `account`, `account_code`, `account_name`, `root_type`, `account_type`, `debit`, `credit`
+
+| Property | Type |
+| --- | --- |
+| `account` | `string` |
+| `account_code` | `string` |
+| `account_name` | `string` |
+| `account_type` | `string` |
+| `credit` | `string` |
+| `debit` | `string` |
+| `root_type` | `string` |
+
 ## `UninstallPreviewOut`
 
 Type: `object`
@@ -1394,3 +1445,15 @@ Required: `entity`, `workflow`, `base`
 | `orphan_reason` | `string \| null` |
 | `orphaned` | `boolean` |
 | `workflow` | `object \| null` |
+
+## `YearCloseResponse`
+
+Type: `object`
+
+Required: `fiscal_year`, `is_closed`
+
+| Property | Type |
+| --- | --- |
+| `closing_entry` | `string \| null` |
+| `fiscal_year` | `string` |
+| `is_closed` | `boolean` |
