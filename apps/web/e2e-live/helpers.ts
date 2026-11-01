@@ -61,18 +61,6 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await expect(page).not.toHaveURL(/\/login/);
 }
 
-/** Sign out through the user menu (isolates the second-user steps). */
-export async function signOut(page: Page): Promise<void> {
-  const menu = page.getByRole("button", { name: /user menu|account|profile/i });
-  if ((await menu.count()) === 0) return;
-  await menu.click();
-  const signOut = page.getByRole("menuitem", { name: /sign out/i });
-  if ((await signOut.count()) > 0) {
-    await signOut.click();
-    await expect(page).toHaveURL(/\/login/);
-  }
-}
-
 /** Supabase Auth token for one pilot user (API leg only, never logged). */
 export async function authToken(
   request: APIRequestContext,
@@ -115,9 +103,4 @@ export async function apiCall(
     json = null;
   }
   return { status: response.status(), json, text };
-}
-
-/** Unique run suffix so reruns never collide (one worker, shared DB). */
-export function runId(): string {
-  return `${Date.now().toString(36)}${Math.floor(Math.random() * 0xffff).toString(16)}`;
 }

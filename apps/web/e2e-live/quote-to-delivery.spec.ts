@@ -2,14 +2,15 @@
  * Live quote-to-delivery flow (issue #58).
  *
  * Pilot tenant seeded by the global setup (strict modules, masters via
- * the API). Drives the sales flow through the real UI where it exists
- * (login, lists, the quotation form with line items, status edits) and
- * through the real HTTP API only for the steps that have no UI yet
- * (`submit`, `make-order`, `make-delivery`: the generic form shows no
- * Submit/Cancel and no module contributes the conversion panels —
- * reported as a follow-up). Verifies statuses, server-side totals, the
- * bin balance and the completed order back in the UI. Skipped cleanly
- * when the stack environment is absent.
+ * the API). The quotation is created in the real form (login, lists,
+ * line items). Status changes (`Sent`/`Accepted`), `submit`,
+ * `make-order` and `make-delivery` go through the real HTTP API with
+ * explicitly fetched versions — the generic form has no Submit/Cancel
+ * buttons and no module contributes the conversion panels yet
+ * (follow-up #272/#273) — and every step is verified back in the UI.
+ * Stock assertions are relative (`after == before - 3`) so a CI retry
+ * against already consumed stock still passes. Skipped cleanly when
+ * the stack environment is absent.
  */
 import { expect, test } from "@playwright/test";
 import { apiCall, authToken, pilotEmail, pilotPassword, readPilot, signIn } from "./helpers.js";
@@ -49,16 +50,8 @@ test("pilot quote to delivery", async ({ page, request }) => {
   const quoteId = quoteUrl.split("/").pop() ?? "";
   expect(quoteId).not.toBe("");
 
-  // Accept the quote (Draft -> Sent -> Accepted) through the API and
-  // verify back in the UI: status edits are ordinary saves, the fateful
-  // step for `make-order` is the Accepted value itself.
-  const quoteGet = await apiCall(
-    request,
-    token,
-    "GET",
-    `/api/v1/resource/sales.Quotation/${quoteId}`,
-  );
-  const quoteDoc = quoteGet.json as { version: number };
+  // Accept the quote (Draft -> Sent -> Accepted) through the API with
+  // explicitly fetched versions, then verify back in the UI.
   for (const status of ["Sent", "Accepted"]) {
     const current = await apiCall(
       request,
@@ -66,6 +59,7 @@ test("pilot quote to delivery", async ({ page, request }) => {
       "GET",
       `/api/v1/resource/sales.Quotation/${quoteId}`,
     );
+    expect(current.status, current.text).toBe(200);
     const version = (current.json as { version: number }).version;
     const patched = await apiCall(
       request,
@@ -111,6 +105,16 @@ test("pilot quote to delivery", async ({ page, request }) => {
   );
   expect(madeDelivery.status, madeDelivery.text).toBe(201);
   const note = madeDelivery.json as { id: string; version: number };
+
+  // Relative stock assertion so a retry against consumed stock passes.
+  const before = await apiCall(
+    request,
+    token,
+    "GET",
+    `/api/v1/inventory/stock?item=${pilot.item_a_id}&warehouse=${pilot.warehouse_id}`,
+  );
+  expect(before.status, before.text).toBe(200);
+  const beforeQty = Number((before.json as { qty: string }).qty);
   const shipped = await apiCall(
     request,
     token,
@@ -127,12 +131,12 @@ test("pilot quote to delivery", async ({ page, request }) => {
   await expect(page.getByText("Completed").first()).toBeVisible();
   await page.goto("/app/inventory.Bin");
   await expect(page.getByRole("table")).toBeVisible();
-  const bins = await apiCall(
+  const after = await apiCall(
     request,
     token,
     "GET",
     `/api/v1/inventory/stock?item=${pilot.item_a_id}&warehouse=${pilot.warehouse_id}`,
   );
-  expect(bins.status, bins.text).toBe(200);
-  expect((bins.json as { qty: string }).qty).toBe("7");
+  expect(after.status, after.text).toBe(200);
+  expect(Number((after.json as { qty: string }).qty)).toBe(beforeQty - 3);
 });

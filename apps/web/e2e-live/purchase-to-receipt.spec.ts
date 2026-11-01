@@ -2,12 +2,14 @@
  * Live purchase-to-receipt flow (issue #58).
  *
  * Pilot tenant seeded by the global setup. The purchase order is
- * created in the real form, submitted for approval, then approved as
- * the second user (Purchase Manager) through the workflow buttons in
- * the form — proving the multi-user approval in the UI. Receiving
- * (`make-receipt`, `submit`) has no UI yet, so those steps go through
- * the real HTTP API; the completed order and the raised bin are
- * verified back in the UI. Skipped cleanly when the stack is absent.
+ * created in the real form, submitted for approval and approved as the
+ * second user (Purchase Manager) through the workflow buttons in the
+ * form — proving the multi-user approval in the UI. `make-receipt`
+ * and `submit` go through the real HTTP API with explicitly fetched
+ * versions (no receive UI exists yet — follow-up); the completed order
+ * and the raised bin are verified back in the UI. Stock assertions are
+ * relative (`after == before + 10`) so a CI retry against already
+ * received stock still passes. Skipped cleanly when the stack is absent.
  */
 import { expect, test } from "@playwright/test";
 import { apiCall, authToken, pilotEmail, pilotPassword, readPilot, signIn } from "./helpers.js";
@@ -20,7 +22,6 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   const password = pilotPassword(pilot);
   const buyerEmail = pilotEmail(pilot, "Purchase User");
   const managerEmail = pilotEmail(pilot, "Purchase Manager");
-  const buyerToken = await authToken(request, buyerEmail, password);
   const managerToken = await authToken(request, managerEmail, password);
 
   // Sign in as the Purchase User and create the order in the form.
@@ -48,21 +49,9 @@ test("pilot purchase to receipt", async ({ page, request }) => {
 
   // Submit for approval as the buyer: the workflow button is in the UI.
   const submitButton = page.getByRole("button", { name: "Submit for Approval" });
-  if ((await submitButton.count()) > 0) {
-    await submitButton.click();
-    await expect(page.getByText("Pending Approval").first()).toBeVisible();
-  } else {
-    const pending = await apiCall(
-      request,
-      buyerToken,
-      "POST",
-      `/api/v1/resource/purchasing.PurchaseOrder/${orderId}/actions/Submit%20for%20Approval`,
-      { version: 1 },
-    );
-    expect(pending.status, pending.text).toBe(200);
-    await page.reload();
-    await expect(page.getByText("Pending Approval").first()).toBeVisible();
-  }
+  await expect(submitButton).toBeVisible();
+  await submitButton.click();
+  await expect(page.getByText("Pending Approval").first()).toBeVisible();
 
   // Approve as the second user (Purchase Manager) through the UI:
   // clear the buyer session (the login page redirects while signed in).
@@ -77,7 +66,8 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   await approveButton.click();
   await expect(page.getByText("Approved").first()).toBeVisible();
 
-  // Receive through the API (no make-receipt UI yet) and verify in the UI.
+  // Receive through the API (no make-receipt UI yet) with explicitly
+  // fetched versions, and verify in the UI.
   const made = await apiCall(
     request,
     managerToken,
@@ -87,18 +77,35 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   );
   expect(made.status, made.text).toBe(201);
   const receipt = (made.json as { receipt: { id: string } }).receipt;
+  const rereadReceipt = await apiCall(
+    request,
+    managerToken,
+    "GET",
+    `/api/v1/resource/purchasing.PurchaseReceipt/${receipt.id}`,
+  );
+  expect(rereadReceipt.status, rereadReceipt.text).toBe(200);
+  const receiptVersion = (rereadReceipt.json as { version: number }).version;
+  // Relative stock assertion so a retry against received stock passes.
+  const before = await apiCall(
+    request,
+    managerToken,
+    "GET",
+    `/api/v1/inventory/stock?item=${pilot.item_b_id}&warehouse=${pilot.warehouse_id}`,
+  );
+  expect(before.status, before.text).toBe(200);
+  const beforeQty = Number((before.json as { qty: string }).qty);
   const submitted = await apiCall(
     request,
     managerToken,
     "POST",
     `/api/v1/resource/purchasing.PurchaseReceipt/${receipt.id}/actions/submit`,
-    { version: 1 },
+    { version: receiptVersion },
   );
   expect(submitted.status, submitted.text).toBe(200);
 
   // The order is Completed in the database (assert via the API): the
   // form's Status combobox keeps showing the stale To Receive here
-  // (React Query cache across the same-URL navigation — follow-up).
+  // (React Query cache across the same-URL navigation — follow-up #273).
   const reread = await apiCall(
     request,
     managerToken,
@@ -109,12 +116,12 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   expect((reread.json as { status: string }).status).toBe("Completed");
   await page.goto("/app/inventory.Bin");
   await expect(page.getByRole("table")).toBeVisible();
-  const bins = await apiCall(
+  const after = await apiCall(
     request,
     managerToken,
     "GET",
     `/api/v1/inventory/stock?item=${pilot.item_b_id}&warehouse=${pilot.warehouse_id}`,
   );
-  expect(bins.status, bins.text).toBe(200);
-  expect((bins.json as { qty: string }).qty).toBe("10");
+  expect(after.status, after.text).toBe(200);
+  expect(Number((after.json as { qty: string }).qty)).toBe(beforeQty + 10);
 });
