@@ -9,3 +9,4 @@ export const frontendModules: FrontendModule[] = [
   crmModule,
   webhooksModule,
 ];
+
