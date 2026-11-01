@@ -46,6 +46,7 @@ def write_module(
     frontend_package: str | None = None,
     python_package: str | None = None,
     pyproject: bool = False,
+    api_prefix: str | None = None,
     entities: dict[str, str] | None = None,
     views: dict[str, str] | None = None,
     patches: dict[str, str] | None = None,
@@ -62,6 +63,8 @@ def write_module(
         lines.append(f"frontend_package: {frontend_package!r}")
     if python_package is not None:
         lines.append(f"python_package: {python_package!r}")
+    if api_prefix is not None:
+        lines.append(f"api_prefix: {api_prefix}")
     module_dir.mkdir(parents=True, exist_ok=True)
     (module_dir / "module.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if pyproject:
@@ -1270,3 +1273,50 @@ def test_modules_check_reports_and_strict(tmp_path: Path) -> None:
         app, ["modules", "check", "--repo-root", str(repo), "--modules", "ghost"]
     )
     assert unknown.exit_code != 0
+
+
+def _fetched(modules_dir: Path, *names: str) -> dict[str, FetchedModule]:
+    """Fetched-module stubs for collision checks (manifests come from disk)."""
+    return {
+        name: FetchedModule(
+            name=name,
+            version="0.1.0",
+            kind="builtin",
+            source_dir=modules_dir / name,
+            pin={},
+            frontend_package=None,
+            has_backend=False,
+        )
+        for name in names
+    }
+
+
+def test_api_prefix_collision_fails_build(tmp_path: Path) -> None:
+    """Two modules claiming one stable prefix fail the build naming both (issue #221)."""
+    from erp_cli.build import check_api_prefix_collisions
+
+    modules_dir = tmp_path / "modules"
+    write_module(modules_dir, "alpha", api_prefix="/api/v1/things")
+    write_module(modules_dir, "beta", api_prefix="/api/v1/things")
+    with pytest.raises(BuildError, match=r"alpha.*beta|beta.*alpha"):
+        check_api_prefix_collisions(["alpha", "beta"], _fetched(modules_dir, "alpha", "beta"))
+
+
+def test_api_prefix_kernel_shadow_fails_build(tmp_path: Path) -> None:
+    """A prefix shadowing a kernel route fails the build (issue #221)."""
+    from erp_cli.build import check_api_prefix_collisions
+
+    modules_dir = tmp_path / "modules"
+    write_module(modules_dir, "alpha", api_prefix="/api/v1/me")
+    with pytest.raises(BuildError, match="kernel route"):
+        check_api_prefix_collisions(["alpha"], _fetched(modules_dir, "alpha"))
+
+
+def test_excluding_colliding_module_unbreaks_build(tmp_path: Path) -> None:
+    """Collision validation covers the selected set: exclusion un-breaks the build."""
+    from erp_cli.build import check_api_prefix_collisions
+
+    modules_dir = tmp_path / "modules"
+    write_module(modules_dir, "alpha", api_prefix="/api/v1/things")
+    write_module(modules_dir, "beta", api_prefix="/api/v1/things/hooks")
+    check_api_prefix_collisions(["alpha"], _fetched(modules_dir, "alpha", "beta"))

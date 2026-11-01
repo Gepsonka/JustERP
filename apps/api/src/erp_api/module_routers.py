@@ -163,7 +163,7 @@ def kernel_route_paths(app: FastAPI) -> frozenset[str]:
     :func:`mount_module_routers` — the kernel surface the ``api_prefix``
     shadow rule (``ARCHITECTURE.md`` §9.11) validates against.
     """
-    module_paths = getattr(app.state, "module_route_paths", frozenset())
+    module_paths: Collection[str] = getattr(app.state, "module_route_paths", frozenset())
     served = {path for path, _methods in iter_served_routes(app.routes)}
     # ``module_route_paths`` holds ``"METHOD path"`` keys; only the path
     # half applies here.
