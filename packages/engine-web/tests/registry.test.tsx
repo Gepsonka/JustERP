@@ -41,6 +41,11 @@ describe("isStandardSlotName", () => {
     "sales.SalesOrder.list.row_actions",
     "app.dashboard.widgets",
     "app.navbar.right",
+    // Generic contributions serve every entity (issue #223).
+    "{entity}.form.header",
+    "{entity}.form.footer",
+    "{entity}.list.toolbar",
+    "{entity}.list.row_actions",
   ])("accepts %s", (name) => {
     expect(isStandardSlotName(name)).toBe(true);
   });
@@ -199,6 +204,31 @@ describe("slots", () => {
       { module: "second", component: SidebarB },
     ]);
     expect(registry.getSlot("crm.Customer.form.footer")).toEqual([]);
+  });
+
+  it("serves generic {entity}.* contributions to every entity", () => {
+    registry.registerModule(
+      defineFrontendModule({
+        name: "transfers",
+        slots: { "{entity}.list.toolbar": SidebarB },
+      }),
+    );
+    registry.registerModule(
+      defineFrontendModule({
+        name: "specific",
+        slots: { "crm.Customer.list.toolbar": [SidebarA] },
+      }),
+    );
+
+    // Exact matches come first, then the generic contribution.
+    expect(registry.getSlot("crm.Customer.list.toolbar")).toEqual([
+      { module: "specific", component: SidebarA },
+      { module: "transfers", component: SidebarB },
+    ]);
+    expect(registry.getSlot("sales.SalesOrder.list.toolbar")).toEqual([
+      { module: "transfers", component: SidebarB },
+    ]);
+    expect(registry.getSlot("crm.Customer.list.row_actions")).toEqual([]);
   });
 });
 

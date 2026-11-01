@@ -1,7 +1,9 @@
 /**
- * Import/export flows from the list toolbar (issue #52), fully mocked
+ * Import/export flows from the list toolbar (issues #52, #223), fully mocked
  * backend: export a list (columns, filters, sanitization) and import with
- * a mapping change plus an error report download. Matrix: 1280px and 375px
+ * a mapping change plus an error report download. The buttons arrive through
+ * the `{entity}.list.toolbar` slot owned by the import_export module.
+ * Matrix: 1280px and 375px
  * in light and dark (`PLAYWRIGHT_PORT` keeps parallel checkouts apart).
  */
 import { readFile } from "node:fs/promises";
@@ -117,7 +119,7 @@ async function installBackend(page: Page): Promise<void> {
     if (route.request().method() !== "GET") return route.fulfill({ status: 405, body: "" });
     return json(route, 200, { items: customerRecords, next_cursor: null });
   });
-  await page.route("**/api/v1/import/**", async (route) => {
+  await page.route("**/api/v1/import_export/import/**", async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (method === "POST" && url.pathname.endsWith("/run")) return json(route, 200, RUN_RESULT);
@@ -132,7 +134,7 @@ async function installBackend(page: Page): Promise<void> {
     }
     return json(route, 200, { ...PREVIEW.job, status: "done" });
   });
-  await page.route("**/api/v1/export/**", async (route) => {
+  await page.route("**/api/v1/import_export/export/**", async (route) => {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (method === "POST") return json(route, 200, EXPORT_START);
