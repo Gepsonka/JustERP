@@ -11,6 +11,7 @@ and ``t71`` are enabled per tenant (strict enablement reads
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import os
@@ -21,7 +22,6 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_compliance.api import compliance_store
@@ -164,7 +164,7 @@ async def ensure_t71(admin: asyncpg.Connection) -> None:
         " ('t71.Person', 't71', 't71.person', 'Person', FALSE, TRUE,"
         "  '{\"series\": \"PRS-.#####\"}', 'full_name', $1::jsonb),"
         " ('t71.Note', 't71', 't71.note', 'Note', FALSE, FALSE,"
-        "  '{\"series\": \"NOTE-.#####\"}', NULL, $2::jsonb),"
+        '  \'{"series": "NOTE-.#####"}\', NULL, $2::jsonb),'
         " ('t71.Line', 't71', 't71.line', 'Line', TRUE, FALSE,"
         "  NULL, NULL, $3::jsonb)",
         _PERSON_DEFINITION,
@@ -183,7 +183,7 @@ async def ensure_t71(admin: asyncpg.Connection) -> None:
         " ('t71.Person', 'phone', 't71', 'data', 'Phone', 'column',"
         "  NULL, FALSE, TRUE, FALSE, FALSE),"
         " ('t71.Person', 'status', 't71', 'select', 'Status', 'column',"
-        "  '{\"choices\": [\"New\", \"Active\"]}', FALSE, FALSE, TRUE, TRUE),"
+        '  \'{"choices": ["New", "Active"]}\', FALSE, FALSE, TRUE, TRUE),'
         " ('t71.Person', 'lines', 't71', 'table', 'Lines', 'virtual',"
         "  NULL, FALSE, FALSE, FALSE, FALSE),"
         " ('t71.Note', 'body', 't71', 'text', 'Body', 'column',"
@@ -222,9 +222,7 @@ async def drop_t71(admin: asyncpg.Connection) -> None:
     await admin.execute("DROP TABLE IF EXISTS t71.person")
 
 
-async def _make_member(
-    admin: asyncpg.Connection, tag: str, roles: list[str]
-) -> dict[str, Any]:
+async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:
     tenant_id = uuid.uuid4()
     user_id = uuid.uuid4()
     email = "comp71-" + tag + "-" + user_id.hex + "@test.example"
@@ -339,10 +337,8 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 "t71.person",
                 "compliance.anonymization_log",
             ):
-                try:
+                with contextlib.suppress(asyncpg.UndefinedTableError):
                     await admin.execute("TRUNCATE " + table)
-                except asyncpg.UndefinedTableError:
-                    pass
             for tenant in tenants:
                 for table in (
                     "core.company",
@@ -356,27 +352,19 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     # updates and deletes are rejected, so never delete directly).
                     "compliance.anonymization_run",
                 ):
-                    try:
+                    with contextlib.suppress(asyncpg.UndefinedTableError):
                         await admin.execute(
                             "DELETE FROM " + table + " WHERE tenant_id = $1",
                             tenant["tenant_id"],
                         )
-                    except asyncpg.UndefinedTableError:
-                        pass
             # All tenant user rows first (the visitor lives in tenant A),
             # then tenants, then auth identities.
             for member in members:
-                await admin.execute(
-                    'DELETE FROM core."user" WHERE id = $1', member["user_id"]
-                )
+                await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             for tenant in tenants:
-                await admin.execute(
-                    "DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"]
-                )
+                await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for member in members:
-                await admin.execute(
-                    "DELETE FROM auth.users WHERE id = $1", member["user_id"]
-                )
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
         finally:
             await drop_t71(admin)
             invalidate_all_cached()
@@ -419,9 +407,7 @@ def app_for(
     return app
 
 
-async def request(
-    app: FastAPI, method: str, path: str, **kwargs: Any
-) -> httpx.Response:
+async def request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.Response:
     """One ASGI request against the test app."""
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:

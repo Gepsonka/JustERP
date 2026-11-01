@@ -20,7 +20,6 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-
 from conftest import (
     ADMIN_DSN,
     FakeS3,
@@ -59,9 +58,7 @@ async def _insert_person(
         phone,
     )
     if deleted:
-        await admin.execute(
-            "UPDATE t71.person SET deleted_at = now() WHERE id = $1", doc_id
-        )
+        await admin.execute("UPDATE t71.person SET deleted_at = now() WHERE id = $1", doc_id)
     return doc_id
 
 
@@ -70,8 +67,7 @@ async def _insert_note(
 ) -> UUID:
     doc_id = uuid.uuid4()
     await admin.execute(
-        "INSERT INTO t71.note (id, tenant_id, name, body, person)"
-        " VALUES ($1, $2, $3, $4, $5)",
+        "INSERT INTO t71.note (id, tenant_id, name, body, person) VALUES ($1, $2, $3, $4, $5)",
         doc_id,
         tenant_id,
         "NOTE-" + doc_id.hex[:8],
@@ -125,10 +121,10 @@ async def _insert_attachment(
     return attachment_id
 
 
-async def _create_and_run(
-    app: Any, kind: str, **params: Any
-) -> tuple[dict[str, Any], Any]:
-    created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": kind, **params})
+async def _create_and_run(app: Any, kind: str, **params: Any) -> tuple[dict[str, Any], Any]:
+    created = await request(
+        app, "POST", "/api/v1/compliance/exports", json={"kind": kind, **params}
+    )
     assert created.status_code == 201, created.text
     job = created.json()
     ran = await request(app, "POST", "/api/v1/compliance/exports/" + job["id"] + "/run")
@@ -153,18 +149,28 @@ async def test_full_export_isolation_counts_and_hashes(seed: dict[str, Any]) -> 
         shared = [uuid.uuid4(), uuid.uuid4(), uuid.uuid4()]
         for index, doc_id in enumerate(shared):
             await _insert_person(
-                admin, tenant_a["tenant_id"], "PRS-SHARED-" + str(index),
-                "shared" + str(index) + "@example.com", "+31-6-0000000" + str(index),
+                admin,
+                tenant_a["tenant_id"],
+                "PRS-SHARED-" + str(index),
+                "shared" + str(index) + "@example.com",
+                "+31-6-0000000" + str(index),
                 doc_id=doc_id,
             )
         await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-A-GONE", "gone@example.com", "+31-6-999",
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-A-GONE",
+            "gone@example.com",
+            "+31-6-999",
             deleted=True,
         )
         for index in range(len(shared)):
             await _insert_person(
-                admin, tenant_b["tenant_id"], "PRS-SHARED-" + str(index),
-                "shared" + str(index) + "@example.com", "+31-6-1111111" + str(index),
+                admin,
+                tenant_b["tenant_id"],
+                "PRS-SHARED-" + str(index),
+                "shared" + str(index) + "@example.com",
+                "+31-6-1111111" + str(index),
             )
         note_a = await _insert_note(admin, tenant_a["tenant_id"], shared[0], "note for A")
         await _insert_note(admin, tenant_b["tenant_id"], shared[0], "note for B")
@@ -212,12 +218,18 @@ async def test_full_export_isolation_counts_and_hashes(seed: dict[str, Any]) -> 
             blob = zf.read(entry["file"])
             assert hashlib.sha256(blob).hexdigest() == entry["sha256"], entity_key
         # Linked and child rows of A are present; B's rows are absent.
-        notes = [json.loads(line) for line in zf.read("entities/t71.Note.ndjson").decode().splitlines()]
+        notes = [
+            json.loads(line) for line in zf.read("entities/t71.Note.ndjson").decode().splitlines()
+        ]
         assert {row["id"] for row in notes} == {str(note_a)}
-        lines = [json.loads(line) for line in zf.read("entities/t71.Line.ndjson").decode().splitlines()]
+        lines = [
+            json.loads(line) for line in zf.read("entities/t71.Line.ndjson").decode().splitlines()
+        ]
         assert len(lines) == 1 and lines[0]["ssn"] == "111-22-3333"
         # Audit entries of A are included, B's are not.
-        audit = [json.loads(line) for line in zf.read("audit/change_log.ndjson").decode().splitlines()]
+        audit = [
+            json.loads(line) for line in zf.read("audit/change_log.ndjson").decode().splitlines()
+        ]
         assert audit, "audit trail is part of the export"
         assert {row["tenant_id"] for row in audit} == {str(tenant_a["tenant_id"])}
     finally:
@@ -249,9 +261,10 @@ async def test_full_export_streams_hostile_attachments_safely(seed: dict[str, An
         evil_entries = [name for name in zf.namelist() if str(evil) in name]
         assert len(evil_entries) == 1
         assert zf.read(evil_entries[0]) == blob
-        assert hashlib.sha256(blob).hexdigest() == job["manifest"]["entities"][
-            "core.attachment"
-        ]["blob_sha256"][str(evil)]
+        assert (
+            hashlib.sha256(blob).hexdigest()
+            == job["manifest"]["entities"]["core.attachment"]["blob_sha256"][str(evil)]
+        )
         meta = [json.loads(line) for line in zf.read("attachments.ndjson").decode().splitlines()]
         assert {row["id"] for row in meta} == {
             str(evil),
@@ -311,9 +324,7 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         assert payload["document"]["email"] == "subj@example.com"
         assert payload["children"]["t71.Line"] != []
         assert payload["children"]["t71.Line"][0]["ssn"] == "999-88-7777"
-        assert str(note_id) in {
-            row["id"] for row in payload["linked"].get("t71.Note#person", [])
-        }
+        assert str(note_id) in {row["id"] for row in payload["linked"].get("t71.Note#person", [])}
     finally:
         await admin.close()
 
@@ -359,7 +370,9 @@ async def test_non_admin_gets_403_everywhere(seed: dict[str, Any]) -> None:
             json={"run_id": str(uuid.uuid4()), "confirmation": "ANONYMIZE 1 ROW"},
         )
     ).status_code == 403
-    assert (await request(app, "GET", "/api/v1/compliance/anonymizations/log/entries")).status_code == 403
+    assert (
+        await request(app, "GET", "/api/v1/compliance/anonymizations/log/entries")
+    ).status_code == 403
 
 
 async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
@@ -394,8 +407,9 @@ async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
 
 async def test_expired_download_is_gone_and_purge_cleans_up(seed: dict[str, Any]) -> None:
     """Past-retention files read as missing; the schedule deletes them."""
-    from erp_compliance import jobs as compliance_jobs
     from types import SimpleNamespace
+
+    from erp_compliance import jobs as compliance_jobs
 
     admin = await _admin()
     try:
@@ -413,8 +427,7 @@ async def test_expired_download_is_gone_and_purge_cleans_up(seed: dict[str, Any]
         ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
         assert ran.status_code == 200, ran.text
         await admin.execute(
-            "UPDATE compliance.export_job SET expires_at = now() - interval '1 hour'"
-            " WHERE id = $1",
+            "UPDATE compliance.export_job SET expires_at = now() - interval '1 hour' WHERE id = $1",
             UUID(job_id),
         )
         # The file is past retention: the download reads as missing.
@@ -430,8 +443,7 @@ async def test_expired_download_is_gone_and_purge_cleans_up(seed: dict[str, Any]
         assert ran2.status_code == 200, ran2.text
         key = ran2.json()["manifest"]["file"]
         await admin.execute(
-            "UPDATE compliance.export_job SET expires_at = now() - interval '1 hour'"
-            " WHERE id = $1",
+            "UPDATE compliance.export_job SET expires_at = now() - interval '1 hour' WHERE id = $1",
             UUID(job_id2),
         )
         assert key in fake.objects

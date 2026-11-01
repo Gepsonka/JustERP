@@ -14,6 +14,7 @@ calls as well (preview, then execute with the typed confirmation).
 
 from __future__ import annotations
 
+import contextlib
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final
 from uuid import UUID
@@ -37,7 +38,6 @@ from erp_compliance.service import (
     DOWNLOAD_URL_TTL_SECONDS,
     ExportCancelled,
     _job_write,
-    export_storage_key,
     run_full_export,
     run_subject_export,
 )
@@ -173,9 +173,7 @@ async def create_export(
 async def list_exports(ctx: CurrentContext, tx: TransactionContext) -> list[dict[str, Any]]:
     """Newest-first export jobs for the tenant (bounded page)."""
     _require_admin(ctx)
-    return await compliance_tables.list_exports(
-        tx.connection, tenant_id=UUID(ctx.tenant_id)
-    )
+    return await compliance_tables.list_exports(tx.connection, tenant_id=UUID(ctx.tenant_id))
 
 
 @router.get(
@@ -186,9 +184,7 @@ async def list_exports(ctx: CurrentContext, tx: TransactionContext) -> list[dict
         404: {"description": "Unknown export (or another tenant's)."},
     },
 )
-async def get_export(
-    ctx: CurrentContext, tx: TransactionContext, job_id: UUID
-) -> dict[str, Any]:
+async def get_export(ctx: CurrentContext, tx: TransactionContext, job_id: UUID) -> dict[str, Any]:
     """One export job: status, progress, manifest and integrity hashes."""
     _require_admin(ctx)
     try:
@@ -326,10 +322,8 @@ async def download_export(
     if max_downloads is not None and int(row["download_count"] or 0) >= int(max_downloads):
         s3, s3_settings = store
         if row["storage_key"] and s3 is not None:
-            try:
+            with contextlib.suppress(Exception):
                 delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
-            except Exception:
-                pass
         await _job_write(tenant_id, "mark_expired", job_id=job_id)
         raise HTTPException(status_code=410, detail="This one-time download link was already used")
     await _job_write(tenant_id, "record_download", job_id=job_id)
@@ -355,7 +349,9 @@ async def download_export(
         content=bytes(raw),
         media_type="application/json",
         headers={
-            "Content-Disposition": 'attachment; filename="' + str(row["result_name"] or "export.json") + '"'
+            "Content-Disposition": 'attachment; filename="'
+            + str(row["result_name"] or "export.json")
+            + '"'
         },
     )
 
@@ -384,10 +380,8 @@ async def delete_export(
         raise errors.NotFound("Unknown export " + str(job_id)) from exc
     s3, s3_settings = store
     if row["storage_key"] and s3 is not None:
-        try:
+        with contextlib.suppress(Exception):
             delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
-        except Exception:
-            pass
     await _job_write(tenant_id, "mark_expired", job_id=job_id)
     return await compliance_tables.get_export(tx.connection, tenant_id=tenant_id, job_id=job_id)
 
@@ -451,7 +445,10 @@ def _scope_params(body: AnonymizationScope) -> dict[str, Any]:
     responses={403: {"description": "Missing the Tenant Admin role."}},
 )
 async def preview_anonymization(
-    body: AnonymizationScope, ctx: CurrentContext, tx: TransactionContext, registries: RegistriesContext
+    body: AnonymizationScope,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
 ) -> dict[str, Any]:
     """Dry-run: counts per entity and field plus the confirmation token.
 
@@ -526,9 +523,7 @@ async def execute_anonymization(
     summary="List anonymization runs (Tenant Admin only)",
     responses={403: {"description": "Missing the Tenant Admin role."}},
 )
-async def list_anonymizations(
-    ctx: CurrentContext, tx: TransactionContext
-) -> list[dict[str, Any]]:
+async def list_anonymizations(ctx: CurrentContext, tx: TransactionContext) -> list[dict[str, Any]]:
     """Newest-first anonymization runs for the tenant (bounded page)."""
     _require_admin(ctx)
     return await compliance_tables.list_runs(tx.connection, tenant_id=UUID(ctx.tenant_id))

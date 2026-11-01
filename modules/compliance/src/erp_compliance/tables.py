@@ -21,10 +21,12 @@ __all__ = [
     "cancel_run",
     "create_export_job",
     "create_run",
-    "finish_export",
-    "finish_run",
+    "expire_stale_previews",
+    "expired_export_keys",
     "fail_export",
     "fail_run",
+    "finish_export",
+    "finish_run",
     "get_export",
     "get_export_for_download",
     "get_run",
@@ -34,11 +36,9 @@ __all__ = [
     "log_execution",
     "mark_expired",
     "mark_run_preview",
-    "report_run_progress",
-    "expired_export_keys",
-    "expire_stale_previews",
     "record_download",
     "report_export_progress",
+    "report_run_progress",
     "request_export_cancel",
     "request_run_cancel",
     "start_export",
@@ -134,8 +134,7 @@ async def create_export_job(
 async def get_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any]:
     """Fetch one export job or raise :class:`ExportJobNotFound`."""
     row = await connection.fetchrow(
-        f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-        " WHERE id = $1 AND tenant_id = $2",
+        f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
@@ -222,9 +221,7 @@ async def finish_export(
     )
 
 
-async def fail_export(
-    connection: Any, *, tenant_id: UUID, job_id: UUID, error: str
-) -> None:
+async def fail_export(connection: Any, *, tenant_id: UUID, job_id: UUID, error: str) -> None:
     """Mark an export failed with the (secret-free) cause."""
     await connection.execute(
         "UPDATE compliance.export_job SET status = 'failed', error = $3,"
@@ -236,9 +233,7 @@ async def fail_export(
     )
 
 
-async def expired_export_keys(
-    connection: Any, *, tenant_id: UUID
-) -> list[dict[str, Any]]:
+async def expired_export_keys(connection: Any, *, tenant_id: UUID) -> list[dict[str, Any]]:
     """Finished exports past retention (their files are deleted by the job)."""
     rows = await connection.fetch(
         "SELECT id, storage_key FROM compliance.export_job"
@@ -262,9 +257,7 @@ async def expire_stale_previews(connection: Any, *, tenant_id: UUID) -> int:
         return 0
 
 
-async def cancel_export(
-    connection: Any, *, tenant_id: UUID, job_id: UUID
-) -> None:
+async def cancel_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
     """Mark an export cancelled (the runner checks the flag between chunks)."""
     await connection.execute(
         "UPDATE compliance.export_job SET status = 'cancelled',"
@@ -361,8 +354,7 @@ async def create_run(
 async def get_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
     """Fetch one run or raise :class:`RunNotFound`."""
     row = await connection.fetchrow(
-        f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
-        " WHERE id = $1 AND tenant_id = $2",
+        f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run WHERE id = $1 AND tenant_id = $2",
         run_id,
         tenant_id,
     )

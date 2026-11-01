@@ -30,16 +30,13 @@ import zipfile
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime, time
 from importlib import metadata as importlib_metadata
-from typing import TYPE_CHECKING, Any, Final
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.storage import attachment_key
 
 from erp_compliance import tables as compliance_tables
-
-if TYPE_CHECKING:  # engine handle only; the API builds it and passes it in
-    from erp_api.resource.compiled import EngineHandle
 
 __all__ = [
     "DEFAULT_RETENTION_DAYS",
@@ -142,9 +139,9 @@ def _jsonable(value: Any) -> Any:
 
 def _row_to_json(row: Any) -> bytes:
     """One NDJSON line for a table row (sorted keys: stable hashes)."""
-    return (
-        json.dumps({key: _jsonable(row[key]) for key in row.keys()}, sort_keys=True) + "\n"
-    ).encode("utf-8")
+    return (json.dumps({key: _jsonable(row[key]) for key in row}, sort_keys=True) + "\n").encode(
+        "utf-8"
+    )
 
 
 def platform_version() -> str:
@@ -262,7 +259,10 @@ async def _iter_table_rows(
     last: UUID | None = None
     while True:
         rows = await connection.fetch(
-            "SELECT * FROM " + _qi(schema) + "." + _qi(table)
+            "SELECT * FROM "
+            + _qi(schema)
+            + "."
+            + _qi(table)
             + " WHERE tenant_id = $1 AND ($2::uuid IS NULL OR id > $2::uuid)"
             + " ORDER BY id LIMIT $3",
             tenant_id,
@@ -285,7 +285,7 @@ async def _write_ndjson_file(zf: Any, arcname: str, rows_pages: Any) -> dict[str
             for row in rows:
                 writer.write(_row_to_json(row))
                 total += 1
-                if "deleted_at" in row.keys() and row["deleted_at"] is not None:
+                if "deleted_at" in row and row["deleted_at"] is not None:
                     deleted += 1
         digest = writer.hexdigest()
     return {"rows": total, "deleted": deleted, "sha256": digest, "file": arcname}
@@ -335,8 +335,9 @@ async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
     if not await engine.features.available("config.export"):
         return False, None, "config_as_code is not enabled for the tenant (skipped)"
     try:
-        from erp_config_as_code.engine import export_tenant
         from dataclasses import asdict, is_dataclass
+
+        from erp_config_as_code.engine import export_tenant
 
         config = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
     except Exception as exc:
@@ -393,121 +394,124 @@ async def run_full_export(
     files: dict[str, dict[str, Any]] = {}
     skipped_attachments: list[dict[str, Any]] = []
     done = 0
-    tmp = tempfile.TemporaryFile(prefix="compliance-export-")
-    try:
-        with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            for entity in entities:
-                if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-                    await _job_write(tenant_id, "cancel_export", job_id=job_id)
-                    raise ExportCancelled(str(job_id))
-                schema, _, table = str(entity["table_name"]).partition(".")
-                arcname = _zip_name("entities", str(entity["key"]) + ".ndjson")
-                stats = await _write_ndjson_file(
-                    zf, arcname, _iter_table_rows(connection, schema, table, tenant_id)
+    with tempfile.TemporaryFile(prefix="compliance-export-") as tmp:
+        try:
+            with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                for entity in entities:
+                    if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
+                        await _job_write(tenant_id, "cancel_export", job_id=job_id)
+                        raise ExportCancelled(str(job_id))
+                    schema, _, table = str(entity["table_name"]).partition(".")
+                    arcname = _zip_name("entities", str(entity["key"]) + ".ndjson")
+                    stats = await _write_ndjson_file(
+                        zf, arcname, _iter_table_rows(connection, schema, table, tenant_id)
+                    )
+                    files[str(entity["key"])] = {"table": entity["table_name"]}
+                    files[str(entity["key"])].update(stats)
+                    row_counts[str(entity["key"])] = {
+                        "rows": stats["rows"],
+                        "deleted": stats["deleted"],
+                    }
+                    done += 1
+                    await _report_export_progress(
+                        tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
+                    )
+                audit_stats = await _write_ndjson_file(
+                    zf,
+                    "audit/change_log.ndjson",
+                    _iter_table_rows(connection, "audit", "change_log", tenant_id),
                 )
-                files[str(entity["key"])] = {"table": entity["table_name"]}
-                files[str(entity["key"])].update(stats)
-                row_counts[str(entity["key"])] = {"rows": stats["rows"], "deleted": stats["deleted"]}
+                files["audit.change_log"] = {"table": "audit.change_log"}
+                files["audit.change_log"].update(audit_stats)
+                row_counts["audit.change_log"] = {"rows": audit_stats["rows"], "deleted": 0}
                 done += 1
                 await _report_export_progress(
                     tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
                 )
-            audit_stats = await _write_ndjson_file(
-                zf,
-                "audit/change_log.ndjson",
-                _iter_table_rows(connection, "audit", "change_log", tenant_id),
-            )
-            files["audit.change_log"] = {"table": "audit.change_log"}
-            files["audit.change_log"].update(audit_stats)
-            row_counts["audit.change_log"] = {"rows": audit_stats["rows"], "deleted": 0}
-            done += 1
-            await _report_export_progress(
-                tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
-            )
-            if include_attachments:
-                attachment_stats = await _write_attachments(
-                    zf, engine, skipped_attachments, s3=s3, s3_settings=s3_settings
+                if include_attachments:
+                    attachment_stats = await _write_attachments(
+                        zf, engine, skipped_attachments, s3=s3, s3_settings=s3_settings
+                    )
+                else:
+                    attachment_stats = {
+                        "rows": 0,
+                        "sha256": hashlib.sha256(b"").hexdigest(),
+                        "file": "attachments.ndjson",
+                        "blob_bytes": 0,
+                        "blob_sha256": {},
+                    }
+                    with zf.open("attachments.ndjson", "w", force_zip64=True):
+                        pass
+                    skipped_attachments.append(
+                        {"id": "*", "reason": "attachments excluded by request"}
+                    )
+                files["core.attachment"] = {"table": "core.attachment"}
+                files["core.attachment"].update(attachment_stats)
+                row_counts["core.attachment"] = {"rows": attachment_stats["rows"], "deleted": 0}
+                done += 1
+                await _report_export_progress(
+                    tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
                 )
-            else:
-                attachment_stats = {
-                    "rows": 0,
-                    "sha256": hashlib.sha256(b"").hexdigest(),
-                    "file": "attachments.ndjson",
-                    "blob_bytes": 0,
-                    "blob_sha256": {},
+                included, payload, reason = await _config_as_code_payload(engine, tenant_id)
+                if included:
+                    blob = (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
+                    arcname = "meta/config-as-code.json"
+                    with zf.open(arcname, "w", force_zip64=True) as dest:
+                        dest.write(blob)
+                    files["meta.config-as-code"] = {
+                        "sha256": hashlib.sha256(blob).hexdigest(),
+                        "rows": len(payload.get("kinds", {})),
+                        "file": arcname,
+                    }
+                versions = await installed_module_versions(connection)
+                modules = [{"name": "core", "version": platform_version()}]
+                for module in sorted({str(item["module"]) for item in entities} - {"core"}):
+                    modules.append({"name": module, "version": versions.get(module, "unknown")})
+                manifest = {
+                    "format": "justerp-tenant-export",
+                    "format_version": 1,
+                    "tenant": str(tenant_id),
+                    "created_at": datetime.now(UTC).isoformat(),
+                    "justerp_version": platform_version(),
+                    "modules": modules,
+                    "entities": files,
+                    "attachments_skipped": skipped_attachments,
+                    "config_as_code": {"included": included, "reason": reason},
+                    "row_counts": row_counts,
                 }
-                with zf.open("attachments.ndjson", "w", force_zip64=True):
-                    pass
-                skipped_attachments.append({"id": "*", "reason": "attachments excluded by request"})
-            files["core.attachment"] = {"table": "core.attachment"}
-            files["core.attachment"].update(attachment_stats)
-            row_counts["core.attachment"] = {"rows": attachment_stats["rows"], "deleted": 0}
-            done += 1
-            await _report_export_progress(
-                tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
+                manifest_blob = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
+                with zf.open("manifest.json", "w") as dest:
+                    dest.write(manifest_blob)
+                with zf.open("README.txt", "w") as dest:
+                    dest.write(_export_readme().encode("utf-8"))
+            file_size = _temp_size(tmp)
+            file_sha256 = _temp_sha256(tmp)
+            key = export_storage_key(tenant_id, job_id)
+            _require_storage(s3_settings)
+            tmp.seek(0)
+            s3.put_object(
+                Bucket=s3_settings.bucket, Key=key, Body=tmp, ContentType="application/zip"
             )
-            included, payload, reason = await _config_as_code_payload(engine, tenant_id)
-            if included:
-                blob = (json.dumps(payload, sort_keys=True, indent=2) + "\n").encode("utf-8")
-                arcname = "meta/config-as-code.json"
-                with zf.open(arcname, "w", force_zip64=True) as dest:
-                    dest.write(blob)
-                files["meta.config-as-code"] = {
-                    "sha256": hashlib.sha256(blob).hexdigest(),
-                    "rows": len(payload.get("kinds", {})),
-                    "file": arcname,
-                }
-            versions = await installed_module_versions(connection)
-            modules = [{"name": "core", "version": platform_version()}]
-            for module in sorted({str(item["module"]) for item in entities} - {"core"}):
-                modules.append({"name": module, "version": versions.get(module, "unknown")})
-            manifest = {
-                "format": "justerp-tenant-export",
-                "format_version": 1,
-                "tenant": str(tenant_id),
-                "created_at": datetime.now(UTC).isoformat(),
-                "justerp_version": platform_version(),
-                "modules": modules,
-                "entities": files,
-                "attachments_skipped": skipped_attachments,
-                "config_as_code": {"included": included, "reason": reason},
-                "row_counts": row_counts,
-            }
-            manifest_blob = (json.dumps(manifest, sort_keys=True, indent=2) + "\n").encode()
-            with zf.open("manifest.json", "w") as dest:
-                dest.write(manifest_blob)
-            with zf.open("README.txt", "w") as dest:
-                dest.write(_export_readme().encode("utf-8"))
-        file_size = _temp_size(tmp)
-        file_sha256 = _temp_sha256(tmp)
-        key = export_storage_key(tenant_id, job_id)
-        _require_storage(s3_settings)
-        tmp.seek(0)
-        s3.put_object(
-            Bucket=s3_settings.bucket, Key=key, Body=tmp, ContentType="application/zip"
-        )
-        await _job_write(
-            tenant_id,
-            "finish_export",
-            job_id=job_id,
-            row_counts=row_counts,
-            manifest=dict(
-                manifest, **{"file": key, "size": file_size, "sha256": file_sha256}
-            ),
-            storage_key=key,
-            result_data=None,
-            result_name=None,
-            file_size=file_size,
-            file_sha256=file_sha256,
-        )
-        return await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
-    except ExportCancelled:
-        raise
-    except Exception as exc:
-        await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
-        raise
-    finally:
-        tmp.close()
+            await _job_write(
+                tenant_id,
+                "finish_export",
+                job_id=job_id,
+                row_counts=row_counts,
+                manifest=dict(manifest, **{"file": key, "size": file_size, "sha256": file_sha256}),
+                storage_key=key,
+                result_data=None,
+                result_name=None,
+                file_size=file_size,
+                file_sha256=file_sha256,
+            )
+            return await compliance_tables.get_export(
+                connection, tenant_id=tenant_id, job_id=job_id
+            )
+        except ExportCancelled:
+            raise
+        except Exception as exc:
+            await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
+            raise
 
 
 def _temp_size(tmp: Any) -> int:
@@ -720,16 +724,17 @@ async def run_subject_export(
             )
             schema, _, table = child_compiled.table.partition(".")
             rows = await connection.fetch(
-                "SELECT * FROM " + _qi(schema) + "." + _qi(table)
+                "SELECT * FROM "
+                + _qi(schema)
+                + "."
+                + _qi(table)
                 + " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
                 + " AND deleted_at IS NULL ORDER BY idx, id",
                 tenant_id,
                 document_id,
                 field_name,
             )
-            children[str(child_key)] = [
-                {key: _jsonable(row[key]) for key in row.keys()} for row in rows
-            ]
+            children[str(child_key)] = [{key: _jsonable(row[key]) for key in row} for row in rows]
         linked: dict[str, Any] = {}
         for target in await _link_targets(connection, tenant_id, entity_key):
             items: list[Any] = []

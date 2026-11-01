@@ -1404,9 +1404,7 @@ def test_personal_data_flag_falls_back_to_raw_definition() -> None:
             }
         )
     )
-    fields = [
-        {key: value for key, value in _field_row("email").items() if key != "personal_data"}
-    ]
+    fields = [{key: value for key, value in _field_row("email").items() if key != "personal_data"}]
     assert "personal_data" not in fields[0]
     document = compile_entity_document(
         entity=entity,

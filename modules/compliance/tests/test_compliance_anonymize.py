@@ -19,7 +19,6 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-
 from conftest import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance.anonymize import placeholder_for
 
@@ -99,9 +98,7 @@ async def _audit_texts(admin: asyncpg.Connection, doc_id: UUID) -> list[str]:
     return out
 
 
-async def _preview(
-    app: Any, scope: dict[str, Any]
-) -> tuple[int, dict[str, Any]]:
+async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
     assert response.status_code == 201, response.text
     return response.status_code, response.json()
@@ -403,9 +400,7 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
         # Not requested: the blob survives.
         assert key in fake.objects
         assert (
-            await admin.fetchval(
-                "SELECT status FROM core.attachment WHERE id = $1", attachment_id
-            )
+            await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
             == "attached"
         )
         _, run2 = await _preview(
@@ -422,9 +417,7 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
         assert executed2.json()["result"]["attachments_deleted"] == 1
         assert key not in fake.objects
         assert (
-            await admin.fetchval(
-                "SELECT status FROM core.attachment WHERE id = $1", attachment_id
-            )
+            await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
             == "deleted"
         )
     finally:

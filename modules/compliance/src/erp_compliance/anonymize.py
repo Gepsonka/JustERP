@@ -29,6 +29,7 @@ and the version history.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 from datetime import UTC, date, datetime, time
@@ -39,7 +40,13 @@ from uuid import UUID
 from erp_core import errors
 
 from erp_compliance import tables as compliance_tables
-from erp_compliance.service import _cancel_requested, _job_write, _link_targets, _qi
+from erp_compliance.service import (
+    _cancel_requested,
+    _job_write,
+    _link_targets,
+    _qi,
+    list_export_entities,
+)
 
 __all__ = [
     "AnonymizationCancelled",
@@ -130,9 +137,7 @@ async def _enabled_entity_keys(connection: Any, tenant_id: UUID) -> set[str]:
     return {item["key"] for item in await list_export_entities(connection, tenant_id)}
 
 
-async def _resolve_ids(
-    engine: Any, scope: dict[str, Any]
-) -> dict[str, list[UUID]]:
+async def _resolve_ids(engine: Any, scope: dict[str, Any]) -> dict[str, list[UUID]]:
     """Resolve a scope to per-entity document ids (permission-checked).
 
     ``document``: the one document (404 when missing, hidden or foreign).
@@ -204,7 +209,10 @@ async def _resolve_ids(
             )
             schema, _, table = child_compiled.table.partition(".")
             rows = await connection.fetch(
-                "SELECT id FROM " + _qi(schema) + "." + _qi(table)
+                "SELECT id FROM "
+                + _qi(schema)
+                + "."
+                + _qi(table)
                 + " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
                 + " AND deleted_at IS NULL",
                 tenant_id,
@@ -241,9 +249,7 @@ async def _resolve_ids(
     )
 
 
-async def _personal_columns(
-    engine: Any, entity_key: str
-) -> tuple:
+async def _personal_columns(engine: Any, entity_key: str) -> tuple:
     """Personal column fields, personal custom fields and skips for one entity."""
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -296,7 +302,12 @@ async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
             for start in range(0, len(ids), _SCOPE_PAGE):
                 chunk = ids[start : start + _SCOPE_PAGE]
                 rows = await connection.fetch(
-                    "SELECT " + select_list + " FROM " + _qi(schema) + "." + _qi(table)
+                    "SELECT "
+                    + select_list
+                    + " FROM "
+                    + _qi(schema)
+                    + "."
+                    + _qi(table)
                     + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
                     engine.tenant_id,
                     chunk,
@@ -426,9 +437,7 @@ async def execute_run(
             scrubbed = await _scrub_audit_diffs(
                 connection, tenant_id, affected.get(entity_key, []), columns, custom
             )
-            fields = sorted(
-                [name for name, _ in columns] + [name for name, _ in custom] + skipped
-            )
+            fields = sorted([name for name, _ in columns] + [name for name, _ in custom] + skipped)
             await _job_write(
                 tenant_id,
                 "log_execution",
@@ -482,7 +491,12 @@ async def _fetch_personal_rows(
     """Fetch one chunk with the personal columns plus custom payload."""
     select_list = ", ".join([_qi("id")] + [_qi(name) for name in column_names_list] + ["custom"])
     rows = await connection.fetch(
-        "SELECT " + select_list + " FROM " + _qi(schema) + "." + _qi(table)
+        "SELECT "
+        + select_list
+        + " FROM "
+        + _qi(schema)
+        + "."
+        + _qi(table)
         + " WHERE tenant_id = $1 AND id = ANY($2::uuid[])",
         tenant_id,
         chunk,
@@ -505,9 +519,7 @@ async def _fetch_personal_rows(
     return out
 
 
-def _replacements(
-    old: dict, columns: list, custom: list
-) -> tuple:
+def _replacements(old: dict, columns: list, custom: list) -> tuple:
     """Split one row's personal values into column and custom replacements.
 
     Assignments whose old value is already NULL and whose placeholder is
@@ -521,9 +533,7 @@ def _replacements(
         for name, value in columns
         if old_values.get(name) is not None or value is not None
     ]
-    custom_sets = [
-        (name, value) for name, value in custom if custom_doc.get(name) is not None
-    ]
+    custom_sets = [(name, value) for name, value in custom if custom_doc.get(name) is not None]
     return column_sets, custom_sets, custom_doc
 
 
@@ -551,12 +561,19 @@ async def _update_personal_row(
         sets.append("custom = $" + str(len(params)) + "::jsonb")
     params.extend([user_id, tenant_id, row_id])
     await connection.execute(
-        "UPDATE " + _qi(schema) + "." + _qi(table)
-        + " SET " + ", ".join(sets)
+        "UPDATE "
+        + _qi(schema)
+        + "."
+        + _qi(table)
+        + " SET "
+        + ", ".join(sets)
         + ", version = version + 1, modified_at = now(),"
-        + " modified_by = $" + str(len(params) - 2)
-        + " WHERE tenant_id = $" + str(len(params) - 1)
-        + " AND id = $" + str(len(params)),
+        + " modified_by = $"
+        + str(len(params) - 2)
+        + " WHERE tenant_id = $"
+        + str(len(params) - 1)
+        + " AND id = $"
+        + str(len(params)),
         *params,
     )
 
@@ -616,17 +633,13 @@ async def _scrub_audit_diffs(
         for row in rows:
             try:
                 diff = (
-                    json.loads(row["diff"])
-                    if isinstance(row["diff"], str)
-                    else dict(row["diff"])
+                    json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
                 )
             except (json.JSONDecodeError, ValueError, TypeError):
                 continue
             if not isinstance(diff, dict):
                 continue
-            new_diff, changed = _scrub_one(
-                str(row["action"]), diff, column_ph, custom_ph
-            )
+            new_diff, changed = _scrub_one(str(row["action"]), diff, column_ph, custom_ph)
             if changed:
                 await connection.execute(
                     "UPDATE audit.change_log SET diff = $1::jsonb WHERE id = $2",
@@ -637,18 +650,19 @@ async def _scrub_audit_diffs(
     return rewritten
 
 
-def _scrub_one(
-    action: str, diff: dict, column_ph: dict, custom_ph: dict
-) -> tuple:
+def _scrub_one(action: str, diff: dict, column_ph: dict, custom_ph: dict) -> tuple:
     """Scrub one audit diff; return ``(diff, changed)``."""
     changed = False
     if action == "update":
         for field, placeholder in column_ph.items():
             node = diff.get(field)
-            if isinstance(node, dict) and ("old" in node or "new" in node):
-                if node.get("old") != placeholder or node.get("new") != placeholder:
-                    diff[field] = {"old": placeholder, "new": placeholder}
-                    changed = True
+            if (
+                isinstance(node, dict)
+                and ("old" in node or "new" in node)
+                and (node.get("old") != placeholder or node.get("new") != placeholder)
+            ):
+                diff[field] = {"old": placeholder, "new": placeholder}
+                changed = True
         node = diff.get("custom")
         if isinstance(node, dict):
             for part in ("old", "new"):
@@ -703,10 +717,8 @@ async def _delete_scope_attachments(
     if not rows:
         return 0
     for row in rows:
-        try:
+        with contextlib.suppress(Exception):
             delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
-        except Exception:
-            pass
     await connection.execute(
         "UPDATE core.attachment SET status = 'deleted', deleted_at = now()"
         " WHERE id = ANY($1::uuid[])",
