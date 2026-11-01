@@ -39,7 +39,7 @@ from uuid import UUID
 from erp_core import errors
 
 from erp_compliance import tables as compliance_tables
-from erp_compliance.service import _cancel_requested, _link_targets, _qi
+from erp_compliance.service import _cancel_requested, _job_write, _link_targets, _qi
 
 __all__ = [
     "AnonymizationCancelled",
@@ -366,9 +366,7 @@ async def execute_run(
             field_errors=[{"field": "run", "message": "preview, confirm, then execute once"}],
         )
     if run["expires_at"] and datetime.fromisoformat(str(run["expires_at"])) < datetime.now(UTC):
-        await compliance_tables.fail_run(
-            connection, tenant_id=tenant_id, run_id=run_id, error="preview expired"
-        )
+        await _job_write(tenant_id, "fail_run", run_id=run_id, error="preview expired")
         raise errors.ConflictError("Anonymization preview expired: build a new preview")
     if not confirmation or confirmation != run["confirmation"]:
         raise errors.ValidationError(
@@ -379,16 +377,14 @@ async def execute_run(
     resolved = await _resolve_ids(engine, scope)
     fresh = await build_preview(engine, scope)
     if fresh["hash"] != run["preview_hash"]:
-        await compliance_tables.fail_run(
-            connection, tenant_id=tenant_id, run_id=run_id, error="preview is stale"
-        )
+        await _job_write(tenant_id, "fail_run", run_id=run_id, error="preview is stale")
         raise errors.ConflictError(
             "Dataset changed since the preview: review and confirm a new preview"
         )
     if await _cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
-        await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
+        await _job_write(tenant_id, "cancel_run", run_id=run_id)
         raise AnonymizationCancelled(str(run_id))
-    await compliance_tables.start_run(connection, tenant_id=tenant_id, run_id=run_id)
+    await _job_write(tenant_id, "start_run", run_id=run_id)
 
     result_entities: dict[str, Any] = {}
     affected: dict[str, list[UUID]] = {}
@@ -396,9 +392,7 @@ async def execute_run(
     try:
         for entity_key in sorted(resolved):
             if await _cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
-                await compliance_tables.cancel_run(
-                    connection, tenant_id=tenant_id, run_id=run_id
-                )
+                await _job_write(tenant_id, "cancel_run", run_id=run_id)
                 raise AnonymizationCancelled(str(run_id))
             schema, table, columns, custom, skipped = await _personal_columns(engine, entity_key)
             ids = resolved[entity_key]
@@ -435,9 +429,9 @@ async def execute_run(
             fields = sorted(
                 [name for name, _ in columns] + [name for name, _ in custom] + skipped
             )
-            await compliance_tables.log_execution(
-                connection,
-                tenant_id=tenant_id,
+            await _job_write(
+                tenant_id,
+                "log_execution",
                 run_id=run_id,
                 requested_by=user_id,
                 scope=scope,
@@ -463,16 +457,12 @@ async def execute_run(
             "total_rows": total_rows,
             "attachments_deleted": attachments_deleted,
         }
-        await compliance_tables.finish_run(
-            connection, tenant_id=tenant_id, run_id=run_id, result=result
-        )
+        await _job_write(tenant_id, "finish_run", run_id=run_id, result=result)
         return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
     except (AnonymizationCancelled, errors.DomainError):
         raise
     except Exception as exc:
-        await compliance_tables.fail_run(
-            connection, tenant_id=tenant_id, run_id=run_id, error=str(exc)
-        )
+        await _job_write(tenant_id, "fail_run", run_id=run_id, error=str(exc))
         raise
 
 
@@ -591,8 +581,7 @@ def _to_json(value: Any) -> Any:
 
 async def _report_run_progress(tenant_id: UUID, *, run_id: UUID) -> None:
     """Heartbeat a running anonymization where pollers can see it (side channel)."""
-    async with _side_connection(tenant_id) as conn:
-        await compliance_tables.report_run_progress(conn, tenant_id=tenant_id, run_id=run_id)
+    await _job_write(tenant_id, "report_run_progress", run_id=run_id)
 
 
 async def _scrub_audit_diffs(

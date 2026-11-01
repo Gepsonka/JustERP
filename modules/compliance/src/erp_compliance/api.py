@@ -36,6 +36,7 @@ from erp_compliance.service import (
     DEFAULT_RETENTION_DAYS,
     DOWNLOAD_URL_TTL_SECONDS,
     ExportCancelled,
+    _job_write,
     export_storage_key,
     run_full_export,
     run_subject_export,
@@ -319,7 +320,7 @@ async def download_export(
     else:
         expired = False
     if expired:
-        await compliance_tables.mark_expired(tx.connection, tenant_id=tenant_id, job_id=job_id)
+        await _job_write(tenant_id, "mark_expired", job_id=job_id)
         raise errors.NotFound("Unknown export " + str(job_id))
     max_downloads = row["max_downloads"]
     if max_downloads is not None and int(row["download_count"] or 0) >= int(max_downloads):
@@ -329,9 +330,9 @@ async def download_export(
                 delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
             except Exception:
                 pass
-        await compliance_tables.mark_expired(tx.connection, tenant_id=tenant_id, job_id=job_id)
+        await _job_write(tenant_id, "mark_expired", job_id=job_id)
         raise HTTPException(status_code=410, detail="This one-time download link was already used")
-    await compliance_tables.record_download(tx.connection, tenant_id=tenant_id, job_id=job_id)
+    await _job_write(tenant_id, "record_download", job_id=job_id)
     if row["storage_key"]:
         s3, s3_settings = store
         if s3 is None:
@@ -387,7 +388,7 @@ async def delete_export(
             delete_object(s3, s3_settings.bucket, str(row["storage_key"]))
         except Exception:
             pass
-    await compliance_tables.mark_expired(tx.connection, tenant_id=tenant_id, job_id=job_id)
+    await _job_write(tenant_id, "mark_expired", job_id=job_id)
     return await compliance_tables.get_export(tx.connection, tenant_id=tenant_id, job_id=job_id)
 
 

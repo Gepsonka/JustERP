@@ -171,5 +171,133 @@ begin
   return new;
 end $$;
 
+-- The anonymization service scrubs superseded personal values out of
+-- `audit.change_log` diffs (section 19): the engine needs UPDATE there.
+-- No other writer updates the audit trail (the log trigger only inserts),
+-- and client roles keep no grant at all.
+grant select, insert, update on audit.change_log to erp_engine;
+
 -- The trigger helper must stay out of client hands (as in 0012).
 revoke all on function core.enforce_lifecycle_immutable() from public, anon, authenticated;
+
+-- The child-table guard (`core.enforce_child_parent_lifecycle`,
+-- migration 0013) rejects every write to the rows of a submitted or
+-- cancelled parent. Anonymization must reach personal values on child
+-- rows too, under the same rule: when `compliance.anonymization` names
+-- the child entity itself, personal_data column/custom-only changes
+-- (plus engine bookkeeping) go through; everything else still needs a
+-- draft parent. The compliance service sets the GUC per entity as it
+-- walks the scope, so parents and children each pass their own guard.
+create or replace function core.enforce_child_parent_lifecycle()
+returns trigger language plpgsql as $$
+declare
+  v_child_key text;
+  v_parent_table text;
+  v_parent_schema text;
+  v_parent_name text;
+  v_parent_id uuid;
+  v_parent_field text;
+  v_docstatus smallint;
+  v_personal_columns text[];
+  v_personal_custom text[];
+  v_bookkeeping constant text[] := array['version', 'modified_at', 'modified_by'];
+  v_top_allowed text[];
+begin
+  if tg_op = 'DELETE' then
+    v_parent_id := old.parent_id;
+    v_parent_field := old.parent_field;
+  else
+    v_parent_id := new.parent_id;
+    v_parent_field := new.parent_field;
+  end if;
+
+  select key into v_child_key from meta.entity
+    where table_name = tg_table_schema || '.' || tg_table_name;
+  if not found then
+    -- Scratch table with no catalog entry: stay permissive.
+    if tg_op = 'DELETE' then
+      return old;
+    end if;
+    return new;
+  end if;
+
+  -- The parent entity is the one whose `table` field targets this child
+  -- under this row's `parent_field` name (§7.3).
+  select e.table_name into v_parent_table
+    from meta.entity e,
+         lateral jsonb_array_elements(coalesce(e.definition -> 'fields', '[]'::jsonb)) fld
+    where coalesce(e.is_child, false) is not true
+      and fld ->> 'name' = v_parent_field
+      and fld ->> 'type' = 'table'
+      and fld ->> 'target' = v_child_key
+    limit 1;
+  if not found then
+    -- Catalog has the child but no parent field mapping yet (module
+    -- mid-install): stay permissive rather than blocking the install.
+    if tg_op = 'DELETE' then
+      return old;
+    end if;
+    return new;
+  end if;
+
+  v_parent_schema := split_part(v_parent_table, '.', 1);
+  v_parent_name := split_part(v_parent_table, '.', 2);
+  execute format('select docstatus from %I.%I where id = $1',
+    v_parent_schema, v_parent_name)
+    into v_docstatus using v_parent_id;
+  -- FOUND is unreliable after EXECUTE ... INTO (migration 0014), so test
+  -- the NOT NULL column for NULL instead: no row means an orphan (or
+  -- cross-tenant) parent reference.
+  if v_docstatus is null then
+    raise foreign_key_violation using
+      message = format('Child row in %I.%I has no parent %I.%I row %L',
+        tg_table_schema, tg_table_name, v_parent_schema, v_parent_name, v_parent_id),
+      hint = 'Write child rows through the parent document so the parent is saved first';
+  end if;
+
+  -- Anonymization exception (§19, issue #71): the child-side half of the
+  -- ONLY trigger exception. The compliance service sets the GUC to the
+  -- child entity key while it walks that entity, and the guard then
+  -- allows exactly the `personal_data` columns and custom keys to change.
+  if tg_op = 'UPDATE'
+    and v_docstatus <> 0
+    and nullif(current_setting('compliance.anonymization', true), '') = v_child_key
+  then
+    select coalesce(array_agg(fieldname) filter (where storage = 'column'), '{}'),
+           coalesce(array_agg(fieldname) filter (where storage = 'custom'), '{}')
+      into v_personal_columns, v_personal_custom
+      from meta.field
+      where entity_key = v_child_key and personal_data and is_active;
+    v_top_allowed := v_bookkeeping || v_personal_columns;
+    if (to_jsonb(old) - v_top_allowed - 'custom')
+       is distinct from (to_jsonb(new) - v_top_allowed - 'custom')
+       or ((old.custom - v_personal_custom) is distinct from (new.custom - v_personal_custom)) then
+      -- Not a pure anonymization write: fall through to the standard
+      -- parent-lifecycle error below.
+      null;
+    else
+      return new;
+    end if;
+  end if;
+
+  if v_docstatus <> 0 then
+    if tg_op = 'DELETE' then
+      raise exception 'Cannot delete %.% child row: the parent document is not a draft',
+        tg_table_schema, tg_table_name
+        using errcode = 'P0001', hint = 'Amend the parent document instead of editing it',
+              detail = format('parent docstatus=%s', v_docstatus);
+    end if;
+    raise exception 'Cannot write %.% child row: the parent document is not a draft',
+      tg_table_schema, tg_table_name
+      using errcode = 'P0001', hint = 'Amend the parent document instead of editing it',
+            detail = format('parent docstatus=%s', v_docstatus);
+  end if;
+
+  if tg_op = 'DELETE' then
+    return old;
+  end if;
+  return new;
+end $$;
+
+-- The child guard helper must stay out of client hands (as in 0012).
+revoke all on function core.enforce_child_parent_lifecycle() from public, anon, authenticated;

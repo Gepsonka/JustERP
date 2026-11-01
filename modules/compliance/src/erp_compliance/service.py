@@ -243,6 +243,18 @@ async def _report_export_progress(
         )
 
 
+async def _job_write(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
+    """Mutate an export job row through the side channel (committed at once).
+
+    The request transaction only ever READS the job row: every mutation
+    (start, progress, cancel, finish, fail) commits immediately on a
+    second connection, so pollers see progress and the runner can never
+    deadlock against its own row lock.
+    """
+    async with _side_connection(tenant_id) as conn:
+        return await getattr(compliance_tables, op)(conn, tenant_id=tenant_id, **kwargs)
+
+
 async def _iter_table_rows(
     connection: Any, schema: str, table: str, tenant_id: UUID, chunk: int = EXPORT_CHUNK_ROWS
 ) -> Any:
@@ -371,14 +383,12 @@ async def run_full_export(
             field_errors=[{"field": "job", "message": "this export already finished"}],
         )
     if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-        await compliance_tables.cancel_export(connection, tenant_id=tenant_id, job_id=job_id)
+        await _job_write(tenant_id, "cancel_export", job_id=job_id)
         raise ExportCancelled(str(job_id))
 
     entities = await list_export_entities(connection, tenant_id)
     total_files = len(entities) + 2
-    await compliance_tables.start_export(
-        connection, tenant_id=tenant_id, job_id=job_id, total_entities=total_files
-    )
+    await _job_write(tenant_id, "start_export", job_id=job_id, total_entities=total_files)
     row_counts: dict[str, Any] = {}
     files: dict[str, dict[str, Any]] = {}
     skipped_attachments: list[dict[str, Any]] = []
@@ -388,9 +398,7 @@ async def run_full_export(
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED) as zf:
             for entity in entities:
                 if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-                    await compliance_tables.cancel_export(
-                        connection, tenant_id=tenant_id, job_id=job_id
-                    )
+                    await _job_write(tenant_id, "cancel_export", job_id=job_id)
                     raise ExportCancelled(str(job_id))
                 schema, _, table = str(entity["table_name"]).partition(".")
                 arcname = _zip_name("entities", str(entity["key"]) + ".ndjson")
@@ -417,7 +425,9 @@ async def run_full_export(
                 tenant_id, job_id=job_id, done_entities=done, row_counts=row_counts
             )
             if include_attachments:
-                attachment_stats = await _write_attachments(zf, engine, skipped_attachments)
+                attachment_stats = await _write_attachments(
+                    zf, engine, skipped_attachments, s3=s3, s3_settings=s3_settings
+                )
             else:
                 attachment_stats = {
                     "rows": 0,
@@ -476,9 +486,9 @@ async def run_full_export(
         s3.put_object(
             Bucket=s3_settings.bucket, Key=key, Body=tmp, ContentType="application/zip"
         )
-        await compliance_tables.finish_export(
-            connection,
-            tenant_id=tenant_id,
+        await _job_write(
+            tenant_id,
+            "finish_export",
             job_id=job_id,
             row_counts=row_counts,
             manifest=dict(
@@ -494,9 +504,7 @@ async def run_full_export(
     except ExportCancelled:
         raise
     except Exception as exc:
-        await compliance_tables.fail_export(
-            connection, tenant_id=tenant_id, job_id=job_id, error=str(exc)
-        )
+        await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
         raise
     finally:
         tmp.close()
@@ -536,6 +544,9 @@ async def _write_attachments(
     zf: Any,
     engine: Any,
     skipped: list[dict[str, Any]],
+    *,
+    s3: Any,
+    s3_settings: Any,
 ) -> dict[str, Any]:
     """Stream finalized attachment blobs into the ZIP (bounded memory).
 
@@ -545,11 +556,9 @@ async def _write_attachments(
     recorded in the manifest and skipped, never fatal; oversized ones
     are skipped by policy.
     """
-    from erp_core.storage import get_s3_client, s3_settings_from_env
-
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
-    settings = s3_settings_from_env()
+    settings = s3_settings
     count = 0
     blob_bytes = 0
     blob_digests: dict[str, str] = {}
@@ -576,7 +585,7 @@ async def _write_attachments(
             last = page[-1]["id"]
         meta_digest = writer.hexdigest()
     if count:
-        client = get_s3_client(settings)
+        client = s3
         rows = await connection.fetch(
             "SELECT id, parent_entity, parent_id, filename, size_bytes, storage_key"
             " FROM core.attachment"
@@ -694,12 +703,10 @@ async def run_subject_export(
             "Export " + str(job_id) + " already finished (status " + str(job["status"]) + ")",
             field_errors=[{"field": "job", "message": "this export already finished"}],
         )
-    await compliance_tables.start_export(
-        connection, tenant_id=tenant_id, job_id=job_id, total_entities=1
-    )
+    await _job_write(tenant_id, "start_export", job_id=job_id, total_entities=1)
     try:
         if await _cancel_requested(tenant_id, job_id=job_id, kind="export"):
-            await compliance_tables.cancel_export(connection, tenant_id=tenant_id, job_id=job_id)
+            await _job_write(tenant_id, "cancel_export", job_id=job_id)
             raise ExportCancelled(str(job_id))
         document = await read_document(engine, entity_key, document_id)
         compiled, _ = await get_compiled_entity(
@@ -780,9 +787,9 @@ async def run_subject_export(
             "row_counts": row_counts,
             "sha256": hashlib.sha256(blob).hexdigest(),
         }
-        await compliance_tables.finish_export(
-            connection,
-            tenant_id=tenant_id,
+        await _job_write(
+            tenant_id,
+            "finish_export",
             job_id=job_id,
             row_counts=row_counts,
             manifest=manifest,
@@ -796,7 +803,5 @@ async def run_subject_export(
     except ExportCancelled:
         raise
     except Exception as exc:
-        await compliance_tables.fail_export(
-            connection, tenant_id=tenant_id, job_id=job_id, error=str(exc)
-        )
+        await _job_write(tenant_id, "fail_export", job_id=job_id, error=str(exc))
         raise

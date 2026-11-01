@@ -15,7 +15,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
-from erp_core.storage import delete_object, s3_settings_from_env
+from erp_core.storage import delete_object, get_s3_client, s3_settings_from_env
 
 from erp_compliance import tables as compliance_tables
 
@@ -57,8 +57,6 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
         key = row.get("storage_key")
         if key:
             try:
-                from erp_core.storage import get_s3_client
-
                 delete_object(get_s3_client(settings), settings.bucket, str(key))
             except Exception as exc:
                 logger.warning(

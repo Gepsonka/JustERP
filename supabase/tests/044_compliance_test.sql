@@ -12,7 +12,7 @@
 -- client cannot set the GUC through the API to bypass the guard.
 -- Run with `supabase test db`.
 begin;
-select plan(20);
+select plan(23);
 
 -- Catalog: the flag the trigger, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',
@@ -29,8 +29,21 @@ alter table t44.doc
   add column status text not null default 'New';
 insert into core.tenant (id, name, slug)
   values ('00000000-0000-0000-0000-000000000044', 'T44', 't44-test');
-insert into meta.entity (key, module, table_name, label, definition)
-  values ('t44.Doc', 't44', 't44.doc', 'Doc', '{}');
+-- The child entity needs the parent's `table` field mapping so the child
+-- guard can resolve the parent (migration 0013); it reads `is_child`.
+insert into meta.entity (key, module, table_name, label, is_child, definition)
+  values ('t44.Doc', 't44', 't44.doc', 'Doc', false,
+    '{"entity": "Doc", "fields": [{"name": "lines", "type": "table",'
+    ' "target": "t44.Line"}]}'),
+         ('t44.Line', 't44', 't44.line', 'Line', true, '{}');
+create schema if not exists t44;
+select core.create_entity_table('t44', 'line', true);
+alter table t44.line add column label text, add column ssn text;
+insert into meta.field
+  (entity_key, fieldname, module, fieldtype, label, storage, personal_data)
+  values
+    ('t44.Line', 'label', 't44', 'data', 'Label', 'column', false),
+    ('t44.Line', 'ssn', 't44', 'data', 'SSN', 'column', true);
 insert into meta.field
   (entity_key, fieldname, module, fieldtype, label, storage, personal_data)
   values
@@ -53,6 +66,10 @@ select set_config('app.user_id', '00000000-0000-0000-0000-000000000045', true);
 insert into t44.doc (tenant_id, name, email, phone, amount, status, custom)
   values ('00000000-0000-0000-0000-000000000044', 'DOC-44-1',
     'ada@example.com', '+31-6-12345678', 100, 'New', '{"nickname": "Ada"}');
+insert into t44.line (tenant_id, parent_id, parent_field, idx, label, ssn)
+  values ('00000000-0000-0000-0000-000000000044',
+    (select id from t44.doc where name = 'DOC-44-1'), 'lines', 0,
+    'first', '111-22-3333');
 update t44.doc set docstatus = 1 where name = 'DOC-44-1';
 select is(
   (select docstatus from t44.doc where name = 'DOC-44-1')::int, 1,
@@ -85,6 +102,21 @@ update t44.doc set custom = '{"nickname": "[redacted]", "t_note": "call me"}'
 select is(
   (select custom->>'t_note' from t44.doc where name = 'DOC-44-1'), 'call me',
   'anonymization GUC: tenant personal custom key update succeeds');
+
+-- A child row inserted while the parent is a draft; of a submitted
+-- parent it opens only through the child-side exception below.
+select throws_ok(
+  $$update t44.line set ssn = '[redacted]'$$,
+  'P0001', null, 'child of submitted: personal column without the GUC is rejected');
+select set_config('compliance.anonymization', 't44.Line', true);
+update t44.line set ssn = '[redacted]';
+select is(
+  (select ssn from t44.line), '[redacted]',
+  'anonymization GUC: child personal column update succeeds');
+select throws_ok(
+  $$update t44.line set label = 'second'$$,
+  'P0001', null, 'anonymization: child ordinary column stays immutable');
+select set_config('compliance.anonymization', '', true);
 select throws_ok(
   $$update t44.doc set custom = '{"nickname": "x", "t_note": "y", "other": 1}' where name = 'DOC-44-1'$$,
   'P0001', null, 'anonymization: unflagged tenant custom key stays immutable');
