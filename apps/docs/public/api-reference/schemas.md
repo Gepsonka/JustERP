@@ -218,6 +218,26 @@ Required: `target`
 | `to_disable` | `array[string]` |
 | `unaffected` | `array[string]` |
 
+## `EmailPreference`
+
+Type: `object`
+
+Required: `email_enabled`
+
+| Property | Type |
+| --- | --- |
+| `email_enabled` | `boolean` |
+
+## `EmailPreferencePut`
+
+Type: `object`
+
+Required: `email_enabled`
+
+| Property | Type |
+| --- | --- |
+| `email_enabled` | `boolean` |
+
 ## `EnableRequest`
 
 Type: `object`
@@ -611,6 +631,35 @@ Required: `navigation`
 | `enabled_modules` | `array[string]` |
 | `navigation` | `array[NavigationEntryOut]` |
 
+## `NotificationItem`
+
+Type: `object`
+
+Required: `id`, `template`, `subject`, `body_text`, `created_at`
+
+| Property | Type |
+| --- | --- |
+| `body_html` | `string \| null` |
+| `body_text` | `string` |
+| `created_at` | `string` |
+| `id` | `string` |
+| `link_entity` | `string \| null` |
+| `link_id` | `string \| null` |
+| `read_at` | `string \| null` |
+| `subject` | `string` |
+| `template` | `string` |
+
+## `NotificationList`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `items` | `array[NotificationItem]` |
+| `next_cursor` | `string \| null` |
+
 ## `PendingInvitationOut`
 
 Type: `object`
@@ -729,6 +778,16 @@ Required: `key`, `label`
 | --- | --- |
 | `key` | `string` |
 | `label` | `string` |
+
+## `ReadAllResult`
+
+Type: `object`
+
+Required: `marked`
+
+| Property | Type |
+| --- | --- |
+| `marked` | `integer` |
 
 ## `RepointRequest`
 
@@ -1130,6 +1189,16 @@ Required: `feature`, `fallback`
 | `fallback` | `string` |
 | `feature` | `string` |
 | `providers` | `array[string]` |
+
+## `UnreadCount`
+
+Type: `object`
+
+Required: `count`
+
+| Property | Type |
+| --- | --- |
+| `count` | `integer` |
 
 ## `UpdateProfileIn`
 

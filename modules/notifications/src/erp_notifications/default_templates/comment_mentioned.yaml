@@ -1,0 +1,11 @@
+key: comment_mentioned
+subject: "{{ commenter }} mentioned you in a comment"
+body_text: >-
+  {{ commenter }} mentioned you
+  on {{ document_label }}:
+
+  {{ excerpt }}
+body_html: >-
+  <p><strong>{{ commenter }}</strong> mentioned you
+  on {{ document_label }}:</p><blockquote>{{ excerpt }}</blockquote>
+channels: [in_app]
