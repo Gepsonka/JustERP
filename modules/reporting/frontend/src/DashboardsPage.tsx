@@ -8,9 +8,15 @@
 import { useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
-import { useI18n, useSessionStore } from "@justerp/engine";
+import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
-import { toNumberFigure, type DashboardWidget, type ReportPayload } from "./reportingApi.js";
+import {
+  apiFetch,
+  measureLabelsOf,
+  toNumberFigure,
+  type DashboardWidget,
+  type ReportPayload,
+} from "./reportingApi.js";
 import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
@@ -27,18 +33,6 @@ interface RenderedWidget {
   kind: string;
   result: ReportPayload | null;
   error: string | null;
-}
-
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
-  const token = useSessionStore.getState().accessToken;
-  return fetch(path, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(init?.headers ?? {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
 }
 
 export function DashboardsPage(): JSX.Element {
@@ -309,7 +303,7 @@ export function DashboardPage(): JSX.Element {
       </form>
       <div className="grid gap-4 md:grid-cols-2">
         {rendered.map((widget) => (
-          <Card key={widget.id} aria-label={widget.title}>
+          <Card key={widget.id}>
             <CardHeader>
               <CardTitle>{widget.title}</CardTitle>
             </CardHeader>

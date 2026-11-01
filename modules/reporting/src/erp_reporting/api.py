@@ -43,12 +43,10 @@ from fastapi.responses import JSONResponse
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting import service as _service
+from erp_reporting.exports import CONTENT_TYPES, download_url_for_run
+from erp_reporting.service import DASHBOARD, REPORT
 
 __all__ = ["router"]
-
-REPORT = "reporting.Report"
-DASHBOARD = "reporting.Dashboard"
-RUN = "reporting.ReportRun"
 
 #: Roles that may download another user's finished run (issue #52 pattern).
 _TENANT_ADMIN_ROLE = "Tenant Admin"
@@ -246,7 +244,7 @@ async def create_report_run(
         engine,
         kind=str(body.get("kind", "run")),
         format=str(body.get("format", "csv")),
-        report_id=UUID(str(report_id)) if report_id is not None else None,
+        report_id=report_id,
         query_name=body.get("query_name"),
         entity_key=str(body.get("entity_key", "")),
         params=body.get("params") if isinstance(body.get("params"), dict) else {},
@@ -315,8 +313,6 @@ async def download_report_run(
     """Hand out the short-lived S3 link for a finished run (requester only)."""
     from erp_core.storage import s3_settings_from_env
 
-    from erp_reporting.exports import download_url_for_run
-
     engine = _engine(ctx, tx, registries)
     row = await _visible_run(engine, run_id)
     # NOTE: result links stop working after the 7-day expiry (runs table
@@ -325,17 +321,12 @@ async def download_report_run(
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )
-    filenames = {"csv": "report.csv", "xlsx": "report.xlsx", "pdf": "report.pdf"}
-    content_types = {
-        "csv": "text/csv",
-        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "pdf": "application/pdf",
-    }
+    filename, content_type = CONTENT_TYPES.get(str(row["format"]), ("report", "application/octet-stream"))
     url = download_url_for_run(
         s3_settings_from_env(),
         str(row["result_key"]),
-        filename=filenames.get(str(row["format"]), "report"),
-        content_type=content_types.get(str(row["format"]), "application/octet-stream"),
+        filename=filename,
+        content_type=content_type,
     )
     return JSONResponse(content={"download_url": url})
 

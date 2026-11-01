@@ -7,15 +7,17 @@
 import { useEffect, useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { BarChart3, FilePlus2, Play } from "lucide-react";
-import { useI18n, useSessionStore } from "@justerp/engine";
+import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
-import { fetchQueryReports, type QueryReport, type SavedReport } from "./reportingApi.js";
+import {
+  apiFetch,
+  fetchQueryReports,
+  type QueryReport,
+  type SavedReport,
+} from "./reportingApi.js";
 
 async function fetchSavedReports(): Promise<SavedReport[]> {
-  const token = useSessionStore.getState().accessToken;
-  const response = await fetch("/api/v1/resource/reporting.Report?limit=100", {
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-  });
+  const response = await apiFetch("/api/v1/resource/reporting.Report?limit=100");
   if (!response.ok) throw new Error(`reports: HTTP ${response.status}`);
   const body = (await response.json()) as { items?: SavedReport[] };
   return Array.isArray(body.items) ? body.items : [];

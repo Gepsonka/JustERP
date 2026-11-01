@@ -12,10 +12,9 @@ reporting module never imports the notifications module (§9.12).
 
 Results are NOT cached across callers in this slice: a correct cache
 key must include everything that changes the visible rows (tenant,
-user, roles, record-rule digest), and when in doubt we do not cache
-(the extension point is ``cache_key_for`` below, documented in the
-authoring guide). Each run executes live with the REQUESTER's
-permissions — record rules apply exactly as in the interactive run.
+user, roles, record-rule digest), and when in doubt we do not cache.
+Each run executes live with the REQUESTER's permissions — record
+rules apply exactly as in the interactive run.
 """
 
 from __future__ import annotations
@@ -33,16 +32,26 @@ from erp_core.storage import (
 )
 
 __all__ = [
+    "CONTENT_TYPES",
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
     "ExportFile",
-    "cache_key_for",
     "download_url_for_run",
     "export_storage_key",
     "render_csv",
     "render_xlsx",
     "upload_result_bytes",
 ]
+
+#: Download filenames and content types by run format (single source).
+CONTENT_TYPES: dict[str, tuple[str, str]] = {
+    "csv": ("report.csv", "text/csv"),
+    "xlsx": (
+        "report.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    ),
+    "pdf": ("report.pdf", "application/pdf"),
+}
 
 #: Custom outbox event that wakes the worker for a queued export/run.
 #: Custom events route to the ``default`` queue (§13.3); the runner
@@ -51,13 +60,6 @@ EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
 
 #: Hard cap for any export file (server-side, §18 performance).
 EXPORT_MAX_ROWS = 25_000
-
-#: Read replicas are the documented home for heavy reports (§24): the
-#: setting extension point the authoring guide describes. The engine
-#: reads it like ``REPORTING_READ_REPLICA_URL`` when present and falls
-#: back to the request transaction otherwise. No replica is wired in
-#: this slice (out of scope: read-replica routing).
-READ_REPLICA_SETTING = "reporting.read_replica_url"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,45 +71,10 @@ class ExportFile:
     content_type: str
 
 
-def cache_key_for(
-    *,
-    report_ref: str,
-    params: dict[str, Any],
-    tenant_id: UUID,
-    user_id: UUID,
-    roles: tuple[str, ...],
-    record_digest: str,
-) -> str:
-    """Extension point for result caching (no caching wired in this slice).
-
-    A future cache may key on this string ONLY because it folds in
-    everything that changes the visible rows: the report, its
-    parameters, and the full caller visibility (tenant, user, roles,
-    record-rule digest). When in doubt, do not cache.
-    """
-    import hashlib
-    import json
-
-    canonical = json.dumps(
-        {
-            "report": report_ref,
-            "params": params,
-            "tenant_id": str(tenant_id),
-            "user_id": str(user_id),
-            "roles": sorted(roles),
-            "record_digest": record_digest,
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-        default=str,
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def render_csv(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
     """Render report rows as CSV (formula-injection safe, UTF-8 BOM)."""
     buffer = io.StringIO()
-    buffer.write("﻿")
+    buffer.write("\ufeff")  # UTF-8 BOM so Excel detects the encoding
     writer = csv.writer(buffer)
     writer.writerow(columns)
     for row in rows:

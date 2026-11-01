@@ -26,7 +26,9 @@ from erp_core.storage import s3_settings_from_env
 
 from erp_reporting import service as _service
 from erp_reporting.exports import (
+    CONTENT_TYPES,
     EXPORT_EVENT_TYPE,
+    download_url_for_run,
     export_storage_key,
     upload_result_bytes,
 )
@@ -70,8 +72,6 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
 async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     from erp_api.resource.compiled import EngineHandle
 
-    from erp_reporting.exports import download_url_for_run
-
     tenant_id = claimed.tenant_id
     tx = EngineTransaction(ctx.connection, tenant_id=tenant_id)
     engine = EngineHandle(
@@ -82,14 +82,8 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         roles=claimed.roles,
     )
     result = await _service.execute_run(engine, claimed)
-    suffix = {"csv": "csv", "xlsx": "xlsx", "pdf": "pdf"}[claimed.format]
-    content_types = {
-        "csv": "text/csv",
-        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        "pdf": "application/pdf",
-    }
-    content_type = content_types[claimed.format]
-    key = export_storage_key(tenant_id, claimed.id, suffix)
+    filename, content_type = CONTENT_TYPES[claimed.format]
+    key = export_storage_key(tenant_id, claimed.id, claimed.format)
     upload_result_bytes(s3_settings_from_env(), key, result.data, content_type=content_type)
     await _service.finish_run(
         ctx.connection,
@@ -100,7 +94,7 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         total_rows=result.total_rows,
     )
     link = download_url_for_run(
-        s3_settings_from_env(), key, filename=result.filename, content_type=content_type
+        s3_settings_from_env(), key, filename=filename, content_type=content_type
     )
     await _service.notify_run_done(ctx, claimed, link=link)
     logger.info(

@@ -55,6 +55,9 @@ RUN = "reporting.ReportRun"
 KINDS: frozenset[str] = frozenset({"run", "export"})
 FORMATS: frozenset[str] = frozenset({"csv", "xlsx", "pdf"})
 
+#: Naming series for run rows (mirrors ``metadata/entities/report_run.yaml``).
+RUN_NAMING_SERIES = "RPTR-.#####"
+
 
 @dataclass(frozen=True, slots=True)
 class RunState:
@@ -364,23 +367,16 @@ async def create_run(
         )
     if definition is not None:
         _builder.validate_builder_definition(definition)
-        if not entity_key:
-            raise errors.ValidationError(
-                "Ad-hoc runs need an 'entity_key'",
-                field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
-            )
+        _require_entity_key(entity_key)
     if query_name is not None:
         entity_key = _queries.load_query_report(query_name).entity
     if report_id is not None:
         saved = await resolve_saved_report(engine, report_id)
         entity_key = str(saved.get("entity_key", ""))
-    if not entity_key:
-        raise errors.ValidationError(
-            "Report runs need an 'entity_key'",
-            field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
-        )
+    _require_entity_key(entity_key)
     import json as _json
-    import uuid as _uuid
+
+    from erp_core.naming import allocate_name
 
     row = await engine.tx.connection.fetchrow(
         "INSERT INTO reporting.report_run"
@@ -389,7 +385,7 @@ async def create_run(
         " VALUES ($1, $2, $3, $4, $5, $6, $7, 'pending', $8, $9::jsonb, $10::jsonb, $11::jsonb)"
         " RETURNING *",
         engine.tenant_id,
-        f"RPTR-{_uuid.uuid4().hex[:8].upper()}",
+        await allocate_name(tenant_id=engine.tenant_id, series=RUN_NAMING_SERIES),
         kind,
         format,
         report_id,
@@ -410,20 +406,9 @@ async def create_run(
         entity_key=RUN,
         document_id=UUID(str(row["id"])),
     )
-    state = _row_to_run(row)
-    return RunState(
-        id=state.id,
-        tenant_id=state.tenant_id,
-        kind=state.kind,
-        format=state.format,
-        report_id=state.report_id,
-        query_name=state.query_name,
-        entity_key=state.entity_key,
-        params=state.params,
-        definition=state.definition,
-        requested_by=state.requested_by,
-        roles=tuple(engine.roles),
-    )
+    import dataclasses as _dataclasses
+
+    return _dataclasses.replace(_row_to_run(row), roles=tuple(engine.roles))
 
 
 async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunState | None:
@@ -481,12 +466,9 @@ async def _payload_for(engine: Any, claimed: RunState) -> dict[str, Any]:
         report = _queries.load_query_report(claimed.query_name)
         return await _queries.run_query_report(engine, report, claimed.params)
     if claimed.definition:
-        if not claimed.entity_key:
-            raise errors.ValidationError(
-                "Ad-hoc runs need an entity_key",
-                field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
-            )
-        return await _builder.run_builder(engine, claimed.entity_key, claimed.definition)
+        return await _builder.run_builder(
+            engine, _require_entity_key(claimed.entity_key), claimed.definition
+        )
     if claimed.report_id is not None:
         saved = await resolve_saved_report(engine, claimed.report_id)
         kind = str(saved.get("kind", "builder"))
@@ -539,6 +521,16 @@ async def execute_run(engine: Any, claimed: RunState) -> RenderedRun:
     return RenderedRun(data=rendered.data, filename=rendered.filename, total_rows=len(rows))
 
 
+def _require_entity_key(entity_key: str) -> str:
+    """Ad-hoc definitions always name their entity (400 otherwise)."""
+    if not entity_key:
+        raise errors.ValidationError(
+            "Ad-hoc runs need an 'entity_key'",
+            field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
+        )
+    return entity_key
+
+
 async def run_now(
     engine: Any,
     *,
@@ -549,30 +541,25 @@ async def run_now(
     definition: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute a small report inline (below the job threshold)."""
-    claimed = RunState(
-        id=UUID(int=0),
-        tenant_id=engine.tenant_id,
-        kind="run",
-        format="csv",
-        report_id=report_id,
-        query_name=query_name,
-        entity_key=entity_key,
-        params=dict(params or {}),
-        definition=dict(definition or {}),
-        requested_by=engine.user_id,
-        roles=tuple(engine.roles),
-    )
     if query_name is not None:
         report = _queries.load_query_report(query_name)
         return await _queries.run_query_report(engine, report, params)
     if definition:
-        if not entity_key:
-            raise errors.ValidationError(
-                "Ad-hoc runs need an entity_key",
-                field_errors=[{"field": "entity_key", "message": "entity_key is required"}],
-            )
-        return await _builder.run_builder(engine, entity_key, definition)
+        return await _builder.run_builder(engine, _require_entity_key(entity_key), definition)
     if report_id is not None:
+        claimed = RunState(
+            id=UUID(int=0),
+            tenant_id=engine.tenant_id,
+            kind="run",
+            format="csv",
+            report_id=report_id,
+            query_name=None,
+            entity_key="",
+            params=dict(params or {}),
+            definition={},
+            requested_by=engine.user_id,
+            roles=tuple(engine.roles),
+        )
         return await _payload_for(engine, claimed)
     raise errors.ValidationError(
         "A run names exactly one of report_id, query_name or definition",

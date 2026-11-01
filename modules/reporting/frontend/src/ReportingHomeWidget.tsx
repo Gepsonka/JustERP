@@ -14,7 +14,7 @@ export function ReportingHomeWidget(_props: SlotProps): JSX.Element {
   const { t } = useI18n();
   const navigate = useNavigate();
   return (
-    <Card aria-label={t("reporting.reports.title")}>
+    <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <BarChart3 className="size-4" aria-hidden />

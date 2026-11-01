@@ -240,7 +240,10 @@ async def _run_table(
     for alias, expr in joins.selects.items():
         select_list += f", {expr} AS {alias}"
 
-    from_clause = f"{_qualified(bundle)}{joins.sql}"
+    # NOTE: the base table is aliased so dot-path subqueries correlate
+    # to the outer row; unqualified base predicates stay unambiguous
+    # because no join adds a second table to the FROM clause.
+    from_clause = f"{_qualified(bundle)} AS \"_base\"{joins.sql}"
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
@@ -281,7 +284,16 @@ async def _run_table(
 
 
 class _DotJoins:
-    """LEFT JOINs for single-level dot-path link fields (record rules apply)."""
+    """Scalar subqueries for single-level dot-path link fields.
+
+    Each ``link.leaf`` becomes ``(SELECT leaf FROM target WHERE
+    id = base.link AND tenant + record rules)`` — the same correlated
+    scalar-subquery shape the list endpoint uses for dot-path sorts.
+    A FROM join would force every base predicate to be table-qualified
+    (and breaks self-joins outright); subqueries keep the base query
+    untouched. Rows hidden by the target's record rules come back
+    NULL, exactly as if the caller could not read them.
+    """
 
     def __init__(self) -> None:
         self.sql = ""
@@ -297,19 +309,18 @@ async def _dot_joins(
     readable: set[str],
     base_params: int,
 ) -> tuple[_DotJoins, list[Any]]:
-    """Build LEFT JOINs for ``link.leaf`` fields the caller may read.
+    """Build scalar subqueries for ``link.leaf`` fields the caller may read.
 
-    The join carries the tenant guard, the soft-delete guard and the
-    target's record-rule predicate: rows hidden by the target's record
-    rules join to NULL, exactly as if the caller could not read them.
-    A link whose target the caller may not read at all falls back to
-    the raw link id, mirroring the aggregate link-label path.
+    Each subquery carries the tenant guard, the soft-delete guard and
+    the target's record-rule predicate: rows hidden by the target's
+    record rules come back NULL, exactly as if the caller could not
+    read them. A link whose target the caller may not read at all
+    falls back to the raw link id, mirroring the aggregate
+    link-label path.
 
     ``base_params`` is the number of bound parameters already in the
-    query (positional ``$n`` placeholders do not care that the JOIN
-    textually precedes the WHERE): the target record predicate is
-    offset past them and its values are returned for the caller to
-    append in the same order.
+    query: the target record predicate is offset past them and its
+    values are returned for the caller to append in the same order.
     """
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -320,7 +331,7 @@ async def _dot_joins(
         link, _, leaf = name.partition(".")
         by_link.setdefault(link, []).append(leaf)
     fields_by_name = {field.name: field for field in bundle.entity.fields}
-    for join_index, (link, leaves) in enumerate(by_link.items()):
+    for link, leaves in by_link.items():
         base = fields_by_name.get(link)
         if (
             base is None
@@ -360,26 +371,25 @@ async def _dot_joins(
             target_readable = set()
         target_fields = {field.name: field for field in target_compiled.fields}
         link_column = _check_identifier("column", link)
-        alias = f"_dot{join_index}"
         schema, table = _split_table(target_compiled.table)
-        join_sql = (
-            f' LEFT JOIN "{schema}"."{table}" AS "{alias}"'
-            f' ON "{alias}".id = "{link_column}"'
-            f' AND "{alias}".tenant_id = $1 AND "{alias}".deleted_at IS NULL'
+        # NOTE: the base table is aliased ``_base`` by the caller, so
+        # the correlated reference binds to the outer row even for
+        # self-joins (a bare table name would bind to the inner scan).
+        where = (
+            f'"id" = "_base"."{link_column}"'
+            " AND \"tenant_id\" = $1 AND \"deleted_at\" IS NULL"
         )
-        target_alias_clause, target_extra = await _record_clause(
+        target_clause, target_extra = await _record_clause(
             engine,
             target_grants,
             target_bundle.spec,
             target_key,
             "read",
             offset=base_params + len(extra),
-            table_alias=alias,
         )
-        if target_alias_clause is not None and target_readable:
-            join_sql += f" AND {target_alias_clause}"
+        if target_clause is not None and target_readable:
+            where += f" AND {target_clause}"
             extra.extend(target_extra)
-        result.sql += join_sql
         for leaf in leaves:
             full = f"{link}.{leaf}"
             target_field = target_fields.get(leaf)
@@ -403,10 +413,13 @@ async def _dot_joins(
             select_alias = f'"_c{len(result.selects)}"'
             if leaf in target_bundle.spec.custom_fields:
                 key = _check_identifier("custom key", leaf)
-                result.selects[select_alias] = f"({alias}.custom ->> '{key}')"
+                leaf_expr = f"(custom ->> '{key}')"
             else:
                 column = _check_identifier("column", leaf)
-                result.selects[select_alias] = f'"{alias}"."{column}"'
+                leaf_expr = f'"{column}"'
+            result.selects[select_alias] = (
+                f"(SELECT {leaf_expr} FROM \"{schema}\".\"{table}\" WHERE {where})"
+            )
             result.aliases[select_alias.strip('"')] = full
     return result, extra
 

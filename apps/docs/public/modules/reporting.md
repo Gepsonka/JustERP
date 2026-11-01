@@ -29,7 +29,9 @@ Pick an entity, then choose:
   as `customer.customer_name`. Rows hidden on the linked side come back
   empty, exactly as if you could not read them.
 - **Filters** — the same filter language as the list (including tree
-  filters).
+  filters), compiled the same way: a filter on a field you cannot
+  read narrows rows exactly as in the list view, while the hidden
+  value itself never renders.
 - **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
   `max` over the visible rows (dates bucket by day, week, month or
   year).

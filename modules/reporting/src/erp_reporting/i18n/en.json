@@ -21,7 +21,6 @@
   "reporting.reports.title": "Reports",
   "reporting.reports.new": "New report",
   "reporting.reports.run": "Run",
-  "reporting.reports.export": "Export",
   "reporting.reports.query_title": "Query reports",
   "reporting.builder.title": "Report builder",
   "reporting.builder.entity": "Entity",
@@ -45,7 +44,6 @@
   "reporting.viewer.actions": "Report actions",
   "reporting.viewer.export_csv": "Export CSV",
   "reporting.viewer.export_xlsx": "Export XLSX",
-  "reporting.viewer.download": "Download",
   "reporting.dashboard.move_up": "Move up",
   "reporting.dashboard.move_down": "Move down",
   "reporting.dashboard.remove": "Remove",
@@ -84,5 +82,6 @@
   "reporting.builder.filter_op": "Operator",
   "reporting.builder.filter_value": "Value (comma-separated for in)",
   "reporting.builder.filter_add": "Add filter",
-  "reporting.builder.filter_remove": "Remove filter"
+  "reporting.builder.filter_remove": "Remove filter",
+  "reporting.builder.entity_hint": "Module.Entity"
 }

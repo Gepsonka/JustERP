@@ -21,7 +21,7 @@ export class ReportingApiError extends Error {
   }
 }
 
-async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
+export async function apiFetch(path: string, init?: RequestInit): Promise<Response> {
   const token = useSessionStore.getState().accessToken;
   return fetch(path, {
     ...init,
@@ -51,6 +51,11 @@ export interface ReportColumn {
   label: string;
 }
 
+export interface ReportMeasure {
+  measure: string;
+  field?: string | null;
+}
+
 export interface ReportPayload {
   entity?: string;
   report?: string;
@@ -58,6 +63,7 @@ export interface ReportPayload {
   rows: Record<string, unknown>[];
   groups?: ReportGroup[];
   group_by?: string | null;
+  measures?: ReportMeasure[];
   truncated?: boolean;
   total?: number;
   total_rows?: number;
@@ -216,4 +222,13 @@ export function toNumberFigure(payload: ReportPayload): number | string | null {
   if (firstColumn === undefined) return null;
   const value = row[firstColumn];
   return typeof value === "number" || typeof value === "string" ? value : null;
+}
+
+
+/** Human labels for grouped measure columns (`sum(total)` over bare `Value 1`). */
+export function measureLabelsOf(payload: ReportPayload): string[] | undefined {
+  if (!payload.measures || payload.measures.length === 0) return undefined;
+  return payload.measures.map((item) =>
+    item.field ? `${item.measure}(${item.field})` : String(item.measure),
+  );
 }

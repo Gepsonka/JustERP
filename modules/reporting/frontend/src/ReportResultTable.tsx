@@ -11,9 +11,11 @@ import type { ReportPayload } from "./reportingApi.js";
 export function ReportResultTable({
   payload,
   title,
+  measureLabels,
 }: {
   payload: ReportPayload;
   title: string;
+  measureLabels?: string[];
 }): JSX.Element {
   const { t } = useI18n();
   if ((payload.groups ?? []).length > 0) {
@@ -25,8 +27,8 @@ export function ReportResultTable({
             <TableHead>{t("reporting.table.group")}</TableHead>
             {Array.from({ length: measureCount }, (_, index) => (
               <TableHead key={index}>
-                {t("reporting.table.value")}
-                {measureCount > 1 ? ` ${index + 1}` : ""}
+                {measureLabels?.[index] ??
+                  `${t("reporting.table.value")}${measureCount > 1 ? ` ${index + 1}` : ""}`}
               </TableHead>
             ))}
           </TableRow>

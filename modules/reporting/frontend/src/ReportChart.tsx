@@ -44,7 +44,7 @@ export function NumberCard({
   figure: number | string | null;
 }): JSX.Element {
   return (
-    <Card aria-label={title}>
+    <Card>
       <CardHeader>
         <CardTitle>{title}</CardTitle>
       </CardHeader>

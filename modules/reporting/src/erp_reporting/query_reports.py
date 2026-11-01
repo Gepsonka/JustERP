@@ -77,10 +77,6 @@ __all__ = [
 QUERY_MAX_ROWS = 5000
 QUERY_TIMEOUT_MS = 10_000
 
-_PARAM_TYPES: frozenset[str] = frozenset(
-    {"text", "int", "decimal", "boolean", "date", "datetime", "uuid"}
-)
-
 #: Declared parameter types to Postgres casts for bound values.
 _PG_TYPES: dict[str, str] = {
     "text": "text",
@@ -91,6 +87,8 @@ _PG_TYPES: dict[str, str] = {
     "datetime": "timestamptz",
     "uuid": "uuid",
 }
+
+_PARAM_TYPES: frozenset[str] = frozenset(_PG_TYPES)
 
 _SCOPES: frozenset[str] = frozenset({"rows", "aggregate"})
 
@@ -197,58 +195,53 @@ _AST_FUNC_ALIASES: dict[str, str] = {
     "j_s_o_n_array_agg": "json_agg",
 }
 
-#: Keywords that look like ``name(`` to the function scanner (``AND (``, ``IN (``,
-#: ``CASE (``) but are SQL syntax, never calls.
-_SQL_KEYWORDS: frozenset[str] = frozenset(
-    {
-        "and",
-        "or",
-        "not",
-        "in",
-        "is",
-        "isnull",
-        "notnull",
-        "like",
-        "ilike",
-        "between",
-        "case",
-        "when",
-        "then",
-        "else",
-        "end",
-        "exists",
-        "select",
-        "from",
-        "where",
-        "group",
-        "order",
-        "having",
-        "limit",
-        "offset",
-        "cast",
-        "as",
-        "on",
-        "join",
-        "full",
-        "inner",
-        "outer",
-        "cross",
-        "union",
-        "all",
-        "distinct",
-        "over",
-        "partition",
-        "by",
-        "rows",
-        "range",
-        "filter",
-        "within",
-    }
+#: AST nodes that end a report: writes, DDL, transactions, commands.
+_READONLY_VIOLATIONS: tuple[type, ...] = (
+    _exp.Delete,
+    _exp.Update,
+    _exp.Insert,
+    _exp.Merge,
+    _exp.Copy,
+    _exp.Create,
+    _exp.Drop,
+    _exp.Alter,
+    _exp.TruncateTable,
+    _exp.Grant,
+    _exp.Revoke,
+    _exp.Command,
+    _exp.Semicolon,
+    _exp.Set,
+    _exp.Transaction,
+    _exp.Commit,
+    _exp.Rollback,
+    _exp.Analyze,
+    _exp.Execute,
+    _exp.Comment,
+)
+
+#: Table-function nodes: set-returning calls in FROM, never plain tables.
+_TABLE_FUNCTION_NODES: tuple[type, ...] = (
+    _exp.Unnest,
+    _exp.ExplodingGenerateSeries,
+    _exp.Lateral,
+    _exp.TableFromRows,
+)
+
+#: Function nodes that are SQL syntax, not calls (operands still walk).
+_SYNTAX_FUNC_NODES: tuple[type, ...] = (
+    _exp.Cast,
+    _exp.TryCast,
+    _exp.Case,
+    _exp.Exists,
+    _exp.If,
+    _exp.Connector,
+    _exp.Not,
+    _exp.JSONExtract,
+    _exp.JSONExtractScalar,
 )
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ENTITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]*$")
-_TYPE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 #: ``:name`` placeholders in code segments (never inside literals or
 #: comments — the rewrite walks the token stream, not the raw text).
 #: A leading ``::`` is a cast, not a placeholder.
@@ -402,7 +395,7 @@ def validate_query_report(
             raise _fail(f"{source}: parameters must be objects")
         pname = item.get("name")
         ptype = item.get("type")
-        if not isinstance(pname, str) or _TYPE_RE.match(pname) is None:
+        if not isinstance(pname, str) or _NAME_RE.match(pname) is None:
             raise _fail(f"{source}: parameter names must be identifiers")
         if pname in seen_params:
             raise _fail(f"{source}: duplicate parameter {pname!r}")
@@ -674,53 +667,14 @@ def _validate_sql(
             raise _fail(f"{source}: sql must use :name parameters, not $n placeholders")
         if isinstance(node, (_exp.Into, _exp.Lock, _exp.LockingStatement)):
             raise _fail(f"{source}: sql must not lock rows or select into")
-        if isinstance(
-            node,
-            (
-                _exp.Delete,
-                _exp.Update,
-                _exp.Insert,
-                _exp.Merge,
-                _exp.Copy,
-                _exp.Create,
-                _exp.Drop,
-                _exp.Alter,
-                _exp.TruncateTable,
-                _exp.Grant,
-                _exp.Revoke,
-                _exp.Command,
-                _exp.Semicolon,
-                _exp.Set,
-                _exp.Transaction,
-                _exp.Commit,
-                _exp.Rollback,
-                _exp.Analyze,
-                _exp.Execute,
-                _exp.Comment,
-            ),
-        ):
+        if isinstance(node, _READONLY_VIOLATIONS):
             raise _fail(f"{source}: sql must be a read-only SELECT")
-        if isinstance(
-            node, (_exp.Unnest, _exp.ExplodingGenerateSeries, _exp.Lateral, _exp.TableFromRows)
-        ):
+        if isinstance(node, _TABLE_FUNCTION_NODES):
             raise _fail(f"{source}: sql must not call table functions")
         # NOTE: boolean connectors (AND/OR/NOT), CASE/IF, EXISTS, casts
         # and the ``->``/``->>`` extraction operators are syntax, not
         # calls — their operands still walk.
-        if isinstance(node, _exp.Func) and not isinstance(
-            node,
-            (
-                _exp.Cast,
-                _exp.TryCast,
-                _exp.Case,
-                _exp.Exists,
-                _exp.If,
-                _exp.Connector,
-                _exp.Not,
-                _exp.JSONExtract,
-                _exp.JSONExtractScalar,
-            ),
-        ):
+        if isinstance(node, _exp.Func) and not isinstance(node, _SYNTAX_FUNC_NODES):
             if isinstance(node, _exp.Anonymous):
                 name = _func_call_name(node)
             else:

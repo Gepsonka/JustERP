@@ -8,10 +8,11 @@
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
 import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
-import { useI18n } from "@justerp/engine";
+import { useI18n, useSessionStore } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
 import {
   fetchQueryReports,
+  measureLabelsOf,
   fetchRunDownload,
   fetchRunStatus,
   runQueryReport,
@@ -119,9 +120,27 @@ export function ReportViewerPage(): JSX.Element {
   const params = useParams();
   const reportId = params.id;
   const key = params.key;
+  const [savedTitle, setSavedTitle] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<{ title: string; parameters: QueryParameter[] } | null>(
     null,
   );
+  useEffect(() => {
+    if (reportId === undefined) return;
+    let cancelled = false;
+    const token = useSessionStore.getState().accessToken;
+    fetch(`/api/v1/resource/reporting.Report/${encodeURIComponent(reportId)}`, {
+      headers: token ? { authorization: `Bearer ${token}` } : {},
+    })
+      .then(async (response) => {
+        if (!response.ok || cancelled) return;
+        const body = (await response.json()) as { title?: unknown };
+        if (typeof body.title === "string") setSavedTitle(body.title);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [reportId]);
   const [paramValues, setParamValues] = useState<Record<string, string>>({});
   const [payload, setPayload] = useState<ReportPayload | null>(null);
   const [view, setView] = useState<"table" | ReportChartKind>("table");
@@ -221,7 +240,8 @@ export function ReportViewerPage(): JSX.Element {
     }
   }
 
-  const title = catalog?.title ?? (reportId !== undefined ? t("reporting.viewer.title") : (key ?? t("reporting.viewer.title")));
+  const title =
+    catalog?.title ?? savedTitle ?? (reportId !== undefined ? t("reporting.viewer.title") : (key ?? t("reporting.viewer.title")));
   const hasGroups = (payload?.groups ?? []).length > 0;
   const chartKind: ReportChartKind | null = view === "table" || !hasGroups ? null : view;
   const singleFigure =
@@ -330,7 +350,7 @@ export function ReportViewerPage(): JSX.Element {
         </p>
       )}
       {payload !== null && chartKind === null && (
-        <ReportResultTable payload={payload} title={title} />
+        <ReportResultTable payload={payload} title={title} measureLabels={measureLabelsOf(payload)} />
       )}
       {payload !== null && chartKind !== null && (
         <ReportChart payload={payload} kind={chartKind} title={title} />

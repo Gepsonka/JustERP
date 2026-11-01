@@ -207,6 +207,43 @@ async def test_dashboard_widget_bound_to_query_name(
         await admin.close()
 
 
+async def test_dashboard_widget_with_bad_id_fails_cleanly(seed: dict[str, Any]) -> None:
+    """A widget with a malformed report_id is a 400, never a 500."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            f"{RESOURCE}/reporting.Dashboard",
+            {
+                "title": "Bad widget",
+                "layout": {
+                    "widgets": [
+                        {
+                            "id": "w1",
+                            "title": "W",
+                            "kind": "number",
+                            "report_id": "not-a-uuid",
+                            "params": {},
+                        }
+                    ]
+                },
+                "allowed_roles": [],
+            },
+        )
+        assert created.status_code == 201, created.text
+        rendered = await _request(
+            app, "POST", f"/api/v1/reporting/dashboards/{created.json()['id']}/run"
+        )
+        assert rendered.status_code == 200, rendered.text
+        widget = rendered.json()["widgets"][0]
+        assert widget["result"] is None
+        assert "UUID" in widget["error"]
+    finally:
+        await admin.close()
+
+
 async def test_dashboard_shows_viewer_only_visible_rows(seed: dict[str, Any]) -> None:
     admin = await _admin()
     try:

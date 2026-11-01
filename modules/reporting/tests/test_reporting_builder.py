@@ -141,29 +141,170 @@ async def test_builder_record_rule_hides_rows(seed: dict[str, Any]) -> None:
 async def test_builder_group_by_counts_with_record_rules(seed: dict[str, Any]) -> None:
     admin = await _admin()
     try:
-        await make_widget(admin, seed["tenant_a"]["tenant_id"], "One", status="Active")
-        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Two", status="Lead")
-        await make_widget(admin, seed["tenant_b"]["tenant_id"], "Foreign", status="Active")
+        await make_widget(
+            admin, seed["tenant_a"]["tenant_id"], "Mine", owner_id=seed["seller"]["user_id"]
+        )
+        await make_widget(admin, seed["tenant_a"]["tenant_id"], "Theirs")
+        await make_widget(admin, seed["tenant_b"]["tenant_id"], "Foreign")
+        await add_record_rule(
+            admin,
+            roles=["Sales User"],
+            filter={"field": "owner_id", "op": "=", "value": "$user.id"},
+        )
+        grouped = {
+            "entity": WIDGET,
+            "definition": _definition(
+                fields=["widget_name"],
+                group_by="status",
+                measures=[{"measure": "count"}],
+            ),
+        }
+        # The seller's groups count only owned rows (plus the unowned
+        # default-status row is hidden, never 403).
+        seller_app = app_for(seed["seller"], ("Sales User",))
+        seller_groups = (await _post(seller_app, BUILDER, grouped)).json()["groups"]
+        assert {group["value"] for group in seller_groups} == {1}
+        # The Tenant Admin aggregates everything in the tenant.
+        admin_app = app_for(seed["tenant_a"])
+        response = await _post(admin_app, BUILDER, grouped)
+        assert response.status_code == 200, response.text
+        payload = response.json()
+        assert payload["total_rows"] == 2
+        # Tenant isolation: tenant b's row never appears.
+        assert {group["key"] for group in payload["groups"]} == {"Lead"}
+    finally:
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _ensure_ref_link(admin: asyncpg.Connection, tenant_id: Any) -> str:
+    """Add a ``ref`` self-link to ``t99.Widget`` (definition + column)."""
+    import json as _json
+
+    await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS ref uuid")
+    original = await admin.fetchval("SELECT definition::text FROM meta.entity WHERE key = 't99.Widget'")
+    definition = _json.loads(original)
+    definition["fields"].append(
+        {"name": "ref", "type": "link", "label": "Ref", "target": WIDGET}
+    )
+    await admin.execute(
+        "UPDATE meta.entity SET definition = $1::jsonb WHERE key = 't99.Widget'",
+        _json.dumps(definition),
+    )
+    await admin.execute(
+        "INSERT INTO meta.field"
+        " (entity_key, fieldname, module, fieldtype, label, storage)"
+        " VALUES ('t99.Widget', 'ref', 't99', 'link', 'Ref', 'column')"
+    )
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    invalidate_all_cached()
+    return original
+
+
+async def _drop_ref_link(admin: asyncpg.Connection, original: str) -> None:
+    await admin.execute("UPDATE meta.entity SET definition = $1::jsonb WHERE key = 't99.Widget'", original)
+    await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'ref'")
+    await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS ref")
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    invalidate_all_cached()
+
+
+async def test_builder_groups_truncate(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        # 55 distinct links: the run keeps 50 groups and folds the tail.
+        original = await _ensure_ref_link(admin, seed["tenant_a"]["tenant_id"])
+        try:
+            for index in range(55):
+                target = await make_widget(admin, seed["tenant_a"]["tenant_id"], f"T-{index:02d}")
+                source = await make_widget(admin, seed["tenant_a"]["tenant_id"], f"W-{index:02d}")
+                await admin.execute("UPDATE t99.widget SET ref = $1 WHERE id = $2", target, source)
+            app = app_for(seed["tenant_a"])
+            response = await _post(
+                app,
+                BUILDER,
+                {
+                    "entity": WIDGET,
+                    "definition": _definition(
+                        fields=["widget_name"],
+                        group_by="ref",
+                        measures=[{"measure": "count"}],
+                    ),
+                },
+            )
+            assert response.status_code == 200, response.text
+            payload = response.json()
+            assert payload["truncated"] is True
+            assert len(payload["groups"]) == reporting_builder.BUILDER_MAX_GROUPS + 1
+            assert payload["groups"][-1]["key"] == "__other__"
+            # 55 linked sources plus 55 unlinked targets.
+            assert payload["total_rows"] == 110
+        finally:
+            await _drop_ref_link(admin, original)
+    finally:
+        await admin.close()
+
+
+async def test_builder_group_by_unreadable_field_rejected(seed: dict[str, Any]) -> None:
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.field"
+            " (entity_key, fieldname, module, fieldtype, label, storage, permlevel)"
+            " VALUES ('t99.Widget', 'secret_note', 't99', 'data', 'Secret', 'column', 1)"
+        )
+        await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS secret_note text")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        visitor_app = app_for(seed["visitor"], ("Visitor",))
+        for definition in (
+            _definition(group_by="secret_note", measures=[{"measure": "count"}]),
+            _definition(
+                fields=["widget_name"],
+                group_by="status",
+                measures=[{"measure": "sum", "field": "secret_note"}],
+            ),
+        ):
+            response = await _post(visitor_app, BUILDER, {"entity": WIDGET, "definition": definition})
+            assert response.status_code == 400, (definition, response.text)
+    finally:
+        await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'")
+        await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_builder_dot_path_link_field(seed: dict[str, Any]) -> None:
+    """Single-level ``link.leaf`` fields resolve through the target's rules."""
+    admin = await _admin()
+    try:
+        original = await _ensure_ref_link(admin, seed["tenant_a"]["tenant_id"])
+        target = await make_widget(admin, seed["tenant_a"]["tenant_id"], "Target")
+        source = await make_widget(admin, seed["tenant_a"]["tenant_id"], "Source")
+        await admin.execute("UPDATE t99.widget SET ref = $1 WHERE id = $2", target, source)
         app = app_for(seed["tenant_a"])
         response = await _post(
             app,
             BUILDER,
             {
                 "entity": WIDGET,
-                "definition": _definition(
-                    fields=["widget_name"],
-                    group_by="status",
-                    measures=[{"measure": "count"}],
-                ),
+                "definition": _definition(fields=["widget_name", "ref.widget_name"]),
             },
         )
         assert response.status_code == 200, response.text
-        payload = response.json()
-        by_key = {group["key"]: group["value"] for group in payload["groups"]}
-        # Tenant isolation: tenant b's row never appears.
-        assert by_key == {"Active": 1, "Lead": 1}
-        assert payload["total_rows"] == 2
+        rows = {row["widget_name"]: row for row in response.json()["rows"]}
+        assert rows["Source"]["ref.widget_name"] == "Target"
+        assert rows["Target"]["ref.widget_name"] is None
     finally:
+        await _drop_ref_link(admin, original)
         await admin.close()
 
 
@@ -212,6 +353,63 @@ def test_validate_builder_definition_unit() -> None:
         {"fields": ["a"], "group_by": "s", "measures": [{"measure": "sum", "field": "n"}]}
     )
     assert cleaned["limit"] <= reporting_builder.BUILDER_MAX_ROWS
+    # Server-side bounds: limits clamp, measure lists are capped.
+    assert (
+        reporting_builder.validate_builder_definition({"fields": ["a"], "limit": 5000})["limit"]
+        == reporting_builder.BUILDER_MAX_ROWS
+    )
+    with pytest.raises(ValidationError):
+        reporting_builder.validate_builder_definition(
+            {
+                "fields": ["a"],
+                "group_by": "s",
+                "measures": [{"measure": "count"}] * (reporting_builder.BUILDER_MAX_MEASURES + 1),
+            }
+        )
+
+
+async def test_builder_filter_on_hidden_field_matches_list(seed: dict[str, Any]) -> None:
+    """Filtering by an unreadable field behaves exactly like the list.
+
+    The filter compiles at storage level (row presence may reveal a
+    match, precisely as in the list view); the hidden value itself
+    never renders without the read grant.
+    """
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.field"
+            " (entity_key, fieldname, module, fieldtype, label, storage, permlevel)"
+            " VALUES ('t99.Widget', 'secret_note', 't99', 'data', 'Secret', 'column', 1)"
+        )
+        await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS secret_note text")
+        row_id = await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
+        await admin.execute("UPDATE t99.widget SET secret_note = 's3cr3t' WHERE id = $1", row_id)
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        visitor_app = app_for(seed["visitor"], ("Visitor",))
+        response = await _post(
+            visitor_app,
+            BUILDER,
+            {
+                "entity": WIDGET,
+                "definition": _definition(
+                    filters={"field": "secret_note", "op": "=", "value": "s3cr3t"}
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        rows = response.json()["rows"]
+        assert [row["widget_name"] for row in rows] == ["Acme"]
+        assert all("secret_note" not in row for row in rows)
+    finally:
+        await admin.execute("DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'")
+        await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        await admin.close()
 
 
 async def test_builder_cross_tenant_isolation(seed: dict[str, Any]) -> None:

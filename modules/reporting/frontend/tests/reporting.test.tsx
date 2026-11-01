@@ -70,7 +70,8 @@ describe("NumberCard", () => {
         <NumberCard title="Widgets" figure={42} />
       </I18nProvider>,
     );
-    expect(screen.getByLabelText("Widgets")).toHaveTextContent("42");
+    expect(screen.getByText("Widgets")).toBeInTheDocument();
+    expect(screen.getByText("42")).toBeInTheDocument();
   });
 });
 

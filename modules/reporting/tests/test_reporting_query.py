@@ -377,6 +377,89 @@ def test_parameter_binding_type_checks(repo: Any) -> None:
     assert bound[1] == "Active"
 
 
+def test_parameter_binding_branches(repo: Any) -> None:
+    report = _validate(
+        columns=["id"],
+        record_id_column="id",
+        parameters=[
+            {"name": "n", "type": "int", "required": True},
+            {"name": "price", "type": "decimal"},
+            {"name": "active", "type": "boolean"},
+            {"name": "day", "type": "date"},
+            {"name": "stamp", "type": "datetime"},
+            {"name": "ref", "type": "uuid"},
+        ],
+        sql="SELECT id FROM t99.widget WHERE tenant_id = :tenant_id"
+        " AND (:n IS NULL OR :price IS NULL OR :active IS NULL"
+        " OR :day IS NULL OR :stamp IS NULL OR :ref IS NULL)",
+    )
+    _, bound = reports._bind_parameters(
+        report,
+        {
+            "n": 3,
+            "price": "1.5",
+            "active": True,
+            "day": "2024-01-01",
+            "stamp": "2024-01-01T00:00:00",
+            "ref": "00000000-0000-0000-0000-000000000000",
+        },
+    )
+    assert bound[1:] != []
+    with pytest.raises(reports.QueryReportError, match="must be an integer"):
+        reports._bind_parameters(report, {"n": True})
+    with pytest.raises(reports.QueryReportError, match="Unknown parameter"):
+        reports._bind_parameters(report, {"nope": 1})
+    with pytest.raises(reports.QueryReportError, match="Missing required parameter"):
+        reports._bind_parameters(report, {})
+    with pytest.raises(reports.QueryReportError, match="must be a boolean"):
+        reports._bind_parameters(report, {"n": 1, "active": "yes"})
+    with pytest.raises(reports.QueryReportError, match="Invalid parameter"):
+        reports._bind_parameters(report, {"n": 1, "day": "yesterday"})
+
+
+async def test_tables_drift_refused_at_run(
+    seed: dict[str, Any], repo: Any, monkeypatch: Any
+) -> None:
+    """A report whose declared tables drifted from metadata is refused."""
+    import dataclasses
+
+    admin = await _admin()
+    try:
+        report = dataclasses.replace(_validate(), resolved_tables=(("t99", "nope"),))
+        monkeypatch.setattr(reports, "load_query_report", lambda key, **kw: report)
+        app = app_for(seed["tenant_a"])
+        response = await _post(app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {}})
+        assert response.status_code == 400, response.text
+        assert "drift" in response.text
+    finally:
+        await admin.close()
+
+
+def test_aggregate_multi_entity_gate(repo: Any) -> None:
+    """Unknown entities in ``reads`` fail at registration."""
+    with pytest.raises(reports.QueryReportError, match="unknown entity"):
+        _validate(
+            scope="aggregate",
+            record_id_column=None,
+            columns=["n"],
+            reads=["t99.Widget", "nope.Nope"],
+            sql="SELECT COUNT(*) AS n FROM t99.widget WHERE tenant_id = :tenant_id",
+        )
+
+
+async def test_create_run_rejects_bad_bodies(seed: dict[str, Any]) -> None:
+    app = app_for(seed["tenant_a"])
+    bad = [
+        {"kind": "sideways"},
+        {"kind": "run", "format": "txt"},
+        {"kind": "run"},
+        {"kind": "run", "definition": {"fields": []}},
+    ]
+    for body in bad:
+        response = await _post(app, "/api/v1/reporting/runs", body)
+        assert response.status_code == 400, (body, response.text)
+
+
 # ---------------------------------------------------------------------------
 # Run-time wrapper (database)
 # ---------------------------------------------------------------------------

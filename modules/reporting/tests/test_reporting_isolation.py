@@ -67,6 +67,28 @@ async def test_inline_runs_are_tenant_scoped(seed: dict[str, Any]) -> None:
             assert table.json()["rows"] == []
             unknown = await _request(app_a, "POST", f"{prefix}/run/query/t99.nope", {})
             assert unknown.status_code == 404, prefix
+            created = await _request(
+                app_a,
+                "POST",
+                "/api/v1/resource/reporting.Report",
+                {
+                    "title": f"Iso {prefix}",
+                    "kind": "builder",
+                    "entity_key": WIDGET,
+                    "definition": {"fields": ["widget_name"], "limit": 10},
+                    "allowed_roles": [],
+                },
+            )
+            assert created.status_code == 201, (prefix, created.text)
+            saved = await _request(
+                app_a, "POST", f"{prefix}/run/report/{created.json()['id']}", {}
+            )
+            assert saved.status_code == 200, (prefix, saved.text)
+            assert saved.json()["rows"] == []
+            app_b = app_for(seed["tenant_b"])
+            assert (
+                await _request(app_b, "POST", f"{prefix}/run/report/{created.json()['id']}", {})
+            ).status_code == 404
     finally:
         await admin.close()
 

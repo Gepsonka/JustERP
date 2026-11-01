@@ -9,7 +9,7 @@
 import { useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { Play, Plus, Save, Trash2 } from "lucide-react";
-import { useI18n, useSessionStore } from "@justerp/engine";
+import { useI18n } from "@justerp/engine";
 import {
   Button,
   Input,
@@ -20,7 +20,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@justerp/ui";
-import { runBuilder, type ReportPayload } from "./reportingApi.js";
+import { apiFetch, measureLabelsOf, runBuilder, type ReportPayload } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
 const MEASURES = ["count", "sum", "avg", "min", "max"] as const;
@@ -111,13 +111,8 @@ export function ReportBuilderPage(): JSX.Element {
     try {
       const body = definition();
       if (title.trim() === "") throw new Error(t("reporting.builder.title_required"));
-      const token = useSessionStore.getState().accessToken;
-      const response = await fetch("/api/v1/resource/reporting.Report", {
+      const response = await apiFetch("/api/v1/resource/reporting.Report", {
         method: "POST",
-        headers: {
-          "content-type": "application/json",
-          ...(token ? { authorization: `Bearer ${token}` } : {}),
-        },
         body: JSON.stringify({
           title: title.trim(),
           kind: "builder",
@@ -153,7 +148,7 @@ export function ReportBuilderPage(): JSX.Element {
             id="builder-entity"
             value={entity}
             onChange={(event) => setEntity(event.target.value)}
-            placeholder="crm.Customer"
+            placeholder={t("reporting.builder.entity_hint")}
             aria-required
           />
         </div>
@@ -282,7 +277,7 @@ export function ReportBuilderPage(): JSX.Element {
           {error}
         </p>
       )}
-      {payload !== null && <ReportResultTable payload={payload} title={title} />}
+      {payload !== null && <ReportResultTable payload={payload} title={title} measureLabels={measureLabelsOf(payload)} />}
     </div>
   );
 }
