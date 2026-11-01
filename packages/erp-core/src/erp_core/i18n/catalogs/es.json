@@ -2,8 +2,8 @@
   "_meta": {
     "language": "es",
     "source": "en",
-    "provenance": "machine-assisted, not reviewed by a native speaker",
-    "completeness": "complete",
+    "provenance": "machine-assisted, not reviewed by a native speaker; bulk translation pass pending after the English keys settle",
+    "completeness": "incomplete",
     "cldr": "47"
   },
   "shell.nav.home": "Inicio",

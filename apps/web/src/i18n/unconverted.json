@@ -1,9 +1,4 @@
 [
-  "apps/web/src/access/InspectorPage.tsx",
-  "apps/web/src/access/MatrixPage.tsx",
-  "apps/web/src/access/ModuleProfilesPage.tsx",
-  "apps/web/src/access/ShareDialog.tsx",
-  "apps/web/src/access/UserPermissionsPage.tsx",
   "apps/web/src/app/HomePage.tsx",
   "apps/web/src/app/RuntimeModuleBoundary.tsx",
   "apps/web/src/app/auth.tsx",

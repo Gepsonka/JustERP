@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { JSX, KeyboardEvent } from "react";
-import { ApiError, type RightsCell } from "@justerp/engine";
+import { ApiError, formatList, useI18n, type RightsCell } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -57,6 +57,7 @@ function MatrixRow({
   saving: boolean;
   resetting: boolean;
 }): JSX.Element {
+  const { t } = useI18n();
   const values = draft ?? cell.effective;
   const blocked = aboveCeiling(cell.module, values);
   const dirty = draft !== undefined;
@@ -65,19 +66,23 @@ function MatrixRow({
 
   return (
     <tr className={dirty ? "bg-accent/40" : undefined}>
-      <th scope="row" className="sticky left-0 min-w-36 bg-card px-2 py-1 text-left align-middle">
+      <th scope="row" className="sticky start-0 min-w-36 bg-card px-2 py-1 text-start align-middle">
         <span className="block max-w-36 truncate text-sm font-medium" title={cell.role}>
           {cell.role}
         </span>
         <span className="flex flex-wrap gap-1 pt-0.5">
-          {cell.if_owner && <Badge variant="outline">If owner</Badge>}
-          {override && !dirty && <Badge variant="secondary">Override</Badge>}
-          {dirty && <Badge variant="default">Edited</Badge>}
+          {cell.if_owner && <Badge variant="outline">{t("access.matrix.if_owner")}</Badge>}
+          {override && !dirty && <Badge variant="secondary">{t("access.matrix.override")}</Badge>}
+          {dirty && <Badge variant="default">{t("access.matrix.edited")}</Badge>}
         </span>
       </th>
       {ACCESS_RIGHTS.map((right) => {
         const moduleValue = cell.module === null ? false : Boolean(cell.module[right]);
         const effectiveValue = Boolean(cell.effective[right]);
+        const moduleText = moduleValue ? t("access.matrix.granted") : t("access.matrix.denied");
+        const effectiveText = effectiveValue
+          ? t("access.matrix.granted")
+          : t("access.matrix.denied");
         return (
           <td key={right} className="px-1 py-1 text-center">
             <Checkbox
@@ -87,8 +92,16 @@ function MatrixRow({
               onCheckedChange={() => onToggle(right)}
               data-matrix-cell={cellKeyOf(cell)}
               data-matrix-right={right}
-              aria-label={`${cell.role}, level ${cell.permlevel}${cell.if_owner ? ", owner only" : ""}, ${right}`}
-              title={`Module default: ${moduleValue ? "granted" : "denied"}; effective: ${effectiveValue ? "granted" : "denied"}`}
+              aria-label={t("access.matrix.cell_label", {
+                role: cell.role,
+                level: cell.permlevel,
+                ifOwner: cell.if_owner,
+                right,
+              })}
+              title={t("access.matrix.cell_title", {
+                module: moduleText,
+                effective: effectiveText,
+              })}
               className={
                 draft !== undefined && Boolean(draft[right]) !== effectiveValue
                   ? "ring-2 ring-primary ring-offset-1"
@@ -106,17 +119,21 @@ function MatrixRow({
             size="sm"
             disabled={!dirty || saving || resetting || blocked.length > 0}
             onClick={onSave}
-            aria-label={`Save ${cell.role} level ${cell.permlevel}${cell.if_owner ? " owner" : ""}`}
+            aria-label={t("access.matrix.save_label", {
+              role: cell.role,
+              level: cell.permlevel,
+              ifOwner: cell.if_owner,
+            })}
             title={
               blocked.length > 0
                 ? ceilingMessage(blocked)
                 : dirty
-                  ? "Save this row as a tenant override"
-                  : "No changes to save"
+                  ? t("access.matrix.save_title_dirty")
+                  : t("access.matrix.save_title_clean")
             }
           >
             <Save className="size-4" aria-hidden="true" />
-            Save
+            {t("access.matrix.save")}
           </Button>
           <Button
             type="button"
@@ -124,11 +141,15 @@ function MatrixRow({
             size="icon"
             disabled={(!dirty && !override) || saving || resetting}
             onClick={onReset}
-            aria-label={`Reset ${cell.role} level ${cell.permlevel}${cell.if_owner ? " owner" : ""} to the module default`}
+            aria-label={t("access.matrix.reset_label", {
+              role: cell.role,
+              level: cell.permlevel,
+              ifOwner: cell.if_owner,
+            })}
             title={
               override
-                ? "Delete the tenant override (back to the module default)"
-                : "Drop the unsaved edits"
+                ? t("access.matrix.reset_title_override")
+                : t("access.matrix.reset_title_draft")
             }
           >
             <RotateCcw className="size-4" aria-hidden="true" />
@@ -152,6 +173,7 @@ function MatrixRow({
  * Space toggles.
  */
 export function MatrixPage(): JSX.Element {
+  const { t, language } = useI18n();
   const entities = useMatrixEntities();
   const [entity, setEntity] = useState("");
   const active = entity !== "" ? entity : (entities[0] ?? "");
@@ -267,14 +289,11 @@ export function MatrixPage(): JSX.Element {
       <Card>
         <CardHeader className="flex flex-row flex-wrap items-end justify-between gap-3 space-y-0">
           <div>
-            <CardTitle>Permission matrix</CardTitle>
-            <CardDescription>
-              Module defaults beside tenant overrides, per role, right and permission level. Level 0
-              must be granted before higher levels apply.
-            </CardDescription>
+            <CardTitle>{t("access.matrix.title")}</CardTitle>
+            <CardDescription>{t("access.matrix.description")}</CardDescription>
           </div>
           <div className="flex min-h-[44px] items-center gap-2">
-            <Label htmlFor="matrix-entity">Entity</Label>
+            <Label htmlFor="matrix-entity">{t("access.matrix.entity_label")}</Label>
             <select
               id="matrix-entity"
               className="h-11 min-w-44 rounded-md border border-input bg-background px-3 text-sm"
@@ -295,39 +314,41 @@ export function MatrixPage(): JSX.Element {
         <CardContent ref={tableRef} onKeyDown={onTableKeyDown} className="flex flex-col gap-4">
           {matrixQuery.isPending && (
             <p role="status" className="text-sm text-muted-foreground">
-              Loading the matrix…
+              {t("access.matrix.loading")}
             </p>
           )}
           {matrixQuery.isError && (
             <p role="alert" className="text-sm text-destructive">
               {matrixQuery.error instanceof ApiError && matrixQuery.error.isForbidden()
-                ? "The matrix needs an admin role."
-                : "Could not load the matrix."}{" "}
+                ? t("access.matrix.load_forbidden")
+                : t("access.matrix.load_failed")}{" "}
               <Button variant="outline" size="sm" onClick={() => void matrixQuery.refetch()}>
-                Retry
+                {t("access.common.retry")}
               </Button>
             </p>
           )}
           {matrixQuery.data && matrixQuery.data.cells.length === 0 && (
             <p className="text-sm text-muted-foreground">
-              No permission rows for {active} — no role holds rights on this entity yet.
+              {t("access.matrix.empty", { entity: active })}
             </p>
           )}
           {[...groups.entries()].map(([level, cells]) => (
-            <section key={level} aria-label={`Permission level ${level}`}>
-              <h2 className="mb-1 text-sm font-semibold">Level {level}</h2>
+            <section key={level} aria-label={t("access.matrix.level_section", { level })}>
+              <h2 className="mb-1 text-sm font-semibold">
+                {t("access.matrix.level_heading", { level })}
+              </h2>
               <div className="overflow-x-auto rounded-md border">
                 <table
                   className="w-full min-w-max border-collapse"
-                  aria-label={`Rights at level ${level}`}
+                  aria-label={t("access.matrix.rights_table", { level })}
                 >
                   <thead>
                     <tr>
                       <th
                         scope="col"
-                        className="sticky left-0 min-w-36 bg-card px-2 py-1 text-left text-xs font-medium text-muted-foreground"
+                        className="sticky start-0 min-w-36 bg-card px-2 py-1 text-start text-xs font-medium text-muted-foreground"
                       >
-                        Role
+                        {t("access.matrix.col_role")}
                       </th>
                       {ACCESS_RIGHTS.map((right) => (
                         <th
@@ -341,9 +362,9 @@ export function MatrixPage(): JSX.Element {
                       ))}
                       <th
                         scope="col"
-                        className="px-2 py-1 text-left text-xs font-medium text-muted-foreground"
+                        className="px-2 py-1 text-start text-xs font-medium text-muted-foreground"
                       >
-                        Save
+                        {t("access.matrix.col_save")}
                       </th>
                     </tr>
                   </thead>
@@ -370,20 +391,14 @@ export function MatrixPage(): JSX.Element {
 
       <Card aria-live="polite">
         <CardHeader>
-          <CardTitle>Preview ({pending.length})</CardTitle>
-          <CardDescription>
-            Unsaved drafts across every level. Saving writes one tenant{" "}
-            <code className="font-mono">permission_rule</code> per row; the engine tightens only —
-            rights the module never granted stay denied.
-          </CardDescription>
+          <CardTitle>{t("access.matrix.preview_title", { count: pending.length })}</CardTitle>
+          <CardDescription>{t("access.matrix.preview_description")}</CardDescription>
         </CardHeader>
         <CardContent>
           {pending.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No unsaved changes — toggle any checkbox to start a draft.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("access.matrix.preview_empty")}</p>
           ) : (
-            <ul className="flex flex-col gap-1.5" aria-label="Pending matrix changes">
+            <ul className="flex flex-col gap-1.5" aria-label={t("access.matrix.pending_label")}>
               {pending.map((change) => (
                 <li
                   key={cellKey(change.role, change.permlevel, change.ifOwner)}
@@ -391,13 +406,17 @@ export function MatrixPage(): JSX.Element {
                 >
                   <span className="font-medium">{change.role}</span>
                   <span className="text-muted-foreground">
-                    level {change.permlevel}
-                    {change.ifOwner ? " (owner)" : ""}
+                    {t("access.matrix.preview_level", {
+                      level: change.permlevel,
+                      ifOwner: change.ifOwner,
+                    })}
                   </span>
                   <span className="min-w-0 flex-1 text-muted-foreground">
-                    {change.changed.join(", ")}
+                    {formatList(change.changed, language)}
                   </span>
-                  {change.resets && <Badge variant="secondary">resets to default</Badge>}
+                  {change.resets && (
+                    <Badge variant="secondary">{t("access.matrix.resets_badge")}</Badge>
+                  )}
                 </li>
               ))}
             </ul>

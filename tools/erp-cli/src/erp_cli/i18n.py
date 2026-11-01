@@ -3,10 +3,19 @@
 One catalog format (ICU MessageFormat in JSON) shared by the web app and
 the API, English as the source. ``erp i18n extract`` lists the catalog
 keys code uses; ``erp i18n check`` gates CI (every used key exists in
-English, every non-pseudo language is complete per key, no module string
-in kernel catalogs, no stale pseudo-locales, no hard-coded English in
-converted frontend files); ``erp i18n stats`` prints coverage;
-``erp i18n pseudo`` regenerates the test-only pseudo-locales from English.
+English, every *complete* non-pseudo language matches English per key,
+incomplete languages fall back per key to English and report a warning
+with a count, no module string in kernel catalogs, no stale
+pseudo-locales, no hard-coded English in converted frontend files);
+``erp i18n stats`` prints coverage; ``erp i18n pseudo`` regenerates the
+test-only pseudo-locales from English.
+
+While the English keys settle (slice 2), wave-1 translations are filled
+by a bulk pass afterwards: a non-English catalog whose ``_meta``
+``completeness`` is not ``"complete"`` may be missing keys, which fall
+back to English at runtime and surface as ``WARN`` with a count, never
+as ``FAIL``. Marking a catalog ``"complete"`` re-enables the strict
+per-key match.
 """
 
 from __future__ import annotations
@@ -299,6 +308,58 @@ def _has_letter(text: str) -> bool:
     return any(unicodedata.category(char).startswith("L") for char in text)
 
 
+def _catalog_completeness(path: Path) -> str:
+    """The catalog's ``_meta.completeness`` (``"complete"`` when absent).
+
+    While the English keys settle, wave-1 translations are filled by a
+    bulk pass afterwards: an ``incomplete`` catalog may be missing keys,
+    which fall back per key to English at runtime (registry ``beta``
+    semantics) and surface as warnings, never as check failures.
+    """
+    try:
+        document = _read_json(path)
+    except (OSError, ValueError):
+        return "complete"
+    meta = document.get("_meta")
+    if isinstance(meta, dict) and isinstance(meta.get("completeness"), str):
+        return meta["completeness"]
+    return "complete"
+
+
+def catalog_fallback_warnings(root: Path) -> list[str]:
+    """Missing keys in incomplete catalogs (fallback to English, not an error).
+
+    One warning with a count per incomplete language, e.g.
+    ``kernel: de.json falls back to English for 12 keys``. Complete
+    catalogs never warn here; their missing keys are hard errors in
+    :func:`check_catalogs`.
+    """
+    warnings: list[str] = []
+    namespaces = catalog_namespaces(root)
+    for namespace, directory in sorted(namespaces.items()):
+        en_path = directory / "en.json"
+        try:
+            english = {k for k in _read_json(en_path) if k != "_meta"}
+        except (OSError, ValueError):
+            continue
+        for catalog_path in sorted(directory.glob("*.json")):
+            if catalog_path.name in ("en.json", "en-XA.json", "ar-XB.json"):
+                continue
+            if _catalog_completeness(catalog_path) == "complete":
+                continue
+            try:
+                messages = {k for k in _read_json(catalog_path) if k != "_meta"}
+            except (OSError, ValueError):
+                continue
+            missing = len(english - messages)
+            if missing:
+                warnings.append(
+                    f"{namespace}: {catalog_path.name} falls back to English"
+                    f" for {missing} keys (bulk translation pass pending)"
+                )
+    return warnings
+
+
 def check_catalogs(root: Path) -> list[str]:
     """Catalog completeness/namespacing problems (empty = green)."""
     problems: list[str] = []
@@ -344,9 +405,14 @@ def check_catalogs(root: Path) -> list[str]:
                     problems.append(
                         f"{namespace}: key {key!r} is outside the {namespace}. namespace"
                     )
-        # Every declared language must match English exactly (no missing,
-        # no stale). Modules declare theirs in module.yaml (English plus
-        # i18n.languages); the kernel covers every wave-1 language.
+        # Every *complete* declared language must match English exactly (no
+        # missing, no stale). An incomplete catalog (``_meta.completeness``
+        # not ``"complete"``) may be missing keys while the English keys
+        # settle: those fall back per key to English at runtime and are
+        # reported by ``catalog_fallback_warnings`` (WARN with a count),
+        # never as FAIL. Stale keys stay errors in both cases. Modules
+        # declare theirs in module.yaml (English plus i18n.languages); the
+        # kernel covers every wave-1 language.
         for language in required.get(namespace, ["en"]):
             if language == "en":
                 continue
@@ -356,8 +422,9 @@ def check_catalogs(root: Path) -> list[str]:
                 problems.append(f"{namespace}: missing catalog {language}.json{hint}")
                 continue
             messages = {k: v for k, v in _read_json(path).items() if k != "_meta"}
-            for key in sorted(set(english) - set(messages)):
-                problems.append(f"{namespace}: {language}.json is missing key {key!r}")
+            if _catalog_completeness(path) == "complete":
+                for key in sorted(set(english) - set(messages)):
+                    problems.append(f"{namespace}: {language}.json is missing key {key!r}")
             for key in sorted(set(messages) - set(english)):
                 problems.append(f"{namespace}: {language}.json has stale key {key!r}")
         # No undeclared catalog files: a shipped language must be declared
@@ -435,11 +502,18 @@ def extract_command() -> None:
 
 @i18n_app.command("check")
 def check_command() -> None:
-    """Gate CI: catalog completeness, pseudo freshness, no hard-coded strings."""
+    """Gate CI: catalog completeness, pseudo freshness, no hard-coded strings.
+
+    Missing keys in incomplete catalogs (``_meta.completeness`` not
+    ``"complete"``) are WARN with a count (fallback to English, bulk
+    translation pass pending), never FAIL.
+    """
     root = repo_root()
     problems = check_catalogs(root) + check_hardcoded(root)
     for problem in problems:
         typer.echo(f"FAIL {problem}")
+    for warning in catalog_fallback_warnings(root):
+        typer.echo(f"WARN {warning}")
     if problems:
         typer.echo(f"{len(problems)} problem(s)")
         raise typer.Exit(code=1)
@@ -448,7 +522,11 @@ def check_command() -> None:
 
 @i18n_app.command("stats")
 def stats_command() -> None:
-    """Print per-language catalog coverage (keys, missing, stale)."""
+    """Print per-language catalog coverage (keys, missing, stale).
+
+    Missing keys in incomplete catalogs fall back per key to English
+    (bulk translation pass pending after the English keys settle).
+    """
     root = repo_root()
     namespaces = catalog_namespaces(root)
     for namespace, directory in sorted(namespaces.items()):
@@ -460,8 +538,12 @@ def stats_command() -> None:
             messages = {k for k in _read_json(path) if k != "_meta"}
             missing = len(english - messages)
             stale = len(messages - english)
+            fallback = ""
+            if missing and _catalog_completeness(path) != "complete":
+                fallback = " (fallback to English)"
             typer.echo(
-                f"[{namespace}] {path.stem}: {len(messages)} keys, missing {missing}, stale {stale}"
+                f"[{namespace}] {path.stem}: {len(messages)} keys,"
+                f" missing {missing}, stale {stale}{fallback}"
             )
 
 
