@@ -60,7 +60,13 @@ def _apply_get_field_selection(
     """
     if fields is None:
         return document
-    known = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
+    # Read-only stored fields (issue #274, e.g. Bin balances) select like
+    # writable ones: unknown is only what neither set names.
+    known = {
+        **dict.fromkeys(READABLE_STANDARD_FIELDS),
+        **dict.fromkeys(spec.writable),
+        **dict.fromkeys(spec.read_only),
+    }
     if spec.is_child:
         known.update(dict.fromkeys(CHILD_LINK_COLUMNS))
     known.pop("custom", None)
@@ -339,7 +345,11 @@ async def list_documents(
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
 
-    readable = {**dict.fromkeys(READABLE_STANDARD_FIELDS), **dict.fromkeys(spec.writable)}
+    readable = {
+        **dict.fromkeys(READABLE_STANDARD_FIELDS),
+        **dict.fromkeys(spec.writable),
+        **dict.fromkeys(spec.read_only),
+    }
     if spec.is_child:
         readable.update(dict.fromkeys(CHILD_LINK_COLUMNS))
     readable.pop("custom", None)

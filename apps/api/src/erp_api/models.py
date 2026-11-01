@@ -159,7 +159,10 @@ class WriteSpec:
         #: like ``name`` or the title field).
         self.search_fields: list[str] = list(entity.search_fields or [])
         for item in entity.fields:
-            if item.read_only or item.type == "computed":
+            if item.type == "computed":
+                # Virtual with no storage (derived by controllers): never
+                # writable, never selected (issue #274). Stays in
+                # ``read_only`` so writes reject it as read-only, not unknown.
                 self.read_only.add(item.name)
                 continue
             if item.type == "table":
@@ -167,6 +170,11 @@ class WriteSpec:
                     self.child_targets[item.name] = item.target
                 if item.allow_on_submit:
                     self.allow_on_submit.add(item.name)
+                if item.read_only:
+                    # Read-only child tables still read (rows join from the
+                    # child table) but never accept rows from the client.
+                    self.read_only.add(item.name)
+                    continue
                 if item.required:
                     self.required.add(item.name)
                 # Rows are validated and stored by the resource layer, so the
@@ -177,11 +185,31 @@ class WriteSpec:
                 self.attachment_fields[item.name] = item.type
                 if item.allow_on_submit:
                     self.allow_on_submit.add(item.name)
+                if item.read_only:
+                    # Read-only files still read (claimed ids resolve
+                    # through ``core.attachment``) but never accept claims.
+                    self.read_only.add(item.name)
+                    continue
                 if item.required:
                     self.required.add(item.name)
                 # Claimed by the resource layer after the write; the parent
                 # model accepts the ids (attachment) or one id (image).
                 definitions[item.name] = (python_type_for(item), Field(default=None))
+                continue
+            if item.read_only:
+                # Stored but server-managed (issue #274, e.g. Bin balances):
+                # readable, filterable and sortable, never writable. Track
+                # storage like a writable field so reads select it; skip the
+                # write model so creates and patches keep rejecting it.
+                self.read_only.add(item.name)
+                if item.allow_on_submit:
+                    self.allow_on_submit.add(item.name)
+                if item.storage == "custom":
+                    self.custom_fields.append(item.name)
+                else:
+                    self.column_fields.append(item.name)
+                    if item.in_list_view:
+                        self.in_list_view.add(item.name)
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
@@ -216,7 +244,10 @@ class WriteSpec:
         )
         self.writable: set[str] = set(definitions)
         self.field_types: dict[str, str] = {
-            item.name: item.type for item in entity.fields if item.name in self.writable
+            item.name: item.type
+            for item in entity.fields
+            if item.name in self.writable
+            or (item.name in self.read_only and item.type != "computed")
         }
         #: Tree walk scope for ``descendant_of``/``ancestor_of`` (issue
         #: #263): set when the compiled entity declares ``tree``, so the
