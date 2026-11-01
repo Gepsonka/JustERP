@@ -971,7 +971,7 @@ function FormBody({
         )}
       </div>
       {/* Module panels (e.g. the webhook delivery log on
-          core.WebhookSubscription, issue #55): nothing renders unless an
+          webhooks.WebhookSubscription): nothing renders unless an
           enabled module contributes to `{entity}.form.footer`. */}
       {documentId !== null && (
         <ErrorBoundary

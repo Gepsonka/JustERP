@@ -4,7 +4,7 @@ Two registrations, both wired through ``CoreModule.register``:
 
 - ``webhooks.fanout`` — an ``@on_event("*")`` handler. Every dispatched
   outbox event fans out to the tenant's matching active subscriptions:
-  one ``events.delivery_log`` row plus one ``webhooks.deliver`` job per
+  one ``webhooks.delivery_log`` row plus one ``webhooks.deliver`` job per
   subscription. Row creation is idempotent on ``(subscription, event)``
   and the job carries the stable ``delivery_id`` as its ``event_id``, so
   handler redelivery can neither duplicate rows nor duplicate jobs.
@@ -39,8 +39,9 @@ from uuid import UUID
 
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
-from erp_core.webhooks.config import get_webhook_settings
-from erp_core.webhooks.service import (
+
+from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.service import (
     STATUS_DEAD,
     STATUS_SUCCEEDED,
     create_delivery,
@@ -51,13 +52,13 @@ from erp_core.webhooks.service import (
     matching_subscriptions,
     prune_deliveries,
 )
-from erp_core.webhooks.signing import (
+from erp_webhooks.signing import (
     DELIVERY_HEADER,
     EVENT_HEADER,
     SIGNATURE_HEADER,
     sign_delivery,
 )
-from erp_core.webhooks.ssrf import (
+from erp_webhooks.ssrf import (
     deliver_checked,
     normalize_allowed_hosts,
     validate_target_url,
@@ -424,7 +425,7 @@ async def _record_failure(
 
 @scheduled(
     "0 3 * * *",
-    name="core.webhooks.prune",
+    name="webhooks.prune",
     queue="default",
     timeout=300.0,
     retries=1,

@@ -15,22 +15,22 @@ from uuid import uuid4
 
 import pytest
 from erp_core.events import EventHandlerRegistry
-from erp_core.webhooks import catalog, signing
-from erp_core.webhooks.catalog import validate_event_types
-from erp_core.webhooks.delivery import (
+from erp_webhooks import catalog, signing
+from erp_webhooks.catalog import validate_event_types
+from erp_webhooks.delivery import (
     MAX_ATTEMPTS,
     RETRY_DELAY_CEILINGS_SECONDS,
     delivery_backoff,
     delivery_body,
     should_retry_status,
 )
-from erp_core.webhooks.signing import (
+from erp_webhooks.signing import (
     REPLAY_TOLERANCE_SECONDS,
     parse_signature_header,
     sign_delivery,
     verify_delivery,
 )
-from erp_core.webhooks.ssrf import (
+from erp_webhooks.ssrf import (
     SSRFError,
     check_ip_allowed,
     normalize_allowed_hosts,

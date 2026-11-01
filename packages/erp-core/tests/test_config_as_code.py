@@ -219,9 +219,6 @@ async def _delete_tenant(owner: asyncpg.Connection, tenant_id: UUID) -> None:
 @pytest_asyncio.fixture
 async def env(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[SimpleNamespace]:
     monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
-    from erp_core.webhooks.config import get_webhook_settings
-
-    get_webhook_settings.cache_clear()
     owner = await asyncpg.connect(ADMIN_DSN)
     engine = await asyncpg.connect(ENGINE_DSN)
     await _ensure_scratch(owner)
@@ -453,25 +450,24 @@ async def test_secrets_never_exported_and_resolved_from_target(
     )
     assert SRC_SECRET not in report_text and TGT_SECRET not in report_text
 
-    # Each tenant holds its own secret; the target's decrypts to its value.
-    from erp_core.webhooks.config import get_webhook_settings
-    from erp_core.webhooks.secrets import decrypt_secret
-
-    settings = get_webhook_settings()
+    # Each tenant holds its own secret; the target's decrypts to its value
+    # (raw Fernet with the engine-held key: the kernel never imports the
+    # optional webhooks module, whose `erp_webhooks.secrets` is canonical).
+    engine_key = os.environ["JUSTERP_WEBHOOK_SECRET_KEY"]
     source_cipher = await env.owner.fetchval(
-        "SELECT k.secret_cipher FROM core.webhook_secret k"
-        " JOIN core.webhook_subscription s ON s.id = k.subscription_id"
+        "SELECT k.secret_cipher FROM webhooks.webhook_secret k"
+        " JOIN webhooks.webhook_subscription s ON s.id = k.subscription_id"
         " WHERE s.tenant_id = $1",
         source_id,
     )
     target_cipher = await env.owner.fetchval(
-        "SELECT k.secret_cipher FROM core.webhook_secret k"
-        " JOIN core.webhook_subscription s ON s.id = k.subscription_id"
+        "SELECT k.secret_cipher FROM webhooks.webhook_secret k"
+        " JOIN webhooks.webhook_subscription s ON s.id = k.subscription_id"
         " WHERE s.tenant_id = $1",
         target_id,
     )
-    assert decrypt_secret(str(source_cipher), settings) == SRC_SECRET
-    assert decrypt_secret(str(target_cipher), settings) == TGT_SECRET
+    assert Fernet(engine_key.encode()).decrypt(str(source_cipher).encode()).decode() == SRC_SECRET
+    assert Fernet(engine_key.encode()).decrypt(str(target_cipher).encode()).decode() == TGT_SECRET
 
     # An unresolvable reference fails the plan (and apply refuses to run):
     # plan against a tenant that still needs the subscription created.

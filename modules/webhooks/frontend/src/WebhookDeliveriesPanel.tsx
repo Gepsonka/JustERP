@@ -32,7 +32,7 @@ function formatWhen(iso: string): string {
 }
 
 /**
- * Delivery log panel for the `core.WebhookSubscription.form.footer` slot
+ * Delivery log panel for the `webhooks.WebhookSubscription.form.footer` slot
  * (issue #55). Lists recent deliveries with status, attempts and response
  * code; offers "Send test event" and per-row "Redeliver". Renders nothing
  * for other entities or unsaved documents, so the generic form stays
@@ -49,7 +49,7 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
   const [shownSecret, setShownSecret] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
-  if (entity !== "core.WebhookSubscription" || typeof documentId !== "string") {
+  if (entity !== "webhooks.WebhookSubscription" || typeof documentId !== "string") {
     return null;
   }
   const subscriptionId: string = documentId;

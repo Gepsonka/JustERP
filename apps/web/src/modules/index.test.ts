@@ -92,14 +92,11 @@ describe("generated modules index", () => {
     expect(committed).toBe(generateModulesIndex(repoRoot));
   });
 
-  it("discovers the core and crm frontend modules from the repo", () => {
+  it("discovers the core, crm and webhooks frontend modules from the repo", () => {
     expect(discoverFrontendModules(repoRoot)).toEqual([
       { moduleName: "core", packageName: "@justerp/module-core", depends: [] },
-      {
-        moduleName: "crm",
-        packageName: "@justerp/module-crm",
-        depends: ["core"],
-      },
+      { moduleName: "crm", packageName: "@justerp/module-crm", depends: ["core"] },
+      { moduleName: "webhooks", packageName: "@justerp/module-webhooks", depends: ["core"] },
     ]);
   });
 });

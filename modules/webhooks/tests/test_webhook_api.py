@@ -1,10 +1,11 @@
-"""Tests for the outbound webhook endpoints (issue #55).
+"""Tests for the optional webhooks module API (issues #55, #222).
 
 Tenant Admin only: creation with a one-time secret, rotation, test
 sends, the delivery log panel feed and redelivery — plus tenant
 isolation, generic-path hook validation, and SSRF rejection at the API
 boundary. The signed end-to-end (worker against a local HTTP server)
-lives in ``apps/worker/tests/test_webhooks_delivery.py``.
+lives in ``test_webhooks_delivery.py``; the cross-tenant isolation
+scenarios live in ``test_isolation.py``.
 """
 
 from __future__ import annotations
@@ -21,10 +22,11 @@ import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
 from erp_api.main import create_app
+from erp_api.module_routers import clear_module_enabled_cache
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.webhooks.config import get_webhook_settings
+from erp_webhooks.config import get_webhook_settings
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -33,7 +35,7 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-ENTITY = "core.WebhookSubscription"
+ENTITY = "webhooks.WebhookSubscription"
 
 
 async def _make_member(
@@ -89,19 +91,26 @@ async def seed(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]]
     tenant_a = await _make_member(admin, "a")
     tenant_b = await _make_member(admin, "b")
     tenant_plain = await _make_member(admin, "c", role="Employee")
+    for tenant in (tenant_a, tenant_b, tenant_plain):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'webhooks', 'enabled')",
+            tenant["tenant_id"],
+        )
+    clear_module_enabled_cache()
     try:
         yield {"tenant_a": tenant_a, "tenant_b": tenant_b, "tenant_plain": tenant_plain}
     finally:
         try:
             for tenant in (tenant_a, tenant_b, tenant_plain):
                 await admin.execute(
-                    "DELETE FROM events.delivery_log WHERE tenant_id = $1", tenant["tenant_id"]
+                    "DELETE FROM webhooks.delivery_log WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
-                    "DELETE FROM core.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
+                    "DELETE FROM webhooks.webhook_secret WHERE tenant_id = $1", tenant["tenant_id"]
                 )
                 await admin.execute(
-                    "DELETE FROM core.webhook_subscription WHERE tenant_id = $1",
+                    "DELETE FROM webhooks.webhook_subscription WHERE tenant_id = $1",
                     tenant["tenant_id"],
                 )
                 await admin.execute(
@@ -120,6 +129,10 @@ async def seed(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[dict[str, Any]]
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
                 await admin.execute(
                     "DELETE FROM audit.change_log WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+            for tenant in (tenant_a, tenant_b, tenant_plain):
+                await admin.execute(
+                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant["tenant_id"]
                 )
             for tenant in (tenant_a, tenant_b, tenant_plain):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])

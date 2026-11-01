@@ -1,11 +1,8 @@
--- Webhook engine enqueue: table rights to match the 0028 grants (issue #55).
+-- Webhook engine enqueue table rights: MOVED to the optional `webhooks`
+-- module (issue #222, ARCHITECTURE.md §9.11 strict absence).
 --
--- pgmq.send runs as the caller and builds a dynamic
--- ``INSERT INTO pgmq.q_<queue> ... RETURNING``: the 0028 EXECUTE grants
--- are not enough on their own. The engine only ever enqueues delivery
--- jobs, so this grants exactly that: helper execute plus INSERT/SELECT
--- on the ``webhooks`` queue table. Reads/archives stay worker-only.
-set lock_timeout = '5s';
-
-grant execute on function pgmq.format_table_name(text, text) to erp_engine;
-grant insert, select on table pgmq.q_webhooks to erp_engine;
+-- This migration granted `INSERT`/`SELECT` on `pgmq.q_webhooks` (plus the
+-- `format_table_name` helper) to `erp_engine`. Those grants now live in
+-- `modules/webhooks/migrations/0001_init.sql`. Same one-time rewrite
+-- terms as 0027: no release yet, reset to converge.
+select 1;

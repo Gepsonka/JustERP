@@ -36,7 +36,9 @@ forbidden = ["AGPL-1.0", "AGPL-3.0-only", "AGPL-3.0-or-later", "SSPL-1.0", "BUSL
 # Workspace packages (our own code) are not checked.
 ignore_packages = [
   "justerp", "erp-api", "erp-bench", "erp-cli", "erp-core", "erp-mcp", "erp-remote-sdk", "erp-worker",
-  "justerp-module-crm", "justerp-module-masterdata",
+  "justerp-module-crm",
+  "justerp-module-masterdata",
+  "justerp-module-webhooks",
   "@justerp/web", "@justerp/engine", "@justerp/ui", "@justerp/docs",
 ]
 

@@ -12,7 +12,8 @@ import re
 from typing import Final
 
 from erp_core.outbox import STANDARD_EVENT_KINDS
-from erp_core.webhooks.ssrf import MAX_EVENT_TYPES
+
+from erp_webhooks.ssrf import MAX_EVENT_TYPES
 
 __all__ = [
     "EVENT_TYPE_PATTERN",

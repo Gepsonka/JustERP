@@ -1,8 +1,8 @@
 """Secret storage for webhook subscriptions (issue #55, §23).
 
 Secrets are generated server-side, encrypted with an engine-held Fernet
-key (:mod:`erp_core.webhooks.config`) and stored in
-``core.webhook_secret`` — a table with no metadata entity, so the generic
+key (:mod:`erp_webhooks.config`) and stored in
+``webhooks.webhook_secret`` — a table with no metadata entity, so the generic
 read API can never return ciphertext. Plaintext exists only in the
 create/rotate response (shown once) and in worker memory while signing.
 """
@@ -13,7 +13,7 @@ import secrets as stdlib_secrets
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from erp_core.webhooks.config import WebhookSettings
+from erp_webhooks.config import WebhookSettings
 
 __all__ = [
     "SECRET_BYTES",

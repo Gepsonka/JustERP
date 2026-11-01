@@ -12,7 +12,7 @@ function asStringList(value: unknown): string[] {
 }
 
 /**
- * Event-type picker for `core.WebhookSubscription.event_types`: checkbox
+ * Event-type picker for `webhooks.WebhookSubscription.event_types`: checkbox
  * group over the live catalog (`GET /api/v1/webhooks/event-types`, which
  * reflects the event types the outbox really emits). Unknown stored values
  * are kept as extra checked rows so a rename never silently unsubscribes.

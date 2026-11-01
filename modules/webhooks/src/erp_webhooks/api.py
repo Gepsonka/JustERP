@@ -1,6 +1,11 @@
 """Outbound webhook endpoints (issue #55, ``ARCHITECTURE.md`` §13.4).
 
-Tenant Admin only (``core.WebhookSubscription`` grants): the generic
+Moved into the optional ``webhooks`` module (issue #222): the routes below
+are relative — the module registers this router, and the API mounts it at
+the stable ``api_prefix`` (``/api/v1/webhooks``) plus the default module
+mount (``/api/v1/m/webhooks``).
+
+Tenant Admin only (``webhooks.WebhookSubscription`` grants): the generic
 resource API already covers subscription CRUD through metadata, while
 this router holds the operations the generic API cannot express —
 a secret that is shown once, a live event-type catalog, deliveries, and
@@ -12,28 +17,27 @@ from __future__ import annotations
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.write import create_document
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.errors import NotFound, ValidationError
 from erp_core.permissions import require_permission
-from erp_core.webhooks import catalog, service
-from erp_core.webhooks.catalog import validate_event_types
-from erp_core.webhooks.config import get_webhook_settings
-from erp_core.webhooks.delivery import TEST_EVENT_TYPE, send_job
-from erp_core.webhooks.service import SUBSCRIPTION_ENTITY
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from erp_api.ratelimit import require_rate_limit
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.write import create_document
+from erp_webhooks import catalog, service
+from erp_webhooks.catalog import validate_event_types
+from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.delivery import TEST_EVENT_TYPE, send_job
+from erp_webhooks.service import SUBSCRIPTION_ENTITY
 
-router = APIRouter(
-    prefix="/api/v1/webhooks",
-    tags=["webhooks"],
-    dependencies=[Depends(require_rate_limit)],
-)
+#: Module router with paths relative to the mount point (``ARCHITECTURE.md``
+#: §10.6): authentication, tenant scoping, rate limits and the per-tenant
+#: enablement guard come from the mount itself, so routes only declare
+#: their own permission grants.
+router = APIRouter()
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 

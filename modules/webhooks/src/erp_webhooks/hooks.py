@@ -1,6 +1,6 @@
 """Write-path validation for webhook subscriptions (issue #55).
 
-Registered by ``CoreModule`` on ``core.WebhookSubscription``: every
+Registered by ``CoreModule`` on ``webhooks.WebhookSubscription``: every
 create and update re-validates the target URL (SSRF creation rules) and
 the event-type list, so the generic resource API enforces the same
 policy as the custom endpoints. Secrets are never part of the document
@@ -12,10 +12,11 @@ from __future__ import annotations
 from typing import Any
 
 from erp_core import errors
-from erp_core.webhooks.catalog import validate_event_types
-from erp_core.webhooks.config import get_webhook_settings
-from erp_core.webhooks.service import SUBSCRIPTION_ENTITY
-from erp_core.webhooks.ssrf import SSRFError, normalize_allowed_hosts, validate_target_url
+
+from erp_webhooks.catalog import validate_event_types
+from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.service import SUBSCRIPTION_ENTITY
+from erp_webhooks.ssrf import SSRFError, normalize_allowed_hosts, validate_target_url
 
 __all__ = [
     "SUBSCRIPTION_ENTITY",

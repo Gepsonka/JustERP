@@ -61,7 +61,7 @@ describe("WebhookDeliveriesPanel", () => {
 
   it("lists deliveries with status, attempts and response code", async () => {
     mockFetch(() => DELIVERIES);
-    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     expect((await screen.findAllByText("crm.Customer.created")).length).toBe(2);
     expect(screen.getByText("failed")).toBeInTheDocument();
     expect(screen.getByText("succeeded")).toBeInTheDocument();
@@ -71,7 +71,7 @@ describe("WebhookDeliveriesPanel", () => {
 
   it("redelivers a failed delivery and reloads the log", async () => {
     mockFetch(() => DELIVERIES);
-    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Redeliver"));
     await waitFor(() =>
       expect(fetchCalls).toContain("POST /api/v1/webhooks/deliveries/d1/redeliver"),
@@ -82,7 +82,7 @@ describe("WebhookDeliveriesPanel", () => {
     mockFetch((url) =>
       url.endsWith("/secret/rotate") ? { secret: "x" } : { ...DELIVERIES, deliveries: [] },
     );
-    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Send test event"));
     await waitFor(() =>
       expect(fetchCalls).toContain("POST /api/v1/webhooks/subscriptions/s1/test"),
@@ -94,7 +94,7 @@ describe("WebhookDeliveriesPanel", () => {
     Object.assign(navigator, {
       clipboard: { writeText: vi.fn().mockResolvedValue(undefined) },
     });
-    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     fireEvent.click(await screen.findByText("Rotate secret"));
     expect(await screen.findByText("whsec_abc")).toBeInTheDocument();
     expect(screen.getByText(/shown once/)).toBeInTheDocument();
@@ -102,7 +102,7 @@ describe("WebhookDeliveriesPanel", () => {
 
   it("asks for a secret when none is provisioned", async () => {
     mockFetch(() => ({ ...DELIVERIES, secret_configured: false, deliveries: [] }));
-    render(<WebhookDeliveriesPanel entity="core.WebhookSubscription" documentId="s1" />);
+    render(<WebhookDeliveriesPanel entity="webhooks.WebhookSubscription" documentId="s1" />);
     expect(await screen.findByText("Provision secret")).toBeInTheDocument();
   });
 });

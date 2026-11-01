@@ -14,8 +14,9 @@ from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
 from erp_core.db import EngineConnection
-from erp_core.webhooks.config import WebhookSettings
-from erp_core.webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
+
+from erp_webhooks.config import WebhookSettings
+from erp_webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
 
 __all__ = [
     "SUBSCRIPTION_ENTITY",
@@ -36,7 +37,7 @@ __all__ = [
 ]
 
 #: Metadata entity backing the subscription admin UI.
-SUBSCRIPTION_ENTITY: Final[str] = "core.WebhookSubscription"
+SUBSCRIPTION_ENTITY: Final[str] = "webhooks.WebhookSubscription"
 
 #: Delivery statuses (``ARCHITECTURE.md`` §13.4).
 STATUS_PENDING: Final[str] = "pending"
@@ -61,7 +62,7 @@ async def get_subscription(
     """One subscription row for this tenant (RLS enforced), or ``None``."""
     row = await connection.fetchrow(
         "SELECT id, tenant_id, name, title, target_url, event_types, active"
-        " FROM core.webhook_subscription WHERE id = $1 AND tenant_id = $2",
+        " FROM webhooks.webhook_subscription WHERE id = $1 AND tenant_id = $2",
         subscription_id,
         tenant_id,
     )
@@ -79,8 +80,8 @@ async def matching_subscriptions(
     """
     rows = await connection.fetch(
         "SELECT s.id, s.tenant_id, s.name, s.target_url, s.event_types"
-        " FROM core.webhook_subscription AS s"
-        " JOIN core.webhook_secret AS k"
+        " FROM webhooks.webhook_subscription AS s"
+        " JOIN webhooks.webhook_secret AS k"
         "   ON k.subscription_id = s.id AND k.tenant_id = s.tenant_id"
         " WHERE s.tenant_id = $1 AND s.active"
         "   AND ($2 = ANY(s.event_types) OR '*' = ANY(s.event_types))",
@@ -101,7 +102,7 @@ async def provision_secret(
     plaintext = generate_secret()
     cipher = encrypt_secret(plaintext, settings)
     await connection.execute(
-        "INSERT INTO core.webhook_secret (subscription_id, tenant_id, secret_cipher)"
+        "INSERT INTO webhooks.webhook_secret (subscription_id, tenant_id, secret_cipher)"
         " VALUES ($1, $2, $3)"
         " ON CONFLICT (subscription_id) DO UPDATE"
         " SET secret_cipher = EXCLUDED.secret_cipher,"
@@ -123,7 +124,7 @@ async def has_secret(
     """Whether a signing secret is provisioned (never returns the secret)."""
     return (
         await connection.fetchval(
-            "SELECT exists(SELECT 1 FROM core.webhook_secret"
+            "SELECT exists(SELECT 1 FROM webhooks.webhook_secret"
             " WHERE subscription_id = $1 AND tenant_id = $2)",
             subscription_id,
             tenant_id,
@@ -141,7 +142,7 @@ async def get_secret(
 ) -> str | None:
     """Decrypt the stored secret for signing, or ``None`` when absent."""
     cipher = await connection.fetchval(
-        "SELECT secret_cipher FROM core.webhook_secret"
+        "SELECT secret_cipher FROM webhooks.webhook_secret"
         " WHERE subscription_id = $1 AND tenant_id = $2",
         subscription_id,
         tenant_id,
@@ -171,7 +172,7 @@ async def create_delivery(
         delivery_id if delivery_id is not None else delivery_id_for(subscription_id, event_id)
     )
     row = await connection.fetchrow(
-        "INSERT INTO events.delivery_log"
+        "INSERT INTO webhooks.delivery_log"
         " (tenant_id, subscription_id, event_id, delivery_id, event_type, status, payload)"
         " VALUES ($1, $2, $3, $4, $5, 'pending', $6::jsonb)"
         " ON CONFLICT (subscription_id, event_id) DO NOTHING"
@@ -185,7 +186,7 @@ async def create_delivery(
     )
     if row is None:
         existing = await connection.fetchval(
-            "SELECT delivery_id FROM events.delivery_log"
+            "SELECT delivery_id FROM webhooks.delivery_log"
             " WHERE subscription_id = $1 AND event_id = $2",
             subscription_id,
             event_id,
@@ -202,8 +203,8 @@ async def lock_delivery(
         "SELECT d.id, d.tenant_id, d.subscription_id, d.event_id, d.delivery_id,"
         " d.event_type, d.status, d.attempts, d.payload, d.created_at,"
         " s.name AS subscription_name, s.target_url, s.active AS subscription_active"
-        " FROM events.delivery_log AS d"
-        " JOIN core.webhook_subscription AS s"
+        " FROM webhooks.delivery_log AS d"
+        " JOIN webhooks.webhook_subscription AS s"
         "   ON s.id = d.subscription_id AND s.tenant_id = d.tenant_id"
         " WHERE d.delivery_id = $1 AND d.tenant_id = $2"
         " FOR UPDATE OF d",
@@ -224,7 +225,7 @@ async def mark_attempt(
 ) -> None:
     """Record a failed attempt (bounded fields, secret-free by construction)."""
     await connection.execute(
-        "UPDATE events.delivery_log"
+        "UPDATE webhooks.delivery_log"
         " SET attempts = attempts + 1,"
         "     status = 'failed',"
         "     last_status_code = $2,"
@@ -254,7 +255,7 @@ async def mark_terminal(
     if status not in TERMINAL_STATUSES:
         raise ValueError(f"terminal status must be one of {TERMINAL_STATUSES}")
     await connection.execute(
-        "UPDATE events.delivery_log"
+        "UPDATE webhooks.delivery_log"
         " SET attempts = attempts + 1,"
         "     status = $2,"
         "     last_status_code = $3,"
@@ -279,8 +280,8 @@ async def get_delivery(
         "SELECT d.delivery_id, d.event_id, d.event_type, d.status, d.attempts,"
         " d.next_attempt_at, d.last_status_code, d.last_error, d.last_response,"
         " d.created_at, d.updated_at, s.name AS subscription_name"
-        " FROM events.delivery_log AS d"
-        " JOIN core.webhook_subscription AS s"
+        " FROM webhooks.delivery_log AS d"
+        " JOIN webhooks.webhook_subscription AS s"
         "   ON s.id = d.subscription_id AND s.tenant_id = d.tenant_id"
         " WHERE d.delivery_id = $1 AND d.tenant_id = $2",
         delivery_id,
@@ -300,7 +301,7 @@ async def list_deliveries(
     rows = await connection.fetch(
         "SELECT delivery_id, event_id, event_type, status, attempts,"
         " next_attempt_at, last_status_code, last_error, created_at, updated_at"
-        " FROM events.delivery_log"
+        " FROM webhooks.delivery_log"
         " WHERE tenant_id = $1 AND subscription_id = $2"
         " ORDER BY created_at DESC, delivery_id DESC LIMIT $3",
         tenant_id,
@@ -320,7 +321,7 @@ async def redeliver(
     so the receiver still dedupes.
     """
     row = await connection.fetchrow(
-        "UPDATE events.delivery_log"
+        "UPDATE webhooks.delivery_log"
         " SET status = 'pending', next_attempt_at = now(), updated_at = now()"
         " WHERE delivery_id = $1 AND tenant_id = $2"
         " RETURNING id, subscription_id, event_id, event_type, status",
@@ -341,7 +342,7 @@ async def cancel_subscription_deliveries(
 ) -> int:
     """Mark non-terminal deliveries dead (disable/delete path, trigger use)."""
     status = await connection.execute(
-        "UPDATE events.delivery_log"
+        "UPDATE webhooks.delivery_log"
         " SET status = 'dead', last_error = $3, next_attempt_at = NULL,"
         "     updated_at = now()"
         " WHERE tenant_id = $1 AND subscription_id = $2"
@@ -356,7 +357,7 @@ async def cancel_subscription_deliveries(
 async def prune_deliveries(connection: EngineConnection, *, retention_days: int) -> int:
     """Delete terminal delivery rows older than ``retention_days``."""
     status = await connection.execute(
-        "DELETE FROM events.delivery_log"
+        "DELETE FROM webhooks.delivery_log"
         " WHERE status IN ('succeeded', 'dead')"
         "   AND updated_at < now() - make_interval(days => $1)",
         retention_days,
