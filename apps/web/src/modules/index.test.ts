@@ -100,6 +100,11 @@ describe("generated modules index", () => {
         packageName: "@justerp/module-import-export",
         depends: [],
       },
+      {
+        moduleName: "notifications",
+        packageName: "@justerp/module-notifications",
+        depends: [],
+      },
       { moduleName: "printing", packageName: "@justerp/module-printing", depends: [] },
       { moduleName: "webhooks", packageName: "@justerp/module-webhooks", depends: [] },
     ]);

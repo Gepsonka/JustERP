@@ -344,10 +344,10 @@ export function AppShell(): JSX.Element {
           <kbd className="rounded-sm border border-border bg-background px-1.5 text-xs">⌘K</kbd>
         </button>
         <div className="flex shrink-0 items-center gap-1">
-          {/* Module header actions (issue #225): the notifications module
-              contributes its bell here through `app.header.actions`; an
-              empty slot renders nothing, so a build without the module
-              shows no bell and makes no inbox request. */}
+          {/* Module header actions: the notifications module contributes its
+              bell here through `app.header.actions`; an empty slot renders
+              nothing, so a build without the module shows no bell and makes
+              no inbox request. */}
           <Slot name="app.header.actions" />
           <button
             type="button"
