@@ -29,6 +29,7 @@
   "shell.nav.search": "搜索",
   "shell.nav.search_placeholder": "搜索或跳转到…",
   "shell.nav.command_title": "命令面板",
+  "shell.nav.open_palette": "打开命令面板",
   "shell.nav.command_search_label": "搜索页面和操作",
   "shell.nav.command_empty": "没有匹配的页面或操作。",
   "shell.nav.notifications": "通知",

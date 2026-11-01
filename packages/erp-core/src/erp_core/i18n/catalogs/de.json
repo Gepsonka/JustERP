@@ -29,6 +29,7 @@
   "shell.nav.search": "Suche",
   "shell.nav.search_placeholder": "Suchen oder springen zu…",
   "shell.nav.command_title": "Befehlspalette",
+  "shell.nav.open_palette": "Befehlspalette öffnen",
   "shell.nav.command_search_label": "Seiten und Aktionen suchen",
   "shell.nav.command_empty": "Keine passenden Seiten oder Aktionen.",
   "shell.nav.notifications": "Mitteilungen",

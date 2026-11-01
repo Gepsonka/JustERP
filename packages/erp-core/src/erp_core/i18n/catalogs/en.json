@@ -29,6 +29,7 @@
   "shell.nav.search": "Search",
   "shell.nav.search_placeholder": "Search or jump to…",
   "shell.nav.command_title": "Command palette",
+  "shell.nav.open_palette": "Open command palette",
   "shell.nav.command_search_label": "Search pages and actions",
   "shell.nav.command_empty": "No pages or actions match.",
   "shell.nav.notifications": "Notifications",

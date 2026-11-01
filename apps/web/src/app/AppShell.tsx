@@ -340,7 +340,7 @@ export function AppShell(): JSX.Element {
         </nav>
         <button
           type="button"
-          aria-label={t("shell.nav.command_title")}
+          aria-label={t("shell.nav.open_palette")}
           onClick={() => setPaletteOpen(true)}
           className="flex h-9 w-full max-w-[520px] items-center gap-2 rounded-md border border-input bg-muted px-3 text-sm text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
@@ -514,7 +514,7 @@ export function AppShell(): JSX.Element {
           </SheetHeader>
           <button
             type="button"
-            aria-label={t("shell.nav.command_title")}
+            aria-label={t("shell.nav.open_palette")}
             onClick={() => {
               setMenuOpen(false);
               setPaletteOpen(true);
