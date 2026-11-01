@@ -151,6 +151,102 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/v1/m/printing/batches/render": {
+      "post": {
+        "description": "Queue a batch (many documents to one PDF, or one PDF each as ZIP).\n\nReturns 202 with the batch id immediately; the worker renders in\nchunks with progress (``done``/``total``) and the caller polls\n``GET /batches/{id}`` (toast-style status; an optional\n``notifications.send`` follows with ``fallback=\"skip\"``). Requires\n``read`` and ``print`` on the entity; every snapshot is pinned at\nrequest time, so fields above the caller's level never render —\nincluding in batches. Bounded by ``MAX_BATCH_DOCUMENTS`` (500).",
+        "operationId": "printing_render_batch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchRenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Batch print many documents",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
+    "/api/v1/m/printing/batches/{batch_id}": {
+      "get": {
+        "description": "Batch progress with a presigned download when done (own jobs, admins all).",
+        "operationId": "printing_get_batch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "batch_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Batch Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Batch job status",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
     "/api/v1/m/printing/formats": {
       "get": {
         "description": "List the tenant's print formats, newest first (members may read).",
@@ -466,6 +562,65 @@
         ]
       }
     },
+    "/api/v1/m/printing/formats/{format_id}/html": {
+      "post": {
+        "description": "Full HTML for browser print (logged as ``html``; sanitised preview CSP).\n\nRequires ``read`` and ``print`` on the document: the same snapshot the\nworker would pin renders here, so the browser sees exactly what the\nPDF would contain.",
+        "operationId": "printing_format_html",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "format_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Format Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HtmlResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Printable HTML for browser printing",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
     "/api/v1/m/printing/formats/{format_id}/preview": {
       "post": {
         "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling.",
@@ -527,7 +682,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/render": {
       "post": {
-        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` on the document's entity: ownership and record\nrules apply, and another tenant's document reads as 404. The\npermission-filtered snapshot is pinned on the job row, so the worker\nrenders exactly what the caller saw. A live job for the same\n(document, format, document version, template version) is returned\ninstead of rendering twice.",
+        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` and ``print`` on the document's entity: ownership\nand record rules apply, and another tenant's document reads as 404.\nThe permission-filtered snapshot is pinned on the job row, so the\nworker renders exactly what the caller saw. A live job for the same\n(document, format, document version, template version) is returned\ninstead of rendering twice. Queuing writes the print log (``pdf``).",
         "operationId": "printing_render_document",
         "parameters": [
           {
@@ -584,6 +739,118 @@
         ]
       }
     },
+    "/api/v1/m/printing/formats/{format_id}/restore": {
+      "post": {
+        "description": "Copy an old version into the format as a new version (history kept).",
+        "operationId": "printing_restore_version",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "format_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Format Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PrintFormatOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Restore a version as new",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
+    "/api/v1/m/printing/formats/{format_id}/versions": {
+      "get": {
+        "description": "Immutable history of a format (newest first; restores as new).",
+        "operationId": "printing_list_versions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "format_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Format Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FormatVersionOut"
+                  },
+                  "title": "Response Printing List Versions",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List format versions",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
     "/api/v1/m/printing/jobs/{job_id}": {
       "get": {
         "description": "Job status with a presigned download when done (own jobs, admins all).",
@@ -628,6 +895,125 @@
           }
         ],
         "summary": "Print job status",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
+    "/api/v1/m/printing/lists/render": {
+      "post": {
+        "description": "Queue a list print (built-in table format; same worker job path).\n\nThe current list view — filters, sort and visible columns — renders as\na table with repeating headers. Bounded by ``MAX_LIST_ROWS`` (500):\nbeyond it the API returns a clear 400. Requires ``read`` and ``print``\non the entity; rows and columns are the permission-filtered list the\ncaller saw.",
+        "operationId": "printing_render_list",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListRenderRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Print a list view as a table",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
+    "/api/v1/m/printing/logs": {
+      "get": {
+        "description": "Who printed or previewed what, with which format+version (admins).",
+        "operationId": "printing_list_logs",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 300,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Entity"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PrintLogOut"
+                  },
+                  "title": "Response Printing List Logs",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Print log (Tenant Admin)",
         "tags": [
           "printing"
         ]

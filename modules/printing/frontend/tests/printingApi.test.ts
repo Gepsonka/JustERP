@@ -9,12 +9,18 @@ const FORMAT: PrintFormat = {
   template: "<h1>x</h1>",
   header_html: "",
   footer_html: "",
+  header_first_page_html: "",
+  footer_first_page_html: "",
   paper_size: "A4",
   orientation: "portrait",
   margin_top_mm: 15,
   margin_bottom_mm: 15,
   margin_left_mm: 15,
   margin_right_mm: 15,
+  custom_width_mm: null,
+  custom_height_mm: null,
+  show_page_numbers: true,
+  show_watermark: true,
   is_default: true,
   disabled: false,
   is_system: true,
@@ -79,6 +85,42 @@ describe("printingApi", () => {
     expect((renderFetch.mock.calls[0] as unknown as [string])[0]).toBe(
       "/api/v1/m/printing/formats/fmt-1/render",
     );
+  });
+
+  it("lists versions and restores one as new", async () => {
+    const versionsFetch = vi.fn(async () =>
+      ok([{ version: 1, title: "Standard", template: "<h1>x</h1>" }]),
+    );
+    const versions = await createPrintingClient(versionsFetch).listVersions("fmt-1");
+    expect(versions).toHaveLength(1);
+    expect((versionsFetch.mock.calls[0] as unknown as [string])[0]).toBe(
+      "/api/v1/m/printing/formats/fmt-1/versions",
+    );
+    const restoreFetch = vi.fn(async () => ok({ ...FORMAT, template_version: 3 }));
+    const restored = await createPrintingClient(restoreFetch).restoreVersion("fmt-1", 1);
+    expect(restored.template_version).toBe(3);
+  });
+
+  it("queues lists and batches with progress", async () => {
+    const listFetch = vi.fn(async () =>
+      ok({ batch_id: "batch-1", status: "queued", total: 3, done: 0 }),
+    );
+    const listed = await createPrintingClient(listFetch).renderList({
+      entity: "crm.Customer",
+      limit: 100,
+    });
+    expect(listed.batch_id).toBe("batch-1");
+    const batchFetch = vi.fn(async () =>
+      ok({ batch_id: "batch-2", status: "queued", total: 2, done: 0 }),
+    );
+    const batched = await createPrintingClient(batchFetch).renderBatch({
+      entity: "crm.Customer",
+      document_ids: ["doc-1", "doc-2"],
+      mode: "zip",
+    });
+    expect(batched.batch_id).toBe("batch-2");
+    const [_, init] = batchFetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(JSON.parse(String(init.body)).mode).toBe("zip");
   });
 
   it("maps HTTP errors to PrintingApiError with the status", async () => {
