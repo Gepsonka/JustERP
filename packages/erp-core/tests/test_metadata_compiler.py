@@ -1463,3 +1463,29 @@ def test_personal_data_custom_field_reaches_compiled_document() -> None:
                 }
             ]
         )
+
+
+def test_ledger_with_personal_data_is_a_layer_error() -> None:
+    """A flagged ledger field can never be anonymized: compile fails (#71)."""
+    entity = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Widget",
+                "fields": [
+                    {"name": "book", "type": "data"},
+                    {"name": "amount", "type": "decimal", "personal_data": True},
+                ],
+                "ledger": {"dimensions": ["book"], "amounts": ["amount"]},
+            }
+        )
+    )
+    fields = [_field_row("book"), _field_row("amount", "decimal", personal_data=True)]
+    with pytest.raises(MetadataCompileError, match="personal_data"):
+        compile_entity_document(
+            entity=entity,
+            fields=fields,
+            entity_patches=[],
+            customizations=[],
+            views=[],
+            version=7,
+        )

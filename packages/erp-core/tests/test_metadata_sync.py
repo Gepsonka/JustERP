@@ -416,3 +416,66 @@ def test_load_carries_personal_data_flag(tmp_path: Path) -> None:
     assert by_name["email"].personal_data is True
     assert by_name["phone"].personal_data is True
     assert by_name["full_name"].personal_data is False
+
+
+def test_load_rejects_personal_data_on_ledger_entity(tmp_path: Path) -> None:
+    """Ledger fields can never be anonymized: flagging one fails the load (#71)."""
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "entry.yaml").write_text(
+        "entity: Entry\nmodule: testmod\ntable: testmod.entry\nlabel: Entry\n"
+        "ledger:\n  dimensions: [book]\n  amounts: [amount]\n"
+        "fields:\n"
+        "    - { name: book, type: data }\n"
+        "    - { name: amount, type: decimal, personal_data: true }\n"
+    )
+    with pytest.raises(MetadataValidationError, match="personal_data"):
+        load_module_metadata("testmod", tmp_path)
+
+
+@pytest.mark.db
+async def test_sync_persists_personal_data_flag(tmp_path: Path) -> None:
+    """`personal_data: true` syncs to meta.field and change-tracks (#71)."""
+    module_dir = _make_module(tmp_path, "testmod")
+    entity_yaml = module_dir / "metadata" / "entities" / "thing.yaml"
+    entity_yaml.write_text(
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "fields:\n  - { name: email, type: data, personal_data: true }\n"
+        "  - { name: notes, type: text }\n"
+    )
+    conn = await _connect()
+    try:
+        first = await sync_module_metadata("testmod", conn=conn, repo_root=tmp_path)
+        assert first.changed is True
+        assert (
+            await conn.fetchval(
+                "select personal_data from meta.field"
+                " where entity_key = 'testmod.Thing' and fieldname = 'email'"
+            )
+            is True
+        )
+        assert (
+            await conn.fetchval(
+                "select personal_data from meta.field"
+                " where entity_key = 'testmod.Thing' and fieldname = 'notes'"
+            )
+            is False
+        )
+        entity_yaml.write_text(
+            "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+            "fields:\n  - { name: email, type: data, personal_data: false }\n"
+            "  - { name: notes, type: text }\n"
+        )
+        second = await sync_module_metadata("testmod", conn=conn, repo_root=tmp_path)
+        assert second.changed is True
+        assert (
+            await conn.fetchval(
+                "select personal_data from meta.field"
+                " where entity_key = 'testmod.Thing' and fieldname = 'email'"
+            )
+            is False
+        )
+    finally:
+        await conn.execute("delete from meta.field where module = 'testmod'")
+        await conn.execute("delete from meta.entity where module = 'testmod'")
+        await conn.execute("delete from meta.installed_module where name = 'testmod'")
+        await conn.close()

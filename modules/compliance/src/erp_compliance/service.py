@@ -860,9 +860,7 @@ async def _subject_linked(
             async for page in common.paged_list(
                 engine,
                 target.entity,
-                filters=_json.dumps(
-                    {"field": target.field, "op": "=", "value": str(document_id)}
-                ),
+                filters=_json.dumps({"field": target.field, "op": "=", "value": str(document_id)}),
                 fields=None,
             ):
                 items.extend(page)

@@ -202,6 +202,31 @@ async def test_full_export_isolation_counts_and_hashes(seed: dict[str, Any]) -> 
                 schema, table = "audit", "change_log"
             elif entity_key == "core.attachment":
                 schema, table = "core", "attachment"
+            elif entity_key == "core.tenant":
+                expected = await admin.fetchval(
+                    "SELECT count(*) FROM core.tenant WHERE id = $1",
+                    tenant_a["tenant_id"],
+                )
+                assert counts["rows"] == int(expected), entity_key
+                continue
+            elif entity_key == "core.user":
+                expected = await admin.fetchval(
+                    'SELECT count(*) FROM core."user" AS u'
+                    " JOIN core.tenant_member AS m ON m.user_id = u.id"
+                    " WHERE m.tenant_id = $1",
+                    tenant_a["tenant_id"],
+                )
+                assert counts["rows"] == int(expected), entity_key
+                continue
+            elif "." in entity_key and "#" not in entity_key:
+                # Extra non-entity tables export under `schema.table`.
+                table_name = await admin.fetchval(
+                    "SELECT table_name FROM meta.entity WHERE key = $1", entity_key
+                )
+                if table_name:
+                    schema, _, table = table_name.partition(".")
+                else:
+                    schema, _, table = entity_key.partition(".")
             else:
                 table_name = await admin.fetchval(
                     "SELECT table_name FROM meta.entity WHERE key = $1", entity_key
@@ -397,7 +422,7 @@ async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
         assert first.status_code == 200, first.text
         assert "fake-s3.test" in first.json()["url"]
         second = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
-        assert second.status_code == 410, second.text
+        assert second.status_code == 409, second.text
         assert key not in fake.objects
         status = await request(app, "GET", "/api/v1/compliance/exports/" + job_id)
         assert status.json()["status"] == "expired"

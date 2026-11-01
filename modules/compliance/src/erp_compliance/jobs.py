@@ -57,9 +57,7 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
     for row in expired:
         key = row.get("storage_key")
         if key:
-            ok, error = await common.delete_key(
-                get_s3_client(settings), settings.bucket, str(key)
-            )
+            ok, error = await common.delete_key(get_s3_client(settings), settings.bucket, str(key))
             if not ok:
                 # Keep the key so the next run retries; the file is still
                 # there and the job must not pretend otherwise.
