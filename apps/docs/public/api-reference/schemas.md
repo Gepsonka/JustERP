@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # Schemas
 
-Component schemas of the global OpenAPI document (`GET /openapi.json`). Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
+Component schemas of the distribution OpenAPI document. Tenant documents add per-entity `Create`/`Update` models that carry the tenant's custom fields — see the [API guide](../api/index.md).
 
 ## `AcceptIn`
 
@@ -934,19 +934,6 @@ Required: `field`
 | `direction` | `string` |
 | `field` | `string` |
 
-## `StockBalanceResponse`
-
-Type: `object`
-
-Required: `item`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `balances` | `array[WarehouseBalance]` |
-| `item` | `string` |
-| `qty` | `string` |
-| `warehouse` | `string \| null` |
-
 ## `StringOverrideCreate`
 
 Type: `object`
@@ -1344,17 +1331,6 @@ Required: `operations`
 | Property | Type |
 | --- | --- |
 | `operations` | `array[object]` |
-
-## `WarehouseBalance`
-
-Type: `object`
-
-Required: `warehouse`, `qty`
-
-| Property | Type |
-| --- | --- |
-| `qty` | `string` |
-| `warehouse` | `string` |
 
 ## `WorkflowPutRequest`
 

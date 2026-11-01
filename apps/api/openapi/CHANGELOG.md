@@ -1,11 +1,16 @@
-# Public API changelog (issue #104)
+# Kernel API changelog (issues #104 and #221)
 
-The versioned contract of the tenant-agnostic document
-(`openapi.v1.json`, served live at `GET /openapi.json`). One major version
-at a time: a PR that makes a breaking change (see `tools/ci/openapi_diff.py`
-for the classifier) must bump `info.version` in `create_app()` and add an
-entry here, or the `openapi-contract` CI scope fails. The full deprecation
-policy lives in the public API conventions page
+The versioned contract of the kernel document (`kernel.v1.json`, the
+kernel routes of `GET /openapi.json`). One major version at a time: a PR
+that makes a breaking change to a kernel path (see
+`tools/ci/openapi_diff.py` for the classifier) must bump `info.version`
+in `create_app()` and add an entry here, or the `openapi-contract` CI
+scope fails. A breaking change in a module bumps that module's manifest
+`version` (and its section in `modules/CHANGELOG.md`) instead — never the
+kernel version. Entries before the #221 split may still mention module
+surfaces that now live in their own snapshots; those modules' changes are
+recorded in `modules/CHANGELOG.md`. The full deprecation policy lives in
+the public API conventions page
 (`apps/docs/public/api/conventions.md`).
 
 ## Unreleased (additive, no version bump)

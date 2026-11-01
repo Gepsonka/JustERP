@@ -10,7 +10,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 # REST endpoints
 
-Every path of the global OpenAPI document (`GET /openapi.json`). Per-tenant differences — grant-gated operations, custom fields, module routes — are described in the [API guide](../api/index.md).
+Every path of the distribution OpenAPI document. Per-tenant differences — grant-gated operations and custom fields — are described in the [API guide](../api/index.md); each optional module's operations also have their own page (see the [reference index](index.md)).
 
 OpenAPI version: `3.1.0`.
 
@@ -761,29 +761,6 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `404` | Unknown import |
 | `409` | A row conflicts (atomic import) |
-| `422` | Validation Error |
-
-## `/api/v1/inventory/stock`
-
-### `GET /api/v1/inventory/stock`
-
-Stock balances for one item
-
-Operation ID: `inventory_stock_balance`
-
-Tags: `inventory`
-
-| Parameter | In | Required | Type |
-| --- | --- | --- | --- |
-| `item` | query | yes | `string (uuid)` |
-| `warehouse` | query | no | `string (uuid) \| null` |
-
-| Status | Description |
-| --- | --- |
-| `200` | Successful Response |
-| `400` | Missing or invalid item id |
-| `403` | No read grant on stock balances |
-| `404` | Unknown item (or warehouse) in this tenant |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations`
