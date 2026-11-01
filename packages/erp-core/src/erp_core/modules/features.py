@@ -73,7 +73,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: The kernel module: always present, always enabled for every tenant (§9.11).
+#: The kernel: always present, never a module (§9.11). Named ``core`` for
+#: metadata identity (``core.Company``); never listed among modules,
+#: never in ``meta.installed_module`` or ``meta.tenant_module``.
 KERNEL_MODULE = "core"
 
 #: Fallbacks that degrade instead of raising (§9.12).

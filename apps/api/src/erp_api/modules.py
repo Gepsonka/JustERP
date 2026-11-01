@@ -31,7 +31,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.modules.activation import CORE_MODULE, plan_disable, plan_enable
+from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.features import build_degradation, invalidate_feature_cache
 from erp_core.modules.manifest import ModuleManifest, load_manifest
@@ -427,7 +427,7 @@ async def disable_module(
             applied=False,
         )
     extra = [item for item in plan.to_disable if item != name]
-    if extra and not body.force and name != CORE_MODULE:
+    if extra and not body.force:
         conflict = errors.ConflictError(
             f"refusing to disable {name!r} while {', '.join(extra)} need it;"
             " re-run with force=true to disable them too (data is kept)"
