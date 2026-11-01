@@ -114,7 +114,7 @@ def _qty(value: Any, *, where: str) -> Decimal:
 def price_line(
     line: Mapping[str, Any],
     *,
-    where: str,
+    where: str = "lines[?]",
     decimal_places: int = DEFAULT_DECIMAL_PLACES,
     rounding: str = DEFAULT_ROUNDING,
 ) -> LineTotals:

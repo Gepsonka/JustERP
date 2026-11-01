@@ -439,7 +439,7 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
             field_errors=[{"field": "stock_entry", "message": "delivery already posted stock"}],
         )
     lines = await connection.fetch(
-        "SELECT item, qty FROM sales.delivery_note_line"
+        "SELECT item, qty, sales_order_line FROM sales.delivery_note_line"
         " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
         " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
         tenant_id,
@@ -471,8 +471,36 @@ async def post_delivery_on_submit(doc: Any, ctx: Any) -> None:
         document_id,
         tenant_id,
     )
-    remaining = await undelivered_lines(connection, tenant_id, UUID(str(note["sales_order"])))
-    if not remaining:
+    # Completion counts the submitting note too: `on_submit` runs before
+    # the engine flips docstatus, so the note is not submitted yet.
+    order_lines = {
+        UUID(str(row["id"])): Decimal(str(row["qty"]))
+        for row in await connection.fetch(
+            "SELECT id, qty FROM sales.sales_order_line"
+            " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
+            " AND deleted_at IS NULL",
+            tenant_id,
+            note["sales_order"],
+        )
+    }
+    others = await delivered_per_order_line(
+        connection,
+        tenant_id,
+        UUID(str(note["sales_order"])),
+        submitted_only=True,
+        exclude_note_id=document_id,
+    )
+    covered: dict[UUID, Decimal] = dict(others)
+    for line in lines:
+        link = line["sales_order_line"]
+        if link is None:
+            continue
+        line_id = UUID(str(link))
+        if line_id in order_lines:
+            covered[line_id] = covered.get(line_id, Decimal(0)) + Decimal(str(line["qty"]))
+    if order_lines and all(
+        covered.get(line_id, Decimal(0)) >= qty for line_id, qty in order_lines.items()
+    ):
         await connection.execute(
             "UPDATE sales.sales_order SET status = 'Completed', modified_at = now()"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
@@ -527,7 +555,13 @@ async def reverse_delivery_before_cancel(doc: Any, ctx: Any) -> None:
         tenant_id,
     )
     if status == "Completed":
-        remaining = await undelivered_lines(connection, tenant_id, order_id)
+        remaining = await undelivered_lines(
+            connection,
+            tenant_id,
+            order_id,
+            submitted_only=True,
+            exclude_note_id=document_id,
+        )
         if remaining:
             await connection.execute(
                 "UPDATE sales.sales_order SET status = 'To Deliver', modified_at = now()"

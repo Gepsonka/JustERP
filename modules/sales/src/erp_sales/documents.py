@@ -326,12 +326,17 @@ async def undelivered_lines(
     connection: asyncpg.Connection,
     tenant_id: UUID,
     order_id: UUID,
+    *,
+    submitted_only: bool = False,
+    exclude_note_id: UUID | None = None,
 ) -> list[dict[str, Any]]:
     """Order lines with remaining quantity (non-cancelled notes allocate).
 
     Returns ``order_line`` id, ``item``, ``rate`` and the remaining
     ``qty`` for every line that still has something to deliver, in line
-    order. Fully delivered orders return an empty list.
+    order. Fully delivered orders return an empty list. Completion
+    checks pass ``submitted_only`` (drafts allocate, only submissions
+    deliver); the cancel path excludes the note being cancelled.
     """
     lines = await connection.fetch(
         "SELECT id, item, qty, rate FROM sales.sales_order_line"
@@ -340,7 +345,13 @@ async def undelivered_lines(
         tenant_id,
         order_id,
     )
-    delivered = await delivered_per_order_line(connection, tenant_id, order_id)
+    delivered = await delivered_per_order_line(
+        connection,
+        tenant_id,
+        order_id,
+        submitted_only=submitted_only,
+        exclude_note_id=exclude_note_id,
+    )
     remaining: list[dict[str, Any]] = []
     for line in lines:
         line_id = UUID(str(line["id"]))
