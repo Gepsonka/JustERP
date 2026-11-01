@@ -4,7 +4,7 @@
  * merges user overrides on top and flags what still needs attention.
  * Pure functions, covered by `mapping.test.ts`.
  */
-import type { ImportPreview, ImportPreviewField } from "@justerp/engine";
+import type { ImportPreview, ImportPreviewField } from "./transferApi.js";
 
 export type ColumnMapping = Record<string, string | null>;
 

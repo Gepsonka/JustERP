@@ -1,26 +1,32 @@
 /**
- * Import/export react-query wrappers (issue #52): mutations for the
+ * Import/export react-query wrappers (issues #52, #223): mutations for the
  * preview, run, and export-start endpoints plus a job-status query.
  * Results download through `saveDownloadedFile`, which anchors a blob
  * URL click so the browser keeps its own download UX (filename, folder).
  */
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { useSessionStore } from "@justerp/engine";
 import {
+  downloadExport,
+  downloadImportErrors,
+  exportJob,
+  importJob,
+  previewImport,
+  runImport,
+  startExport,
   transferKeys,
-  useSessionStore,
   type ImportPreview,
   type RunImportOptions,
   type RunImportResult,
   type StartExportOptions,
   type StartExportResult,
   type TransferJob,
-} from "@justerp/engine";
-import { getApi } from "../app/api.js";
+} from "./transferApi.js";
 
 /** Import preview upload (multipart CSV/XLSX, no writes on the server). */
 export function usePreviewImport(entity: string) {
   return useMutation({
-    mutationFn: (file: File): Promise<ImportPreview> => getApi().previewImport(entity, file),
+    mutationFn: (file: File): Promise<ImportPreview> => previewImport(entity, file),
   });
 }
 
@@ -32,7 +38,7 @@ export interface RunImportVariables extends RunImportOptions {
 export function useRunImport(entity: string) {
   return useMutation({
     mutationFn: ({ jobId, ...options }: RunImportVariables): Promise<RunImportResult> =>
-      getApi().runImport(entity, jobId, options),
+      runImport(entity, jobId, options),
   });
 }
 
@@ -57,10 +63,9 @@ export function useTransferJob(
     refetchInterval: options?.running === true ? 1_000 : false,
     queryFn: ({ signal }): Promise<TransferJob> => {
       if (jobId === null) throw new Error("transfer job id is required");
-      const api = getApi();
       return kind === "import"
-        ? api.importJob(entity, jobId, { signal })
-        : api.exportJob(entity, jobId, { signal });
+        ? importJob(entity, jobId, { signal })
+        : exportJob(entity, jobId, { signal });
     },
   });
 }
@@ -71,9 +76,12 @@ export interface StartExportVariables extends StartExportOptions {}
 export function useStartExport(entity: string) {
   return useMutation({
     mutationFn: (options: StartExportVariables): Promise<StartExportResult> =>
-      getApi().startExport(entity, options),
+      startExport(entity, options),
   });
 }
+
+/** Download helpers re-exported where the dialogs expect them. */
+export { downloadExport, downloadImportErrors };
 
 /**
  * Save a server result file (error report, finished export). Returns the
