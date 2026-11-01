@@ -1177,6 +1177,7 @@ def _compile_ledger(
                 entity_key=entity_key,
                 layer=layer,
             )
+    assert isinstance(dimensions, list) and isinstance(amounts, list)
     overlap = sorted(set(dimensions) & set(amounts))
     if overlap:
         raise MetadataCompileError(

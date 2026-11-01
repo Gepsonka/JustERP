@@ -66,7 +66,7 @@ _DEFINITION = {
 
 
 def _ledger_definition(*, allow_negative: bool) -> str:
-    definition = dict(_DEFINITION)
+    definition: dict[str, Any] = dict(_DEFINITION)
     definition["ledger"] = {
         "dimensions": ["region", "category"],
         "amounts": ["qty", "amount"],
