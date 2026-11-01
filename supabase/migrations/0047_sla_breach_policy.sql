@@ -1,6 +1,6 @@
--- 0045: standard tenant policy for the SLA breach log (issue #44).
+-- 0047: standard tenant policy for the SLA breach log (issue #44).
 --
--- Migration 0041 gave ``core.workflow_sla_breach`` an engine-true plus a
+-- Migration 0043 gave ``core.workflow_sla_breach`` an engine-true plus a
 -- deny-all policy; pgTAP 009 requires the standard shape instead — one
 -- ``tenant_isolation`` policy scoped by ``app.tenant_id`` for USING and
 -- WITH CHECK (engine-only access still comes from grants, never from the

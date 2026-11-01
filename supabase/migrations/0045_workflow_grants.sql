@@ -1,4 +1,4 @@
--- 0043: grants for the workflow engine tables (issue #44).
+-- 0045: grants for the workflow engine tables (issue #44).
 --
 -- RLS policies alone do not grant table privileges: the engine role
 -- needs explicit grants on ``meta.workflow`` (compiled into metadata)

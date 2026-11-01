@@ -1,4 +1,4 @@
--- 0044: let the lifecycle guard allow ``workflow_state`` (issue #44).
+-- 0046: let the lifecycle guard allow ``workflow_state`` (issue #44).
 --
 -- ``core.enforce_lifecycle_immutable`` (migration 0012) treats every
 -- column outside bookkeeping/``docstatus``/``allow_on_submit`` as frozen

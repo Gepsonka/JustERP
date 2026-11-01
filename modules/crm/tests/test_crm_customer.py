@@ -172,9 +172,10 @@ async def test_customer_meta_rows_exist(admin: asyncpg.Connection) -> None:
             "crm.Customer",
         )
     }
-    assert set(views) == {"crm.Customer.form", "crm.Customer.list"}
+    assert set(views) == {"crm.Customer.form", "crm.Customer.list", "crm.Customer.kanban"}
     assert views["crm.Customer.form"]["view_type"] == "form"
     assert views["crm.Customer.list"]["view_type"] == "list"
+    assert views["crm.Customer.kanban"]["view_type"] == "kanban"
     form_layout = json.dumps(json.loads(views["crm.Customer.form"]["layout"]))
     for stable_id in (
         "tab_details",

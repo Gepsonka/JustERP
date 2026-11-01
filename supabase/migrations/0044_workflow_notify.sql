@@ -1,10 +1,10 @@
--- 0042: repair ``meta.notify_meta_changed()`` (issue #44).
+-- 0044: repair ``meta.notify_meta_changed()`` (issue #44).
 --
--- Migration 0041 replaced the 0021 trigger function with a simplified one
+-- Migration 0043 replaced the 0021 trigger function with a simplified one
 -- (different payload shape, no tenant scoping). This restores the 0021
 -- definition verbatim and adds the ``workflow`` branch, so
 -- ``meta.workflow`` writes fan out through the same ``meta_changed``
--- channel the compiler cache listens on. Forward-only: 0041 already
+-- channel the compiler cache listens on. Forward-only: 0043 already
 -- applied on existing stacks.
 --
 -- Roll back by hand (needs a migration owner session):

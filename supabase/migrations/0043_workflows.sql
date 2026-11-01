@@ -1,4 +1,4 @@
--- 0041: workflow engine storage (issue #44, ARCHITECTURE.md §16).
+-- 0043: workflow engine storage (issue #44, ARCHITECTURE.md §16).
 --
 -- Module workflows sync into ``meta.workflow`` (one row per entity with a
 -- workflow: the YAML file's normalized definition); tenant edits ride on
