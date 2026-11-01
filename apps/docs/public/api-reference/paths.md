@@ -656,6 +656,27 @@ Tags: `transfer`
 | `404` | Unknown export, not finished, or expired |
 | `422` | Validation Error |
 
+## `/api/v1/frontend-modules/{module}/{version}/{path}`
+
+### `GET /api/v1/frontend-modules/{module}/{version}/{path}`
+
+Read Frontend Module File
+
+Operation ID: `read_frontend_module_file_api_v1_frontend_modules__module___version___path__get`
+
+Tags: `frontend-modules`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `version` | path | yes | `string` |
+| `path` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
 ## `/api/v1/import/{entity}`
 
 ### `POST /api/v1/import/{entity}`
@@ -893,6 +914,21 @@ Tags: `meta`
 | --- | --- |
 | `200` | Successful Response |
 | `304` | Feature verdicts unchanged (ETag match) |
+
+## `/api/v1/meta/frontend-modules`
+
+### `GET /api/v1/meta/frontend-modules`
+
+Read Frontend Modules
+
+Operation ID: `read_frontend_modules_api_v1_meta_frontend_modules_get`
+
+Tags: `meta`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `304` | Enabled bundles unchanged (ETag match) |
 
 ## `/api/v1/meta/navigation`
 

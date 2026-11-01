@@ -272,6 +272,38 @@ Type: `object`
 | --- | --- |
 | `features` | `array[FeatureStateOut]` |
 
+## `FrontendModuleEntryOut`
+
+Type: `object`
+
+Required: `module`, `version`, `entry`, `integrity`
+
+| Property | Type |
+| --- | --- |
+| `entry` | `string` |
+| `integrity` | `string` |
+| `module` | `string` |
+| `version` | `string` |
+
+## `FrontendModulesResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `modules` | `array[FrontendModuleEntryOut]` |
+| `signing` | `FrontendSigningOut` |
+
+## `FrontendSigningOut`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `key_id` | `string \| null` |
+| `public_key` | `object \| null` |
+| `required` | `boolean` |
+
 ## `HTTPValidationError`
 
 Type: `object`
