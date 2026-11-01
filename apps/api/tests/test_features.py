@@ -303,8 +303,9 @@ async def test_feature_unavailable_maps_to_503(post: dict[str, Any]) -> None:
     assert response.status_code == 503
     assert response.json() == {
         "type": "feature_unavailable",
-        "title": "Feature 'post.send' is unavailable: no provider here.",
+        "title": "Feature unavailable",
         "status": 503,
+        "detail": "Feature 'post.send' is unavailable: no provider here.",
         "details": {"feature": "post.send"},
     }
 

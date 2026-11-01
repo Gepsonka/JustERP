@@ -144,9 +144,7 @@ export function negotiateLanguage(
     if (entry.pseudo === true && !configured.has(candidate)) return false;
     return true;
   };
-  const cleaned = (preferences ?? [])
-    .filter((p) => p.trim() !== "")
-    .map((p) => canonicalTag(p));
+  const cleaned = (preferences ?? []).filter((p) => p.trim() !== "").map((p) => canonicalTag(p));
   for (const preference of cleaned) {
     for (const candidate of fallbackChain(preference)) {
       // Deferred tails: an English fallback appended to another language

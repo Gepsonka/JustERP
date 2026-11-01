@@ -36,6 +36,15 @@ function storedLanguage(): string | null {
   }
 }
 
+/** Tenant string merge, defensive (hermetic e2e stubs answer `/strings` with metadata). */
+function mergeOf(payload: unknown): Catalog {
+  if (payload !== null && typeof payload === "object" && "strings" in payload) {
+    const strings = (payload as { strings?: unknown }).strings;
+    if (strings !== null && typeof strings === "object") return strings as Catalog;
+  }
+  return {};
+}
+
 /** Persist the choice for the next paint (never throws). */
 function storeLanguage(language: string): void {
   try {
@@ -72,6 +81,8 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
   // After sign-in the server resolution wins (profile, tenant default,
   // Accept-Language, English); tenant string overrides layer over the
   // static catalogs. Unsigned-in (or offline) keeps the local guess.
+  // Malformed payloads never clobber the local language (hermetic e2e
+  // stubs answer every `/meta/**` route with metadata shapes).
   useEffect(() => {
     if (status !== "signed-in") return;
     let cancelled = false;
@@ -81,13 +92,15 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
       .getLanguages()
       .then(async (list) => {
         if (cancelled || requestId.current !== current) return;
-        if (list.current !== language) {
-          setLanguage(list.current);
-          storeLanguage(list.current);
+        const resolved = typeof list.current === "string" ? list.current : "";
+        if (resolved !== "" && resolved !== language) {
+          setLanguage(resolved);
+          storeLanguage(resolved);
         }
+        const stringsLanguage = resolved !== "" ? resolved : language;
         try {
-          const strings = await api.getStrings(list.current);
-          if (!cancelled && requestId.current === current) setExtra(strings.strings);
+          const strings = await api.getStrings(stringsLanguage);
+          if (!cancelled && requestId.current === current) setExtra(mergeOf(strings));
         } catch {
           if (!cancelled && requestId.current === current) setExtra({});
         }
@@ -100,30 +113,27 @@ export function I18nSetup({ children }: I18nSetupProps): JSX.Element {
     };
   }, [status, language]);
 
-  const onLanguageChange = useCallback(
-    (next: string) => {
-      setLanguage(next);
-      storeLanguage(next);
-      setExtra({});
-      // Persist per user when signed in; the sign-in page switcher only
-      // caches locally until the profile exists.
-      void getApi()
-        .updateProfile({ language: next })
-        .then(async () => {
-          try {
-            const strings = await getApi().getStrings(next);
-            setExtra(strings.strings);
-          } catch {
-            setExtra({});
-          }
-        })
-        .catch(() => {
-          // Offline: the local choice still applies; the server
-          // reconciles on the next sign-in.
-        });
-    },
-    [],
-  );
+  const onLanguageChange = useCallback((next: string) => {
+    setLanguage(next);
+    storeLanguage(next);
+    setExtra({});
+    // Persist per user when signed in; the sign-in page switcher only
+    // caches locally until the profile exists.
+    void getApi()
+      .updateProfile({ language: next })
+      .then(async () => {
+        try {
+          const strings = await getApi().getStrings(next);
+          setExtra(mergeOf(strings));
+        } catch {
+          setExtra({});
+        }
+      })
+      .catch(() => {
+        // Offline: the local choice still applies; the server
+        // reconciles on the next sign-in.
+      });
+  }, []);
 
   return (
     <I18nProvider initialLanguage={language} extra={extra} onLanguageChange={onLanguageChange}>

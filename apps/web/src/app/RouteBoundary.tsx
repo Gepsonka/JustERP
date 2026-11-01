@@ -108,10 +108,7 @@ function FallbackBody({
  */
 export function AppErrorFallback(props: ErrorBoundaryFallbackProps): JSX.Element {
   return (
-    <ErrorBoundary
-      name="app-fallback"
-      fallback={(inner) => <StaticAppErrorFallback {...inner} />}
-    >
+    <ErrorBoundary name="app-fallback" fallback={(inner) => <StaticAppErrorFallback {...inner} />}>
       <LocalizedAppErrorFallback {...props} />
     </ErrorBoundary>
   );

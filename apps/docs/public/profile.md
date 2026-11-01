@@ -10,7 +10,7 @@ only ever return and update your own membership.
 ## What you can change
 
 - **Display name** — shown across the app.
-- **Language** — a BCP-47 tag such as `en` or `de-AT`.
+- **Language** — pick from the supported languages; regional variants such as `de-AT` fall back to their base language. Your tenant admin may restrict the available list.
 - **Time zone** — an IANA name such as `Europe/Vienna`.
 - **Default company** — used as the default where a company is asked for.
 

@@ -218,7 +218,6 @@ async def fetch_string_overrides(
     )
 
 
-
 def validate_user_language(tag: str, configured: list[str] | None) -> str:
     """Canonicalize and validate a profile language against the allowed set.
 

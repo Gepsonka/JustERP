@@ -181,9 +181,7 @@ function useCrumbs(): { label: string; path: string | null }[] {
     ];
   }
   if (match === undefined)
-    return [
-      { label: t("shell.nav.home"), path: location.pathname === "/" ? null : "/" },
-    ];
+    return [{ label: t("shell.nav.home"), path: location.pathname === "/" ? null : "/" }];
   const crumbs = [
     { label: t("shell.nav.home"), path: "/" },
     { label: match.section, path: null as string | null },
@@ -396,7 +394,9 @@ export function AppShell(): JSX.Element {
               <button
                 type="button"
                 aria-label={
-                  email !== null ? t("shell.nav.user_menu_email", { email }) : t("shell.nav.user_menu")
+                  email !== null
+                    ? t("shell.nav.user_menu_email", { email })
+                    : t("shell.nav.user_menu")
                 }
                 className="ms-1 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
@@ -522,9 +522,7 @@ export function AppShell(): JSX.Element {
             className="mb-2 flex min-h-[44px] w-full items-center gap-2 rounded-md bg-sidebar-accent px-3 text-sm text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Search className="size-4 shrink-0" aria-hidden="true" />
-            <span className="flex-1 truncate text-start">
-              {t("shell.nav.search_placeholder")}
-            </span>
+            <span className="flex-1 truncate text-start">{t("shell.nav.search_placeholder")}</span>
             <kbd className="rounded-md border border-sidebar-border px-1 text-xs">⌘K</kbd>
           </button>
           {rail}

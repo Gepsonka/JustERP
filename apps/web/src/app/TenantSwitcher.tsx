@@ -140,9 +140,7 @@ export function TenantSwitcherDialog({
             <fieldset>
               <legend className="text-sm font-medium">{t("shell.nav.tenant_yours")}</legend>
               {memberships.length === 1 && (
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {t("shell.nav.tenant_only")}
-                </p>
+                <p className="mt-1 text-sm text-muted-foreground">{t("shell.nav.tenant_only")}</p>
               )}
               <RadioGroup
                 value={selected ?? ""}

@@ -22,12 +22,7 @@ import {
 } from "react";
 import { loadMessages, type Catalog } from "./catalog.js";
 import { formatMessage } from "./format.js";
-import {
-  DEFAULT_LANGUAGE,
-  findLanguage,
-  SUPPORTED_LANGUAGES,
-  type Language,
-} from "./registry.js";
+import { DEFAULT_LANGUAGE, findLanguage, SUPPORTED_LANGUAGES, type Language } from "./registry.js";
 
 export interface I18nContextValue {
   /** BCP-47 render language (`pt-BR`, `zh-Hans`, …). */
@@ -133,13 +128,10 @@ export function I18nProvider({
     document.documentElement.lang = language;
   }, [language]);
 
-  const setLanguage = useCallback(
-    (next: string) => {
-      setLanguageState(next);
-      onLanguageChangeRef.current?.(next);
-    },
-    [],
-  );
+  const setLanguage = useCallback((next: string) => {
+    setLanguageState(next);
+    onLanguageChangeRef.current?.(next);
+  }, []);
 
   const t = useCallback(
     (key: string, args?: Record<string, unknown>) =>

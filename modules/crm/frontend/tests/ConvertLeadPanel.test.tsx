@@ -62,7 +62,9 @@ describe("ConvertLeadPanel", () => {
   it("renders nothing for other entities", () => {
     allowFeature();
     mockFetch(() => LEAD);
-    const { container } = renderPanel(<ConvertLeadPanel entity="crm.Customer" documentId="lead-1" />);
+    const { container } = renderPanel(
+      <ConvertLeadPanel entity="crm.Customer" documentId="lead-1" />,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 

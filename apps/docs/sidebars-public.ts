@@ -7,6 +7,7 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "working-with-documents" },
     { type: "doc", id: "import-export" },
     { type: "doc", id: "profile" },
+    { type: "doc", id: "translations" },
     {
       type: "category",
       label: "Administration",
@@ -18,6 +19,7 @@ const sidebars: SidebarsConfig = {
         "administration/workflows",
         "administration/permissions",
         "administration/users-and-invitations",
+        "administration/languages",
         "administration/modules",
         "administration/naming-and-audit",
         "administration/webhooks",
@@ -41,7 +43,13 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Module authoring",
       link: { type: "doc", id: "authoring/index" },
-      items: ["authoring/index", "authoring/definition", "authoring/features", "authoring/ledgers"],
+      items: [
+        "authoring/index",
+        "authoring/definition",
+        "authoring/features",
+        "authoring/ledgers",
+        "authoring/translations",
+      ],
     },
     {
       type: "category",

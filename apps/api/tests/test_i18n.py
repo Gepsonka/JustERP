@@ -11,7 +11,6 @@ validation against the tenant allowed set. Scratch tenants plus the
 from __future__ import annotations
 
 import os
-import uuid
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
@@ -25,7 +24,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from scratch import delete_widget_rows, disable_modules, drop_widget, enable_modules, ensure_widget
-from test_customization import _admin, _make_member
+from test_customization import _make_member
 
 ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
@@ -60,9 +59,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 "DELETE FROM meta.customization WHERE target = $1 OR target LIKE $1 || '.%'",
                 ENTITY,
             )
-            await admin.execute(
-                "DELETE FROM meta.customization WHERE kind = 'string_override'"
-            )
+            await admin.execute("DELETE FROM meta.customization WHERE kind = 'string_override'")
             await admin.execute(
                 "UPDATE core.tenant SET default_language = 'en', allowed_languages = NULL"
                 " WHERE id = $1 OR id = $2",
@@ -130,9 +127,9 @@ async def test_languages_endpoint_lists_registry_and_resolves(
     german = next(entry for entry in body["languages"] if entry["code"] == "de")
     assert german["name"] == "Deutsch"
     assert german["direction"] == "ltr"
-    assert next(entry for entry in body["languages"] if entry["code"] == "ar-XB")[
-        "direction"
-    ] == "rtl"
+    assert (
+        next(entry for entry in body["languages"] if entry["code"] == "ar-XB")["direction"] == "rtl"
+    )
     assert body["default_language"] is None
     assert body["allowed_languages"] == ["en", "es", "fr", "de", "pt-BR", "zh-Hans", "ja"]
     # No user language and no tenant default: Accept-Language applies.
@@ -279,7 +276,9 @@ async def test_tenant_string_override_wins_for_one_tenant(seed: dict[str, Any]) 
     assert en_fields["widget_name"] == "Widget name"
     # …and the other tenant is unaffected (isolation).
     app_b = _app_for(seed["tenant_b"])
-    other = await _request(app_b, "GET", f"/api/v1/meta/{ENTITY}", headers={"Accept-Language": "de"})
+    other = await _request(
+        app_b, "GET", f"/api/v1/meta/{ENTITY}", headers={"Accept-Language": "de"}
+    )
     other_fields = {item["name"]: item["label"] for item in other.json()["fields"]}
     assert other_fields["widget_name"] == "Widget name"
 
@@ -324,7 +323,9 @@ async def test_profile_language_validated_against_allowed(seed: dict[str, Any]) 
     assert variant.json()["language"] == "de-AT"
     # Anything outside the allowed set is rejected, pseudo-locales too
     # unless the tenant explicitly allows them.
-    assert (await _request(app, "PATCH", "/api/v1/profile", json={"language": "fr"})).status_code == 400
+    assert (
+        await _request(app, "PATCH", "/api/v1/profile", json={"language": "fr"})
+    ).status_code == 400
     assert (
         await _request(app, "PATCH", "/api/v1/profile", json={"language": "en-XA"})
     ).status_code == 400

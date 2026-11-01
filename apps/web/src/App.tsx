@@ -257,7 +257,14 @@ export function AppRoutes(): JSX.Element {
           />
         ))}
       </Route>
-      <Route path="*" element={<RouteBoundary name="route:not-found"><NotFoundPage /></RouteBoundary>} />
+      <Route
+        path="*"
+        element={
+          <RouteBoundary name="route:not-found">
+            <NotFoundPage />
+          </RouteBoundary>
+        }
+      />
     </Routes>
   );
 }

@@ -63,9 +63,9 @@ describe("language registry", () => {
 
   it("resolves user, tenant default, Accept-Language, then English", () => {
     expect(resolveLanguage({ userLanguage: "de", tenantDefault: "fr" })).toBe("de");
-    expect(
-      resolveLanguage({ userLanguage: "ja", tenantDefault: "fr", allowed: ["fr"] }),
-    ).toBe("fr");
+    expect(resolveLanguage({ userLanguage: "ja", tenantDefault: "fr", allowed: ["fr"] })).toBe(
+      "fr",
+    );
     expect(resolveLanguage({ acceptLanguage: "de-DE,de;q=0.9" })).toBe("de");
     expect(resolveLanguage({})).toBe("en");
   });

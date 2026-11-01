@@ -71,10 +71,7 @@
       "type": "string"
     },
     "auto_install": {
-      "type": [
-        "boolean",
-        "array"
-      ],
+      "type": ["boolean", "array"],
       "items": {
         "type": "string"
       },
@@ -124,20 +121,13 @@
           },
           "fallback": {
             "type": "string",
-            "enum": [
-              "skip",
-              "log",
-              "error"
-            ]
+            "enum": ["skip", "log", "error"]
           },
           "reason": {
             "type": "string"
           }
         },
-        "required": [
-          "feature",
-          "fallback"
-        ],
+        "required": ["feature", "fallback"],
         "additionalProperties": false
       }
     },
@@ -163,10 +153,7 @@
     },
     "trust": {
       "type": "string",
-      "enum": [
-        "first_party",
-        "remote"
-      ]
+      "enum": ["first_party", "remote"]
     },
     "navigation": {
       "type": "array",
@@ -190,19 +177,13 @@
             "type": "string"
           }
         },
-        "required": [
-          "label"
-        ],
+        "required": ["label"],
         "anyOf": [
           {
-            "required": [
-              "entity"
-            ]
+            "required": ["entity"]
           },
           {
-            "required": [
-              "path"
-            ]
+            "required": ["path"]
           }
         ],
         "additionalProperties": false
@@ -219,9 +200,6 @@
       "description": "Stable top-level API prefix (ARCHITECTURE.md 9.11, issue #222; ticket #221 formalizes it with collision checks and per-module snapshots). The module's routers mount here in addition to /api/v1/m/<module>."
     }
   },
-  "required": [
-    "name",
-    "version"
-  ],
+  "required": ["name", "version"],
   "additionalProperties": true
 }

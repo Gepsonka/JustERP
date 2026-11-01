@@ -390,6 +390,34 @@ Required: `id`, `operation`, `module`, `state`
 
 Type: `string | integer | number | boolean | array[JsonValue] | object | null`
 
+## `LanguageListOut`
+
+Type: `object`
+
+Required: `languages`, `default_language`, `allowed_languages`, `current`
+
+| Property | Type |
+| --- | --- |
+| `allowed_languages` | `array[string]` |
+| `current` | `string` |
+| `default_language` | `string \| null` |
+| `languages` | `array[LanguageOut]` |
+
+## `LanguageOut`
+
+Type: `object`
+
+Required: `code`, `name`, `english_name`, `direction`
+
+| Property | Type |
+| --- | --- |
+| `beta` | `boolean` |
+| `code` | `string` |
+| `direction` | `string` |
+| `english_name` | `string` |
+| `name` | `string` |
+| `pseudo` | `boolean` |
+
 ## `LedgerConfig`
 
 Type: `object`
@@ -813,6 +841,42 @@ Required: `item`, `qty`
 | `qty` | `string` |
 | `warehouse` | `string \| null` |
 
+## `StringOverrideCreate`
+
+Type: `object`
+
+Required: `target`, `language`, `value`
+
+| Property | Type |
+| --- | --- |
+| `language` | `string` |
+| `target` | `string` |
+| `value` | `string` |
+
+## `StringOverrideResponse`
+
+Type: `object`
+
+Required: `id`, `target`, `language`, `value`
+
+| Property | Type |
+| --- | --- |
+| `id` | `string (uuid)` |
+| `language` | `string` |
+| `target` | `string` |
+| `value` | `string` |
+
+## `StringsOut`
+
+Type: `object`
+
+Required: `language`, `strings`
+
+| Property | Type |
+| --- | --- |
+| `language` | `string` |
+| `strings` | `object` |
+
 ## `SubscriptionCreate`
 
 Type: `object`
@@ -877,6 +941,20 @@ Required: `slug`, `name`, `status`
 | `slug` | `string` |
 | `status` | `string` |
 | `users` | `integer` |
+
+## `TenantLanguageOut`
+
+Type: `object`
+
+Required: `id`, `name`, `slug`, `default_language`, `allowed_languages`
+
+| Property | Type |
+| --- | --- |
+| `allowed_languages` | `array[string] \| null` |
+| `default_language` | `string \| null` |
+| `id` | `string (uuid)` |
+| `name` | `string` |
+| `slug` | `string` |
 
 ## `TenantMembership`
 
@@ -1016,6 +1094,15 @@ Type: `object`
 | `display_name` | `string \| null` |
 | `language` | `string \| null` |
 | `time_zone` | `string \| null` |
+
+## `UpdateTenantLanguageIn`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `allowed_languages` | `array[string] \| null` |
+| `default_language` | `string \| null` |
 
 ## `UpdateUserIn`
 

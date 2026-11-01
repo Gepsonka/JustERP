@@ -1,7 +1,12 @@
 import { useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
-import { useIsTenantAdmin, useI18n, useUiStore, type FrontendNavigationEntry } from "@justerp/engine";
+import {
+  useIsTenantAdmin,
+  useI18n,
+  useUiStore,
+  type FrontendNavigationEntry,
+} from "@justerp/engine";
 import {
   CommandDialog,
   CommandEmpty,

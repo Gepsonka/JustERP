@@ -1,8 +1,4 @@
-import {
-  defineFrontendModule,
-  registerModuleCatalogs,
-  type CatalogLoader,
-} from "@justerp/engine";
+import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
 import { convertLead } from "./convertApi.js";
 import { ConvertLeadPanel } from "./ConvertLeadPanel.js";
 

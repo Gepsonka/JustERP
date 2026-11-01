@@ -576,9 +576,7 @@ async def patch_document(
     if isinstance(expected, bool) or not isinstance(expected, int):
         raise errors.ValidationError(
             f"PATCH {entity_key} needs an integer 'version'",
-            field_errors=[
-                {"field": "version", "code": "invalid", "message": "must be an integer"}
-            ],
+            field_errors=[{"field": "version", "code": "invalid", "message": "must be an integer"}],
             code="invalid",
         )
     _check_entity_key(entity_key)

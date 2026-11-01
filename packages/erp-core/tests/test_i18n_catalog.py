@@ -141,7 +141,9 @@ def test_resolve_label_prefers_overrides_then_catalogs_then_default() -> None:
 
 
 def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
-    document = {
+    from typing import Any
+
+    document: dict[str, Any] = {
         "key": "crm.Customer",
         "label": "Customer",
         "fields": [

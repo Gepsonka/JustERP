@@ -186,8 +186,7 @@ def validate_write_values(
     denied = sorted(k for k in body if k in spec.read_only and k not in exclude)
     problems = [{"field": k, "code": "invalid", "message": f"unknown field {k!r}"} for k in unknown]
     problems += [
-        {"field": k, "code": "invalid", "message": f"field {k!r} is read-only"}
-        for k in denied
+        {"field": k, "code": "invalid", "message": f"field {k!r} is read-only"} for k in denied
     ]
     if problems:
         raise errors.ValidationError(

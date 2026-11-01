@@ -51,7 +51,9 @@ describe("shared message-format vectors", () => {
 
   for (const vector of errors) {
     it(`throws like Python: ${vector.id}`, () => {
-      expect(() => formatMessage(vector.pattern, vector.locale ?? "en", vector.args ?? {})).toThrow();
+      expect(() =>
+        formatMessage(vector.pattern, vector.locale ?? "en", vector.args ?? {}),
+      ).toThrow();
     });
   }
 });

@@ -43,9 +43,7 @@ def test_pseudo_catalogs_are_fresh() -> None:
 def test_hardcoded_scanner_flags_rendered_text(tmp_path: Path) -> None:
     component = tmp_path / "Widget.tsx"
     component.write_text(
-        "export function W(): JSX.Element {\n"
-        "  return <p>Hello there</p>;\n"
-        "}\n",
+        "export function W(): JSX.Element {\n  return <p>Hello there</p>;\n}\n",
         encoding="utf-8",
     )
     findings = hardcoded_strings(component)
@@ -58,7 +56,7 @@ def test_hardcoded_scanner_skips_code_and_symbols(tmp_path: Path) -> None:
         "const t = (s: string): string => s;\n"
         "export function W(): JSX.Element {\n"
         "  return (\n"
-        '    <button type=\"button\" aria-label={t(\"shell.nav.search\")}>\n'
+        '    <button type="button" aria-label={t("shell.nav.search")}>\n'
         "      <kbd>⌘K</kbd>\n"
         "    </button>\n"
         "  );\n"

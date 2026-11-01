@@ -177,8 +177,7 @@ def _validate_string_override(payload: Any, *, source: str) -> dict[str, Any]:
     if not isinstance(value, str) or not value.strip() or len(value) > 2000:
         raise _fail(
             source,
-            "string_override needs 'value' to be a non-empty string"
-            " (max 2000 chars)",
+            "string_override needs 'value' to be a non-empty string (max 2000 chars)",
             field_name="value",
         )
     return {"language": canonical_tag(language), "value": value}

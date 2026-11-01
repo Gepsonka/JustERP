@@ -470,7 +470,7 @@ async def test_platform_concurrent_operation_is_refused(platform_env: dict[str, 
                 _platform_app(), "POST", "/api/v1/platform/modules/plat_gadget/install", json={}
             )
             assert response.status_code == 409, response.text
-            assert "already running" in response.json()["title"]
+            assert "already running" in response.json()["detail"]
         finally:
             await admin.execute("DELETE FROM core.platform_job WHERE state = 'queued'")
     finally:

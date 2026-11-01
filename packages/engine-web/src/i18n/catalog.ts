@@ -60,7 +60,10 @@ function unwrap(raw: { default: Catalog } | Catalog): Catalog {
  * to its best message; unknown keys stay absent (the caller falls back
  * to the key itself).
  */
-export async function loadMessages(language: string, modules?: readonly string[]): Promise<Catalog> {
+export async function loadMessages(
+  language: string,
+  modules?: readonly string[],
+): Promise<Catalog> {
   const merged: Catalog = {};
   // Least specific first, so specific tags overwrite.
   for (const candidate of [...fallbackChain(language)].reverse()) {

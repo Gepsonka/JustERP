@@ -40,14 +40,22 @@ export function formatMessage(pattern: string, locale: string, args?: FormatArgs
 export type DateStyle = "short" | "medium" | "long" | "full";
 
 /** Format a date (`Intl.DateTimeFormat(locale, { dateStyle })`). */
-export function formatDate(value: Date | string, locale: string, style: DateStyle = "medium"): string {
+export function formatDate(
+  value: Date | string,
+  locale: string,
+  style: DateStyle = "medium",
+): string {
   return new Intl.DateTimeFormat(locale, { dateStyle: style, timeZone: "UTC" }).format(
     toDate(value),
   );
 }
 
 /** Format a time of day (`Intl` `timeStyle`, UTC unless the value carries a zone). */
-export function formatTime(value: Date | string, locale: string, style: DateStyle = "short"): string {
+export function formatTime(
+  value: Date | string,
+  locale: string,
+  style: DateStyle = "short",
+): string {
   return new Intl.DateTimeFormat(locale, { timeStyle: style, timeZone: "UTC" }).format(
     toDate(value),
   );
@@ -119,10 +127,7 @@ function readQuoted(pattern: string, index: number): { text: string; next: numbe
  * returns the head text (with the default style injected when bare) and
  * the offset after the head. Anything else returns null.
  */
-function readArgumentHead(
-  pattern: string,
-  index: number,
-): { head: string; next: number } | null {
+function readArgumentHead(pattern: string, index: number): { head: string; next: number } | null {
   const rest = pattern.slice(index);
   const match = /^\{(\s*[\w$.]+\s*,\s*)(date|time)\b/.exec(rest);
   if (match === null) return null;
