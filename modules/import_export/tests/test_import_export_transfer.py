@@ -28,13 +28,13 @@ import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.module_routers import clear_module_enabled_cache
 from erp_api.registries import EngineRegistries
-from erp_import_export import limits, mapping, parse
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_import_export import limits, mapping, parse
 from fastapi import FastAPI
 from scratch import drop_widget, ensure_widget
 
@@ -155,7 +155,8 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             )
             for tenant in (tenant_a, tenant_b):
                 await admin.execute(
-                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'import_export'",
+                    "DELETE FROM meta.tenant_module"
+                    " WHERE tenant_id = $1 AND module = 'import_export'",
                     tenant["tenant_id"],
                 )
                 for table in (

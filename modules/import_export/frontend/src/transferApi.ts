@@ -257,7 +257,10 @@ export function downloadImportErrors(entity: string, jobId: string): Promise<Dow
  * `columns` defaults to the list columns; `filters`/`order_by` carry the
  * list's current state. Reads respect the list's permission checks.
  */
-export function startExport(entity: string, options?: StartExportOptions): Promise<StartExportResult> {
+export function startExport(
+  entity: string,
+  options?: StartExportOptions,
+): Promise<StartExportResult> {
   return request<StartExportResult>(`/export/${entity}`, {
     method: "POST",
     body: JSON.stringify({

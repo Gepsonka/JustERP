@@ -18,6 +18,7 @@ members = [
     "erp-worker",
     "justerp",
     "justerp-module-crm",
+    "justerp-module-import-export",
     "justerp-module-inventory",
     "justerp-module-masterdata",
     "justerp-module-printing",
@@ -607,7 +608,6 @@ dependencies = [
     { name = "fastapi" },
     { name = "jinja2" },
     { name = "jsonschema" },
-    { name = "openpyxl" },
     { name = "pydantic-settings" },
     { name = "uvicorn", extra = ["standard"] },
 ]
@@ -627,7 +627,6 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
     { name = "jinja2", specifier = ">=3.1" },
     { name = "jsonschema", specifier = ">=4.26.0" },
-    { name = "openpyxl", specifier = ">=3.1.5" },
     { name = "pydantic-settings", specifier = ">=2.5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.30" },
 ]
@@ -1281,6 +1280,17 @@ dev = [{ name = "pip-audit", specifier = ">=2.10" }]
 name = "justerp-module-crm"
 version = "0.1.0"
 source = { editable = "modules/crm" }
+
+[[package]]
+name = "justerp-module-import-export"
+version = "0.1.0"
+source = { editable = "modules/import_export" }
+dependencies = [
+    { name = "openpyxl" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "openpyxl", specifier = ">=3.1.5" }]
 
 [[package]]
 name = "justerp-module-inventory"

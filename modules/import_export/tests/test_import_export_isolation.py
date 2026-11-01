@@ -46,16 +46,12 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "POST /api/v1/import_export/import/{entity}/{job_id}/run": (
         "test_transfer_jobs_are_tenant_scoped",
     ),
-    "GET /api/v1/import_export/import/{entity}/{job_id}": (
-        "test_transfer_jobs_are_tenant_scoped",
-    ),
+    "GET /api/v1/import_export/import/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
     "GET /api/v1/import_export/import/{entity}/{job_id}/errors": (
         "test_transfer_jobs_are_tenant_scoped",
     ),
     "POST /api/v1/import_export/export/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
-    "GET /api/v1/import_export/export/{entity}/{job_id}": (
-        "test_transfer_jobs_are_tenant_scoped",
-    ),
+    "GET /api/v1/import_export/export/{entity}/{job_id}": ("test_transfer_jobs_are_tenant_scoped",),
     "GET /api/v1/import_export/export/{entity}/{job_id}/download": (
         "test_transfer_jobs_are_tenant_scoped",
     ),
@@ -189,7 +185,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                 await admin.execute(
                     "DELETE FROM core.user_role WHERE tenant_id = $1", tenant["tenant_id"]
                 )
-                await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"])
+                await admin.execute(
+                    "DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"]
+                )
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant["user_id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant["user_id"])

@@ -5,7 +5,6 @@ const sidebars: SidebarsConfig = {
     { type: "doc", id: "index" },
     { type: "doc", id: "getting-started" },
     { type: "doc", id: "working-with-documents" },
-    { type: "doc", id: "import-export" },
     { type: "doc", id: "profile" },
     {
       type: "category",
@@ -34,6 +33,7 @@ const sidebars: SidebarsConfig = {
         "modules/masterdata",
         "modules/inventory",
         "modules/printing",
+        "modules/import-export",
         "modules/optional-modules",
       ],
     },

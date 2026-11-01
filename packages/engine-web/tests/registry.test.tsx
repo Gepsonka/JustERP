@@ -220,10 +220,10 @@ describe("slots", () => {
       }),
     );
 
-    // Exact matches come first, then the generic contribution.
+    // Module registration order dominates; exact and generic both apply.
     expect(registry.getSlot("crm.Customer.list.toolbar")).toEqual([
-      { module: "specific", component: SidebarA },
       { module: "transfers", component: SidebarB },
+      { module: "specific", component: SidebarA },
     ]);
     expect(registry.getSlot("sales.SalesOrder.list.toolbar")).toEqual([
       { module: "transfers", component: SidebarB },

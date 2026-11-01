@@ -1,11 +1,18 @@
 ---
 title: Importing and exporting
+sidebar_position: 4
 ---
 
 Bulk data moves in and out through the same path as the API: every
 imported row runs the entity's validation, permission checks, naming and
 hooks exactly as if it had been typed into a form. Exports contain
 exactly what the list would show you — no more.
+
+Import and export ship in the optional `import_export` module
+(`standard` includes it; `minimal` has no Import or Export buttons and
+no transfer endpoints). A tenant that has not enabled the module sees
+neither the buttons nor the API below — both answer `404` exactly like
+an unknown path.
 
 ## Exporting a list
 
@@ -67,11 +74,15 @@ upload, JSON for the run/export calls):
 
 ```bash
 curl -H "Authorization: Bearer $TOKEN" -F file=@customers.csv \
-  http://localhost:8000/api/v1/import/crm.Customer
+  http://localhost:8000/api/v1/import_export/import/crm.Customer
 curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"column_mapping": {"Customer name": "customer_name"}, "mode": "create"}' \
-  http://localhost:8000/api/v1/import/crm.Customer/<job_id>/run
+  http://localhost:8000/api/v1/import_export/import/crm.Customer/<job_id>/run
 curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"columns": ["customer_name", "email"], "format": "csv"}' \
-  http://localhost:8000/api/v1/export/crm.Customer
+  http://localhost:8000/api/v1/import_export/export/crm.Customer
 ```
+
+The previous kernel paths `/api/v1/import/...` and `/api/v1/export/...`
+moved under `/api/v1/import_export/...` when the feature became the
+`import_export` module (issue #223).

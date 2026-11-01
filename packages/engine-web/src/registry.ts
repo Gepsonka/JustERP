@@ -24,7 +24,8 @@ export const STANDARD_SLOT_NAMES: readonly string[] = [
 ];
 
 const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
-const ENTITY_SLOT_SUFFIX = "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
+const ENTITY_SLOT_SUFFIX =
+  "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
 const ENTITY_SLOT_PATTERN = new RegExp(`^${ENTITY_KEY_PATTERN}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 const TEMPLATE_SLOT_PATTERN = new RegExp(`^\\{entity\\}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 
@@ -306,7 +307,7 @@ export class FrontendRegistry {
   /**
    * Slot contributions for `name`, in module registration order.
    * Generic `{entity}.*` contributions (e.g. `{entity}.list.toolbar`)
-   * apply to every entity's matching region, after exact matches.
+   * apply to every entity's matching region alongside exact matches.
    */
   getSlot(name: string): SlotEntry[] {
     const entries: SlotEntry[] = [];

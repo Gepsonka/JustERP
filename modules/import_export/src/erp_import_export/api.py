@@ -21,15 +21,15 @@ import json
 from typing import Annotated
 from uuid import UUID
 
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.common import _json_body
+from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
-from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.common import _json_body
-from erp_api.resource.compiled import EngineHandle
 from erp_import_export import limits, service, tables
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``

@@ -98,7 +98,7 @@ including SVG, is refused for `image` fields.
 
 ### Importability
 
-Import (`POST /api/v1/import/{entity}`) accepts any field the write
+Import (`POST /api/v1/import_export/import/{entity}`, issue #223) accepts any field the write
 path accepts, with the file value coerced from text: numbers, `check`,
 dates and times parse from their usual written forms, `select` values
 must be one of the field's `choices`, `link` values look up the target by
