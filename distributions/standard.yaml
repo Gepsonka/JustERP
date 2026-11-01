@@ -21,4 +21,5 @@ modules:
   - name: import_export
     source: builtin
   - name: config_as_code
+  - name: notifications
     source: builtin

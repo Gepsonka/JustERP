@@ -71,6 +71,8 @@ standard regions (`packages/engine-web/src/registry.ts`,
   `{Entity}.form.footer`, `{Entity}.form.tab:{tabId}`
 - `{Entity}.list.toolbar`, `{Entity}.list.row_actions`
 - `app.dashboard.widgets`, `app.navbar.right`
+- `app.header.actions` (the shell header, for example the notifications bell) and `app.mobile.tabs`
+  (the bottom bar on narrow screens); an empty slot renders nothing
 
 A contribution keyed by the `{entity}.*` template (for example
 `{entity}.list.toolbar`) serves every entity's matching region without

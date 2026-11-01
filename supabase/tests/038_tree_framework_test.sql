@@ -28,27 +28,27 @@ select ok(
 
 -- Scratch tree table (rolled back): neutral nodes, never a business
 -- entity. Mirrors what the metadata sync wires for `tree` entities.
-create schema t37;
-select core.create_entity_table('t37', 'node', false);
-alter table t37.node add column parent uuid;
-select core.apply_tree_standards('t37', 'node', 'parent', 3);
+create schema t38;
+select core.create_entity_table('t38', 'node', false);
+alter table t38.node add column parent uuid;
+select core.apply_tree_standards('t38', 'node', 'parent', 3);
 
-select has_trigger('t37', 'node', 'tree_integrity',
+select has_trigger('t38', 'node', 'tree_integrity',
   'tree table carries the tree_integrity trigger');
-select has_index('t37', 'node', 'ix_node_parent',
+select has_index('t38', 'node', 'ix_node_parent',
   'tree table has the (tenant_id, parent) index');
 select is(
   (select indexdef from pg_indexes
-    where schemaname = 't37' and tablename = 'node' and indexname = 'ix_node_parent'),
-  'CREATE INDEX ix_node_parent ON t37.node USING btree (tenant_id, parent)',
+    where schemaname = 't38' and tablename = 'node' and indexname = 'ix_node_parent'),
+  'CREATE INDEX ix_node_parent ON t38.node USING btree (tenant_id, parent)',
   'tree index leads with tenant_id on the parent column');
 
 -- Bad wiring fails fast instead of installing a broken trigger.
 select throws_ok(
-  $$select core.apply_tree_standards('t37', 'node', 'name', 3)$$,
+  $$select core.apply_tree_standards('t38', 'node', 'name', 3)$$,
   'P0001', null, 'a non-uuid parent column is refused');
 select throws_ok(
-  $$select core.apply_tree_standards('t37', 'node', 'parent', 0)$$,
+  $$select core.apply_tree_standards('t38', 'node', 'parent', 0)$$,
   'P0001', null, 'a max depth below 1 is refused');
 
 -- RLS as the engine role, like the API path.
@@ -58,59 +58,59 @@ select set_config('app.tenant_id', '00000000-0000-0000-0000-00000000003c', true)
 select set_config('app.user_id', '00000000-0000-0000-0000-00000000003d', true);
 
 -- Roots and children insert; bumping an unrelated column stays open.
-insert into t37.node (id, tenant_id, name, parent)
+insert into t38.node (id, tenant_id, name, parent)
   values ('aaaaaaaa-0000-0000-0000-000000000001', '00000000-0000-0000-0000-00000000003c',
     'T37-ROOT', null);
-insert into t37.node (id, tenant_id, name, parent)
+insert into t38.node (id, tenant_id, name, parent)
   values ('aaaaaaaa-0000-0000-0000-000000000002', '00000000-0000-0000-0000-00000000003c',
     'T37-A', 'aaaaaaaa-0000-0000-0000-000000000001');
 select is(
-  (select count(*)::int from t37.node
+  (select count(*)::int from t38.node
     where tenant_id = '00000000-0000-0000-0000-00000000003c'), 2,
   'engine role can insert roots and children');
-update t37.node set name = 'T37-A2'
+update t38.node set name = 'T37-A2'
   where id = 'aaaaaaaa-0000-0000-0000-000000000002';
 select is(
-  (select name from t37.node where id = 'aaaaaaaa-0000-0000-0000-000000000002'),
+  (select name from t38.node where id = 'aaaaaaaa-0000-0000-0000-000000000002'),
   'T37-A2', 'updating a non-parent column stays open');
 
 -- Self parent, missing parent and foreign-tenant parent are refused.
 select throws_ok(
-  $$insert into t37.node (id, tenant_id, name, parent)
+  $$insert into t38.node (id, tenant_id, name, parent)
       values ('aaaaaaaa-0000-0000-0000-000000000009', '00000000-0000-0000-0000-00000000003c',
         'T37-SELF', 'aaaaaaaa-0000-0000-0000-000000000009')$$,
   'P0001', null, 'a node cannot be its own parent');
 select throws_ok(
-  $$insert into t37.node (id, tenant_id, name, parent)
+  $$insert into t38.node (id, tenant_id, name, parent)
       values ('aaaaaaaa-0000-0000-0000-000000000009', '00000000-0000-0000-0000-00000000003c',
         'T37-GHOST', 'aaaaaaaa-0000-0000-0000-0000000000ff')$$,
   'P0001', null, 'a missing parent is refused');
 select throws_ok(
-  $$insert into t37.node (id, tenant_id, name, parent)
+  $$insert into t38.node (id, tenant_id, name, parent)
       values ('bbbbbbbb-0000-0000-0000-000000000001', 'bbbbbbbb-0000-0000-0000-000000000002',
         'T37-X', 'aaaaaaaa-0000-0000-0000-000000000001')$$,
   'P0001', null, 'a parent from another tenant is refused');
 
 -- A cycle through a move is refused: B sits below A, so A cannot move below B.
-insert into t37.node (id, tenant_id, name, parent)
+insert into t38.node (id, tenant_id, name, parent)
   values ('aaaaaaaa-0000-0000-0000-000000000003', '00000000-0000-0000-0000-00000000003c',
     'T37-B', 'aaaaaaaa-0000-0000-0000-000000000002');
 select throws_ok(
-  $$update t37.node set parent = 'aaaaaaaa-0000-0000-0000-000000000003'
+  $$update t38.node set parent = 'aaaaaaaa-0000-0000-0000-000000000003'
       where id = 'aaaaaaaa-0000-0000-0000-000000000002'$$,
   'P0001', null, 'moving A below its own descendant B is refused as a cycle');
 
 -- Depth beyond the limit (3) is refused: root/A/B already fill it.
 -- Moving B back to the root is open.
 select throws_ok(
-  $$insert into t37.node (id, tenant_id, name, parent)
+  $$insert into t38.node (id, tenant_id, name, parent)
       values ('aaaaaaaa-0000-0000-0000-000000000004', '00000000-0000-0000-0000-00000000003c',
         'T37-DEEP', 'aaaaaaaa-0000-0000-0000-000000000003')$$,
   'P0001', null, 'a fourth level past max_depth 3 is refused');
-update t37.node set parent = null
+update t38.node set parent = null
   where id = 'aaaaaaaa-0000-0000-0000-000000000003';
 select is(
-  (select parent from t37.node where id = 'aaaaaaaa-0000-0000-0000-000000000003'),
+  (select parent from t38.node where id = 'aaaaaaaa-0000-0000-0000-000000000003'),
   null, 'moving a node back to the root stays open');
 
 select * from finish();

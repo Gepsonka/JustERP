@@ -22,6 +22,7 @@ const sidebars: SidebarsConfig = {
         "administration/modules",
         "administration/naming-and-audit",
         "administration/webhooks",
+        "administration/notifications",
       ],
     },
     {
@@ -36,6 +37,7 @@ const sidebars: SidebarsConfig = {
         "modules/import-export",
         "modules/config-as-code",
         "modules/config-format",
+        "modules/notifications",
         "modules/optional-modules",
       ],
     },
