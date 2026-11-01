@@ -17,6 +17,7 @@ members = [
   "modules/inventory",
   "modules/masterdata",
   "modules/printing",
+  "modules/purchasing",
   "modules/sales",
   "modules/webhooks",
   "modules/import_export",
