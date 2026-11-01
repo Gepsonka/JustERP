@@ -67,7 +67,7 @@ select has_index('printing', 'print_job', 'uq_print_job_idempotent', 'job idempo
 -- Constraint behaviour (statement level: no engine role needed)
 select throws_ok(
   $$insert into printing.print_format (tenant_id, name, entity_key, title, template, paper_size)
-     values ('00000000-0000-0000-0000-00000000000a', 'X-1', 'crm.Customer', 'Bad', 'x', 'A3')$$,
+     values ('00000000-0000-0000-0000-00000000000a', 'X-1', 'crm.Customer', 'Bad', 'x', 'Tabloid')$$,
   '23514'::char(5), null::text, 'unknown paper sizes are rejected');
 select throws_ok(
   $$insert into printing.print_format (tenant_id, name, entity_key, title, template, orientation)

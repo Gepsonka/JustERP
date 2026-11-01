@@ -22,8 +22,16 @@ layout:
           - field: { id: f_margin_bottom, field: margin_bottom_mm }
           - field: { id: f_margin_left, field: margin_left_mm }
           - field: { id: f_margin_right, field: margin_right_mm }
+      - section: { id: sec_page, label: Page setup, columns: 2 }
+        children:
+          - field: { id: f_custom_width, field: custom_width_mm }
+          - field: { id: f_custom_height, field: custom_height_mm }
+          - field: { id: f_show_numbers, field: show_page_numbers }
+          - field: { id: f_show_watermark, field: show_watermark }
       - section: { id: sec_template, label: Template }
         children:
           - field: { id: f_template, field: template }
           - field: { id: f_header_html, field: header_html }
           - field: { id: f_footer_html, field: footer_html }
+          - field: { id: f_header_first, field: header_first_page_html }
+          - field: { id: f_footer_first, field: footer_first_page_html }

@@ -68,11 +68,13 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
     for entity_key, title, template, header, footer in DEFAULT_FORMATS:
         if entity_key not in available or (entity_key, title) in have:
             continue
-        await connection.execute(
+        row = await connection.fetchrow(
             "INSERT INTO printing.print_format"
             " (tenant_id, name, entity_key, title, template, header_html, footer_html,"
             "  paper_size, orientation, is_default, disabled, is_system, template_version)"
-            " VALUES ($1, $2, $3, $4, $5, $6, $7, 'A4', 'portrait', true, false, true, 1)",
+            " VALUES ($1, $2, $3, $4, $5, $6, $7, 'A4', 'portrait', true, false, true, 1)"
+            " RETURNING id, entity_key, title, template, header_html, footer_html,"
+            " paper_size, orientation, template_version",
             tenant_id,
             f"SYS-{entity_key}-{title}",
             entity_key,
@@ -80,6 +82,26 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
             template,
             header,
             footer,
+        )
+        assert row is not None
+        # Pin version 1 so upgrades and renders share the same history shape
+        # as tenant formats (slice 1: every save is a version).
+        await connection.execute(
+            "INSERT INTO printing.print_format_version"
+            " (tenant_id, name, format_id, version_number, entity_key, title,"
+            "  template, header_html, footer_html, paper_size, orientation)"
+            " VALUES ($1, $2, $3, 1, $4, $5, $6, $7, $8, $9, $10)"
+            " ON CONFLICT DO NOTHING",
+            tenant_id,
+            f"SYSVER-{entity_key}-{title}",
+            row["id"],
+            entity_key,
+            title,
+            template,
+            header,
+            footer,
+            "A4",
+            "portrait",
         )
         inserted.append(title)
     return inserted

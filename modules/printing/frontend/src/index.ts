@@ -1,17 +1,24 @@
 import { defineFrontendModule } from "@justerp/engine";
+import { PrintBatchButton } from "./PrintBatchButton.js";
 import { PrintFormatEditor } from "./PrintFormatEditor.js";
 import { PrintFormatList } from "./PrintFormatList.js";
 import { PrintButton } from "./PrintButton.js";
+import { PrintLogList } from "./PrintLogList.js";
 
+export { PrintBatchButton } from "./PrintBatchButton.js";
 export { PrintButton } from "./PrintButton.js";
 export { PrintFormatEditor } from "./PrintFormatEditor.js";
 export { PrintFormatList } from "./PrintFormatList.js";
+export { PrintLogList } from "./PrintLogList.js";
 export { createPrintingClient, PrintingApiError } from "./printingApi.js";
 export type {
   FormatField,
+  FormatVersion,
+  PrintBatch,
   PrintFormat,
   PrintFormatPatch,
   PrintJob,
+  PrintLog,
   PreviewResult,
 } from "./printingApi.js";
 
@@ -33,6 +40,11 @@ export default defineFrontendModule({
       >,
       permission: "printing.PrintFormat:read",
     },
+    {
+      path: "/printing/logs",
+      component: PrintLogList as unknown as import("react").ComponentType<Record<string, unknown>>,
+      permission: "printing.PrintFormat:write",
+    },
   ],
 
   actions: [],
@@ -43,6 +55,12 @@ export default defineFrontendModule({
       label: "Print Formats",
       path: "/printing/formats",
       icon: "Printer",
+    },
+    {
+      section: "Administration",
+      label: "Print Log",
+      path: "/printing/logs",
+      icon: "History",
     },
   ],
 });
