@@ -16,7 +16,7 @@
 #   tests   private database, branch stack (--db), pytest (main and every module alone), unit tests, pgTAP (--db)
 #   e2e     every Playwright spec (hermetic) on this ticket's own port
 # `--only <part>` records the part's result for the current commit and master (state files part-<part>). Once all three
-# parts and the three reviewer verdicts (functionality, quality, tests; see review-verdict.sh) match the current commit,
+# parts match the current commit and master and the three reviewer verdicts (functionality, quality, tests; see review-verdict.sh) match the ticket's own change set (patch-id),
 # reviewed-sha is written, which is what merge.sh --local-green checks. Without --only everything selected runs in one
 # go and reviewed-sha is written directly (the verdicts are not required then).
 source "$(dirname "$0")/common.sh"
@@ -56,10 +56,27 @@ base_sha() { git rev-parse "origin/$BASE"; }
 
 # A part counts only for the exact commit and master it ran on.
 part_ok() {
-  [[ "$(sed -n 1p "$STATE/part-$1" 2>/dev/null)" == "$(head_sha)" && "$(sed -n 2p "$STATE/part-$1" 2>/dev/null)" == "$(base_sha)" ]]
+  [[ "$(sed -n 1p "$STATE/part-$1" 2>/dev/null)" == "$(head_sha)" ]] || return 1
+  local recorded
+  recorded="$(sed -n 2p "$STATE/part-$1" 2>/dev/null)"
+  [[ -n "$recorded" ]] || return 1
+  [[ "$recorded" == "$(base_sha)" ]] && return 0
+  # Harness-only commits on master (the orchestrate skill under .claude/) change no product code or tests, so a
+  # part that ran before they landed still stands (same rule as merge.sh --local-green).
+  git cat-file -e "$recorded^{commit}" 2>/dev/null || return 1
+  [[ -z "$(git diff --name-only "$recorded" "origin/$BASE" | grep -v '^\.claude/' || true)" ]]
 }
+# The ticket's own change set, independent of where master is: `git diff origin/master...HEAD` is relative to the
+# merge base, so merging a newer master into the branch (without touching the ticket's own lines) leaves its patch-id
+# unchanged. A reviewer verdict is about that change set; the mechanical parts (static, tests, e2e) are the ones that
+# must be rerun when master moves.
+own_patch_id() { git diff "origin/$BASE...HEAD" | git patch-id --stable | cut -d' ' -f1; }
 verdict_ok() {
-  [[ "$(sed -n 1p "$STATE/verdict-$1" 2>/dev/null)" == "$(head_sha) PASS" ]]
+  local line recorded result
+  line="$(sed -n 1p "$STATE/verdict-$1" 2>/dev/null)"
+  recorded="$(echo "$line" | cut -d' ' -f2)"
+  result="$(echo "$line" | cut -d' ' -f3)"
+  [[ "$result" == "PASS" && -n "$recorded" && "$recorded" == "$(own_patch_id)" ]]
 }
 
 finalize() {
@@ -203,6 +220,9 @@ if want e2e && { [[ -n "$E2E" ]] || [[ "$ONLY" == "e2e" ]]; }; then
     if lsof -p "$pid" 2>/dev/null | awk '$4=="cwd"{print $9}' | grep -q "^$WT"; then kill "$pid" 2>/dev/null || true; sleep 1; fi
   done
   check "playwright (all specs)" bash -c "cd '$WT/apps/web' && CI=1 NO_COLOR=1 PLAYWRIGHT_PORT=$E2E_PORT pnpm exec playwright test --workers=\${ORCH_E2E_WORKERS:-3}"
+  # The dev server regenerates the shared import map on start (issue #279) and can leave two tracked files modified,
+  # which would fail the "committed" check of the next static run: put them back to the committed version.
+  git checkout -- apps/web/index.html apps/web/src/shared/versions.ts 2>/dev/null || true
 fi
 
 echo
