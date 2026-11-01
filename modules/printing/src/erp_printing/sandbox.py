@@ -84,12 +84,14 @@ __all__ = [
     "TemplateRenderError",
     "TemplateSecurityError",
     "TemplateSyntaxError",
+    "barcode_svg",
     "build_environment",
     "format_currency",
     "format_date",
     "format_datetime",
     "format_number",
     "format_time",
+    "qrcode_svg",
     "render_html",
     "render_html_async",
     "validate_templates",
@@ -273,6 +275,136 @@ def format_currency(value: Any, currency: str = "USD", decimals: int = 2) -> str
     return f"{symbol}{amount}"
 
 
+#: Longest value a barcode/QR filter encodes, in UTF-8 bytes (output
+#: stays bounded; the bound applies to the encoded length, not the
+#: character count, so multi-byte values cannot smuggle larger payloads).
+_MAX_CODE_INPUT: Final[int] = 200
+
+#: QR error-correction levels the ``qrcode`` filter accepts (exact set).
+_QR_ERROR_LEVELS: Final[frozenset[str]] = frozenset({"L", "M", "Q", "H"})
+
+#: Quiet-zone widths in modules (QR Model 2 spec: 4; Code 128: 10).
+_QR_QUIET_MODULES: Final[int] = 4
+_CODE128_QUIET_MODULES: Final[int] = 10
+
+#: Fixed module sizes so printed codes have a sensible physical width.
+_QR_MODULE_PX: Final[int] = 4
+_CODE128_MODULE_PX: Final[int] = 2
+_CODE128_HEIGHT_PX: Final[int] = 64
+
+
+def _escape_svg_text(text: str) -> str:
+    """Escape ``text`` for an SVG ``<title>`` (never interpreted)."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def barcode_svg(value: Any) -> Any:
+    """Inline Code 128 SVG for ``{{ doc.name|barcode }}`` (no network/files).
+
+    Real Code 128 (ISO/IEC 15417) via ``python-barcode``: automatic
+    subset A/B/C selection with check digit and stop pattern, drawn as
+    one ``<rect>`` per dark module with a 10-module quiet zone on a
+    white background. Input must be printable ASCII (``U+0020`` to
+    ``U+007E``); anything else — accents, control characters, emoji —
+    raises a clear :class:`TemplateRenderError`. The bound applies to
+    the encoded byte length. Hostile markup in the value is escaped
+    into the ``<title>`` only.
+    """
+    from markupsafe import Markup  # Jinja2 dependency; child-safe.
+
+    text = "" if value is None else str(value)
+    encoded = text.encode("utf-8")
+    if len(encoded) > _MAX_CODE_INPUT:
+        raise TemplateRenderError(
+            f"barcode() input is {len(encoded)} bytes (at most {_MAX_CODE_INPUT})"
+        )
+    for char in text:
+        if not (" " <= char <= "~"):
+            raise TemplateRenderError(
+                f"barcode() supports printable ASCII only (got {char!r}):"
+                " use qrcode() for other text"
+            )
+    if not text:
+        raise TemplateRenderError("barcode() needs at least one character")
+    try:
+        from barcode import Code128
+    except ImportError as exc:
+        raise TemplateRenderError("barcode rendering needs the python-barcode package") from exc
+    try:
+        pattern = Code128(text).build()[0]
+    except Exception as exc:
+        raise TemplateRenderError(f"barcode() could not encode {text!r}: {exc}") from exc
+    quiet = _CODE128_QUIET_MODULES
+    module = _CODE128_MODULE_PX
+    height = _CODE128_HEIGHT_PX
+    width = (len(pattern) + 2 * quiet) * module
+    bars = [
+        f'<rect x="{(index + quiet) * module}" y="0" width="{module}" height="{height - 8}"/>'
+        for index, bit in enumerate(pattern)
+        if bit == "1"
+    ]
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"'
+        f' viewBox="0 0 {width} {height}" role="img" aria-label="barcode">'
+        f"<title>{_escape_svg_text(text[:80])}</title>"
+        '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
+        '<g fill="black">' + "".join(bars) + "</g></svg>"
+    )
+    return Markup(svg)
+
+
+def qrcode_svg(value: Any, ec: str = "M") -> Any:
+    """Inline QR Model 2 SVG for ``{{ doc.url|qrcode }}`` (no network/files).
+
+    Real QR codes via ``segno`` (standard, non-micro modules with the
+    requested error-correction level, ``micro=False`` so every scanner
+    reads them), drawn as one ``<rect>`` per dark module with a
+    4-module quiet zone on a white background. ``ec`` is one of ``L``,
+    ``M`` (default), ``Q``, ``H``. The bound applies to the encoded
+    UTF-8 byte length, so accented text works up to the byte cap.
+    Hostile markup in the value is escaped into the ``<title>`` only.
+    """
+    from markupsafe import Markup  # Jinja2 dependency; child-safe.
+
+    level = str(ec).upper() if isinstance(ec, str) else "M"
+    if level not in _QR_ERROR_LEVELS:
+        raise TemplateRenderError(f"qrcode() error correction {ec!r}: expected one of L, M, Q, H")
+    text = "" if value is None else str(value)
+    encoded = text.encode("utf-8")
+    if len(encoded) > _MAX_CODE_INPUT:
+        raise TemplateRenderError(
+            f"qrcode() input is {len(encoded)} bytes (at most {_MAX_CODE_INPUT})"
+        )
+    try:
+        import segno
+    except ImportError as exc:
+        raise TemplateRenderError("QR rendering needs the segno package") from exc
+    try:
+        code = segno.make(text, error=level.lower(), micro=False, boost_error=False)
+    except Exception as exc:
+        raise TemplateRenderError(f"qrcode() could not encode text: {exc}") from exc
+    matrix = code.matrix
+    size = len(matrix)
+    quiet = _QR_QUIET_MODULES
+    cell = _QR_MODULE_PX
+    dim = (size + 2 * quiet) * cell
+    cells = [
+        f'<rect x="{(col + quiet) * cell}" y="{(row + quiet) * cell}"'
+        f' width="{cell}" height="{cell}"/>'
+        for row in range(size)
+        for col in range(size)
+        if matrix[row][col]
+    ]
+    svg = (
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{dim}" height="{dim}"'
+        f' viewBox="0 0 {dim} {dim}" role="img" aria-label="qr code">'
+        f"<title>{_escape_svg_text(text[:80])}</title>"
+        '<rect x="0" y="0" width="100%" height="100%" fill="white"/>'
+        '<g fill="black">' + "".join(cells) + "</g></svg>"
+    )
+    return Markup(svg)
+
+
 #: Filters a template may use. Everything else Jinja ships is removed
 #: from the environment, so the surface is exactly this list: string and
 #: sequence helpers that cannot touch the server, plus the formatting
@@ -333,6 +465,8 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "format_time",
         "format_number",
         "format_currency",
+        "barcode",
+        "qrcode",
     }
 )
 
@@ -590,6 +724,8 @@ def build_environment() -> SandboxedEnvironment:
     env.filters["format_time"] = format_time
     env.filters["format_number"] = format_number
     env.filters["format_currency"] = format_currency
+    env.filters["barcode"] = barcode_svg
+    env.filters["qrcode"] = qrcode_svg
     env.filters["format"] = _checked_format(env.filters["format"])
     env.filters["indent"] = _checked_indent(env.filters["indent"])
     for name in list(env.globals.keys()):
