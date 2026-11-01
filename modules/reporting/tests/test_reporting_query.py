@@ -96,34 +96,79 @@ def test_valid_report_loads(repo: Any) -> None:
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "reason"),
     [
-        "INSERT INTO t99.widget (widget_name) VALUES ('x')",
-        "UPDATE t99.widget SET status = 'Active'",
-        "DELETE FROM t99.widget",
-        "SELECT id FROM t99.widget; DELETE FROM t99.widget",
-        "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id; SELECT 1",
-        "SELECT pg_sleep(10) FROM t99.widget WHERE tenant_id = :tenant_id",
-        "SELECT set_config('app.tenant_id', 'x', true)",
-        "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id FOR UPDATE",
-        "SELECT id INTO TEMP t FROM t99.widget WHERE tenant_id = :tenant_id",
-        "COPY t99.widget TO '/tmp/x'",
-        "SELECT id, (SELECT password FROM auth.users LIMIT 1) FROM t99.widget"
-        " WHERE tenant_id = :tenant_id",
-        "SELECT id FROM core.tenant WHERE id = :tenant_id",
-        "SELECT * FROM meta.entity WHERE tenant_id = :tenant_id",
-        "SELECT * FROM audit.change_log WHERE tenant_id = :tenant_id",
-        "SELECT generate_series(1, 1000000) WHERE :tenant_id IS NOT NULL",
-        "/* sneaky */ DELETE FROM t99.widget WHERE tenant_id = :tenant_id",
-        "-- comment\nDELETE FROM t99.widget WHERE tenant_id = :tenant_id",
-        "WITH moved AS (DELETE FROM t99.widget RETURNING id)"
-        " SELECT * FROM moved WHERE :tenant_id IS NOT NULL",
-        "SELECT id FROM t99.widget WHERE id = $1 AND tenant_id = :tenant_id",
-        "SELECT dblink('x', 'SELECT 1') WHERE :tenant_id IS NOT NULL",
+        ("INSERT INTO t99.widget (widget_name) VALUES ('x')", "must be a SELECT statement"),
+        ("UPDATE t99.widget SET status = 'Active'", "must be a SELECT statement"),
+        ("DELETE FROM t99.widget", "must be a SELECT statement"),
+        (
+            "SELECT id FROM t99.widget; DELETE FROM t99.widget",
+            "must be a single statement",
+        ),
+        (
+            "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id; SELECT 1",
+            "must be a single statement",
+        ),
+        (
+            "SELECT pg_sleep(10) FROM t99.widget WHERE tenant_id = :tenant_id",
+            "forbidden function 'pg_sleep'",
+        ),
+        (
+            "SELECT set_config('app.tenant_id', 'x', true)",
+            "forbidden function 'set_config'",
+        ),
+        (
+            "SELECT id FROM t99.widget WHERE tenant_id = :tenant_id FOR UPDATE",
+            "must not lock rows or select into",
+        ),
+        (
+            "SELECT id INTO TEMP t FROM t99.widget WHERE tenant_id = :tenant_id",
+            "must not lock rows or select into",
+        ),
+        ("COPY t99.widget TO '/tmp/x'", "must be a SELECT statement"),
+        (
+            "SELECT id, (SELECT password FROM auth.users LIMIT 1) FROM t99.widget"
+            " WHERE tenant_id = :tenant_id",
+            "must not reference schema 'auth'",
+        ),
+        ("SELECT id FROM core.tenant WHERE id = :tenant_id", "must not reference schema 'core'"),
+        (
+            "SELECT * FROM meta.entity WHERE tenant_id = :tenant_id",
+            "must not reference schema 'meta'",
+        ),
+        (
+            "SELECT * FROM audit.change_log WHERE tenant_id = :tenant_id",
+            "must not reference schema 'audit'",
+        ),
+        (
+            "SELECT generate_series(1, 1000000) WHERE :tenant_id IS NOT NULL",
+            "must not call table functions",
+        ),
+        (
+            "/* sneaky */ DELETE FROM t99.widget WHERE tenant_id = :tenant_id",
+            "must be a SELECT statement",
+        ),
+        (
+            "-- comment\nDELETE FROM t99.widget WHERE tenant_id = :tenant_id",
+            "must be a SELECT statement",
+        ),
+        (
+            "WITH moved AS (DELETE FROM t99.widget RETURNING id)"
+            " SELECT * FROM moved WHERE :tenant_id IS NOT NULL",
+            "must be a read-only SELECT",
+        ),
+        (
+            "SELECT id FROM t99.widget WHERE id = $1 AND tenant_id = :tenant_id",
+            "must use :name parameters",
+        ),
+        (
+            "SELECT dblink('x', 'SELECT 1') WHERE :tenant_id IS NOT NULL",
+            "forbidden function 'dblink'",
+        ),
     ],
 )
-def test_registration_rejects_hostile_sql(sql: str) -> None:
-    with pytest.raises(reports.QueryReportError):
+def test_registration_rejects_hostile_sql(sql: str, reason: str, repo: Any) -> None:
+    with pytest.raises(reports.QueryReportError, match=reason):
         _validate(sql=sql)
 
 
@@ -141,63 +186,157 @@ def _crm_doc(**overrides: Any) -> Any:
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "reason"),
     [
         # Quote confusion (issue #53 review): the apostrophe lives inside
         # a quoted identifier, so a regex scrubber deletes the code
         # between the quotes and never sees the call.
-        'select id, 1 as "x\'", pg_sleep(50) as "y\'"'
-        " from crm.customer where tenant_id = :tenant_id",
-        'select id, 1 as "x\'",'
-        " set_config('app.tenant_id','00000000-0000-0000-0000-000000000000',true)"
-        " from crm.customer where tenant_id = :tenant_id",
-        'select id from "a\'" , core.tenant as "b\'" where tenant_id = :tenant_id',
-        "select E'\\'' , pg_sleep(5) from crm.customer where tenant_id = :tenant_id",
+        (
+            'select id, 1 as "x\'", pg_sleep(50) as "y\'"'
+            " from crm.customer where tenant_id = :tenant_id",
+            "quoted identifiers must not contain quotes",
+        ),
+        (
+            'select id, 1 as "x\'",'
+            " set_config('app.tenant_id','00000000-0000-0000-0000-000000000000',true)"
+            " from crm.customer where tenant_id = :tenant_id",
+            "quoted identifiers must not contain quotes",
+        ),
+        (
+            'select id from "a\'" , core.tenant as "b\'" where tenant_id = :tenant_id',
+            "quoted identifiers must not contain quotes",
+        ),
+        (
+            "select E'\\'' , pg_sleep(5) from crm.customer where tenant_id = :tenant_id",
+            "must not use E-strings",
+        ),
         # Quoted, schema-qualified and case-folded spellings of the same call.
-        'select "pg_sleep"(1) from crm.customer where tenant_id = :tenant_id',
-        "select pg_catalog.pg_sleep(1) from crm.customer where tenant_id = :tenant_id",
-        "select public.pg_sleep(1) from crm.customer where tenant_id = :tenant_id",
-        "select PG_SLEEP(1) from crm.customer where tenant_id = :tenant_id",
-        'select U&"\\0070g_sleep"(1) from crm.customer where tenant_id = :tenant_id',
+        (
+            'select "pg_sleep"(1) from crm.customer where tenant_id = :tenant_id',
+            "forbidden function 'pg_sleep'",
+        ),
+        (
+            "select pg_catalog.pg_sleep(1) from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'pg_sleep'",
+        ),
+        (
+            "select public.pg_sleep(1) from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'pg_sleep'",
+        ),
+        (
+            "select PG_SLEEP(1) from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'pg_sleep'",
+        ),
+        (
+            'select U&"\\0070g_sleep"(1) from crm.customer where tenant_id = :tenant_id',
+            "must not use U& strings",
+        ),
         # set_config/current_setting smuggling (would switch off RLS's
         # tenant GUC and the read-only transaction when it runs).
-        "select id, (select set_config('x','y',true))"
-        " from crm.customer where tenant_id = :tenant_id",
-        "select current_setting('app.tenant_id')",
-        " from crm.customer where tenant_id = :tenant_id",
-        "select set_config('transaction_read_only','off',true)"
-        " from crm.customer where tenant_id = :tenant_id",
+        (
+            "select id, (select set_config('x','y',true))"
+            " from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'set_config'",
+        ),
+        (
+            "select current_setting('app.tenant_id')"
+            " from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'current_setting'",
+        ),
+        (
+            "select set_config('transaction_read_only','off',true)"
+            " from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'set_config'",
+        ),
         # Large-object and file readers.
-        "select lo_import('/tmp/x') from crm.customer where tenant_id = :tenant_id",
-        "select pg_read_file('x') from crm.customer where tenant_id = :tenant_id",
-        "select dblink('x','select 1') from crm.customer where tenant_id = :tenant_id",
+        (
+            "select lo_import('/tmp/x') from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'lo_import'",
+        ),
+        (
+            "select pg_read_file('x') from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'pg_read_file'",
+        ),
+        (
+            "select dblink('x','select 1') from crm.customer where tenant_id = :tenant_id",
+            "forbidden function 'dblink'",
+        ),
         # Set-returning calls in FROM are table functions, not values.
-        "select * from generate_series(1,10) where :tenant_id is not null",
-        "select * from unnest(array[1,2]) where :tenant_id is not null",
-        "select * from lateral unnest(array[1,2]) as u where :tenant_id is not null",
+        (
+            "select * from generate_series(1,10) where :tenant_id is not null",
+            "must not call table functions",
+        ),
+        (
+            "select * from unnest(array[1,2]) where :tenant_id is not null",
+            "must not call table functions",
+        ),
+        (
+            "select * from lateral unnest(array[1,2]) as u where :tenant_id is not null",
+            "must not call table functions",
+        ),
         # Data-modifying CTE, row locking, SELECT INTO, stacked statements.
-        "with x as (delete from crm.customer returning *)"
-        " select * from x where :tenant_id is not null",
-        "select id from crm.customer where tenant_id = :tenant_id for update",
-        "select id into temp t from crm.customer where tenant_id = :tenant_id",
-        "select id from crm.customer where tenant_id = :tenant_id; select 1",
-        "select id from crm.customer where tenant_id = :tenant_id /* done */; select 1",
+        (
+            "with x as (delete from crm.customer returning *)"
+            " select * from x where :tenant_id is not null",
+            "must be a read-only SELECT",
+        ),
+        (
+            "select id from crm.customer where tenant_id = :tenant_id for update",
+            "must not lock rows or select into",
+        ),
+        (
+            "select id into temp t from crm.customer where tenant_id = :tenant_id",
+            "must not lock rows or select into",
+        ),
+        (
+            "select id from crm.customer where tenant_id = :tenant_id; select 1",
+            "must be a single statement",
+        ),
+        (
+            "select id from crm.customer where tenant_id = :tenant_id /* done */; select 1",
+            "must be a single statement",
+        ),
         # Nested block comments hiding code.
-        "select id from crm.customer where tenant_id = :tenant_id /* outer /* pg_sleep(1) */ */",
+        (
+            "select id from crm.customer where tenant_id = :tenant_id"
+            " /* outer /* pg_sleep(1) */ */",
+            "must not nest block comments",
+        ),
         # Dollar quoting and exotic strings.
-        "select $$hello$$ from crm.customer where tenant_id = :tenant_id",
-        "select $tag$x$tag$ from crm.customer where tenant_id = :tenant_id",
-        "select E'x' from crm.customer where tenant_id = :tenant_id",
+        (
+            "select $$hello$$ from crm.customer where tenant_id = :tenant_id",
+            "must not use dollar quoting",
+        ),
+        (
+            "select $tag$x$tag$ from crm.customer where tenant_id = :tenant_id",
+            "must not use dollar quoting",
+        ),
+        (
+            "select E'x' from crm.customer where tenant_id = :tenant_id",
+            "must not use E-strings",
+        ),
         # Case-folded and quoted forbidden schemas.
-        "select id from CORE.tenant where tenant_id = :tenant_id",
-        'select id from "Core".tenant where tenant_id = :tenant_id',
-        'select id from "core".tenant where tenant_id = :tenant_id',
+        (
+            "select id from CORE.tenant where tenant_id = :tenant_id",
+            "must not reference schema 'core'",
+        ),
+        (
+            'select id from "Core".tenant where tenant_id = :tenant_id',
+            "must not reference schema 'core'",
+        ),
+        (
+            'select id from "core".tenant where tenant_id = :tenant_id',
+            "must not reference schema 'core'",
+        ),
         # Positional placeholders are never accepted.
-        "select id from crm.customer where tenant_id = $1",
+        (
+            "select id from crm.customer where tenant_id = $1",
+            "must use :name parameters",
+        ),
     ],
 )
-def test_registration_rejects_ast_smuggling(sql: str) -> None:
-    with pytest.raises(reports.QueryReportError):
+def test_registration_rejects_ast_smuggling(sql: str, reason: str) -> None:
+    with pytest.raises(reports.QueryReportError, match=reason):
         _crm_doc(sql=sql)
 
 
@@ -436,6 +575,30 @@ def test_allowlisted_functions_validate(repo: Any) -> None:
         parameters=[{"name": "missing", "type": "text", "required": False}],
     )
     assert report.key == "t99.widgets_by_status"
+
+
+def test_discovery_finds_shipped_reports_without_monkeypatch() -> None:
+    """The shipped ``reporting.runs_by_status`` report loads from the real repo."""
+    from erp_reporting.query_reports import discover_query_reports
+
+    reports = discover_query_reports()
+    assert "reporting.runs_by_status" in reports
+    assert reports["reporting.runs_by_status"].resolved_tables == (("reporting", "report_run"),)
+
+
+def test_allowlist_gates_calls(repo: Any, monkeypatch: Any) -> None:
+    """With the allowlist switched off, a valid report is rejected: the
+    gate bites instead of passing everything through."""
+    import erp_reporting.query_reports as query_module
+
+    monkeypatch.setattr(query_module, "_ALLOWED_FUNCTIONS", frozenset())
+    with pytest.raises(reports.QueryReportError, match="forbidden function"):
+        _validate(
+            columns=["id", "n"],
+            record_id_column="id",
+            sql="SELECT id, count(*) AS n FROM t99.widget"
+            " WHERE tenant_id = :tenant_id GROUP BY id",
+        )
 
 
 def test_allowed_roles_default_to_tenant_admin(repo: Any) -> None:

@@ -1,0 +1,71 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "JustERP query report",
+  "description": "Parameterized SQL report shipped in modules/<name>/metadata/reports/*.yaml (issue #53). Field permission levels do not apply to query reports; allowed_roles is the access gate.",
+  "type": "object",
+  "required": ["name", "title", "entity", "reads", "columns", "sql"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$",
+      "description": "Report name; the file name must match it."
+    },
+    "title": { "type": "string", "minLength": 1 },
+    "entity": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*\\.[A-Z][A-Za-z0-9_]*$",
+      "description": "Entity the rows belong to (record-rule wrapper scope)."
+    },
+    "scope": {
+      "type": "string",
+      "enum": ["rows", "aggregate"],
+      "default": "rows"
+    },
+    "record_id_column": {
+      "type": "string",
+      "description": "Result column holding the entity's document id (rows scope only)."
+    },
+    "reads": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[A-Z][A-Za-z0-9_]*$" },
+      "description": "Entities the SQL touches; must include entity."
+    },
+    "allowed_roles": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Roles that may run this report (default: Tenant Admin only)."
+    },
+    "description": { "type": "string" },
+    "parameters": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "type"],
+        "properties": {
+          "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+          "type": {
+            "type": "string",
+            "enum": ["text", "int", "decimal", "boolean", "date", "datetime", "uuid"]
+          },
+          "required": { "type": "boolean" },
+          "default": {}
+        },
+        "additionalProperties": false
+      }
+    },
+    "columns": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Declared result columns (must include record_id_column for rows scope)."
+    },
+    "sql": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Single read-only SELECT/WITH statement with :name parameters."
+    }
+  },
+  "additionalProperties": false
+}

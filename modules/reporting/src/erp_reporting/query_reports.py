@@ -700,6 +700,8 @@ def _validate_sql(
         if isinstance(node, _exp.Table):
             schema = (node.db or "").lower()
             name = (node.name or "").lower()
+            if not name:
+                raise _fail(f"{source}: sql must not call table functions")
             if schema == "" and name in ctes:
                 continue
             if schema in _FORBIDDEN_SCHEMAS:
@@ -709,15 +711,26 @@ def _validate_sql(
                     f"{source}: sql reads undeclared table"
                     f" {f'{schema}.' if schema else ''}{name!r} (declare it in 'reads')"
                 )
-    code = " ".join(text for kind, text in _lex_sql(sql, source=source) if kind == "code")
-    if "tenant_id" not in code.lower():
+    # NOTE: the tenant scope is a bound ``:tenant_id`` predicate, not a
+    # substring: selecting a column merely named ``tenant_id`` without
+    # filtering on it is rejected (RLS stays the safety net underneath).
+    if "tenant_id" not in placeholders:
         raise _fail(f"{source}: sql must scope rows by tenant_id")
     return placeholders
 
 
 def _repo_root() -> Path:
-    """Repository root above this file (absent when installed as a wheel)."""
-    return Path(__file__).resolve().parents[5]
+    """Repository root above this file (absent when installed as a wheel).
+
+    Found by walking up to the first directory that holds the ``modules/``
+    tree next to ``pyproject.toml`` — never by a fixed depth, which
+    breaks the moment the file moves.
+    """
+    here = Path(__file__).resolve()
+    for parent in (here.parent, *here.parents):
+        if (parent / "modules").is_dir() and (parent / "pyproject.toml").is_file():
+            return parent
+    return here.parents[4]
 
 
 def discover_query_reports(
