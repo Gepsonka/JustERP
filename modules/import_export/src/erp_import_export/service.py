@@ -1,4 +1,4 @@
-"""Preview, import-run and export orchestration for transfers (issue #52).
+"""Preview, import-run and export orchestration for transfers (issues #52, #223).
 
 Everything flows through the single write path: the import run calls
 :func:`create_document` / :func:`patch_document` per row, so hooks,
@@ -33,9 +33,9 @@ from erp_api.resource.write import (
     patch_document,
     reject_singleton_resource,
 )
-from erp_api.transfer import limits, parse, tables
-from erp_api.transfer.mapping import build_values, suggest_mapping
-from erp_api.transfer.parse import ParsedFile, render_csv, render_xlsx
+from erp_import_export import limits, parse, tables
+from erp_import_export.mapping import build_values, suggest_mapping
+from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
 
 #: Role that may download another user's finished job files.
 _TENANT_ADMIN_ROLE = "Tenant Admin"

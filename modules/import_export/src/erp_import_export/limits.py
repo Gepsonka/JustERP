@@ -1,9 +1,9 @@
-"""Size, row and lifetime caps for import/export (issue #52).
+"""Size, row and lifetime caps for import/export (issues #52, #223).
 
 Every cap reads an environment variable so operators can tighten or loosen
 it without a code change; the documented default applies when unset or
 unparseable. The values are deliberately conservative: transfers run
-inline in the request in v1 (the ``core.transfer_job`` row is the handoff
+inline in the request in v1 (the ``import_export.transfer_job`` row is the handoff
 a worker pickup would claim for larger files), so a single request must
 stay bounded in memory and time.
 """
@@ -23,7 +23,7 @@ def _int_env(name: str, default: int) -> int:
 
 
 #: Largest accepted upload (CSV or XLSX), bytes. The ``file_data`` check
-#: constraint on ``core.transfer_job`` enforces the same bound in the DB.
+#: constraint on ``import_export.transfer_job`` enforces the same bound in the DB.
 MAX_UPLOAD_BYTES: int = _int_env("TRANSFER_MAX_UPLOAD_BYTES", 10 * 1024 * 1024)
 
 #: Zip-bomb guard for XLSX: cap on the total uncompressed size of the

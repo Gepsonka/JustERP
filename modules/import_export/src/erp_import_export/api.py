@@ -1,5 +1,10 @@
 """HTTP routes for CSV/XLSX import and export (issue #52).
 
+Moved into the optional ``import_export`` module (issue #223): the routes
+below are relative — the module registers this router, and the API mounts
+it at the stable ``api_prefix`` (``/api/v1/import_export``) plus the
+default module mount (``/api/v1/m/import_export``).
+
 Import is a two-call flow: ``POST /import/{entity}`` stores the upload
 and returns a preview (detected columns, suggested mapping, converted
 sample rows, dry-run validation); ``POST .../{job}/run`` executes the
@@ -13,7 +18,7 @@ Admin); everyone else reads the id as 404.
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
@@ -22,13 +27,16 @@ from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
-from erp_api.ratelimit import require_rate_limit
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.common import _json_body
 from erp_api.resource.compiled import EngineHandle
-from erp_api.transfer import limits, service, tables
+from erp_import_export import limits, service, tables
 
-router = APIRouter(prefix="/api/v1", tags=["transfer"], dependencies=[Depends(require_rate_limit)])
+#: Module router with paths relative to the mount point (``ARCHITECTURE.md``
+#: §10.6): authentication, tenant scoping, rate limits and the per-tenant
+#: enablement guard come from the mount itself, so routes only declare
+#: their own permission grants.
+router = APIRouter()
 
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
@@ -251,8 +259,3 @@ async def export_download(
         media_type=content_type,
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
-
-
-def _register(router_target: Any) -> None:
-    """Attach this router (called from the app factory)."""
-    router_target.include_router(router)

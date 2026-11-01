@@ -1,4 +1,4 @@
-"""Column mapping and cell coercion for imports (issue #52).
+"""Column mapping and cell coercion for imports (issues #52, #223).
 
 The preview suggests a mapping (header matched by field **label**, then
 by field **name**, case-insensitively); the user confirms it before the

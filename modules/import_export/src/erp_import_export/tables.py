@@ -1,4 +1,4 @@
-"""``core.transfer_job`` row access (issue #52).
+"""``import_export.transfer_job`` row access (issues #52, #223).
 
 Every helper takes the request's engine connection, so the forced RLS
 tenant policy applies exactly as for business tables: a job id from
@@ -67,7 +67,7 @@ async def create_job(
 ) -> dict[str, Any]:
     """Insert a transfer job row; return the rendered job."""
     row = await connection.fetchrow(
-        "INSERT INTO core.transfer_job"
+        "INSERT INTO import_export.transfer_job"
         " (tenant_id, kind, entity_key, requested_by, params,"
         "  file_name, content_type, file_data, total_rows)"
         " VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9)"
@@ -88,7 +88,7 @@ async def create_job(
 async def get_job(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any] | None:
     """Fetch one job of this tenant; ``None`` reads as 404 (also cross-tenant)."""
     row = await connection.fetchrow(
-        f"SELECT {_JOB_COLUMNS} FROM core.transfer_job WHERE id = $1 AND tenant_id = $2",
+        f"SELECT {_JOB_COLUMNS} FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
@@ -98,7 +98,7 @@ async def get_job(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str
 async def get_job_file(connection: Any, *, tenant_id: UUID, job_id: UUID) -> bytes | None:
     """Fetch the stored upload bytes for one job of this tenant."""
     raw: Any = await connection.fetchval(
-        "SELECT file_data FROM core.transfer_job WHERE id = $1 AND tenant_id = $2",
+        "SELECT file_data FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
@@ -111,7 +111,7 @@ async def get_job_result(
     """Fetch the stored result file (name, type, bytes) for one job."""
     row = await connection.fetchrow(
         "SELECT result_name, result_type, result_data, status, expires_at"
-        " FROM core.transfer_job WHERE id = $1 AND tenant_id = $2",
+        " FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
@@ -143,7 +143,7 @@ async def update_job(connection: Any, *, job_id: UUID, **fields: Any) -> None:
         return
     values.append(job_id)
     await connection.execute(
-        f"UPDATE core.transfer_job SET {', '.join(assignments)},"
+        f"UPDATE import_export.transfer_job SET {', '.join(assignments)},"
         f" updated_at = now() WHERE id = ${len(values)}",
         *values,
     )
