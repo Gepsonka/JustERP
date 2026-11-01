@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -25,9 +26,9 @@ from erp_core.frontend import (
 )
 
 
-def _manifest(**overrides: object) -> dict:
+def _manifest(**overrides: object) -> dict[str, Any]:
     entry = b"export default {name: 't99'};"
-    base: dict = {
+    base: dict[str, Any] = {
         "name": "t99",
         "version": "0.1.0",
         "entry": "index.js",
@@ -43,7 +44,9 @@ def _manifest(**overrides: object) -> dict:
     return base
 
 
-def _write_bundle(tmp_path: Path, manifest: dict, entry: bytes, name: str = "bundle") -> Path:
+def _write_bundle(
+    tmp_path: Path, manifest: dict[str, Any], entry: bytes, name: str = "bundle"
+) -> Path:
     bundle_dir = tmp_path / name
     bundle_dir.mkdir()
     (bundle_dir / "bundle.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -53,13 +56,11 @@ def _write_bundle(tmp_path: Path, manifest: dict, entry: bytes, name: str = "bun
 
 def _keypair() -> tuple[str, str]:
     private = Ed25519PrivateKey.generate()
-    private_pem = (
-        private.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ).decode("utf-8")
-    )
+    private_pem = private.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    ).decode("utf-8")
     public_pem = (
         private.public_key()
         .public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
@@ -165,7 +166,9 @@ def test_signature_round_trip(tmp_path: Path) -> None:
     manifest["files"][0]["size"] = len(tampered)
     bundle_dir = _write_bundle(tmp_path, manifest, tampered, name="bundle-tampered")
     with pytest.raises(BundleError, match="signature verification failed"):
-        verify_bundle_dir(bundle_dir, module="t99", platform_version="0.1.0", public_key_pem=public_pem)
+        verify_bundle_dir(
+            bundle_dir, module="t99", platform_version="0.1.0", public_key_pem=public_pem
+        )
 
 
 def test_signature_required_and_rotation(tmp_path: Path) -> None:

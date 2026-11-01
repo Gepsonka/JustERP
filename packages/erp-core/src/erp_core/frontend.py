@@ -34,9 +34,10 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Mapping
+from typing import TYPE_CHECKING, Any, Final
 
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
@@ -47,13 +48,13 @@ if TYPE_CHECKING:
     import asyncpg
 
 __all__ = [
+    "MAX_BUNDLE_BYTES",
+    "MAX_FILE_BYTES",
+    "SHARED_DEPENDENCIES",
     "BundleError",
     "BundleFile",
     "BundleManifest",
     "BundleSignature",
-    "MAX_BUNDLE_BYTES",
-    "MAX_FILE_BYTES",
-    "SHARED_DEPENDENCIES",
     "bundle_store_dir",
     "check_shared_ranges",
     "current_shared_versions",
@@ -65,6 +66,8 @@ __all__ = [
     "remove_bundle_files",
     "sha384_sri",
     "sign_entry_bytes",
+    "signing_public_key_jwk",
+    "signing_settings",
     "upsert_bundle_row",
     "verify_bundle_dir",
     "verify_bundle_signature",
@@ -221,7 +224,7 @@ def parse_bundle_manifest(data: Mapping[str, Any]) -> BundleManifest:
         if not digest.startswith(_SRI_PREFIX) or len(digest) <= len(_SRI_PREFIX):
             raise BundleError(f"{item_what}: 'sha384' must be an SRI string ('sha384-<base64>')")
         try:
-            raw_digest = base64.b64decode(digest[len(_SRI_PREFIX):], validate=True)
+            raw_digest = base64.b64decode(digest[len(_SRI_PREFIX) :], validate=True)
         except (binascii.Error, ValueError) as exc:
             raise BundleError(f"{item_what}: 'sha384' is not valid base64") from exc
         if len(raw_digest) != hashlib.sha384().digest_size:
@@ -268,8 +271,7 @@ def parse_bundle_manifest(data: Mapping[str, Any]) -> BundleManifest:
             Version(str(shared[key]))
         except InvalidVersion as exc:
             raise BundleError(
-                f"{what}: shared dependency {key!r} has invalid version "
-                f"{shared[key]!r}: {exc}"
+                f"{what}: shared dependency {key!r} has invalid version {shared[key]!r}: {exc}"
             ) from exc
 
     navigation = data.get("navigation", [])
@@ -282,13 +284,14 @@ def parse_bundle_manifest(data: Mapping[str, Any]) -> BundleManifest:
         for key in ("section", "label", "path"):
             value = item.get(key)
             if not isinstance(value, str) or not value:
-                raise BundleError(
-                    f"{what}: navigation[{index}] needs a non-empty {key!r} string"
-                )
+                raise BundleError(f"{what}: navigation[{index}] needs a non-empty {key!r} string")
         if not str(item["path"]).startswith("/"):
             raise BundleError(
                 f"{what}: navigation[{index}] path {item['path']!r} must start with '/'"
             )
+        icon = item.get("icon")
+        if icon is not None and not isinstance(icon, str):
+            raise BundleError(f"{what}: navigation[{index}] 'icon' must be a string")
 
     signature: BundleSignature | None = None
     raw_signature = data.get("signature")
@@ -354,9 +357,7 @@ def verify_bundle_dir(
         try:
             current = Version(platform_version)
         except InvalidVersion as exc:
-            raise BundleError(
-                f"platform version {platform_version!r} is not valid: {exc}"
-            ) from exc
+            raise BundleError(f"platform version {platform_version!r} is not valid: {exc}") from exc
         if current not in SpecifierSet(manifest.platform):
             raise BundleError(
                 f"bundle {module} {manifest.version} requires platform "
@@ -379,8 +380,7 @@ def verify_bundle_dir(
         actual = sha384_sri(data)
         if not hmac.compare_digest(actual, item.sha384):
             raise BundleError(
-                f"bundle {module}: file {item.path!r} hash mismatch "
-                "(tampered bundle refused)"
+                f"bundle {module}: file {item.path!r} hash mismatch (tampered bundle refused)"
             )
         if item.path == manifest.entry:
             entry_bytes = data
@@ -402,9 +402,7 @@ def verify_bundle_dir(
             previous_public_key_pem=previous_public_key_pem,
         )
     elif require_signature:
-        raise BundleError(
-            f"bundle {module}: signatures are required but the bundle carries none"
-        )
+        raise BundleError(f"bundle {module}: signatures are required but the bundle carries none")
     return manifest
 
 
@@ -469,6 +467,63 @@ def sign_entry_bytes(entry_bytes: bytes, private_key_pem: str) -> str:
     if not isinstance(key, Ed25519PrivateKey):
         raise BundleError("frontend signing private key is not Ed25519")
     return base64.b64encode(key.sign(entry_bytes)).decode("ascii")
+
+
+def signing_settings() -> tuple[bool, str | None, str | None]:
+    """Bundle trust for this deployment (``ARCHITECTURE.md`` §9.15).
+
+    Returns ``(required, key_id, public_key_pem)`` from the environment:
+    ``JUSTERP_FRONTEND_SIGNING_REQUIRED=1`` makes signatures mandatory
+    (the hosted service), otherwise installed bundles are trusted and
+    signatures are verified only when present (self-hosted default).
+    ``JUSTERP_FRONTEND_SIGNING_KEY_ID`` names the active key so rotation
+    is visible in the bundle record.
+    """
+    required = os.environ.get("JUSTERP_FRONTEND_SIGNING_REQUIRED", "").lower() in (
+        "1",
+        "true",
+        "yes",
+    )
+    key_id = os.environ.get("JUSTERP_FRONTEND_SIGNING_KEY_ID") or None
+    public_key = os.environ.get("JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY") or None
+    return required, key_id, public_key
+
+
+def signing_public_key() -> str | None:
+    """Current Ed25519 public key (PEM), if one is configured."""
+    return os.environ.get("JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY") or None
+
+
+def signing_previous_public_key() -> str | None:
+    """Previous Ed25519 public key (PEM) during rotation grace, if any."""
+    return os.environ.get("JUSTERP_FRONTEND_SIGNING_PREVIOUS_PUBLIC_KEY") or None
+
+
+def signing_public_key_jwk(public_key_pem: str, *, key_id: str | None = None) -> dict[str, Any]:
+    """Export an Ed25519 public key (PEM) as a JWK for the web loader.
+
+    The list endpoint serves the public key so the shell can verify
+    bundle signatures against the configured key without a separate
+    key-distribution step. Raises :class:`BundleError` for non-Ed25519 keys.
+    """
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    try:
+        key = serialization.load_pem_public_key(public_key_pem.encode("utf-8"))
+    except Exception as exc:
+        raise BundleError(f"invalid frontend signing public key: {exc}") from exc
+    if not isinstance(key, Ed25519PublicKey):
+        raise BundleError("frontend signing public key is not Ed25519")
+    raw = key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    jwk: dict[str, Any] = {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": base64.urlsafe_b64encode(raw).decode("ascii").rstrip("="),
+    }
+    if key_id:
+        jwk["kid"] = key_id
+    return jwk
 
 
 def bundle_store_dir() -> Path:
@@ -590,9 +645,7 @@ def install_bundle_from_dir(
     return manifest
 
 
-def check_shared_ranges(
-    built_against: Mapping[str, str], current: Mapping[str, str]
-) -> list[str]:
+def check_shared_ranges(built_against: Mapping[str, str], current: Mapping[str, str]) -> list[str]:
     """Compare the bundle's shared-dependency versions with the shell's.
 
     Same major version must match (same minor while major is 0): a React

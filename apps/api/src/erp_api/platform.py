@@ -1188,6 +1188,12 @@ async def _run_ensure(
         outcomes, warnings = await ensure_modules(conn, [target], modules_dir)
         outcome = outcomes[target]
         done_migrations += outcome.migrations_applied
+        # Runtime frontend bundle (issue #67, §17.5 Phase 2): when the
+        # module ships `frontend/dist/bundle.json`, validate it and
+        # publish it into the bundle store. A bad bundle fails the job.
+        bundle_message = await _sync_frontend_bundle(conn, target, modules_dir)
+        if bundle_message is not None:
+            await _append_log(conn, job_id, bundle_message)
         await _append_log(
             conn,
             job_id,
@@ -1284,6 +1290,74 @@ async def _run_upgrade_hooks(
         raise PlatformModuleError(f"on_upgrade failed for {', '.join(failures)} (tenant data kept)")
 
 
+async def _sync_frontend_bundle(
+    conn: asyncpg.Connection, module: str, modules_dir: Path
+) -> str | None:
+    """Publish the module's runtime frontend bundle, if it ships one.
+
+    ``<modules_dir>/<module>/frontend/dist/bundle.json`` (written by
+    ``erp modules publish-frontend`` or the module's release pipeline)
+    is validated with the shared :mod:`erp_core.frontend` engine, copied
+    into the bundle store, and recorded in ``meta.frontend_bundle``.
+    Returns a job-log line, or ``None`` when the module ships no bundle.
+    A bad bundle raises :class:`PlatformModuleError` and fails the job.
+    """
+    from erp_core.frontend import (
+        BundleError,
+        bundle_store_dir,
+        install_bundle_from_dir,
+        remove_bundle_files,
+        signing_previous_public_key,
+        signing_public_key,
+        signing_settings,
+        upsert_bundle_row,
+    )
+
+    bundle_dir = modules_dir / module / "frontend" / "dist"
+    if not (bundle_dir / "bundle.json").is_file():
+        return None
+    try:
+        from importlib import metadata as importlib_metadata
+
+        platform_version = importlib_metadata.version("erp-core")
+    except Exception as exc:
+        raise PlatformModuleError(
+            f"cannot determine the platform version for bundle validation: {exc}"
+        ) from exc
+    required, _key_id, public_key = signing_settings()
+    try:
+        manifest = install_bundle_from_dir(
+            bundle_dir,
+            module=module,
+            platform_version=platform_version,
+            root=bundle_store_dir(),
+            require_signature=required,
+            public_key_pem=public_key or signing_public_key(),
+            previous_public_key_pem=signing_previous_public_key(),
+        )
+    except BundleError as exc:
+        # A half-copied bundle must never serve: drop what we wrote.
+        remove_bundle_files(bundle_store_dir(), module)
+        raise PlatformModuleError(f"frontend bundle for {module!r} is invalid: {exc}") from exc
+    try:
+        await upsert_bundle_row(conn, manifest)
+    except Exception as exc:
+        remove_bundle_files(bundle_store_dir(), module)
+        raise PlatformModuleError(
+            f"frontend bundle for {module!r} could not be recorded: {exc}"
+        ) from exc
+    return f"{module}: frontend bundle {manifest.version} published ({len(manifest.files)} file(s))"
+
+
+async def _remove_frontend_bundle(conn: asyncpg.Connection, module: str) -> str:
+    """Drop the runtime frontend bundle (uninstall removes the files)."""
+    from erp_core.frontend import bundle_store_dir, delete_bundle_row, remove_bundle_files
+
+    remove_bundle_files(bundle_store_dir(), module)
+    await delete_bundle_row(conn, module)
+    return f"{module}: frontend bundle removed"
+
+
 async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) -> None:
     """Disable for every tenant and mark ``to_remove`` (data kept, no DDL)."""
     await _set_job(
@@ -1309,6 +1383,9 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     await _append_log(
         conn, job_id, f"{module}: marked to_remove (data kept, hidden from navigation)"
     )
+    # File removal is best-effort (missing files are fine); the catalog
+    # row delete runs inside the job so a stale bundle can never linger.
+    await _append_log(conn, job_id, await _remove_frontend_bundle(conn, module))
     await _set_job(
         conn,
         job_id,

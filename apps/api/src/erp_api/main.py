@@ -23,6 +23,8 @@ from erp_api.config import router as config_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
+from erp_api.frontend_modules import meta_router as frontend_modules_meta_router
+from erp_api.frontend_modules import router as frontend_modules_router
 from erp_api.inspector import router as inspector_router
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
@@ -175,6 +177,8 @@ def create_app(
     # ``/meta/{entity}`` route, so they register before ``meta_router``.
     app.include_router(navigation_router)
     app.include_router(features_router)
+    app.include_router(frontend_modules_meta_router)
+    app.include_router(frontend_modules_router)
     app.include_router(config_router)
     app.include_router(customization_router)
     app.include_router(access_router)
