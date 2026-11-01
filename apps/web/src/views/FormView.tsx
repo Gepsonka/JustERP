@@ -626,7 +626,7 @@ function FormBody({
       clearLinkLabelCache();
       pushToast({ title: `${action} done`, variant: "success" });
       // A lifecycle action may change sibling rows (a receipt completing its
-      // order, issue #274): invalidate by entity key so lists sharing this
+      // order, issue 274): invalidate by entity key so lists sharing this
       // entity refetch, with the realtime hint covering already-open views.
       void queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) });
       await reloadDocument();
