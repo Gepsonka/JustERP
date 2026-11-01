@@ -32,14 +32,69 @@ interface Condition {
   field?: string;
   op?: string;
   value?: unknown;
+  include_self?: boolean;
   and?: Condition[];
 }
 
-function matchesCondition(record: Record<string, unknown>, condition: Condition): boolean {
+/** Anchor a tree walk by id or name (mirrors the API's value resolution). */
+function treeAnchor(
+  records: Record<string, unknown>[],
+  value: unknown,
+): Record<string, unknown> | undefined {
+  if (typeof value !== "string" || value === "") return undefined;
+  return (
+    records.find((record) => record["id"] === value) ??
+    records.find((record) => record["name"] === value)
+  );
+}
+
+/** Ids in the anchor's subtree (or ancestor chain) for mock filtering. */
+function treeMatchIds(records: Record<string, unknown>[], condition: Condition): Set<unknown> {
+  const matched = new Set<unknown>();
+  const anchor = treeAnchor(records, condition.value);
+  if (anchor === undefined) return matched;
+  const descendants = condition.op === "descendant_of";
+  if (condition.include_self === true) matched.add(anchor["id"]);
+  if (descendants) {
+    let frontier: unknown[] = [anchor["id"]];
+    const seen = new Set<unknown>(frontier);
+    while (frontier.length > 0) {
+      const next: unknown[] = [];
+      for (const record of records) {
+        if (frontier.includes(record["parent"]) && !seen.has(record["id"])) {
+          seen.add(record["id"]);
+          matched.add(record["id"]);
+          next.push(record["id"]);
+        }
+      }
+      frontier = next;
+    }
+    return matched;
+  }
+  let current = anchor["parent"];
+  const seen = new Set<unknown>([anchor["id"]]);
+  while (current !== null && current !== undefined && !seen.has(current)) {
+    seen.add(current);
+    matched.add(current);
+    current = records.find((record) => record["id"] === current)?.["parent"];
+  }
+  return matched;
+}
+
+function matchesCondition(
+  records: Record<string, unknown>[],
+  record: Record<string, unknown>,
+  condition: Condition,
+): boolean {
   if (condition.and !== undefined) {
-    return condition.and.every((child) => matchesCondition(record, child));
+    return condition.and.every((child) => matchesCondition(records, record, child));
   }
   if (condition.field === undefined) return true;
+  if (condition.op === "descendant_of" || condition.op === "ancestor_of") {
+    // The mock filters one entity's records, so the walk anchors against
+    // the same in-memory list (ids are unique across the mock).
+    return treeMatchIds(records, condition).has(record["id"]);
+  }
   const actual = record[condition.field];
   switch (condition.op) {
     case "=":
@@ -110,7 +165,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
       const cursor = url.searchParams.get("cursor");
       let items = [...records];
       if (filters !== null) {
-        items = items.filter((record) => matchesCondition(record, filters));
+        items = items.filter((record) => matchesCondition(records, record, filters));
       }
       if (orderBy !== null && orderBy !== "") {
         const descending = orderBy.startsWith("-");

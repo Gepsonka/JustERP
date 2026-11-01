@@ -34,12 +34,19 @@ The ``fieldtype`` values below are the storage-relevant types #15 will map onto:
 
 Out of scope for v0 (each raises a clear :class:`FilterError` on use):
 
-- ``descendant_of`` (tree entities). Dot-path link joins such as
-  ``customer.loyalty_tier`` are resolved by the API layer (issue #25), which
-  compiles each join target with an aliased field spec; a dotted name passed
-  to :func:`compile_filter` directly is still rejected (only ``custom.*``
-  dotted names work here, because they address the tenant ``custom`` JSONB
-  column, not a join).
+- Dot-path link joins such as ``customer.loyalty_tier`` are resolved by
+  the API layer (issue #25), which compiles each join target with an
+  aliased field spec; a dotted name passed to :func:`compile_filter`
+  directly is still rejected (only ``custom.*`` dotted names work here,
+  because they address the tenant ``custom`` JSONB column, not a join).
+
+Tree filters (issue #263) compile in this module: ``descendant_of`` and
+``ancestor_of`` walk a tree entity's parent link with one recursive CTE.
+The API layer resolves the value (a document id or a tenant-scoped name)
+to the anchor id and rewrites the leaf before delegating here; a value
+that is not a UUID fails here with a 400, and a name that resolves to
+nothing becomes an empty result (``FALSE``) in the API layer, never an
+error that leaks existence in another tenant.
 """
 
 from __future__ import annotations
@@ -54,6 +61,7 @@ from typing import Any, Final, Literal
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -75,8 +83,12 @@ Operator = Literal[
     "is_null",
     "between",
     "descendant_of",
+    "ancestor_of",
 ]
-"""Operators accepted by the JSON syntax; ``descendant_of`` always fails with a v0 message."""
+"""Operators accepted by the JSON syntax (``descendant_of``/``ancestor_of`` walk trees)."""
+
+TREE_OPERATORS: Final = ("descendant_of", "ancestor_of")
+"""Operators that walk a tree entity's parent link (issue #263, §7)."""
 
 SUPPORTED_OPERATORS: Final = (
     "=",
@@ -90,8 +102,10 @@ SUPPORTED_OPERATORS: Final = (
     "like",
     "is_null",
     "between",
+    "descendant_of",
+    "ancestor_of",
 )
-"""Operators v0 compiles (§12 minus ``descendant_of``, which needs tree support)."""
+"""Operators v0 compiles (§12: every operator including the tree pair)."""
 
 CoercedValue = str | int | Decimal | bool | date | datetime | time | UUID
 """Python values the compiler binds as parameters (``Decimal``, never ``float``)."""
@@ -108,12 +122,65 @@ MAX_CONDITIONS: Final = 100
 MAX_IN_VALUES: Final = 500
 """Maximum values in one ``in``/``not_in`` list."""
 
+DEFAULT_TREE_MAX_DEPTH: Final = 32
+"""Default cap for a tree entity's depth (metadata ``tree.max_depth``)."""
+
+MAX_TREE_DEPTH: Final = 1000
+"""Hard cap the compiler enforces on any tree walk (and the DB trigger)."""
+
 _POSTGRES_DIALECT: Final[Dialect] = sa.create_engine("postgresql+asyncpg://").dialect
 """Production dialect used only to render SQL text (never connects)."""
 
 
 class FilterError(ValidationError):
     """A filter the engine refuses to compile; the API maps this to HTTP 400."""
+
+
+@dataclass(frozen=True, slots=True)
+class TreeScope:
+    """Where a tree entity lives and how deep it may grow (issue #263).
+
+    Built from compiled metadata (schema/table from the entity's table,
+    the parent link column, the depth limit), never from the request, so
+    every identifier it carries is engine-controlled. ``FilterField.tree``
+    carries it for the tree's parent link field only; any other field
+    with a tree operator fails with a 400 naming the field.
+    """
+
+    schema: str
+    table: str
+    parent_column: str
+    max_depth: int = DEFAULT_TREE_MAX_DEPTH
+
+    def __post_init__(self) -> None:
+        _check_identifier("schema", self.schema)
+        _check_identifier("table", self.table)
+        _check_identifier("parent_column", self.parent_column)
+        if (
+            isinstance(self.max_depth, bool)
+            or not isinstance(self.max_depth, int)
+            or not 1 <= self.max_depth <= MAX_TREE_DEPTH
+        ):
+            raise ValueError(
+                f"TreeScope max_depth must be an integer 1..{MAX_TREE_DEPTH},"
+                f" got {self.max_depth!r}"
+            )
+
+
+def tree_scope_for_table(
+    table: str, *, parent: str, max_depth: int = DEFAULT_TREE_MAX_DEPTH
+) -> TreeScope:
+    """Build the request-time :class:`TreeScope` for a tree entity (issue #263).
+
+    ``table`` is the compiled ``schema.table`` name, ``parent`` the tree's
+    parent link field and ``max_depth`` its depth limit. Metadata
+    validation guarantees the shape; a malformed table here is a
+    programmer error and fails fast instead of wiring a broken CTE.
+    """
+    schema, dot, name = table.partition(".")
+    if not dot or not schema or not name:
+        raise ValueError(f"invalid entity table {table!r}: expected 'schema.table'")
+    return TreeScope(schema=schema, table=name, parent_column=parent, max_depth=max_depth)
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +206,7 @@ class FilterField:
     fieldtype: FieldType = "text"
     custom_key: str | None = None
     table_alias: str | None = None
+    tree: TreeScope | None = None
 
     def __post_init__(self) -> None:
         if not self.name:
@@ -167,7 +235,10 @@ def _check_identifier(kind: str, value: object) -> None:
 
 
 def compile_filter(
-    filter: Mapping[str, Any] | None, *, fields: Mapping[str, FilterField]
+    filter: Mapping[str, Any] | None,
+    *,
+    fields: Mapping[str, FilterField],
+    tenant_id: UUID | str | None = None,
 ) -> ColumnElement[bool] | None:
     """Compile parsed JSON ``filter`` into a SQLAlchemy predicate.
 
@@ -176,14 +247,21 @@ def compile_filter(
     parameter at execution. Raises :class:`FilterError` on any user error:
     unknown field, bad operator, mistyped value, v0 out-of-scope syntax, or a
     size limit (:data:`MAX_DEPTH`, :data:`MAX_CONDITIONS`, :data:`MAX_IN_VALUES`).
+    Tree operators (``descendant_of``/``ancestor_of``) additionally need the
+    request ``tenant_id``: every CTE level is tenant-scoped, so a corrupted
+    cross-tenant link can never match.
     """
     if filter is None:
         return None
-    return _compile_node(filter, fields=fields, path="$", depth=0, budget=_Budget())
+    return _compile_node(
+        filter, fields=fields, path="$", depth=0, budget=_Budget(), tenant_id=tenant_id
+    )
 
 
-def compile_to_sql(fragment: ColumnElement[bool]) -> tuple[str, dict[str, Any]]:
-    """Render a compiled predicate to ``(PostgreSQL SQL, bound parameters)``.
+def compile_to_sql(
+    fragment: ColumnElement[bool] | sa.Select[Any],
+) -> tuple[str, dict[str, Any]]:
+    """Render a compiled predicate (or SELECT) to ``(PostgreSQL SQL, bound parameters)``.
 
     The SQL text holds only placeholders; user values are in the params dict.
     For tests, logging, and non-SQLAlchemy executors.
@@ -195,14 +273,21 @@ def compile_to_sql(fragment: ColumnElement[bool]) -> tuple[str, dict[str, Any]]:
 
 
 class _Budget:
-    """Per-compile budget: leaf conditions seen so far."""
+    """Per-compile budget: leaf conditions seen so far, plus tree CTE names used."""
 
     def __init__(self) -> None:
         self.conditions = 0
+        self.trees = 0
 
 
 def _compile_node(
-    node: object, *, fields: Mapping[str, FilterField], path: str, depth: int, budget: _Budget
+    node: object,
+    *,
+    fields: Mapping[str, FilterField],
+    path: str,
+    depth: int,
+    budget: _Budget,
+    tenant_id: UUID | str | None,
 ) -> ColumnElement[bool]:
     if depth > MAX_DEPTH:
         raise FilterError(f"{path}: filter nesting exceeds maximum depth of {MAX_DEPTH}", path=path)
@@ -221,12 +306,16 @@ def _compile_node(
                 path=f"{path}.{keyword}[{index}]",
                 depth=depth + 1,
                 budget=budget,
+                tenant_id=tenant_id,
             )
             for index, child in enumerate(children)
         ]
         return sa.and_(*parts) if keyword == "and" else sa.or_(*parts)
     if "field" in node:
-        extra = keys - {"field", "op", "value"}
+        allowed = {"field", "op", "value"}
+        if node.get("op") in TREE_OPERATORS:
+            allowed.add("include_self")
+        extra = keys - allowed
         if extra:
             raise FilterError(
                 f"{path}: unexpected keys {sorted(extra)}; a condition needs only field/op/value",
@@ -236,9 +325,11 @@ def _compile_node(
             field_name=node["field"],
             op=node.get("op"),
             value=node.get("value"),
+            include_self=node.get("include_self"),
             fields=fields,
             path=path,
             budget=budget,
+            tenant_id=tenant_id,
         )
     raise FilterError(
         f'{path}: filter must be {{"and": [...]}}/{{"or": [...]}} '
@@ -252,9 +343,11 @@ def _compile_condition(
     field_name: object,
     op: object,
     value: Any,
+    include_self: Any = None,
     fields: Mapping[str, FilterField],
     path: str,
     budget: _Budget,
+    tenant_id: UUID | str | None = None,
 ) -> ColumnElement[bool]:
     budget.conditions += 1
     if budget.conditions > MAX_CONDITIONS:
@@ -271,8 +364,16 @@ def _compile_condition(
                 path=path,
             )
         raise FilterError(f"{path}.field: unknown field {field_name!r}", path=path)
-    if op == "descendant_of":
-        raise FilterError(f"{path}.op: 'descendant_of' is not supported in filter v0", path=path)
+    if op in TREE_OPERATORS:
+        return _compile_tree(
+            field,
+            op=op,
+            value=value,
+            include_self=include_self,
+            path=path,
+            budget=budget,
+            tenant_id=tenant_id,
+        )
     if not isinstance(op, str) or op not in SUPPORTED_OPERATORS:
         raise FilterError(
             f"{path}.op: unsupported operator {op!r}; supported: {', '.join(SUPPORTED_OPERATORS)}",
@@ -291,6 +392,170 @@ def _compile_condition(
     if op == "like":
         return _compile_like(target, value, field, path)
     return _compare(target, op, _coerce_scalar(value, field, f"{path}.value"))
+
+
+def tree_member_select(
+    scope: TreeScope,
+    *,
+    direction: str,
+    root_id: UUID,
+    include_self: bool,
+    tenant_id: UUID,
+    cte_name: str = "tree",
+) -> sa.Select[Any]:
+    """Select the ids (with depths) in a subtree or ancestor chain (issue #263).
+
+    One recursive CTE, tenant-scoped at every level, bounded by the
+    entity's ``max_depth`` and carrying a visited-path guard, so a
+    corrupted tree (written past the trigger) cannot loop forever.
+    ``direction`` is ``"descendants"`` (rows below ``root_id``) or
+    ``"ancestors"`` (rows above it); ``include_self`` keeps the anchor
+    row itself. Returns ``SELECT id, depth`` with depth 1 at the anchor,
+    so ancestors order root-first by depth descending. Raises
+    ``ValueError`` on a bad direction (a programmer error, not a 400).
+    """
+    cte = _tree_cte(scope, direction=direction, root_id=root_id, tenant_id=tenant_id, name=cte_name)
+    members = sa.select(cte.c.id.label("id"), cte.c.depth.label("depth"))
+    if not include_self:
+        members = members.where(cte.c.id != root_id)
+    return members
+
+
+def _tree_cte(
+    scope: TreeScope,
+    *,
+    direction: str,
+    root_id: UUID,
+    tenant_id: UUID,
+    name: str,
+) -> sa.CTE:
+    """Build the recursive CTE behind :func:`tree_member_select`.
+
+    The anchor is the root row itself (tenant-scoped, live rows only, so
+    a foreign or deleted anchor yields an empty result, never a leak).
+    Descendants join children onto the CTE (``child.parent = member``);
+    ancestors join parents (``member.parent = candidate``). Every level
+    re-checks the tenant and the soft-delete guard, and the visited path
+    (``NOT (id = ANY (path))``) plus the depth bound terminate corrupted
+    graphs. ``name`` is an internal constant per compilation: concurrent
+    tree leaves in one filter take ``tree_1``, ``tree_2``, ... from the
+    compile budget, so CTE names never collide.
+    """
+    if direction not in ("descendants", "ancestors"):
+        raise ValueError(f"tree direction must be descendants or ancestors, got {direction!r}")
+    scan = sa.table(
+        scope.table,
+        sa.column("id", sa.Uuid),
+        sa.column(scope.parent_column, sa.Uuid),
+        sa.column("tenant_id", sa.Uuid),
+        sa.column("deleted_at"),
+        schema=scope.schema,
+    ).alias("tree_scan")
+    anchor = (
+        sa.select(
+            scan.c.id.label("id"),
+            scan.c[scope.parent_column].label("parent"),
+            sa.literal(1).label("depth"),
+            postgresql.array([scan.c.id]).label("path"),
+        )
+        .where(scan.c.id == root_id)
+        .where(scan.c.tenant_id == tenant_id)
+        .where(scan.c.deleted_at.is_(None))
+    )
+    cte = anchor.cte(name=name, recursive=True)
+    join_on = (
+        scan.c[scope.parent_column] == cte.c.id
+        if direction == "descendants"
+        else scan.c.id == cte.c.parent
+    )
+    recursive = (
+        sa.select(
+            scan.c.id.label("id"),
+            scan.c[scope.parent_column].label("parent"),
+            (cte.c.depth + 1).label("depth"),
+            cte.c.path.op("||")(scan.c.id).label("path"),
+        )
+        .where(join_on)
+        .where(scan.c.tenant_id == tenant_id)
+        .where(scan.c.deleted_at.is_(None))
+        .where(cte.c.depth < scope.max_depth)
+        .where(sa.not_(scan.c.id == sa.any_(cte.c.path)))
+    )
+    return cte.union_all(recursive)
+
+
+def _compile_tree(
+    field: FilterField,
+    *,
+    op: str,
+    value: Any,
+    include_self: Any,
+    path: str,
+    budget: _Budget,
+    tenant_id: UUID | str | None,
+) -> ColumnElement[bool]:
+    """Compile ``descendant_of``/``ancestor_of`` to ``EXISTS`` over a CTE.
+
+    Only the tree's parent link field carries a :class:`TreeScope`, so any
+    other field (or a dot-path/aliased copy) fails with a 400 naming the
+    field. ``value`` must be an already-resolved document id: the API
+    layer resolves names first and answers unknown ids with an empty
+    result, so this layer never leaks cross-tenant existence. The anchor
+    still re-checks tenant and liveness for direct (record-rule) callers.
+    """
+    scope = field.tree
+    if scope is None:
+        raise FilterError(
+            f"{path}.op: {op!r} needs a tree entity: field {field.name!r} declares no parent link",
+            path=path,
+        )
+    if field.table_alias is not None:
+        raise FilterError(
+            f"{path}.op: {op!r} cannot follow a dot-path join; filter the tree entity directly",
+            path=path,
+        )
+    if tenant_id is None:
+        raise FilterError(f"{path}.op: {op!r} needs a request tenant", path=path)
+    try:
+        tenant = tenant_id if isinstance(tenant_id, UUID) else UUID(str(tenant_id))
+    except (ValueError, AttributeError, TypeError):
+        raise FilterError(f"{path}: invalid tenant {tenant_id!r}", path=path) from None
+    if not isinstance(value, str) or not value:
+        raise FilterError(
+            f"{path}.value: {op!r} needs a document id or name (names are"
+            " resolved to ids by the API layer)",
+            path=path,
+        )
+    try:
+        root_id = UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        raise FilterError(
+            f"{path}.value: {op!r} needs a document id, got {value!r}", path=path
+        ) from None
+    if include_self is None:
+        include_self = False
+    if type(include_self) is not bool:
+        raise FilterError(
+            f"{path}.include_self: expected true or false, got {include_self!r}", path=path
+        )
+    budget.trees += 1
+    cte = _tree_cte(
+        scope,
+        direction="descendants" if op == "descendant_of" else "ancestors",
+        root_id=root_id,
+        tenant_id=tenant,
+        name=f"tree_{budget.trees}",
+    )
+    # The outer id MUST be table-qualified: a bare ``id`` would resolve to
+    # the CTE's own ``id`` (the innermost scope), turning the EXISTS into
+    # a constant TRUE whenever the CTE is non-empty. The caller always
+    # queries the unaliased base table (tree operators never compile under
+    # a dot-path alias), so the qualified name resolves to the outer row.
+    outer_id: ColumnElement[Any] = sa.literal_column(f'"{scope.schema}"."{scope.table}"."id"')
+    match: ColumnElement[bool] = cte.c.id == outer_id
+    if not include_self:
+        match = sa.and_(match, cte.c.id != root_id)
+    return sa.exists(sa.select(sa.literal(1)).select_from(cte).where(match))
 
 
 def _target_expression(field: FilterField) -> ColumnElement[Any]:

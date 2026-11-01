@@ -22,6 +22,11 @@ the tenant AND may read the target document (a 400 naming the offending
 id otherwise), so a mention never notifies someone who could not open the
 document. One ``core.Comment.mentioned`` outbox event is emitted per
 mentioned user, plus ``core.Comment.created`` for the comment itself.
+When the optional ``notifications`` module is enabled the mentions also
+fan out through the ``notifications.send`` feature (``comment_mentioned``
+template, in-app only, same transaction); without the module comments
+and mentions still work and no notification row is created (``ARCHITECTURE.md``
+§9.12, issue #225: the kernel never imports the module).
 """
 
 from __future__ import annotations
@@ -378,6 +383,49 @@ def _comment_item(row: Any, *, author_label: str | None = None) -> dict[str, Any
     }
 
 
+async def _notify_mentioned(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    document_id: UUID,
+    author_label: str | None,
+    body: str,
+    mentions: Sequence[str],
+) -> None:
+    """Fan out mention notifications through the optional feature (issue #225).
+
+    Goes through ``ctx.features.call("notifications.send", ...)`` — the same
+    service the notification module provides — instead of importing the
+    module, so the kernel never names it (``ARCHITECTURE.md`` §9.11). The
+    author is skipped (mentioning yourself notifies nobody) and the channel
+    is in-app only; email stays opt-in per template. Rows are created in the
+    comment's transaction, so a rolled-back comment leaves no notification
+    behind. With the module absent the call degrades to a typed skip and
+    comments still work.
+    """
+    targets = [user_id for user_id in mentions if user_id != str(engine.user_id)]
+    if not targets:
+        return
+    commenter = author_label if author_label else "Someone"
+    excerpt = body if len(body) <= 280 else body[:277] + "..."
+    await engine.features.call(
+        "notifications.send",
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        template="comment_mentioned",
+        context={
+            "commenter": commenter,
+            "document_label": entity_key,
+            "excerpt": excerpt,
+        },
+        recipients=targets,
+        channels=["in_app"],
+        link_entity=entity_key,
+        link_id=document_id,
+        fallback="skip",
+    )
+
+
 _COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text AS mentions"
 
 
@@ -521,6 +569,14 @@ async def create_comment(
             document_id=comment_id,
         )
     labels = await _actor_labels(engine, [row["created_by"]])
+    await _notify_mentioned(
+        engine,
+        entity_key=entity_key,
+        document_id=document_id,
+        author_label=_clean_label(labels, row),
+        body=body,
+        mentions=mentions,
+    )
     return _comment_item(row, author_label=_clean_label(labels, row))
 
 

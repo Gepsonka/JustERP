@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the notifications module (ARCHITECTURE.md §15.2, issue #26).
+# Tenant Admin holds every right on the template entity; tenants may only
+# tighten these grants via `permission_rule` customizations (§8). (There is no
+# roles.yaml: roles are tenant data in `core.role`, so only permissions ship
+# here. The inbox and outbox tables have no metadata entity by design, so the
+# generic read API can never return another user's rows.)
+permissions:
+  - entity: notifications.NotificationTemplate
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: false
+    cancel: false
+    export: true
+    print: true

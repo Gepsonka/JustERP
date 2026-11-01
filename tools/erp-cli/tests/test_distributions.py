@@ -112,13 +112,10 @@ def test_minimal_is_kernel_only() -> None:
 def test_crm_extends_standard() -> None:
     sources, origins, chain = resolve_named_chain("crm", repo_root())
     assert chain == ["standard", "crm"]
-    assert [s.name for s in sources] == [
-        "masterdata",
-        "webhooks",
-        "import_export",
-        "config_as_code",
-        "crm",
-    ]
+    # `standard` gains a module whenever a first-party facility is extracted: read it, don't pin it.
+    standard = yaml.safe_load((repo_root() / "distributions" / "standard.yaml").read_text())
+    standard_names = [item["name"] for item in standard["modules"]]
+    assert [s.name for s in sources] == [*standard_names, "crm"]
     assert origins["crm"] == "named distribution 'crm'"
 
 

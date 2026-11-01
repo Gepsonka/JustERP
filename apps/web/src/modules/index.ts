@@ -3,6 +3,7 @@
 import type { FrontendModule } from "@justerp/engine";
 import crmModule from "@justerp/module-crm";
 import importExportModule from "@justerp/module-import-export";
+import notificationsModule from "@justerp/module-notifications";
 import printingModule from "@justerp/module-printing";
 import webhooksModule from "@justerp/module-webhooks";
 
@@ -10,6 +11,7 @@ import webhooksModule from "@justerp/module-webhooks";
 export const frontendModules: FrontendModule[] = [
   crmModule,
   importExportModule,
+  notificationsModule,
   printingModule,
   webhooksModule,
 ];
@@ -18,6 +20,7 @@ export const frontendModules: FrontendModule[] = [
 export const frontendModuleVersions: Record<string, string> = {
   "crm": "0.3.0",
   "import_export": "0.1.0",
+  "notifications": "0.1.0",
   "printing": "0.1.0",
   "webhooks": "0.1.0",
 };

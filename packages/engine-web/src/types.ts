@@ -147,6 +147,12 @@ export interface EntityMeta {
    */
   has_attachments?: boolean;
   /**
+   * Tree declaration (`ARCHITECTURE.md` §7): the entity is a
+   * hierarchy whose rows link to their parent through `parent`; absent
+   * on older backends and non-tree entities (falsy).
+   */
+  tree?: { parent: string; max_depth: number } | null;
+  /**
    * Effective workflow (`ARCHITECTURE.md` §16, issue #44): module
    * definition plus the tenant's `workflow` customization, or absent
    * when the entity has no approval flow.

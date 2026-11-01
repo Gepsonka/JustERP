@@ -1,6 +1,6 @@
 ---
 title: "Translating your module"
-sidebar_position: 5
+sidebar_position: 6
 ---
 
 A module ships its own catalogs in its own namespace, loaded only when
