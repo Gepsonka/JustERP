@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
+import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -94,9 +94,18 @@ const RADIUS_PRESETS: { label: string; values: Record<string, string> | null }[]
   },
 ];
 
-function failureLabel(failure: ContrastFailure): string {
+function failureLabel(
+  failure: ContrastFailure,
+  t: (key: string, args?: Record<string, unknown>) => string,
+): string {
   const ratio = Math.round(failure.ratio * 100) / 100;
-  return `${failure.mode}: ${failure.text} on ${failure.on} — ${ratio}:1 (needs ${failure.min}:1)`;
+  return t("theme.contrast_failure", {
+    mode: failure.mode,
+    text: failure.text,
+    on: failure.on,
+    ratio,
+    min: failure.min,
+  });
 }
 
 function exportJson(draft: ThemeOverride): void {
@@ -111,89 +120,95 @@ function exportJson(draft: ThemeOverride): void {
   URL.revokeObjectURL(url);
 }
 
-/** Live preview of real components under the draft theme, in both modes. */
+/** {t("theme.live_preview")} of real components under the draft theme, in both modes. */
 function ThemePreview({ brand }: { brand: string }): JSX.Element {
+  const { t } = useI18n();
   return (
     <div className="grid gap-4 lg:grid-cols-2">
       {MODES.map((mode) => (
         <section
           key={mode}
-          aria-label={`${mode} mode preview`}
+          aria-label={t("theme.preview.mode_label", { mode })}
           data-theme={mode}
           data-brand={brand}
           className="rounded-lg border border-border bg-background p-4 text-foreground"
         >
-          <h3 className="mb-3 text-sm font-semibold capitalize">{mode} mode</h3>
+          <h3 className="mb-3 text-sm font-semibold capitalize">
+            {t("theme.preview.mode_heading", { mode })}
+          </h3>
           <div className="flex flex-col gap-4">
             <div className="flex flex-wrap gap-2">
-              <Button size="sm">Primary</Button>
+              <Button size="sm">{t("theme.preview.primary")}</Button>
               <Button size="sm" variant="secondary">
-                Secondary
+                {t("theme.preview.secondary")}
               </Button>
               <Button size="sm" variant="outline">
-                Outline
+                {t("theme.preview.outline")}
               </Button>
               <Button size="sm" variant="destructive">
-                Delete
+                {t("theme.preview.delete")}
               </Button>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Badge>Default</Badge>
-              <Badge variant="secondary">Secondary</Badge>
-              <Badge variant="destructive">Blocked</Badge>
-              <Badge variant="outline">Draft</Badge>
+              <Badge>{t("theme.preview.badge_default")}</Badge>
+              <Badge variant="secondary">{t("theme.preview.badge_secondary")}</Badge>
+              <Badge variant="destructive">{t("theme.preview.badge_blocked")}</Badge>
+              <Badge variant="outline">{t("theme.preview.badge_draft")}</Badge>
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor={`preview-search-${mode}`}>Search records</Label>
-              <Input id={`preview-search-${mode}`} placeholder="Type to filter…" />
+              <Label htmlFor={`preview-search-${mode}`}>{t("theme.preview.search")}</Label>
+              <Input
+                id={`preview-search-${mode}`}
+                placeholder={t("theme.preview.search_placeholder")}
+              />
             </div>
             <Table>
               <TableHeader>
                 <TableRow>
-                  <TableHead>Record</TableHead>
-                  <TableHead>Status</TableHead>
+                  <TableHead>{t("theme.preview.col_record")}</TableHead>
+                  <TableHead>{t("theme.preview.col_status")}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 <TableRow>
-                  <TableCell>CUST-00001</TableCell>
-                  <TableCell>Paid</TableCell>
+                  <TableCell>{t("theme.preview.record1")}</TableCell>
+                  <TableCell>{t("theme.preview.paid")}</TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>CUST-00002</TableCell>
-                  <TableCell>Pending</TableCell>
+                  <TableCell>{t("theme.preview.record2")}</TableCell>
+                  <TableCell>{t("theme.preview.pending")}</TableCell>
                 </TableRow>
               </TableBody>
             </Table>
             <Card className="border-destructive">
               <CardHeader className="flex flex-row items-center gap-2 space-y-0 pb-2">
                 <Info className="size-4 text-destructive" aria-hidden="true" />
-                <CardTitle className="text-sm">Overdue invoices need review</CardTitle>
+                <CardTitle className="text-sm">{t("theme.preview.overdue_title")}</CardTitle>
               </CardHeader>
               <CardContent>
-                <CardDescription>Two records are past their due date.</CardDescription>
+                <CardDescription>{t("theme.preview.overdue_body")}</CardDescription>
               </CardContent>
             </Card>
             <div>
               <Dialog>
                 <DialogTrigger asChild>
                   <Button size="sm" variant="outline">
-                    Open dialog
+                    {t("theme.preview.open_dialog")}
                   </Button>
                 </DialogTrigger>
                 <DialogContent>
                   <DialogHeader>
-                    <DialogTitle>Confirm change</DialogTitle>
-                    <DialogDescription>
-                      Dialogs open with the applied theme, not the draft.
-                    </DialogDescription>
+                    <DialogTitle>{t("theme.preview.confirm_title")}</DialogTitle>
+                    <DialogDescription>{t("theme.preview.confirm_body")}</DialogDescription>
                   </DialogHeader>
                 </DialogContent>
               </Dialog>
             </div>
             <p className="text-sm text-muted-foreground">
-              Body copy in <span className="text-foreground">foreground</span> on{" "}
-              <span className="bg-muted px-1">muted</span>
+              {t("theme.preview.body_before")}
+              <span className="text-foreground">{t("theme.preview.body_fg")}</span>
+              {t("theme.preview.body_mid")}
+              <span className="bg-muted px-1">{t("theme.preview.body_muted")}</span>
             </p>
           </div>
         </section>
@@ -211,6 +226,7 @@ function ThemePreview({ brand }: { brand: string }): JSX.Element {
  * re-validates with the same rules before persisting.
  */
 export function ThemeEditorPage(): JSX.Element {
+  const { t, language } = useI18n();
   const isAdmin = useIsTenantAdmin();
   const tenantId = useSessionStore((state) => state.tenantId);
   const queryClient = useQueryClient();
@@ -283,7 +299,7 @@ export function ThemeEditorPage(): JSX.Element {
         etag: theme.etag,
         notModified: false,
       });
-      toast.success("Theme saved — every user of this tenant gets it on reload.");
+      toast.success(t("theme.saved"));
     },
     onError: (error: unknown) => {
       if (error instanceof ApiError && error.fieldErrors.length > 0) {
@@ -291,7 +307,7 @@ export function ThemeEditorPage(): JSX.Element {
           error.fieldErrors.map((item) => ({ path: item.field, message: item.message })),
         );
       } else {
-        setServerIssues([{ path: "theme", message: "Could not save the theme." }]);
+        setServerIssues([{ path: "theme", message: t("theme.save_failed") }]);
       }
     },
   });
@@ -302,23 +318,23 @@ export function ThemeEditorPage(): JSX.Element {
       setServerIssues([]);
       setDraft(emptyDraft());
       void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor"] });
-      toast.success("Theme reset to the built-in default.");
+      toast.success(t("theme.reset_done"));
     },
     onError: () => {
-      toast.error("Could not reset the theme.");
+      toast.error(t("theme.reset_failed"));
     },
   });
 
   if (!isAdmin) {
     return (
       <div className="p-6">
-        <h1 className="text-xl font-semibold">Theme</h1>
+        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
         <p
           role="alert"
-          aria-label="Theme editor unavailable"
+          aria-label={t("theme.unavailable_label")}
           className="mt-2 text-sm text-muted-foreground"
         >
-          Theme editing is limited to Tenant Admins.
+          {t("theme.unavailable")}
         </p>
       </div>
     );
@@ -327,9 +343,9 @@ export function ThemeEditorPage(): JSX.Element {
   if (themeQuery.isPending || draft === null || live === null) {
     return (
       <div className="p-6">
-        <h1 className="text-xl font-semibold">Theme</h1>
+        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
         <p role="status" className="mt-2 text-sm text-muted-foreground">
-          Loading the tenant theme…
+          {t("theme.loading")}
         </p>
       </div>
     );
@@ -337,11 +353,11 @@ export function ThemeEditorPage(): JSX.Element {
   if (themeQuery.isError) {
     return (
       <div className="p-6">
-        <h1 className="text-xl font-semibold">Theme</h1>
+        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
         <p role="alert" className="mt-2 text-sm text-destructive">
-          Could not load the tenant theme.{" "}
+          {t("theme.load_failed")}{" "}
           <Button variant="outline" size="sm" onClick={() => void themeQuery.refetch()}>
-            Retry
+            {t("access.common.retry")}
           </Button>
         </p>
       </div>
@@ -399,23 +415,23 @@ export function ThemeEditorPage(): JSX.Element {
     if (file === undefined) return;
     const reader = new FileReader();
     reader.onerror = () => {
-      setImportError("Could not read that file.");
+      setImportError(t("theme.import_read_failed"));
     };
     reader.onload = () => {
       const text = reader.result;
       if (typeof text !== "string") {
-        setImportError("Could not read that file.");
+        setImportError(t("theme.import_read_failed"));
         return;
       }
       let parsed: unknown;
       try {
         parsed = JSON.parse(text);
       } catch {
-        setImportError("That file is not valid JSON.");
+        setImportError(t("theme.import_invalid"));
         return;
       }
       if (typeof parsed !== "object" || parsed === null) {
-        setImportError("That file is not a theme export (expected a JSON object).");
+        setImportError(t("theme.import_not_theme"));
         return;
       }
       // Spread over the empty draft: unknown keys survive the round trip
@@ -438,7 +454,7 @@ export function ThemeEditorPage(): JSX.Element {
     <div className="flex flex-col gap-6 p-4 md:p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Theme</h1>
+          <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">
             Brand this tenant: colors, corner radius and elevation. The preview shows the draft in
             both modes; saving applies it to every user of this tenant without a deploy.
@@ -450,16 +466,16 @@ export function ThemeEditorPage(): JSX.Element {
             type="file"
             accept="application/json,.json"
             className="sr-only"
-            aria-label="Import theme JSON"
+            aria-label={t("theme.import_label")}
             onChange={onImportFile}
           />
           <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
             <Upload className="size-4" aria-hidden="true" />
-            Import
+            {t("theme.import_btn")}
           </Button>
           <Button variant="outline" size="sm" onClick={() => exportJson(readyDraft)}>
             <Download className="size-4" aria-hidden="true" />
-            Export
+            {t("theme.export_btn")}
           </Button>
           <Button
             variant="outline"
@@ -471,11 +487,11 @@ export function ThemeEditorPage(): JSX.Element {
             }}
           >
             <RotateCcw className="size-4" aria-hidden="true" />
-            Reset to default
+            {t("theme.reset_btn")}
           </Button>
           <Button size="sm" disabled={blocking || saveMutation.isPending} onClick={onSave}>
             <Save className="size-4" aria-hidden="true" />
-            {saveMutation.isPending ? "Saving…" : "Save theme"}
+            {saveMutation.isPending ? t("access.common.saving") : t("theme.save")}
           </Button>
         </div>
       </div>
@@ -494,7 +510,7 @@ export function ThemeEditorPage(): JSX.Element {
             </h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="theme-id">Theme id</Label>
+                <Label htmlFor="theme-id">{t("theme.id_label")}</Label>
                 <Input
                   id="theme-id"
                   value={readyDraft.id}
@@ -502,7 +518,7 @@ export function ThemeEditorPage(): JSX.Element {
                 />
               </div>
               <div className="flex flex-col gap-1.5">
-                <Label htmlFor="theme-name">Theme name</Label>
+                <Label htmlFor="theme-name">{t("theme.name_label")}</Label>
                 <Input
                   id="theme-name"
                   value={readyDraft.name}
@@ -533,10 +549,10 @@ export function ThemeEditorPage(): JSX.Element {
                       size="sm"
                       disabled={!customized}
                       onClick={() => resetToken("colors", token)}
-                      aria-label={`Reset ${token} to the default`}
+                      aria-label={t("theme.reset_token", { token })}
                     >
                       <RotateCcw className="size-4" aria-hidden="true" />
-                      Reset
+                      {t("theme.reset_one")}
                     </Button>
                   </div>
                   {MODES.map((mode) => {
@@ -576,7 +592,7 @@ export function ThemeEditorPage(): JSX.Element {
             <h2 id="theme-radius" className="text-sm font-semibold">
               Corner radius
             </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Radius presets">
+            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.radius_label")}>
               {RADIUS_PRESETS.map((preset) => (
                 <Button
                   key={preset.label}
@@ -606,10 +622,10 @@ export function ThemeEditorPage(): JSX.Element {
                     return { ...current, radius };
                   })
                 }
-                aria-label="Reset corner radius to the default"
+                aria-label={t("theme.radius_reset")}
               >
                 <RotateCcw className="size-4" aria-hidden="true" />
-                Reset
+                {t("theme.reset_one")}
               </Button>
             </div>
             <p className="text-xs text-muted-foreground">
@@ -621,7 +637,7 @@ export function ThemeEditorPage(): JSX.Element {
             <h2 id="theme-elevation" className="text-sm font-semibold">
               Shadows
             </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="Shadow presets">
+            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.shadow_label")}>
               {SHADOW_PRESETS.map((preset) => (
                 <Button
                   key={preset.label}
@@ -661,7 +677,7 @@ export function ThemeEditorPage(): JSX.Element {
                   className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/50 p-2 text-sm"
                 >
                   <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-                  <span className="min-w-0 flex-1">{failureLabel(failure)}</span>
+                  <span className="min-w-0 flex-1">{failureLabel(failure, t)}</span>
                   {readyResolved !== null && (
                     <Button
                       variant="outline"
@@ -691,7 +707,7 @@ export function ThemeEditorPage(): JSX.Element {
         </div>
 
         <div className="flex min-w-0 flex-col gap-2">
-          <h2 className="text-sm font-semibold">Live preview</h2>
+          <h2 className="text-sm font-semibold">{t("theme.live_preview")}</h2>
           <ThemePreview brand={previewBrand} />
         </div>
       </div>

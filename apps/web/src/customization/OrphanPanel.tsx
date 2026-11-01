@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { JSX } from "react";
+import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
 import { useEntityMeta } from "../engine/metadata.js";
 import {
@@ -14,6 +15,7 @@ import {
  * re-point them at a live target.
  */
 export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
+  const { t } = useI18n();
   const { data: orphans = [], isLoading, isError } = useOrphans(entity);
   const metaQuery = useEntityMeta(entity);
   const discard = useDiscardCustomization(entity);
@@ -22,21 +24,17 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
   const [error, setError] = useState<string | null>(null);
 
   if (isLoading) {
-    return <p className="text-sm text-muted-foreground">Checking for orphaned customizations…</p>;
+    return <p className="text-sm text-muted-foreground">{t("custom.orphans.checking")}</p>;
   }
   if (isError) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        Could not load orphaned customizations.
+        {t("custom.orphans.load_failed")}
       </p>
     );
   }
   if (orphans.length === 0) {
-    return (
-      <p className="text-sm text-muted-foreground">
-        No orphaned customizations. Every patch still points at a live module target.
-      </p>
-    );
+    return <p className="text-sm text-muted-foreground">{t("custom.orphans.empty")}</p>;
   }
 
   const liveTargets = Object.keys(metaQuery.data?.data?.views ?? {});
@@ -46,16 +44,14 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted-foreground">
-        These {orphans.length === 1 ? "patch points" : "patches point"} at something a module
-        upgrade removed. Discard {orphans.length === 1 ? "it" : "them"} or re-point{" "}
-        {orphans.length === 1 ? "it" : "them"} at a live target.
+        {t("custom.orphans.intro", { count: orphans.length })}
       </p>
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
-      <ul className="flex flex-col gap-3" aria-label="Orphaned customizations">
+      <ul className="flex flex-col gap-3" aria-label={t("custom.orphans.list_label")}>
         {orphans.map((item) => (
           <li
             key={item.id}
@@ -68,7 +64,7 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
               <p className="text-xs text-muted-foreground">{item.orphan_reason}</p>
             )}
             <div className="flex flex-col gap-1">
-              <Label htmlFor={`repoint-${item.id}`}>Re-point at</Label>
+              <Label htmlFor={`repoint-${item.id}`}>{t("custom.orphans.repoint_label")}</Label>
               <div className="flex gap-2">
                 <Input
                   id={`repoint-${item.id}`}
@@ -90,7 +86,10 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
                   size="sm"
                   className="min-h-11 shrink-0"
                   disabled={discard.isPending || repoint.isPending}
-                  aria-label={`Re-point ${item.kind} ${item.target}`}
+                  aria-label={t("custom.orphans.repoint_action", {
+                    kind: item.kind,
+                    target: item.target,
+                  })}
                   onClick={() =>
                     repoint.mutate(
                       { id: item.id, payload: { target: targets[item.id] ?? item.target } },
@@ -98,7 +97,7 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
                     )
                   }
                 >
-                  Re-point
+                  {t("custom.orphans.repoint")}
                 </Button>
               </div>
             </div>
@@ -108,10 +107,13 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
               size="sm"
               className="min-h-11 self-start"
               disabled={discard.isPending || repoint.isPending}
-              aria-label={`Discard ${item.kind} ${item.target}`}
+              aria-label={t("custom.orphans.discard_action", {
+                kind: item.kind,
+                target: item.target,
+              })}
               onClick={() => discard.mutate(item.id, { onError })}
             >
-              Discard
+              {t("custom.orphans.discard")}
             </Button>
           </li>
         ))}
