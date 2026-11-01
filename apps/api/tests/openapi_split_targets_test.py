@@ -148,6 +148,35 @@ def test_every_module_with_routes_has_a_fresh_versioned_snapshot() -> None:
         assert module_paths & kernel_paths == set()
 
 
+def test_minimal_boot_serves_no_module_surface() -> None:
+    """A kernel-only boot serves no module route and documents none (strict absence).
+
+    The app-level half of the §9.11 proof: with no module routers mounted,
+    neither the served routes nor the served OpenAPI document contain a
+    ``/api/v1/m/`` mount or a declared stable prefix. The build-artifact
+    half lives in ``tools/ci/check_minimal_distribution.py``.
+    """
+    from erp_api.main import create_app
+    from erp_api.module_routers import iter_served_routes
+
+    app = create_app(module_routers=[])
+    served = {path for path, _methods in iter_served_routes(app.routes)}
+    assert dict(app.state.module_route_paths) == {} or not app.state.module_route_paths
+    prefixes = sorted(_declared_prefixes().values())
+    hits = [
+        path
+        for path in served
+        if path.startswith("/api/v1/m/")
+        or any(path == prefix or path.startswith(prefix + "/") for prefix in prefixes)
+    ]
+    assert hits == []
+    document = app.openapi()
+    assert isinstance(document, dict)
+    doc_paths = set(document.get("paths", {}))
+    assert {p for p in doc_paths if p.startswith("/api/v1/m/")} == set()
+    assert {p for p in doc_paths if any(p == q or p.startswith(q + "/") for q in prefixes)} == set()
+
+
 def test_merged_snapshot_still_covers_module_prefixes() -> None:
     """The merged document keeps every declared stable prefix (UI contract reads it)."""
     merged_paths = set(json.loads(MERGED_SNAPSHOT.read_text())["paths"])
