@@ -117,9 +117,7 @@ function watchConsoleErrors(page: Page): string[] {
 }
 
 test.describe("stale order status after a receipt (issue #274)", () => {
-  test("shows the current status when navigating to the same record again", async ({
-    page,
-  }) => {
+  test("shows the current status when navigating to the same record again", async ({ page }) => {
     const state = freshState();
     await installBackend(page, state);
     const errors = watchConsoleErrors(page);
