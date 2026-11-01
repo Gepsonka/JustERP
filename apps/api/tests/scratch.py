@@ -116,18 +116,17 @@ async def delete_widget_rows(admin: asyncpg.Connection, tenant_id: object) -> No
 
 
 async def enable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:
-    """Flag ``core`` + ``t99`` as enabled for the tenant.
+    """Flag ``t99`` as enabled for the tenant (the kernel needs none).
 
     Resource routes are unguarded, but navigation, tenant OpenAPI, and the
-    module routers only expose enabled modules — without these rows the
+    module routers only expose enabled modules — without this row the
     scratch entity is invisible there, exactly like a non-enabled module.
+    The kernel (``core.Company``) renders regardless (§9.11).
     """
-    for module in ("core", "t99"):
-        await admin.execute(
-            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
-            tenant_id,
-            module,
-        )
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't99', 'enabled')",
+        tenant_id,
+    )
 
 
 async def disable_modules(admin: asyncpg.Connection, tenant_id: object) -> None:

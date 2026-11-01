@@ -5,7 +5,8 @@ manifests): enabling resolves missing dependencies first and then
 auto-enables every ``auto_install`` bridge whose triggers are all
 enabled; disabling previews every enabled module that would also be
 disabled (dependents plus bridges whose triggers break) and requires
-confirmation. ``core`` is always enabled and can never be disabled.
+confirmation. The kernel (``core``) is not a module (§9.11): it is never
+listed, never enabled per tenant, and never appears in plans.
 
 The CLI (``erp tenant enable/disable``) and the Apps API both plan
 through here, so the preview the UI shows is exactly what apply does.
@@ -18,20 +19,17 @@ from __future__ import annotations
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
+from erp_core.kernel import KERNEL_NAME
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.resolver import resolve, resolve_auto_install
 
 __all__ = [
-    "CORE_MODULE",
     "DisablePlan",
     "EnablePlan",
     "plan_disable",
     "plan_enable",
 ]
-
-#: The one module every tenant always has enabled (§9.7, §9.11).
-CORE_MODULE = "core"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,13 +67,19 @@ class DisablePlan:
 
 
 def _closure(targets: Collection[str], manifests: Mapping[str, ModuleManifest]) -> set[str]:
-    """``targets`` plus required and present-optional dependencies, transitively."""
+    """``targets`` plus required and present-optional dependencies, transitively.
+
+    ``core`` (the kernel, §9.11) is implicit: a legacy ``depends: [core]``
+    entry resolves without a manifest and never enters the closure.
+    """
     seen: set[str] = set()
     stack = list(targets)
     while stack:
         name = stack.pop()
         if name in seen:
             continue
+        if name == KERNEL_NAME:
+            continue  # the kernel is always present: no manifest, no closure.
         manifest = manifests.get(name)
         if manifest is None:
             raise ModuleActivationError(
@@ -84,6 +88,8 @@ def _closure(targets: Collection[str], manifests: Mapping[str, ModuleManifest]) 
             )
         seen.add(name)
         for requirement in (*manifest.requirements, *manifest.optional_requirements):
+            if requirement.name == KERNEL_NAME:
+                continue  # implicit kernel dependency (§9.11).
             if requirement.name not in manifests:
                 if requirement.name in {req.name for req in manifests[name].requirements}:
                     raise ModuleActivationError(
@@ -103,17 +109,16 @@ def plan_enable(
 ) -> EnablePlan:
     """Plan enabling ``requested`` for a tenant that has ``enabled``.
 
-    ``core`` is always added: every tenant has it enabled. Missing
-    dependencies come first, then ``auto_install`` bridges whose triggers
-    are all enabled once the request joins the enabled set (so enabling
-    ``inventory`` when ``sales`` is already enabled auto-enables
+    Missing dependencies come first, then ``auto_install`` bridges whose
+    triggers are all enabled once the request joins the enabled set (so
+    enabling ``inventory`` when ``sales`` is already enabled auto-enables
     ``sales_inventory``). Modules already enabled are reported, not
-    re-enabled.
+    re-enabled. The kernel is never listed: it needs no enablement.
 
     :raises ModuleActivationError: A requested module is unknown or needs
         a module that is not available.
     """
-    wanted = {CORE_MODULE, *requested}
+    wanted = set(requested)
     unknown = sorted(name for name in wanted if name not in manifests)
     if unknown:
         raise ModuleActivationError(
@@ -143,14 +148,9 @@ def plan_disable(
     returned set never orphans another enabled module or leaves a bridge
     enabled without its triggers.
 
-    :raises ModuleActivationError: ``target`` is ``core`` (always
-        enabled), unknown, or not enabled for the tenant.
+    :raises ModuleActivationError: ``target`` is unknown or not enabled
+        for the tenant.
     """
-    if target == CORE_MODULE:
-        raise ModuleActivationError(
-            "Module 'core' is always enabled and cannot be disabled: every "
-            "tenant needs the base entities, naming and tenancy it provides."
-        )
     if target not in manifests:
         raise ModuleActivationError(
             f"Unknown module {target!r}: it is not in the distribution manifest."

@@ -84,6 +84,22 @@ async def _ensure_many(
         await conn.close()
 
 
+def _run_kernel_sync(database_url: str, root: Path) -> None:
+    """Best-effort kernel sync before module installs (fresh DBs need it)."""
+    from erp_core.kernel.sync import sync_kernel_metadata
+    from erp_core.metadata.sync import MetadataError as _MetadataError
+
+    try:
+        result = asyncio.run(sync_kernel_metadata(database_url=database_url, repo_root=root))
+    except _MetadataError as exc:
+        raise typer.BadParameter(f"kernel sync failed: {exc}") from exc
+    if result.changed:
+        typer.echo(
+            f"kernel: synced ({result.entities} entities,"
+            f" {result.fields} fields, version {result.version})"
+        )
+
+
 def _echo_outcome(verb: str, name: str, applied: int, total: int, result: SyncResult) -> None:
     if applied or result.changed:
         typer.echo(
@@ -122,6 +138,11 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
         wanted = sorted(manifests)
     elif name:
         validate_module_name(name)
+        if name == "core":
+            raise typer.BadParameter(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); sync it with 'erp kernel sync'."
+            )
         if name not in manifests:
             raise typer.BadParameter(f"unknown module: {name!r}")
         wanted = [name]
@@ -135,6 +156,11 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
 
 
 def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) -> None:
+    # The kernel syncs separately (``erp kernel sync``): installing modules
+    # never writes a ``core`` row. ``install --all`` also ensures the kernel
+    # metadata is present, so a fresh database serves kernel entities.
+    if len(ordered) > 1 or (ordered and ordered != ["core"]):
+        _run_kernel_sync(database_url, root)
     try:
         outcomes, warnings = asyncio.run(_ensure_many(ordered, database_url, root))
     except MigrationChecksumError as exc:
@@ -315,7 +341,7 @@ async def _fetch_lists(
 
 @modules_app.command("install")
 def install(
-    name: str | None = typer.Argument(None, help="Module name, e.g. core"),
+    name: str | None = typer.Argument(None, help="Module name, e.g. crm"),
     all_modules: bool = typer.Option(
         False, "--all", help="Install every available module in dependency order"
     ),

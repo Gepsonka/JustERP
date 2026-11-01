@@ -19,9 +19,6 @@ dependencies = [
   "jsonschema>=4.26.0",
 ]
 
-[project.entry-points."erp.modules"]
-core = "erp_core.modules.core:module"
-
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 markers = ["db: needs a live Supabase Postgres (local `supabase start`)"]

@@ -90,7 +90,7 @@ def _desired_config() -> dict[str, Any]:
     return {
         "format_version": 1,
         "kinds": {
-            "modules": [{"module": "core"}, {"module": "crm"}],
+            "modules": [{"module": "crm"}],
             "roles": [
                 {"name": "Tenant Admin", "description": "Full access"},
                 {"name": "Support", "description": "Support desk"},

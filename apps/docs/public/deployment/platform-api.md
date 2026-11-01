@@ -90,7 +90,7 @@ curl -X POST -H "Authorization: Bearer $PLATFORM_TOKEN" \
 ```
 
 Uninstalling while installed dependents remain answers `409` (uninstall
-dependents first), and `core` can never be uninstalled. Invalid module
+dependents first), and the kernel is never a module operation (`core` is rejected). Invalid module
 names are rejected before they reach the filesystem or SQL.
 
 ## Health

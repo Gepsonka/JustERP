@@ -15,12 +15,10 @@ from typer.testing import CliRunner
 
 def _manifests() -> dict[str, ModuleManifest]:
     return {
-        "core": ModuleManifest(name="core", version="0.1.0"),
-        "crm": ModuleManifest(name="crm", version="0.1.0", depends=("core>=0.1",)),
+        "crm": ModuleManifest(name="crm", version="0.1.0"),
         "bridge": ModuleManifest(
             name="bridge",
             version="0.1.0",
-            depends=("core>=0.1",),
             auto_install=("crm",),
         ),
     }
@@ -39,7 +37,7 @@ def test_modules_list_without_database(
     monkeypatch.delenv("DATABASE_URL", raising=False)
     result = runner.invoke(app, ["modules", "list"])
     assert result.exit_code == 0, clean(result.output)
-    assert "core" in clean(result.output) and "crm" in clean(result.output)
+    assert "crm" in clean(result.output) and "core" not in clean(result.output)
 
 
 def test_modules_list_warns_on_unreachable_database(
@@ -49,7 +47,7 @@ def test_modules_list_warns_on_unreachable_database(
     result = runner.invoke(app, ["modules", "list"])
     assert result.exit_code == 0, clean(result.output)
     assert "warning" in clean(result.output)
-    assert "core" in clean(result.output)
+    assert "crm" in clean(result.output)
 
 
 def test_modules_install_needs_target(
@@ -83,7 +81,7 @@ def test_modules_install_rejects_name_and_all(
     runner: CliRunner, monkeypatch: pytest.MonkeyPatch, clean: Callable[[str | None], str]
 ) -> None:
     monkeypatch.setenv("DATABASE_URL", "postgresql://dummy/dummy")
-    result = runner.invoke(app, ["modules", "install", "core", "--all"])
+    result = runner.invoke(app, ["modules", "install", "crm", "--all"])
     assert result.exit_code != 0
     assert "not both" in clean(result.output)
 
@@ -205,10 +203,8 @@ def test_metadata_compile_help(runner: CliRunner, clean: Callable[[str | None], 
 
 
 def test_enable_plan_orders_deps_and_bridges() -> None:
-    plan = _enable_plan(["crm"], _manifests(), {"core", "crm", "bridge"})
-    assert set(plan) == {"core", "crm", "bridge"}
-    # core is the dependency of everything else, so it comes first.
-    assert plan[0] == "core"
+    plan = _enable_plan(["crm"], _manifests(), {"crm", "bridge"})
+    assert set(plan) == {"crm", "bridge"}
 
 
 def test_enable_plan_refuses_not_installed() -> None:
@@ -218,4 +214,4 @@ def test_enable_plan_refuses_not_installed() -> None:
 
 def test_enable_plan_refuses_unknown_module() -> None:
     with pytest.raises(typer.BadParameter, match="unknown module"):
-        _enable_plan(["ghostmod"], _manifests(), {"core", "crm"})
+        _enable_plan(["ghostmod"], _manifests(), {"crm"})

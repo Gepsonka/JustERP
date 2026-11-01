@@ -37,7 +37,6 @@ ADMIN_DSN = os.environ.get(
 pytestmark = pytest.mark.db
 
 _MANIFESTS = {
-    "core": ("name: core\ntitle: Core\nversion: 1.0.0\napplication: false\n",),
     "courier": (
         "name: courier\ntitle: Courier\nversion: 1.0.0\n"
         "provides:\n  features: [post.send, post.tracking]\n",
@@ -116,19 +115,15 @@ async def post(
         role_id,
     )
     for name in ("courier", "shop", "ledger"):
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
+    for name in ("courier", "shop", "ledger"):
         await admin.execute(
             "INSERT INTO meta.installed_module (name, version, state)"
             " VALUES ($1, '1.0.0', 'installed')",
             name,
         )
-    from erp_core.modules.core import CoreModule
-    from erp_core.modules.manifest import ModuleManifest
-
     registries = await build_engine_registries(
         {
-            "core": ModuleEntry(
-                manifest=ModuleManifest(name="core", version="0"), module=CoreModule()
-            ),
             "courier": ModuleEntry(
                 manifest=load_manifest(modules_dir / "courier" / "module.yaml"),
                 module=CourierModule(),

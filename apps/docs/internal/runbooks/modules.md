@@ -20,7 +20,7 @@ uv run erp modules list --database-url <url>
 ## Install
 
 ```bash
-uv run erp modules install core            # core first: every module depends on it
+uv run erp kernel sync                       # kernel first: Company, Comment, settings
 uv run erp modules install crm
 uv run erp modules install --all           # everything in dependency order
 uv run erp modules install --all --repo-root /tmp/old-release  # modules from another checkout/export
@@ -34,7 +34,7 @@ previous-release upgrade flow instead runs the _old_ tree's own installer
 because only the old engine matches the old schema; see the [upgrade
 tests](../contributing/upgrade-tests.md).
 
-Install applies the module's `migrations/*.sql` in filename order (recorded
+Kernel sync (`erp kernel sync`) upserts the kernel's own entities (Company, Comment, UserViewSettings) without touching `meta.installed_module`. Install applies the module's `migrations/*.sql` in filename order (recorded
 with SHA-256 checksums in `meta.module_migrations` — see the
 [migrations runbook](migrations.md)) and then syncs its YAML metadata into
 `meta.*`. It verifies checksums for **all** targeted modules before applying

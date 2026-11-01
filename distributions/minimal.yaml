@@ -1,9 +1,7 @@
 # Minimal distribution: the kernel only (ARCHITECTURE.md §9.13).
 #
-# `core` is the kernel, not a module: it is never listed here. An empty
-# `modules:` list means "kernel only". `erp build` keeps adding `core`
-# implicitly until the kernel ticket lands, and accepts a legacy explicit
-# `core` entry without failing.
+# An empty `modules:` list means "kernel only". The kernel (``core``) is
+# never listed here and never counted among modules (§9.11).
 #
 # yaml-language-server: $schema=../schemas/distribution.schema.json
 apiVersion: justerp/v1

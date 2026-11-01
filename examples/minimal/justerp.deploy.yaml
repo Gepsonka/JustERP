@@ -1,16 +1,12 @@
-# Core-only distribution (issue #177): only `core` is installed.
+# Minimal distribution (issue #218): the kernel only, no modules.
 # yaml-language-server: $schema=../../schemas/justerp.deploy.schema.json
 apiVersion: justerp/v1
 kind: Distribution
-name: core-only
+name: minimal
 version: 0.1.0
 platform: ">=0.1,<0.2"
-modules:
-  - name: core
-    source: builtin
-defaults:
-  enabled_for_new_tenants: [core]
+modules: []
 image:
   registry: local
-  name: core-only
+  name: minimal
   platforms: [linux/amd64, linux/arm64]

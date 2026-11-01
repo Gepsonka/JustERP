@@ -17,7 +17,6 @@
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",
     "@justerp/engine": "workspace:*",
-    "@justerp/module-core": "workspace:*",
     "@justerp/module-crm": "workspace:*",
     "@justerp/module-printing": "workspace:*",
     "@justerp/module-webhooks": "workspace:*",

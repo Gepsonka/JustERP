@@ -165,7 +165,7 @@ def _enable_plan(
     installed: set[str],
     already_enabled: set[str] | None = None,
 ) -> list[str]:
-    """Dependency-ordered enable list: core, deps, then auto-install bridges.
+    """Dependency-ordered enable list: deps, then auto-install bridges.
 
     Bridges trigger on the tenant's enabled set plus this request (so
     enabling ``inventory`` when ``sales`` is already enabled auto-enables
@@ -173,6 +173,11 @@ def _enable_plan(
     """
     for name in requested:
         validate_module_name(name)
+        if name == "core":
+            raise typer.BadParameter(
+                "module 'core': core is the kernel and is always present"
+                " (§9.11, issue #218); remove it from '--modules'."
+            )
         if name not in manifests:
             raise typer.BadParameter(f"unknown module: {name!r}")
     try:
@@ -554,6 +559,11 @@ def enable(
     """Enable a module for a tenant (dependencies and auto-install bridges first)."""
     _validate_slug(tenant)
     validate_module_name(module)
+    if module == "core":
+        raise typer.BadParameter(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it needs no enablement."
+        )
     url = resolve_database_url(database_url)
     plan, newly = asyncio.run(_enable_flow(url, tenant, [module], preview=preview))
     for name in plan:
@@ -611,11 +621,15 @@ def disable(
 
     Disabling previews every enabled module that would also be disabled
     (dependents plus ``auto_install`` bridges whose triggers break) and
-    needs ``--force`` to proceed while others are affected; ``core`` is
-    always enabled and cannot be disabled.
+    needs ``--force`` to proceed while others are affected.
     """
     _validate_slug(tenant)
     validate_module_name(module)
+    if module == "core":
+        raise typer.BadParameter(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it cannot be disabled."
+        )
     url = resolve_database_url(database_url)
     asyncio.run(_disable_flow(url, tenant, module, preview=preview, force=force))
 

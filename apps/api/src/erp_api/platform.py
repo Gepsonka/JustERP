@@ -171,7 +171,12 @@ def _modules_dir() -> Path | None:
 
 
 def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest]:
-    """Every manifest in the distribution, keyed by module name."""
+    """Every manifest in the distribution, keyed by module name.
+
+    The kernel (``core``) is never listed (§9.11).
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     directory = modules_dir if modules_dir is not None else _modules_dir()
     if directory is None:
         return {}
@@ -180,6 +185,8 @@ def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest
         try:
             manifest = load_manifest(candidate)
         except Exception:
+            continue
+        if manifest.name == KERNEL_NAME:
             continue
         manifests[manifest.name] = manifest
     return manifests
@@ -367,8 +374,15 @@ def _job_out(row: asyncpg.Record) -> JobOut:
 
 def _check_module_name(name: str) -> None:
     """Whitelist a module name before it reaches the filesystem or SQL."""
+    from erp_core.kernel import KERNEL_NAME
+
     if not is_valid_module_name(name):
         raise errors.ValidationError(f"invalid module name: {name!r}")
+    if name == KERNEL_NAME:
+        raise errors.ValidationError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it is never a module operation."
+        )
 
 
 def _load_module_instances() -> dict[str, Module]:
@@ -497,10 +511,11 @@ async def platform_create_tenant(
 ) -> TenantCreateOut:
     """Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).
 
-    Enables ``core`` plus the requested modules through the activation
-    planner, creates the admin as a Supabase Auth user through the Auth
-    Admin API, and returns the generated password **once** — it is never
-    stored or logged. Re-running with the same slug fails with 409.
+    Enables the requested modules through the activation planner, creates
+    the admin as a Supabase Auth user through the Auth Admin API, and
+    returns the generated password **once** — it is never stored or logged.
+    Re-running with the same slug fails with 409. The kernel needs no
+    enablement and is never listed.
     """
     slug = body.slug.strip()
     if not is_valid_slug(slug):
@@ -717,7 +732,7 @@ async def platform_disable_tenant_module(
                 applied=False,
             )
         extra = [name for name in plan.to_disable if name != module]
-        if extra and not body.force and module != "core":
+        if extra and not body.force:
             conflict = errors.ConflictError(
                 f"refusing to disable {module!r} while {', '.join(extra)} need it;"
                 " re-run with force=true to disable them too (data is kept)"
@@ -752,16 +767,20 @@ async def platform_list_modules(ctx: PlatformContext) -> list[PlatformModuleOut]
     configuration or personal data is returned.
     """
     del ctx
+    from erp_core.kernel import KERNEL_NAME
+
     manifests = _load_manifests()
     conn = await asyncpg.connect(_owner_dsn())
     try:
         installed_rows = await conn.fetch("select name, version, state from meta.installed_module")
         installed = {str(r["name"]): (str(r["version"]), str(r["state"])) for r in installed_rows}
+        installed.pop(KERNEL_NAME, None)  # legacy rows: the kernel is never listed.
         count_rows = await conn.fetch(
             "select module, count(*)::int as tenants from meta.tenant_module"
             " where state = 'enabled' group by module"
         )
         counts = {str(r["module"]): int(r["tenants"]) for r in count_rows}
+        counts.pop(KERNEL_NAME, None)
         names = sorted(set(manifests) | set(installed))
         out: list[PlatformModuleOut] = []
         for name in names:
@@ -961,8 +980,6 @@ async def platform_uninstall_module(
     slice deliberately does not offer (``purge: true`` is refused).
     """
     _check_module_name(name)
-    if name == "core":
-        raise errors.ValidationError("the core module cannot be uninstalled")
     manifests = _load_manifests()
     if name not in manifests:
         raise errors.NotFound(f"Unknown module: {name!r}")

@@ -94,10 +94,9 @@ describe("generated modules index", () => {
 
   it("discovers the installed frontend modules from the repo", () => {
     expect(discoverFrontendModules(repoRoot)).toEqual([
-      { moduleName: "core", packageName: "@justerp/module-core", depends: [] },
-      { moduleName: "crm", packageName: "@justerp/module-crm", depends: ["core"] },
-      { moduleName: "printing", packageName: "@justerp/module-printing", depends: ["core"] },
-      { moduleName: "webhooks", packageName: "@justerp/module-webhooks", depends: ["core"] },
+      { moduleName: "crm", packageName: "@justerp/module-crm", depends: [] },
+      { moduleName: "printing", packageName: "@justerp/module-printing", depends: [] },
+      { moduleName: "webhooks", packageName: "@justerp/module-webhooks", depends: [] },
     ]);
   });
 });

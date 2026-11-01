@@ -39,18 +39,27 @@ def manifests_or_error(root: Path) -> dict[str, ModuleManifest]:
 
 
 def closure(target: str, manifests: dict[str, ModuleManifest]) -> set[str]:
-    """``target`` plus its required and present-optional dependencies, transitively."""
+    """``target`` plus its required and present-optional dependencies, transitively.
+
+    ``core`` (the kernel, §9.11) is implicit: legacy edges never enter.
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     seen: set[str] = set()
     stack = [target]
     while stack:
         name = stack.pop()
         if name in seen:
             continue
+        if name == KERNEL_NAME:
+            continue  # the kernel is always present: no manifest, no closure.
         manifest = manifests.get(name)
         if manifest is None:
             raise typer.BadParameter(f"unknown module: {name!r}")
         seen.add(name)
         for req in (*manifest.requirements, *manifest.optional_requirements):
+            if req.name == KERNEL_NAME:
+                continue  # implicit kernel dependency (§9.11).
             if req.name not in manifests:
                 # Absent optional deps are ignored (ARCH §9.2); missing
                 # required deps are a hard error.

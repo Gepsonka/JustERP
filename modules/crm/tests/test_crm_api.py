@@ -107,12 +107,12 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
     seller = await _add_user(admin, tenant_id, "seller", "Sales User")
     visitor = await _add_user(admin, tenant_id, "visitor", "Visitor")
     other = await _make_member(admin, "other", ["Tenant Admin"])
-    # A tenant with only ``core`` enabled: ``crm`` routes are 404 for it.
+    # A tenant that enabled no module: ``crm`` routes are 404 for it (strict: no rows, no modules).
     nocrm = await _make_member(admin, "nocrm", ["Tenant Admin"])
     for tenant, modules in (
-        (tenant_id, ("core", "crm")),
-        (other["tenant_id"], ("core", "crm")),
-        (nocrm["tenant_id"], ("core",)),
+        (tenant_id, ("crm",)),
+        (other["tenant_id"], ("crm",)),
+        (nocrm["tenant_id"], ()),
     ):
         for module in modules:
             await admin.execute(
