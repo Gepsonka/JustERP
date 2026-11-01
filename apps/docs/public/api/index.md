@@ -8,8 +8,9 @@ sidebar_position: 4
 How to call the JustERP API: authentication, the filters DSL, pagination,
 optimistic locking, errors, bulk, aggregate, rate limits, and the
 per-tenant OpenAPI document. The endpoint-by-endpoint listing lives in
-the [API reference](../api-reference/index.md) — generated from the live
-OpenAPI document, never hand-copied. Anything the OpenAPI cannot say is
+the [API reference](../api-reference/index.md) — generated per
+distribution from the OpenAPI documents, with a page per optional
+module, never hand-copied. Anything the OpenAPI cannot say is
 explained here.
 
 ## Authentication

@@ -2,13 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { Link, useParams } from "react-router-dom";
 import { LayoutGrid } from "lucide-react";
-import {
-  ApiError,
-  canDisable,
-  canEnable,
-  moduleStateLabel,
-  useIsTenantAdmin,
-} from "@justerp/engine";
+import { ApiError, canDisable, canEnable, useI18n, useIsTenantAdmin } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -32,6 +26,7 @@ import { useModuleDetail } from "./useModules.js";
  * backend still enforces the role on a direct call (403).
  */
 export function AppDetailPage(): JSX.Element {
+  const { t } = useI18n();
   const { name = "" } = useParams();
   const detail = useModuleDetail(name);
   const isAdmin = useIsTenantAdmin();
@@ -39,7 +34,7 @@ export function AppDetailPage(): JSX.Element {
 
   if (detail.isPending) {
     return (
-      <div className="space-y-4" role="status" aria-label="Loading app details">
+      <div className="space-y-4" role="status" aria-label={t("catalog.detail.loading_label")}>
         <Skeleton className="h-8 w-48" />
         <Skeleton className="h-24 w-full" />
         <Skeleton className="h-16 w-full" />
@@ -52,18 +47,20 @@ export function AppDetailPage(): JSX.Element {
     const forbidden = detail.error instanceof ApiError && detail.error.isForbidden();
     return (
       <div className="space-y-2">
-        <h1 className="text-2xl font-semibold tracking-tight">App details</h1>
+        <h1 className="text-2xl font-semibold tracking-tight">{t("catalog.detail.title")}</h1>
         <div role="alert" className="flex flex-col gap-2 text-sm">
           <p>
             {notFound
-              ? `No app named "${name}" was found.`
+              ? t("catalog.detail.not_found", { name })
               : forbidden
-                ? "You do not have access to the app catalog."
-                : "Could not load the app details."}
+                ? t("catalog.detail.forbidden")
+                : t("catalog.detail.load_failed")}
           </p>
           {notFound !== true && forbidden !== true && (
             <p className="text-muted-foreground">
-              {detail.error instanceof Error ? detail.error.message : "Unknown error."}
+              {detail.error instanceof Error
+                ? detail.error.message
+                : t("catalog.apps.unknown_error")}
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -71,14 +68,14 @@ export function AppDetailPage(): JSX.Element {
               to="/apps"
               className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-input bg-background px-4 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
-              Back to Apps
+              {t("catalog.detail.back")}
             </Link>
             <button
               type="button"
               onClick={() => void detail.refetch()}
               className="inline-flex min-h-[44px] items-center justify-center rounded-md border border-input bg-background px-4 font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
-              Retry
+              {t("access.common.retry")}
             </button>
           </div>
         </div>
@@ -99,7 +96,7 @@ export function AppDetailPage(): JSX.Element {
           to="/apps"
           className="text-sm text-muted-foreground underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
-          ← Back to Apps
+          {t("catalog.detail.back_arrow")}
         </Link>
         <div className="mt-2 flex flex-wrap items-center gap-3">
           {module.icon !== null ? (
@@ -109,7 +106,11 @@ export function AppDetailPage(): JSX.Element {
           )}
           <h1 className="text-2xl font-semibold tracking-tight">{module.title}</h1>
           <Badge variant={module.enabled ? "default" : module.installed ? "secondary" : "outline"}>
-            {moduleStateLabel(module)}
+            {!module.installed
+              ? t("catalog.apps.state_not_installed")
+              : module.enabled
+                ? t("catalog.apps.state_enabled")
+                : t("catalog.apps.state_disabled")}
           </Badge>
         </div>
         {module.summary !== null && (
@@ -119,27 +120,29 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>About</CardTitle>
+          <CardTitle>{t("catalog.detail.about")}</CardTitle>
         </CardHeader>
         <CardContent>
           <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
             <div>
-              <dt className="font-medium">Version</dt>
+              <dt className="font-medium">{t("catalog.detail.version")}</dt>
               <dd className="text-muted-foreground">{module.version}</dd>
             </div>
             <div>
-              <dt className="font-medium">Category</dt>
-              <dd className="text-muted-foreground">{module.category ?? "Uncategorized"}</dd>
+              <dt className="font-medium">{t("catalog.detail.category")}</dt>
+              <dd className="text-muted-foreground">
+                {module.category ?? t("catalog.apps.uncategorized")}
+              </dd>
             </div>
             {module.author !== null && (
               <div>
-                <dt className="font-medium">Author</dt>
+                <dt className="font-medium">{t("catalog.detail.author")}</dt>
                 <dd className="text-muted-foreground">{module.author}</dd>
               </div>
             )}
             {module.website !== null && (
               <div>
-                <dt className="font-medium">Website</dt>
+                <dt className="font-medium">{t("catalog.detail.website")}</dt>
                 <dd>
                   <a
                     href={module.website}
@@ -153,9 +156,11 @@ export function AppDetailPage(): JSX.Element {
               </div>
             )}
             <div>
-              <dt className="font-medium">Type</dt>
+              <dt className="font-medium">{t("catalog.detail.type")}</dt>
               <dd className="text-muted-foreground">
-                {module.application ? "App" : "Technical module"}
+                {module.application
+                  ? t("catalog.detail.type_app")
+                  : t("catalog.detail.type_technical")}
               </dd>
             </div>
           </dl>
@@ -167,13 +172,13 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Dependencies</CardTitle>
+          <CardTitle>{t("catalog.detail.dependencies")}</CardTitle>
         </CardHeader>
         <CardContent>
           {module.depends.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No dependencies.</p>
+            <p className="text-sm text-muted-foreground">{t("catalog.detail.no_dependencies")}</p>
           ) : (
-            <ul className="list-disc space-y-1 pl-5 text-sm">
+            <ul className="list-disc space-y-1 ps-5 text-sm">
               {module.depends.map((dependency) => (
                 <li key={dependency}>
                   <code>{dependency}</code>
@@ -186,20 +191,18 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Provides</CardTitle>
+          <CardTitle>{t("catalog.detail.provides")}</CardTitle>
         </CardHeader>
         <CardContent>
           {module.provides_entities.length === 0 &&
           module.provides_roles.length === 0 &&
           module.provides_features.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              This module does not provide entities, roles or features.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("catalog.detail.no_provides")}</p>
           ) : (
             <div className="space-y-4">
               {module.provides_entities.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-medium">Entities</h3>
+                  <h3 className="text-sm font-medium">{t("catalog.detail.entities")}</h3>
                   <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
                     {module.provides_entities.map((entity) => (
                       <li key={entity.key}>{entity.label}</li>
@@ -209,7 +212,7 @@ export function AppDetailPage(): JSX.Element {
               )}
               {module.provides_roles.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-medium">Roles</h3>
+                  <h3 className="text-sm font-medium">{t("catalog.detail.roles")}</h3>
                   <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
                     {module.provides_roles.map((role) => (
                       <li key={role}>{role}</li>
@@ -219,7 +222,7 @@ export function AppDetailPage(): JSX.Element {
               )}
               {module.provides_features.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-medium">Features</h3>
+                  <h3 className="text-sm font-medium">{t("catalog.detail.features")}</h3>
                   <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
                     {module.provides_features.map((feature) => (
                       <li key={feature}>
@@ -236,27 +239,24 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Works without</CardTitle>
+          <CardTitle>{t("catalog.detail.works_without")}</CardTitle>
         </CardHeader>
         <CardContent>
           {module.unmet_uses.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Every optional feature this app uses is available.
-            </p>
+            <p className="text-sm text-muted-foreground">{t("catalog.detail.all_available")}</p>
           ) : (
             <div className="space-y-2">
-              <p className="text-sm text-muted-foreground">
-                This app keeps working without these features; only the affected functionality is
-                off.
-              </p>
-              <ul className="list-disc space-y-1 pl-5 text-sm">
+              <p className="text-sm text-muted-foreground">{t("catalog.detail.partial_hint")}</p>
+              <ul className="list-disc space-y-1 ps-5 text-sm">
                 {module.unmet_uses.map((use) => (
                   <li key={use.feature}>
-                    <code>{use.feature}</code> is off
+                    <code>{use.feature}</code> {t("catalog.detail.is_off")}
                     {use.providers.length > 0 ? (
-                      <span> — add {use.providers.join(", ")} for full functionality</span>
+                      <span>
+                        {t("catalog.detail.add_for_full", { modules: use.providers.join(", ") })}
+                      </span>
                     ) : (
-                      <span> — no app in this installation provides it</span>
+                      <span>{t("catalog.detail.no_provider")}</span>
                     )}
                   </li>
                 ))}
@@ -268,13 +268,12 @@ export function AppDetailPage(): JSX.Element {
 
       <Card>
         <CardHeader>
-          <CardTitle>Manage</CardTitle>
+          <CardTitle>{t("catalog.detail.manage")}</CardTitle>
         </CardHeader>
         <CardContent>
           {showOperatorNote ? (
             <p role="note" className="text-sm text-muted-foreground">
-              This module is not installed yet. Installing and upgrading modules is done by your
-              platform operator.
+              {t("catalog.detail.operator_note")}
             </p>
           ) : (
             <div className="flex flex-wrap gap-2">
@@ -295,7 +294,7 @@ export function AppDetailPage(): JSX.Element {
               )}
               {showAdminNote && (
                 <p role="note" className="text-sm text-muted-foreground">
-                  Only tenant admins can enable or disable apps.
+                  {t("catalog.detail.admin_note")}
                 </p>
               )}
             </div>

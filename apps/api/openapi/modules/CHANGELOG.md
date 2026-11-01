@@ -1,0 +1,59 @@
+# Module API changelogs (issue #221)
+
+One section per module with routes. Each module's snapshot
+(`modules/<name>.json`) carries `info.version` and `x-module-version`
+from the manifest `version`: a PR that makes a breaking change to a
+module's paths (see `tools/ci/openapi_diff.py --target module:<name>`
+for the classifier) must bump that manifest version and add an entry
+under that module's section, or the `openapi-contract` CI scope fails.
+The kernel contract (`kernel.v1.json`, `../CHANGELOG.md`) never moves
+for a module change.
+
+## webhooks (`0.1.0`)
+
+Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).
+
+- Baseline (#221 split): 6 paths — subscriptions CRUD, deliveries,
+  redeliver, secret rotation and test send — with `SubscriptionCreate`
+  and error schemas.
+
+## import_export (`0.1.0`)
+
+Stable prefix `/api/v1/import_export` (plus the `/api/v1/m/import_export`
+mount).
+
+- Baseline (#221 split): 7 paths — CSV/XLSX import and export job
+  lifecycle with download and error reads.
+
+## config_as_code (`0.1.0`)
+
+Stable prefix `/api/v1/config` (plus the `/api/v1/m/config_as_code`
+mount).
+
+- Baseline (#221 split): 3 paths — export, plan and apply.
+
+## inventory (`0.1.0`)
+
+Stable prefix `/api/v1/inventory` (plus the `/api/v1/m/inventory` mount).
+
+- Baseline (#221 split): 1 path — stock lookup.
+
+## notifications (`0.1.0`)
+
+Stable prefix `/api/v1/notifications` (plus the `/api/v1/m/notifications`
+mount).
+
+- Baseline (#221 split): 6 paths — inbox, notification reads and
+  state changes.
+
+## crm (`0.3.0`)
+
+No stable prefix: serves under `/api/v1/m/crm`.
+
+- Baseline (#221 split): lead conversion and summary paths.
+
+## printing (`0.1.0`)
+
+No stable prefix: serves under `/api/v1/m/printing`.
+
+- Baseline (#221 split): print-format CRUD, field listing and preview.

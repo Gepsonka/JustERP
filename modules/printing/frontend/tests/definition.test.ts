@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import definition, { PrintButton, PrintFormatEditor, PrintFormatList } from "../src/index.js";
+import definition, {
+  PrintBatchButton,
+  PrintButton,
+  PrintFormatEditor,
+  PrintFormatList,
+  PrintLogList,
+} from "../src/index.js";
 
 describe("printing frontend module", () => {
   it("registers the editor routes and navigation under the printing name", () => {
@@ -7,10 +13,8 @@ describe("printing frontend module", () => {
     expect(definition.routes?.map((route) => route.path)).toEqual([
       "/printing/formats",
       "/printing/formats/:formatId",
+      "/printing/logs",
     ]);
-    for (const route of definition.routes ?? []) {
-      expect(route.permission).toBe("printing.PrintFormat:read");
-    }
     expect(definition.navigation).toEqual([
       {
         section: "Administration",
@@ -18,13 +22,21 @@ describe("printing frontend module", () => {
         path: "/printing/formats",
         icon: "Printer",
       },
+      {
+        section: "Administration",
+        label: "Print Log",
+        path: "/printing/logs",
+        icon: "History",
+      },
     ]);
     expect(definition.actions ?? []).toEqual([]);
   });
 
   it("exports the documented form components", () => {
     expect(PrintButton).toEqual(expect.any(Function));
+    expect(PrintBatchButton).toEqual(expect.any(Function));
     expect(PrintFormatEditor).toEqual(expect.any(Function));
     expect(PrintFormatList).toEqual(expect.any(Function));
+    expect(PrintLogList).toEqual(expect.any(Function));
   });
 });

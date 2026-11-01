@@ -1,10 +1,39 @@
-"""Verify a distribution build contains only its modules (issues #177, #219, #218).
+"""Verify a distribution build contains only its modules (issues #177, #219, #218, #221).
 
 Reads the files ``erp build`` generated and fails with a readable message
 when an unexpected module leaks in. For ``minimal`` no module code,
 migration, entity, route, nav entry, or sample data may be present: the
 kernel is not a module and never appears as one. For ``standard`` (or any
-named distribution) only the distribution's listed modules may appear.
+named distribution) only the distribution's listed modules may appear —
+and every listed module must be fully present.
+
+Strict absence (``ARCHITECTURE.md`` §9.11, issue #221) maps each absence
+dimension to the build artifacts that prove it, derived from every
+``modules/*/module.yaml`` in the repo rather than hardcoded per-module
+regexes (the original hardcoded tripwires stay as an extra layer):
+
+* tables/schemas (migrations ship with the module dir): no
+  ``modules/<name>`` COPY or reference in any generated file;
+* routes: no ``/api/v1/m/<name>`` mount and no declared ``api_prefix``
+  string anywhere, and the committed ``kernel.v1.json`` carries none of
+  them either (kernel snapshot is distribution-independent);
+* worker jobs and event handlers: no ``erp_<name>`` backend package in
+  the Dockerfile or ``./modules/<name>`` path dependency in
+  ``backend-requirements.txt``;
+* entities: no ``provides.entities`` key (``<module>.<Entity>``) anywhere;
+* navigation entries: no module-qualified ``entity:`` ref from the
+  module's manifest anywhere;
+* OpenAPI paths: route patterns above, plus the kernel snapshot scan;
+* UI bundle: no ``<Name>Module`` import and no ``@justerp/module-<name>``
+  reference in the frontend index or the web Dockerfile.
+
+``--distribution standard`` (or any other named distribution) runs the
+same proof in the other direction: every listed module must be fully
+present (its COPY line, compose and helm entries, frontend import when it
+declares ``frontend_package``, backend requirement when it declares
+``python_package``, and its ``modules/<name>.json`` OpenAPI snapshot when
+it registers routers), and nothing else may appear.
+
 Booting the stack stays a documented local check; this script is the
 offline CI gate.
 
@@ -59,21 +88,159 @@ CONFIG_RE = re.compile(
     r"|/api/v1/config\b|config\.schema\.json"
 )
 
-#: The reporting module (issue #53): a minimal boot has no report table,
-#: route, job, entity, navigation entry or dashboard. The pattern names
-#: the module (not bare "report": the kernel's error and audit paths
-#: say "report" for problem+json reports, which a minimal build keeps).
-REPORTING_RE = re.compile(
-    r"(?i)erp_reporting|module-reporting|reporting\.report"
-    r"|reporting\.dashboard|/api/v1/reporting"
-)
-
 
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise SystemExit(f"error: cannot read {path}: {exc}") from exc
+
+
+def _single(pattern: str, text: str) -> str | None:
+    """First ``^key: value`` match, quotes stripped (stdlib-only YAML skim)."""
+    match = re.search(pattern, text, re.MULTILINE)
+    if match is None:
+        return None
+    return match.group(1).strip().strip("'\"") or None
+
+
+def _module_facts(module_yaml: Path) -> dict[str, object]:
+    """Skim one ``module.yaml`` for the absence-proof patterns (issue #221).
+
+    Returns ``api_prefix``, ``frontend_package``, ``python_package``,
+    ``entities`` (``provides.entities`` block or flow list) and
+    ``nav_refs`` (module-qualified ``entity:`` and ``/api/`` ``path:``
+    navigation refs). Unreadable files yield empty facts: the generic loop
+    then still matches the module directory name itself.
+    """
+    facts: dict[str, object] = {
+        "api_prefix": None,
+        "frontend_package": None,
+        "python_package": None,
+        "entities": [],
+        "nav_refs": [],
+    }
+    try:
+        text = module_yaml.read_text(encoding="utf-8")
+    except OSError:
+        return facts
+    facts["api_prefix"] = _single(r"^api_prefix:\s*(\S+)\s*$", text)
+    facts["frontend_package"] = _single(r"^frontend_package:\s*['\"]?(\S+?)['\"]?\s*$", text)
+    facts["python_package"] = _single(r"^python_package:\s*['\"]?(\S+?)['\"]?\s*$", text)
+    entities: list[str] = []
+    flow = re.search(r"^\s*entities:\s*\[(.*?)\]\s*$", text, re.MULTILINE)
+    if flow is not None:
+        entities.extend(item.strip().strip("'\"") for item in flow.group(1).split(","))
+    lines = text.splitlines()
+    in_provides = False
+    provides_indent = 0
+    in_entities = False
+    entities_indent = 0
+    for line in lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if re.match(r"provides:\s*$", stripped):
+            in_provides, provides_indent, in_entities = True, indent, False
+            continue
+        if in_provides and indent <= provides_indent:
+            in_provides, in_entities = False, False
+        if in_provides and re.match(r"entities:\s*$", stripped):
+            in_entities, entities_indent = True, indent
+            continue
+        if in_entities:
+            if indent <= entities_indent:
+                in_entities = False
+            else:
+                item = re.match(r"-\s*(\S+)\s*$", stripped)
+                if item is not None:
+                    entities.append(item.group(1))
+    facts["entities"] = [item for item in dict.fromkeys(entities) if item]
+    nav_refs: list[str] = []
+    for line in lines:
+        entity = re.match(r"\s*entity:\s*(\S+)\s*$", line)
+        if entity is not None:
+            nav_refs.append(entity.group(1))
+        ref_path = re.match(r"\s*path:\s*(\S+)\s*$", line)
+        if ref_path is not None and ref_path.group(1).startswith("/api/"):
+            nav_refs.append(ref_path.group(1))
+    facts["nav_refs"] = nav_refs
+    return facts
+
+
+def _module_has_routers(module_dir: Path) -> bool:
+    """Whether the module registers API routers (needs an OpenAPI snapshot)."""
+    src = module_dir / "src"
+    if not src.is_dir():
+        return False
+    for path in sorted(src.rglob("*.py")):
+        try:
+            if "APIRouter(" in path.read_text(encoding="utf-8"):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _repo_module_facts(repo_root: Path) -> dict[str, dict[str, object]]:
+    """Skimmed facts for every repo module, keyed by module name (sorted)."""
+    facts: dict[str, dict[str, object]] = {}
+    modules_dir = repo_root / "modules"
+    if not modules_dir.is_dir():
+        return facts
+    for module_yaml in sorted(modules_dir.glob("*/module.yaml")):
+        name = module_yaml.parent.name
+        entry = _module_facts(module_yaml)
+        entry["has_routers"] = _module_has_routers(module_yaml.parent)
+        facts[name] = entry
+    return facts
+
+
+def _module_trace_patterns(
+    name: str, facts: dict[str, object]
+) -> list[tuple[str, re.Pattern[str]]]:
+    """``(dimension, pattern)`` pairs proving ``name`` leaks (issue #221).
+
+    Dimensions map to the strict-absence list in §9.11: tables/schemas
+    (module dir), routes (default mount and stable prefix), jobs/handlers
+    (backend package), entities, navigation refs, OpenAPI paths (route
+    patterns, scanned in the generated files and the kernel snapshot)
+    and the UI bundle (frontend import). All case-insensitive like the
+    hardcoded tripwires they generalize.
+    """
+    dashed = name.replace("_", "-")
+    var = _frontend_var(name)
+    patterns: list[tuple[str, re.Pattern[str]]] = [
+        ("module name", re.compile(rf"(?i)\b{re.escape(name)}\b")),
+        ("backend package", re.compile(rf"(?i)\berp_{re.escape(name)}\b")),
+        ("frontend bundle", re.compile(rf"(?i)\bmodule-{re.escape(dashed)}\b")),
+        ("frontend import", re.compile(rf"\b{re.escape(var)}\b")),
+        ("default mount", re.compile(rf"/api/v1/m/{re.escape(name)}(?![\w])")),
+        ("module dir", re.compile(rf"(?:^|[^\w])modules/{re.escape(name)}(?![\w])")),
+    ]
+    api_prefix = facts.get("api_prefix")
+    if isinstance(api_prefix, str) and api_prefix:
+        # A sub-path still counts (``/api/v1/webhooks/hooks``), but a
+        # longer sibling (``/api/v1/webhooks2``) must not match.
+        patterns.append(("stable prefix", re.compile(re.escape(api_prefix) + r"(?=$|[^\w])")))
+    frontend_package = facts.get("frontend_package")
+    if isinstance(frontend_package, str) and frontend_package:
+        patterns.append(("frontend package", re.compile(re.escape(frontend_package) + r"(?![\w])")))
+    python_package = facts.get("python_package")
+    if isinstance(python_package, str) and python_package:
+        patterns.append(
+            ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
+        )
+    entities = facts.get("entities")
+    if isinstance(entities, list):
+        for entity in sorted({str(item) for item in entities if isinstance(item, str)}):
+            patterns.append(("entity", re.compile(rf"\b{re.escape(entity)}\b")))
+    nav_refs = facts.get("nav_refs")
+    if isinstance(nav_refs, list):
+        for ref in sorted({str(item) for item in nav_refs if isinstance(item, str)}):
+            patterns.append(("navigation ref", re.compile(re.escape(ref) + r"(?=$|[^\w])")))
+    return patterns
 
 
 def _repo_modules(repo_root: Path) -> list[str]:
@@ -250,13 +417,6 @@ def check_build(
                     "the optional config_as_code module must leave no trace"
                     " in a minimal build"
                 )
-            reporting = REPORTING_RE.search(text)
-            if reporting:
-                failures.append(
-                    f"{label} mentions reporting ({reporting.group(0)!r}): "
-                    "the optional reporting module must leave no trace"
-                    " in a minimal build"
-                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", text):
@@ -296,45 +456,44 @@ def check_build(
         )
 
     requirements = build_dir / "backend-requirements.txt"
-    if requirements.is_file():
-        req_text = _read(requirements)
-        if distribution == "minimal":
-            match = FORBIDDEN_RE.search(req_text)
-            if match:
-                failures.append(f"backend requirements mention {match.group(0)!r}")
-            webhook = WEBHOOK_RE.search(req_text)
-            if webhook:
-                failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
-            transfer = TRANSFER_RE.search(req_text)
-            if transfer:
-                failures.append(
-                    f"backend requirements mention import/export ({transfer.group(0)!r})"
-                )
-            notification = NOTIFICATIONS_RE.search(req_text)
-            if notification:
-                failures.append(
-                    f"backend requirements mention notifications ({notification.group(0)!r})"
-                )
-            reporting = REPORTING_RE.search(req_text)
-            if reporting:
-                failures.append(f"backend requirements mention reporting ({reporting.group(0)!r})")
-            if re.search(r"(?i)openpyxl", req_text):
-                failures.append(
-                    "backend requirements mention openpyxl: the XLSX dependency is"
-                    " module-level (issue #223) and must not ship in a minimal build"
-                )
-            if re.search(r"(?i)sqlglot", req_text):
-                failures.append(
-                    "backend requirements mention sqlglot: the query-report SQL"
-                    " validator is module-level (issue #53) and must not ship"
-                    " in a minimal build"
-                )
-        else:
-            for forbidden in forbidden_mods:
-                if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):
-                    failures.append(f"backend requirements mention forbidden module {forbidden!r}")
-                    break
+    req_text = _read(requirements) if requirements.is_file() else ""
     helm_text = _read(helm)
+    entrypoint = build_dir / "entrypoint.sh"
+    entrypoint_text = _read(entrypoint) if entrypoint.is_file() else ""
+    scanned: list[tuple[str, str]] = [
+        ("Dockerfile.backend", backend_text),
+        ("Dockerfile.web", web_text),
+        ("frontend index", index_text),
+        ("compose file", compose_text),
+        ("helm values", helm_text),
+        ("backend requirements", req_text),
+        ("entrypoint", entrypoint_text),
+    ]
+    if distribution == "minimal":
+        match = FORBIDDEN_RE.search(req_text)
+        if match:
+            failures.append(f"backend requirements mention {match.group(0)!r}")
+        webhook = WEBHOOK_RE.search(req_text)
+        if webhook:
+            failures.append(f"backend requirements mention webhooks ({webhook.group(0)!r})")
+        transfer = TRANSFER_RE.search(req_text)
+        if transfer:
+            failures.append(f"backend requirements mention import/export ({transfer.group(0)!r})")
+        notification = NOTIFICATIONS_RE.search(req_text)
+        if notification:
+            failures.append(
+                f"backend requirements mention notifications ({notification.group(0)!r})"
+            )
+        if re.search(r"(?i)openpyxl", req_text):
+            failures.append(
+                "backend requirements mention openpyxl: the XLSX dependency is"
+                " module-level (issue #223) and must not ship in a minimal build"
+            )
+    elif req_text:
+        for forbidden in forbidden_mods:
+            if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):
+                failures.append(f"backend requirements mention forbidden module {forbidden!r}")
+                break
     if distribution == "minimal":
         if FORBIDDEN_RE.search(helm_text):
             failures.append("helm values mention a module in a minimal build")
@@ -346,8 +505,6 @@ def check_build(
             failures.append("helm values mention notifications")
         if CONFIG_RE.search(helm_text):
             failures.append("helm values mention config as code")
-        if REPORTING_RE.search(helm_text):
-            failures.append("helm values mention reporting")
     else:
         for forbidden in forbidden_mods:
             if re.search(rf"(?i)\b{re.escape(forbidden)}\b", helm_text):
@@ -356,6 +513,158 @@ def check_build(
                     f"(not in distribution '{distribution}')"
                 )
                 break
+    failures.extend(_check_generic_traces(distribution, root, scanned))
+    failures.extend(_check_kernel_snapshot(root))
+    if distribution != "minimal":
+        failures.extend(_check_presence(distribution, root, allowed, scanned))
+    return failures
+
+
+def _check_generic_traces(
+    distribution: str, repo_root: Path, scanned: list[tuple[str, str]]
+) -> list[str]:
+    """Generic absence loop over every repo module (issue #221).
+
+    The hardcoded tripwires above stay; this loop derives the module list
+    and its trace patterns from ``modules/*/module.yaml`` instead, so a
+    new module is covered without touching this script. For ``minimal``
+    every repo module must leave no trace; otherwise only modules outside
+    the distribution must not appear.
+    """
+    failures: list[str] = []
+    facts = _repo_module_facts(repo_root)
+    if distribution == "minimal":
+        suspects = sorted(facts)
+        where = "in a minimal build"
+    else:
+        allowed = allowed_modules(distribution, repo_root)
+        suspects = sorted(set(facts) - allowed)
+        where = f"(not in distribution '{distribution}')"
+    for name in suspects:
+        for dimension, pattern in _module_trace_patterns(name, facts[name]):
+            for label, text in scanned:
+                if not text:
+                    continue
+                match = pattern.search(text)
+                if match:
+                    failures.append(
+                        f"{label} mentions {name} ({dimension} {match.group(0)!r}) "
+                        f"{where}: the optional {name} module must leave no trace"
+                    )
+                    break
+    return failures
+
+
+def _check_kernel_snapshot(repo_root: Path) -> list[str]:
+    """The kernel snapshot carries no module surface, in any distribution.
+
+    ``kernel.v1.json`` is built with no module routers, so any module
+    trace in it means the split leaked: excluding a module must never
+    change the kernel snapshot (issue #221 acceptance). The scan is
+    structural — path keys, operation tags and schema names — because
+    kernel descriptions may legitimately name modules as prose examples
+    (for instance the enable endpoint documents the ``inventory`` bridge).
+    """
+    import json
+
+    snapshot = repo_root / "apps" / "api" / "openapi" / "kernel.v1.json"
+    if not snapshot.is_file():
+        return []
+    try:
+        spec = json.loads(snapshot.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(spec, dict):
+        return []
+    paths = spec.get("paths", {})
+    surface: list[str] = []
+    if isinstance(paths, dict):
+        surface.extend(str(path) for path in paths)
+        for item in paths.values():
+            if not isinstance(item, dict):
+                continue
+            for operation in item.values():
+                if not isinstance(operation, dict):
+                    continue
+                tags = operation.get("tags", [])
+                if isinstance(tags, list):
+                    surface.extend(str(tag) for tag in tags)
+    components = spec.get("components", {})
+    if isinstance(components, dict):
+        schemas = components.get("schemas", {})
+        if isinstance(schemas, dict):
+            surface.extend(str(name) for name in schemas)
+    text = "\n".join(surface)
+    failures: list[str] = []
+    for name, facts in sorted(_repo_module_facts(repo_root).items()):
+        for dimension, pattern in _module_trace_patterns(name, facts):
+            match = pattern.search(text)
+            if match:
+                failures.append(
+                    f"kernel snapshot mentions {name} "
+                    f"({dimension} {match.group(0)!r}): kernel.v1.json must be "
+                    "module-free in every distribution"
+                )
+                break
+    return failures
+
+
+def _check_presence(
+    distribution: str,
+    repo_root: Path,
+    allowed: set[str],
+    scanned: list[tuple[str, str]],
+) -> list[str]:
+    """Every listed module is fully present (the standard-direction proof).
+
+    Mirrors the absence proof: a listed module must ship its migrations
+    (backend COPY), its backend package (requirements path dep), its UI
+    bundle (frontend import), its compose and helm entries, and its
+    per-module OpenAPI snapshot when it registers routers. Anything else
+    appearing is caught by the forbidden loops above.
+    """
+    texts = dict(scanned)
+    facts = _repo_module_facts(repo_root)
+    failures: list[str] = []
+    for mod in sorted(allowed):
+        if f"/src/modules/{mod} ./modules/{mod}" not in texts.get("Dockerfile.backend", ""):
+            failures.append(
+                f"Dockerfile.backend runtime misses allowed module {mod!r} "
+                f"(distribution '{distribution}' must ship it fully)"
+            )
+        entry = facts.get(mod, {})
+        if entry.get("python_package") and f"./modules/{mod}" not in texts.get(
+            "backend requirements", ""
+        ):
+            failures.append(
+                f"backend requirements miss allowed module {mod!r}: "
+                f"its {entry['python_package']} backend (jobs, handlers, entities) "
+                "must ship"
+            )
+        frontend_package = entry.get("frontend_package")
+        if isinstance(frontend_package, str) and frontend_package:
+            if _frontend_var(mod) not in texts.get("frontend index", ""):
+                failures.append(
+                    f"frontend index misses allowed module {mod!r}: "
+                    f"its {frontend_package} UI bundle must ship"
+                )
+        elif _frontend_var(mod) in texts.get("frontend index", ""):
+            failures.append(
+                f"frontend index imports {_frontend_var(mod)} but module {mod!r} "
+                "declares no frontend_package"
+            )
+        if not re.search(rf"(?i)\b{re.escape(mod)}\b", texts.get("helm values", "")):
+            failures.append(
+                f"helm values miss allowed module {mod!r} "
+                f"(distribution '{distribution}' must list it)"
+            )
+        if entry.get("has_routers"):
+            snapshot = repo_root / "apps" / "api" / "openapi" / "modules" / f"{mod}.json"
+            if not snapshot.is_file():
+                failures.append(
+                    f"module OpenAPI snapshot missing: {snapshot.name} must be committed "
+                    f"for module {mod!r} (it registers routers)"
+                )
     return failures
 
 

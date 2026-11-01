@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { RotateCcw } from "lucide-react";
 import { Button, Input, Label } from "@justerp/ui";
-import type { FieldDef } from "@justerp/engine";
+import { useI18n, type FieldDef } from "@justerp/engine";
 import { useEntityMeta } from "../engine/metadata.js";
 import {
   useCreatePropertyOverride,
@@ -22,13 +22,13 @@ const EDITABLE = [
 ] as const;
 type EditableProperty = (typeof EDITABLE)[number];
 
-const PROPERTY_HELP: Record<EditableProperty, string> = {
-  label: "Display label shown on forms and lists.",
-  required: "You can make an optional field required, not the reverse.",
-  read_only: "You can make an editable field read-only, not the reverse.",
-  in_list_view: "You can hide a visible column, not show a hidden one.",
-  in_filter: "You can remove a field from filters, not add it back.",
-  default: "Default value for new records.",
+const PROPERTY_HELP_KEY: Record<EditableProperty, string> = {
+  label: "custom.fields.help_label",
+  required: "custom.fields.help_required",
+  read_only: "custom.fields.help_readonly",
+  in_list_view: "custom.fields.help_list",
+  in_filter: "custom.fields.help_filter",
+  default: "custom.fields.help_default",
 };
 
 function fieldValue(field: FieldDef, property: EditableProperty): string | boolean | null {
@@ -49,29 +49,28 @@ function fieldValue(field: FieldDef, property: EditableProperty): string | boole
 }
 
 /** Why a control is locked: the layer rules only allow tightening. */
-function lockedReason(field: FieldDef, property: EditableProperty): string | null {
+function lockedReason(
+  field: FieldDef,
+  property: EditableProperty,
+  t: (key: string) => string,
+): string | null {
   switch (property) {
     case "label":
     case "default":
       return null;
     case "required":
-      return field.required ? "Already required by the module — a tenant cannot loosen it." : null;
+      return field.required ? t("custom.fields.locked_required") : null;
     case "read_only":
-      return (field.read_only ?? false)
-        ? "Already read-only in the module — a tenant cannot loosen it."
-        : null;
+      return (field.read_only ?? false) ? t("custom.fields.locked_readonly") : null;
     case "in_list_view":
-      return (field.in_list_view ?? true)
-        ? null
-        : "Already hidden from lists by the module — a tenant cannot show it.";
+      return (field.in_list_view ?? true) ? null : t("custom.fields.locked_list");
     case "in_filter":
-      return (field.in_filter ?? false)
-        ? null
-        : "Not filterable in the module — a tenant cannot enable it.";
+      return (field.in_filter ?? false) ? null : t("custom.fields.locked_filter");
   }
 }
 
 function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.Element {
+  const { t } = useI18n();
   const { data: items = [] } = useCustomizations(entity, "property_override");
   const createOverride = useCreatePropertyOverride(entity);
   const updateOverride = useUpdatePropertyOverride(entity);
@@ -96,7 +95,10 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
       value = raw;
     }
     const mutate = {
-      onError: (e: unknown) => setError(e instanceof Error ? e.message : "Request failed."),
+      onError: (e: unknown) =>
+        setError(
+          e instanceof Error && e.message !== "" ? e.message : t("custom.fields.request_failed"),
+        ),
     };
     const payload = (existing?.payload ?? {}) as Record<string, unknown>;
     if (property in payload) {
@@ -119,12 +121,13 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
         <span className="text-sm font-semibold">{field.label}</span>
         <code className="text-xs text-muted-foreground">{field.name}</code>
         {existing !== null && !existing.orphaned && (
-          <span className="text-xs font-medium text-muted-foreground">Overridden</span>
+          <span className="text-xs font-medium text-muted-foreground">
+            {t("custom.fields.overridden")}
+          </span>
         )}
         {existing?.orphaned === true && (
           <span className="text-xs font-medium text-destructive">
-            Orphaned{existing.orphan_reason !== null ? ` — ${existing.orphan_reason}` : ""} — see
-            the Overrides tab
+            {t("custom.fields.orphaned", { reason: existing.orphan_reason ?? "" })}
           </span>
         )}
         {existing !== null && (
@@ -132,25 +135,26 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
             type="button"
             variant="ghost"
             size="sm"
-            className="ml-auto min-h-11"
+            className="ms-auto min-h-11"
             disabled={saving}
-            aria-label={`Clear overrides for ${field.label}`}
+            aria-label={t("custom.fields.clear_label", { label: field.label })}
             onClick={clearAll}
           >
             <RotateCcw className="size-4" aria-hidden="true" />
-            Clear
+            {t("custom.fields.clear")}
           </Button>
         )}
       </div>
       {EDITABLE.map((property) => {
-        const reason = lockedReason(field, property);
+        const reason = lockedReason(field, property, t);
         const current = fieldValue(field, property);
         const draftValue =
           draft[property] ?? (typeof current === "boolean" ? String(current) : (current ?? ""));
         if (reason !== null) {
           return (
             <p key={property} className="text-xs text-muted-foreground">
-              <span className="font-medium">{property}</span>: locked — {reason}
+              <span className="font-medium">{property}</span>
+              {t("custom.fields.locked_suffix", { reason })}
             </p>
           );
         }
@@ -162,7 +166,7 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
                 className="size-5"
                 checked={draftValue === "true"}
                 disabled={saving}
-                aria-label={`${property} for ${field.label}`}
+                aria-label={t("custom.fields.prop_label", { property, label: field.label })}
                 onChange={(event) => {
                   const next = String(event.target.checked);
                   setDraft((prev) => ({ ...prev, [property]: next }));
@@ -170,7 +174,9 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
                 }}
               />
               {property}
-              <span className="text-xs text-muted-foreground">{PROPERTY_HELP[property]}</span>
+              <span className="text-xs text-muted-foreground">
+                {t(PROPERTY_HELP_KEY[property])}
+              </span>
             </label>
           );
         }
@@ -179,7 +185,12 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
             <Label htmlFor={`override-${field.name}-${property}`}>
               {property}{" "}
               <span className="text-muted-foreground">
-                (current: {current === null || current === "" ? "—" : String(current)})
+                (
+                {t("custom.fields.current", {
+                  value:
+                    current === null || current === "" ? t("custom.fields.dash") : String(current),
+                })}
+                )
               </span>
             </Label>
             <div className="flex gap-2">
@@ -201,13 +212,13 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
                 size="sm"
                 className="min-h-11 shrink-0"
                 disabled={saving}
-                aria-label={`Save ${property} for ${field.label}`}
+                aria-label={t("custom.fields.save_label", { property, label: field.label })}
                 onClick={() => save(property, draft[property] ?? "")}
               >
                 Save
               </Button>
             </div>
-            <p className="text-xs text-muted-foreground">{PROPERTY_HELP[property]}</p>
+            <p className="text-xs text-muted-foreground">{t(PROPERTY_HELP_KEY[property])}</p>
           </div>
         );
       })}
@@ -226,22 +237,23 @@ function FieldRow({ entity, field }: { entity: string; field: FieldDef }): JSX.E
  * module constraint render locked with the reason.
  */
 export function FieldManager({ entity }: { entity: string }): JSX.Element {
+  const { t } = useI18n();
   const metaQuery = useEntityMeta(entity);
 
   if (metaQuery.isLoading) {
-    return <p className="text-sm text-muted-foreground">Loading fields…</p>;
+    return <p className="text-sm text-muted-foreground">{t("custom.fields.loading")}</p>;
   }
   if (metaQuery.isError || metaQuery.data?.data == null) {
     return (
       <p role="alert" className="text-sm text-destructive">
-        Could not load fields.
+        {t("custom.fields.load_failed")}
       </p>
     );
   }
 
   const fields = metaQuery.data.data.fields.filter((field) => field.module !== "tenant");
   return (
-    <ul className="flex flex-col gap-3" aria-label="Module fields">
+    <ul className="flex flex-col gap-3" aria-label={t("custom.fields.list_label")}>
       {fields.map((field) => (
         <FieldRow key={field.name} entity={entity} field={field} />
       ))}

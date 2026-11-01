@@ -571,6 +571,15 @@ async def register_modules(
             )
     resolved: ResolvedModules = resolve(manifests)
     order = list(resolved.order)
+    # Stable prefixes share one URL space: a duplicate or containment
+    # overlap fails the load with both owners, before any code runs
+    # (issue #221). The kernel's own routes are unknown at this layer, so
+    # only module-module collisions and the reserved namespace apply here;
+    # the kernel shadow rule is enforced at mount and at build time, where
+    # the kernel routes are known.
+    from erp_core.modules.api_prefixes import validate_api_prefixes
+
+    validate_api_prefixes(manifests)
 
     controller_registry = controllers if controllers is not None else ControllerRegistry()
     service_registry = services if services is not None else ServiceRegistry()

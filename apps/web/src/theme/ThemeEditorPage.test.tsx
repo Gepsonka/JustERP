@@ -4,7 +4,8 @@ import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { useSessionStore } from "@justerp/engine";
+import { I18nProvider, useSessionStore } from "@justerp/engine";
+import { testI18nMessages } from "../test/render.js";
 import { server } from "../test/msw/server.js";
 import { ThemeEditorPage } from "./ThemeEditorPage.js";
 
@@ -44,9 +45,11 @@ function renderEditor(): ReturnType<typeof render> {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>
-        <ThemeEditorPage />
-      </MemoryRouter>
+      <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+        <MemoryRouter>
+          <ThemeEditorPage />
+        </MemoryRouter>
+      </I18nProvider>
     </QueryClientProvider>,
   );
 }

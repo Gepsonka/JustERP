@@ -1,0 +1,1 @@
+Standard Customer Golden Tenant ? Standard Customer Golden Tenant Customer record CUST-000 01 ? printed <datetime> Field Value Name Acme Corp Email billing@acme.example Phone 555-0100 Status Active Notes Golden notes | pages=1

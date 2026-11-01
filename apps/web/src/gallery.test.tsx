@@ -3,11 +3,21 @@ import "@testing-library/jest-dom/vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
+import { I18nProvider } from "@justerp/engine";
+import { testI18nMessages } from "./test/render.js";
 import { WidgetGallery } from "./gallery.js";
+
+function renderGallery(): void {
+  render(
+    <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+      <WidgetGallery />
+    </I18nProvider>,
+  );
+}
 
 describe("WidgetGallery", () => {
   it("renders one control per widget family", () => {
-    render(<WidgetGallery />);
+    renderGallery();
     expect(screen.getByRole("heading", { name: "Field widgets" })).toBeInTheDocument();
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
     expect(screen.getByLabelText("Terms")).toBeInTheDocument();
@@ -25,7 +35,7 @@ describe("WidgetGallery", () => {
 
   it("reveals the billing reason only while status is To Bill", async () => {
     const user = userEvent.setup();
-    render(<WidgetGallery />);
+    renderGallery();
     expect(screen.queryByLabelText("Billing reason")).not.toBeInTheDocument();
     await user.click(screen.getByLabelText("Status"));
     await user.click(await screen.findByRole("option", { name: "To Bill" }));

@@ -24,10 +24,11 @@ import {
   createPrintingClient,
   PrintingApiError,
   type FormatField,
+  type FormatVersion,
   type PrintFormat,
 } from "./printingApi.js";
 
-const PAPER_SIZES = ["A4", "A5", "Letter", "Legal"] as const;
+const PAPER_SIZES = ["A3", "A4", "A5", "Letter", "Legal", "Custom"] as const;
 const ORIENTATIONS = ["portrait", "landscape"] as const;
 
 function errorMessage(caught: unknown): string {
@@ -50,6 +51,7 @@ export function PrintFormatEditor(): JSX.Element {
   const templateRef = useRef<HTMLTextAreaElement | null>(null);
   const [format, setFormat] = useState<PrintFormat | null>(null);
   const [fields, setFields] = useState<FormatField[]>([]);
+  const [versions, setVersions] = useState<FormatVersion[]>([]);
   const [previewHtml, setPreviewHtml] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -71,6 +73,12 @@ export function PrintFormatEditor(): JSX.Element {
         if (cancelled) return;
         setFormat(row);
         setPreviewHtml("");
+        try {
+          const history = await client.listVersions(row.id);
+          if (!cancelled) setVersions(history);
+        } catch {
+          if (!cancelled) setVersions([]);
+        }
         try {
           const vars = await client.formatFields(row.entity);
           if (!cancelled) setFields(vars);
@@ -146,16 +154,44 @@ export function PrintFormatEditor(): JSX.Element {
         template: format.template,
         header_html: format.header_html,
         footer_html: format.footer_html,
+        header_first_page_html: format.header_first_page_html,
+        footer_first_page_html: format.footer_first_page_html,
         paper_size: format.paper_size,
         orientation: format.orientation,
         margin_top_mm: format.margin_top_mm,
         margin_bottom_mm: format.margin_bottom_mm,
         margin_left_mm: format.margin_left_mm,
         margin_right_mm: format.margin_right_mm,
+        custom_width_mm: format.custom_width_mm,
+        custom_height_mm: format.custom_height_mm,
+        show_page_numbers: format.show_page_numbers,
+        show_watermark: format.show_watermark,
         is_default: format.is_default,
         disabled: format.disabled,
       });
       setFormat(saved);
+      setSavedAt(new Date().toLocaleTimeString());
+      try {
+        setVersions(await clientRef.current.listVersions(saved.id));
+      } catch {
+        /* versions stay as they were on failure */
+      }
+      await refreshPreview();
+    } catch (caught) {
+      setSaveError(errorMessage(caught));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function onRestore(version: number): Promise<void> {
+    if (!format) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const restored = await clientRef.current.restoreVersion(format.id, version);
+      setFormat(restored);
+      setVersions(await clientRef.current.listVersions(restored.id));
       setSavedAt(new Date().toLocaleTimeString());
       await refreshPreview();
     } catch (caught) {
@@ -246,6 +282,26 @@ export function PrintFormatEditor(): JSX.Element {
                 onChange={(event) => patch({ footer_html: event.target.value })}
               />
             </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="pf-header-first">First-page header HTML (letterhead variant)</Label>
+              <Textarea
+                id="pf-header-first"
+                value={format.header_first_page_html}
+                rows={2}
+                className="font-mono text-xs"
+                onChange={(event) => patch({ header_first_page_html: event.target.value })}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="pf-footer-first">First-page footer HTML (letterhead variant)</Label>
+              <Textarea
+                id="pf-footer-first"
+                value={format.footer_first_page_html}
+                rows={2}
+                className="font-mono text-xs"
+                onChange={(event) => patch({ footer_first_page_html: event.target.value })}
+              />
+            </div>
           </CardContent>
         </Card>
 
@@ -293,6 +349,42 @@ export function PrintFormatEditor(): JSX.Element {
                   </Select>
                 </div>
               </div>
+              {format.paper_size === "Custom" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor="pf-custom-width">Custom width (mm)</Label>
+                    <Input
+                      id="pf-custom-width"
+                      type="number"
+                      min={50}
+                      max={2000}
+                      value={format.custom_width_mm ?? ""}
+                      onChange={(event) =>
+                        patch({
+                          custom_width_mm:
+                            event.target.value === "" ? null : Number(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <Label htmlFor="pf-custom-height">Custom height (mm)</Label>
+                    <Input
+                      id="pf-custom-height"
+                      type="number"
+                      min={50}
+                      max={2000}
+                      value={format.custom_height_mm ?? ""}
+                      onChange={(event) =>
+                        patch({
+                          custom_height_mm:
+                            event.target.value === "" ? null : Number(event.target.value),
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+              ) : null}
               <div className="grid grid-cols-4 gap-3">
                 {(
                   [
@@ -314,6 +406,24 @@ export function PrintFormatEditor(): JSX.Element {
                     />
                   </div>
                 ))}
+              </div>
+              <div className="flex flex-wrap items-center gap-4">
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={format.show_page_numbers}
+                    onCheckedChange={(checked) => patch({ show_page_numbers: checked === true })}
+                    aria-label="Show page numbers"
+                  />
+                  Page numbers (Page X of Y)
+                </label>
+                <label className="flex items-center gap-2 text-sm">
+                  <Checkbox
+                    checked={format.show_watermark}
+                    onCheckedChange={(checked) => patch({ show_watermark: checked === true })}
+                    aria-label="Show watermark"
+                  />
+                  Draft/cancelled watermark
+                </label>
               </div>
               <div className="flex flex-wrap items-center gap-4">
                 <label className="flex items-center gap-2 text-sm">
@@ -366,6 +476,39 @@ export function PrintFormatEditor(): JSX.Element {
           </Card>
         </div>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Versions</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {versions.length === 0 ? (
+            <p className="text-muted-foreground text-sm">No versions yet — save to pin one.</p>
+          ) : (
+            <ul className="flex flex-col gap-2">
+              {versions.map((row) => (
+                <li key={row.version} className="flex flex-wrap items-center gap-2 text-sm">
+                  <span>
+                    v{row.version} — {row.title}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {row.paper_size} {row.orientation}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={saving || row.version === format.template_version}
+                    onClick={() => void onRestore(row.version)}
+                  >
+                    {row.version === format.template_version ? "Current" : "Restore as new"}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
 
       <Separator />
       <Card>

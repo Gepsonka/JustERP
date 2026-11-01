@@ -24,12 +24,18 @@ export interface PrintFormat {
   template: string;
   header_html: string;
   footer_html: string;
+  header_first_page_html: string;
+  footer_first_page_html: string;
   paper_size: string;
   orientation: string;
   margin_top_mm: number;
   margin_bottom_mm: number;
   margin_left_mm: number;
   margin_right_mm: number;
+  custom_width_mm: number | null;
+  custom_height_mm: number | null;
+  show_page_numbers: boolean;
+  show_watermark: boolean;
   is_default: boolean;
   disabled: boolean;
   is_system: boolean;
@@ -41,14 +47,55 @@ export interface PrintFormatPatch {
   template?: string;
   header_html?: string;
   footer_html?: string;
+  header_first_page_html?: string;
+  footer_first_page_html?: string;
   paper_size?: string;
   orientation?: string;
   margin_top_mm?: number;
   margin_bottom_mm?: number;
   margin_left_mm?: number;
   margin_right_mm?: number;
+  custom_width_mm?: number | null;
+  custom_height_mm?: number | null;
+  show_page_numbers?: boolean;
+  show_watermark?: boolean;
   is_default?: boolean;
   disabled?: boolean;
+}
+
+export interface FormatVersion {
+  version: number;
+  title: string;
+  template: string;
+  header_html: string;
+  footer_html: string;
+  paper_size: string;
+  orientation: string;
+  created_at: string | null;
+}
+
+export interface PrintLog {
+  id: string;
+  entity: string;
+  document_id: string | null;
+  format_id: string | null;
+  format_version: number;
+  output_kind: string;
+  requested_by: string | null;
+  created_at: string | null;
+}
+
+export interface PrintBatch {
+  batch_id: string;
+  status: "queued" | "rendering" | "done" | "failed";
+  entity: string;
+  mode: string;
+  total: number;
+  done: number;
+  error: string | null;
+  download_url: string | null;
+  result_size: number | null;
+  result_mime: string | null;
 }
 
 export interface FormatField {
@@ -163,6 +210,68 @@ export function createPrintingClient(fetchImpl: typeof fetch = fetch, token: str
         token,
         `${BASE}/formats/fields?${query.toString()}`,
       )) as FormatField[];
+    },
+    async listVersions(id: string): Promise<FormatVersion[]> {
+      return (await request(
+        fetchImpl,
+        token,
+        `${BASE}/formats/${encodeURIComponent(id)}/versions`,
+      )) as FormatVersion[];
+    },
+    async restoreVersion(id: string, version: number): Promise<PrintFormat> {
+      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/restore`, {
+        method: "POST",
+        body: JSON.stringify({ version }),
+      })) as PrintFormat;
+    },
+    async formatHtml(
+      id: string,
+      input: { entity: string; document_id: string },
+    ): Promise<PreviewResult> {
+      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/html`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      })) as PreviewResult;
+    },
+    async listLogs(entity?: string): Promise<PrintLog[]> {
+      const query = new URLSearchParams();
+      if (entity) query.set("entity", entity);
+      const suffix = query.toString();
+      return (await request(
+        fetchImpl,
+        token,
+        suffix.length > 0 ? `${BASE}/logs?${suffix}` : `${BASE}/logs`,
+      )) as PrintLog[];
+    },
+    async renderList(input: {
+      entity: string;
+      filters?: string;
+      order_by?: string;
+      columns?: string[];
+      limit?: number;
+      title?: string;
+    }): Promise<PrintBatch> {
+      return (await request(fetchImpl, token, `${BASE}/lists/render`, {
+        method: "POST",
+        body: JSON.stringify(input),
+      })) as PrintBatch;
+    },
+    async renderBatch(input: {
+      entity: string;
+      document_ids: string[];
+      mode?: string;
+    }): Promise<PrintBatch> {
+      return (await request(fetchImpl, token, `${BASE}/batches/render`, {
+        method: "POST",
+        body: JSON.stringify({ mode: "combined", ...input }),
+      })) as PrintBatch;
+    },
+    async getBatch(batchId: string): Promise<PrintBatch> {
+      return (await request(
+        fetchImpl,
+        token,
+        `${BASE}/batches/${encodeURIComponent(batchId)}`,
+      )) as PrintBatch;
     },
   };
 }

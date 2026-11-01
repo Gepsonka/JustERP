@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   metaKeys,
+  useI18n,
   useSessionStore,
   useUiStore,
   type CustomizationItem,
@@ -42,66 +43,73 @@ export function useViewPatch(entity: string, view: string) {
   return { ...customizations, patch };
 }
 
-function mutationErrorMessage(error: unknown): string {
+function mutationErrorMessage(error: unknown, t: (key: string) => string): string {
   if (error instanceof ApiError) return error.message;
-  return error instanceof Error ? error.message : "Request failed.";
+  return error instanceof Error && error.message !== ""
+    ? error.message
+    : t("custom.fields.request_failed");
 }
 
 function notifyValidationSilent(
   error: unknown,
   pushToast: (toast: { title: string; variant: "error" }) => string,
+  t: (key: string) => string,
 ): void {
   if (error instanceof ApiError && error.isValidation()) return;
-  pushToast({ title: mutationErrorMessage(error), variant: "error" });
+  pushToast({ title: mutationErrorMessage(error, t), variant: "error" });
 }
 
 /** Save the tenant's patch for one view, then refresh the entity (#41). */
 export function useCreateViewPatch(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (payload: ViewPatchCreate) => getApi().createViewPatch(entity, payload),
     onSuccess: (patch: ViewPatch) =>
       invalidate().then(() =>
-        pushToast({ title: `Layout for “${patch.view}” saved.`, variant: "success" }),
+        pushToast({ title: t("custom.layout.saved", { view: patch.view }), variant: "success" }),
       ),
-    onError: (error: unknown) => notifyValidationSilent(error, pushToast),
+    onError: (error: unknown) => notifyValidationSilent(error, pushToast, t),
   });
 }
 
 /** Replace the tenant's patch for one view, then refresh (#41). */
 export function useUpdateViewPatch(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: ({ view, payload }: { view: string; payload: ViewPatchUpdate }) =>
       getApi().updateViewPatch(entity, view, payload),
     onSuccess: (patch: ViewPatch) =>
       invalidate().then(() =>
-        pushToast({ title: `Layout for “${patch.view}” saved.`, variant: "success" }),
+        pushToast({ title: t("custom.layout.saved", { view: patch.view }), variant: "success" }),
       ),
-    onError: (error: unknown) => notifyValidationSilent(error, pushToast),
+    onError: (error: unknown) => notifyValidationSilent(error, pushToast, t),
   });
 }
 
 /** Reset a view to default (delete the tenant's patches for it, #41). */
 export function useDeleteViewPatch(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (view: string) => getApi().deleteViewPatch(entity, view),
     onSuccess: (_data, view) =>
       invalidate().then(() =>
-        pushToast({ title: `Layout for “${view}” reset to default.`, variant: "success" }),
+        pushToast({ title: t("custom.layout.reset_done", { view }), variant: "success" }),
       ),
     onError: (error: unknown) =>
-      pushToast({ title: mutationErrorMessage(error), variant: "error" }),
+      pushToast({ title: mutationErrorMessage(error, t), variant: "error" }),
   });
 }
 
 /** Override one property of a module-defined field, then refresh (#41). */
 export function useCreatePropertyOverride(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (payload: PropertyOverrideCreate) =>
@@ -109,17 +117,21 @@ export function useCreatePropertyOverride(entity: string) {
     onSuccess: (override: PropertyOverride) =>
       invalidate().then(() =>
         pushToast({
-          title: `“${override.field}” ${override.property} overridden.`,
+          title: t("custom.fields.overridden_toast", {
+            field: override.field,
+            property: override.property,
+          }),
           variant: "success",
         }),
       ),
-    onError: (error: unknown) => notifyValidationSilent(error, pushToast),
+    onError: (error: unknown) => notifyValidationSilent(error, pushToast, t),
   });
 }
 
 /** Change an existing property override, then refresh (#41). */
 export function useUpdatePropertyOverride(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: ({ field, property, value }: { field: string; property: string; value: unknown }) =>
@@ -127,17 +139,21 @@ export function useUpdatePropertyOverride(entity: string) {
     onSuccess: (override: PropertyOverride) =>
       invalidate().then(() =>
         pushToast({
-          title: `“${override.field}” ${override.property} updated.`,
+          title: t("custom.fields.updated_toast", {
+            field: override.field,
+            property: override.property,
+          }),
           variant: "success",
         }),
       ),
-    onError: (error: unknown) => notifyValidationSilent(error, pushToast),
+    onError: (error: unknown) => notifyValidationSilent(error, pushToast, t),
   });
 }
 
 /** Remove a property override (the module default applies again, #41). */
 export function useDeletePropertyOverride(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: ({ field, property }: { field: string; property: string }) =>
@@ -145,12 +161,12 @@ export function useDeletePropertyOverride(entity: string) {
     onSuccess: (_data, variables) =>
       invalidate().then(() =>
         pushToast({
-          title: `Override on “${variables.field}” removed.`,
+          title: t("custom.fields.removed_toast", { field: variables.field }),
           variant: "success",
         }),
       ),
     onError: (error: unknown) =>
-      pushToast({ title: mutationErrorMessage(error), variant: "error" }),
+      pushToast({ title: mutationErrorMessage(error, t), variant: "error" }),
   });
 }
 
@@ -176,27 +192,31 @@ export function useOrphans(entity: string) {
 /** Discard one customization row, then refresh (#41). */
 export function useDiscardCustomization(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: (id: string) => getApi().discardCustomization(entity, id),
     onSuccess: () =>
-      invalidate().then(() => pushToast({ title: "Customization discarded.", variant: "success" })),
+      invalidate().then(() =>
+        pushToast({ title: t("custom.orphans.discarded"), variant: "success" }),
+      ),
     onError: (error: unknown) =>
-      pushToast({ title: mutationErrorMessage(error), variant: "error" }),
+      pushToast({ title: mutationErrorMessage(error, t), variant: "error" }),
   });
 }
 
 /** Re-point an orphaned customization at a live target, then refresh (#41). */
 export function useRepointCustomization(entity: string) {
   const invalidate = useInvalidateEntity(entity);
+  const { t } = useI18n();
   const pushToast = useUiStore((state) => state.pushToast);
   return useMutation({
     mutationFn: ({ id, payload }: { id: string; payload: { target?: string; field?: string } }) =>
       getApi().repointCustomization(entity, id, payload),
     onSuccess: () =>
       invalidate().then(() =>
-        pushToast({ title: "Customization re-pointed.", variant: "success" }),
+        pushToast({ title: t("custom.orphans.repointed"), variant: "success" }),
       ),
-    onError: (error: unknown) => notifyValidationSilent(error, pushToast),
+    onError: (error: unknown) => notifyValidationSilent(error, pushToast, t),
   });
 }

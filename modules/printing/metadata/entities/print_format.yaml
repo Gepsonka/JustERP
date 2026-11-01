@@ -39,10 +39,36 @@ fields:
   - name: paper_size
     type: select
     label: Paper size
-    options: { choices: [A4, A5, Letter, Legal] }
+    options: { choices: [A3, A4, A5, Letter, Legal, Custom] }
     default: A4
     required: true
     in_list_view: true
+
+  - name: custom_width_mm
+    type: int
+    label: Custom width (mm)
+
+  - name: custom_height_mm
+    type: int
+    label: Custom height (mm)
+
+  - name: show_page_numbers
+    type: check
+    label: Show page numbers
+    default: true
+
+  - name: header_first_page_html
+    type: long_text
+    label: First-page header HTML
+
+  - name: footer_first_page_html
+    type: long_text
+    label: First-page footer HTML
+
+  - name: show_watermark
+    type: check
+    label: Show draft/cancelled watermark
+    default: true
 
   - name: orientation
     type: select

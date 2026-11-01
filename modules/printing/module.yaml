@@ -11,8 +11,16 @@ icon: Printer
 provides:
   entities: [PrintFormat, PrintJob]
   features: [printing.render]
+uses:
+  - feature: notifications.send
+    fallback: skip
+    reason: Notify the requester when a batch or list print finishes when notifications are enabled
 navigation:
   - label: Print Formats
     icon: Printer
     entity: printing.PrintFormat
+    section: Administration
+  - label: Print Log
+    icon: History
+    path: /printing/logs
     section: Administration
