@@ -169,7 +169,8 @@ case "$cmd" in
     write_project
     if running; then
       echo "stack $PROJECT already running (api :$API_PORT, db :$DB_PORT)"
-      sb migration up --local > /dev/null 2>&1 || true
+      # --include-all: a branch that merged master may have migrations numbered below its own latest one.
+      sb migration up --local --include-all > /dev/null 2>&1 || true
     else
       lsof -nP -iTCP:"$API_PORT" -sTCP:LISTEN > /dev/null 2>&1 && { echo "port $API_PORT is in use" >&2; exit 1; }
       lsof -nP -iTCP:"$DB_PORT" -sTCP:LISTEN > /dev/null 2>&1 && { echo "port $DB_PORT is in use" >&2; exit 1; }
@@ -195,7 +196,7 @@ case "$cmd" in
   migrate)
     running || { echo "stack $PROJECT is not running" >&2; exit 1; }
     write_project
-    sb migration up --local
+    sb migration up --local --include-all
     ;;
   test)
     running || { echo "stack $PROJECT is not running" >&2; exit 1; }
