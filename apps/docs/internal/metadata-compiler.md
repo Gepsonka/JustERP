@@ -64,6 +64,26 @@ disagree about where a field lives:
   (`packages/engine-web/src/schema.ts`: every field carries name, type,
   label, required, read-only, options, link target, and default).
 
+## Tree entities (issue #263)
+
+A `tree: {parent, max_depth?}` block in the entity definition compiles
+to `CompiledEntity.tree` (`TreeConfig`: the self-link parent column and
+the depth limit, default 32). The sync validates the declaration (the
+parent is a stored `link` to the entity itself; never a child table or
+a singleton) and re-checks it against the final field list here, so a
+module patch or tenant customization that drops or retargets the parent
+fails the compile with `[entity][tree]` instead of corrupting tree
+reads. The compiled document is what the API's filter layer builds the
+recursive CTE from (`TreeScope`: schema, table, parent column, depth)
+and what the web filter builder reads to offer `descendant_of`.
+
+The sync is also the engine DDL path for trees: after module
+migrations add the parent column, it installs
+`core.apply_tree_standards` (the `(tenant_id, parent)` index plus the
+`tree_integrity` trigger) for declared trees and drops the trigger when
+the block goes away — tables that do not exist yet are skipped, so
+metadata-only sync callers never fail.
+
 ## Cache and invalidation
 
 An in-process LRU (512 entries) keyed by

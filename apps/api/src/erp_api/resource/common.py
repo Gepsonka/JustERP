@@ -247,6 +247,11 @@ def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[s
         mapped = _FILTERABLE_TYPES.get(fieldtype)
         if mapped is None:
             continue
+        tree = (
+            spec.tree_scope
+            if spec.tree_scope is not None and name == spec.tree_scope.parent_column
+            else None
+        )
         if name in spec.custom_fields:
             declared = FilterField(
                 name=name,
@@ -259,7 +264,7 @@ def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[s
             fields[f"custom.{name}"] = declared
         else:
             fields[name] = FilterField(
-                name=name, column=name, fieldtype=mapped, table_alias=table_alias
+                name=name, column=name, fieldtype=mapped, table_alias=table_alias, tree=tree
             )
     if spec.is_child:
         # Structural link columns keep child rows joinable in reports (§6.2).

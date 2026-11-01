@@ -215,7 +215,11 @@ async def _record_clause(
         node = {"or": [node, share_node]} if node is not None else share_node
     if node is None:
         return None, []
-    predicate = compile_filter(node, fields=_filter_fields(spec, table_alias=table_alias))
+    predicate = compile_filter(
+        node,
+        fields=_filter_fields(spec, table_alias=table_alias),
+        tenant_id=engine.tenant_id,
+    )
     if predicate is None:
         return None, []
     sql, bound = compile_to_sql(predicate)
