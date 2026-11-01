@@ -26,12 +26,19 @@ parameters:
     required: false
     default: null
 columns: [id, widget_name, status]
+# Roles that may run this report. Query reports do NOT apply field
+# permission levels (see below), so this list is the access gate.
+# It defaults to Tenant Admin only when omitted.
+allowed_roles: [Tenant Admin]
 sql: |
   SELECT id, widget_name, status FROM t99.widget
   WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)
 ```
 
 - `entity` is the entity the rows belong to (`Module.Entity`).
+- `allowed_roles` lists the roles that may run the report
+  (default: Tenant Admin only). A caller outside the list reads the
+  report as not found — the same 404 a hidden saved report reads.
 - `scope: rows` (the default) needs `record_id_column`: the result
   column holding the entity's document id. The engine runs
   `SELECT ... FROM (<your sql>) r WHERE r.<id> IN (SELECT id FROM
@@ -45,16 +52,39 @@ sql: |
   with an explicit cast — never interpolated. `:tenant_id` is always
   engine-provided; every other `:name` must be declared.
 
+## Field levels are not applied — roles are
+
+Builder reports reuse the list path, so hidden fields stay hidden.
+Query reports cannot do that: they return whatever columns their SQL
+selects. **You, the author, are responsible for what `columns`
+reveals.** Keep query reports to columns every listed role may read,
+or split the report per audience. Record rules _do_ apply (rows the
+caller cannot read never appear); field permission levels do _not_.
+The `allowed_roles` gate plus the read grant on the entity are the
+whole access control — when in doubt, list fewer roles.
+
 ## The registration gate
 
 Reports are validated when they load — a hostile report fails the
-install, never a run:
+install, never a run. Validation lexes the SQL quote-aware (dollar
+quoting, `E`/`U&` strings, nested comments and exotic whitespace are
+rejected outright), then checks the `sqlglot` AST (Postgres dialect):
 
-- a single `SELECT`/`WITH` statement (no `;` stacking),
-- no write/DDL/transaction verbs, no `FOR UPDATE`/`FOR SHARE`,
-- no calls outside the function allowlist (`pg_sleep`, `set_config`,
-  `dblink`, `generate_series` and custom functions are rejected),
-- no references to the `meta`, `core`, `audit` or `auth` schemas,
+- exactly one `SELECT`/`UNION` statement (anything sqlglot cannot
+  parse is rejected, never accepted),
+- no DML/DDL/transaction/locking nodes anywhere, including
+  data-modifying CTEs (`FOR UPDATE`, `SELECT INTO`, stacked statements),
+- every function call allowlisted by its final identifier — quoted
+  (`"pg_sleep"(1)`), case-folded (`PG_SLEEP`), schema-qualified
+  (`pg_catalog.pg_sleep`) and table-function spellings
+  (`generate_series`/`unnest` in `FROM`, `LATERAL`) all resolve to the
+  same call and are rejected unless listed,
+- every table reference resolves to a declared entity's real table
+  (from the entities' YAML) or a same-statement CTE; the `meta`,
+  `core`, `audit` and `auth` schemas are refused in any quoting or
+  case,
+- placeholders are rewritten from the token stream, so a `:name`
+  inside a string literal or a comment stays text and never binds,
 - rows must be scoped by `tenant_id` (RLS stays the safety net).
 
 A report that touches an undeclared table cannot be detected

@@ -88,6 +88,7 @@ export interface QueryReport {
   description: string;
   parameters: QueryParameter[];
   columns: string[];
+  allowed_roles: string[];
 }
 
 export interface SavedReport {

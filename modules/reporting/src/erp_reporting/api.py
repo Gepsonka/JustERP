@@ -108,6 +108,7 @@ async def list_query_reports(
                         for param in report.parameters
                     ],
                     "columns": list(report.columns),
+                    "allowed_roles": list(report.allowed_roles),
                 }
                 for report in sorted(reports.values(), key=lambda item: item.key)
             ]

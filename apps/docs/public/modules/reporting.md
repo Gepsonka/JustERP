@@ -9,7 +9,8 @@ every time. Open **Reporting / Reports** for saved reports and the
 query catalog, **Reporting / Dashboards** for dashboards. Reports never
 carry their own access rules: everything a report shows is what _you_
 may read, exactly as in the list view (record rules, permission levels
-and hidden fields all apply).
+and hidden fields all apply — except field permission levels on query
+reports, where the author's `allowed_roles` list is the gate).
 
 ## Saved reports
 

@@ -323,6 +323,12 @@ def check_build(
                     "backend requirements mention openpyxl: the XLSX dependency is"
                     " module-level (issue #223) and must not ship in a minimal build"
                 )
+            if re.search(r"(?i)sqlglot", req_text):
+                failures.append(
+                    "backend requirements mention sqlglot: the query-report SQL"
+                    " validator is module-level (issue #53) and must not ship"
+                    " in a minimal build"
+                )
         else:
             for forbidden in forbidden_mods:
                 if re.search(rf"(?i)\b{re.escape(forbidden)}\b", req_text):

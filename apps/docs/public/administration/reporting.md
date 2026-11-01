@@ -15,7 +15,11 @@ dashboards and runs. Members with a read grant may run what they may
 read — the report's own rows are always what the _caller_ may read, so
 a narrow role sees narrow rows. `Allowed roles` on a report or
 dashboard narrows who may run it; document sharing (`Share`) opens
-individual reports to named users.
+individual reports to named users. For query reports the roles list
+is load-bearing: field permission levels do not apply to query
+reports (record rules do), so only list roles that may see every
+column the SQL selects. A saved query report with an empty roles list
+runs for Tenant Admins only.
 
 ## Storage and bounds
 

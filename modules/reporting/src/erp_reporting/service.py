@@ -127,13 +127,20 @@ async def resolve_saved_report(engine: Any, report_id: UUID) -> dict[str, Any]:
 
 
 def _check_allowed_roles(engine: Any, saved: dict[str, Any]) -> None:
-    """Refuse reports whose ``allowed_roles`` exclude the caller (as 404)."""
+    """Refuse reports whose ``allowed_roles`` exclude the caller (as 404).
+
+    Query-kind rows never run for everyone: an empty list defaults to
+    Tenant Admin only, because field permission levels do not apply to
+    query reports and the roles list is the access gate.
+    """
     import json as _json
 
     allowed = saved.get("allowed_roles") or []
     if isinstance(allowed, str):
         allowed = _json.loads(allowed)
     allowed = [str(role) for role in allowed]
+    if not allowed and str(saved.get("kind", "")) == "query":
+        allowed = ["Tenant Admin"]
     if allowed and set(engine.roles).isdisjoint(allowed):
         raise errors.NotFound(
             "Unknown report",

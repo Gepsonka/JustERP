@@ -7,7 +7,9 @@ requires-python = ">=3.12"
 # must not install it (ARCHITECTURE.md §9.11: strict absence of the
 # dependency). openpyxl is MIT-equivalent and already allowed by
 # license-policy.toml (import_export ships it).
-dependencies = ["openpyxl>=3.1.5"]
+# Query-report SQL is validated through its AST (issue #53): sqlglot is
+# MIT, pure Python, Postgres-dialect only, and module-level like openpyxl.
+dependencies = ["openpyxl>=3.1.5", "sqlglot>=30.27"]
 
 [project.entry-points."erp.modules"]
 reporting = "erp_reporting:module"
