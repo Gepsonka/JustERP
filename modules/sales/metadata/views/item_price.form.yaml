@@ -1,0 +1,14 @@
+# Item Price form view (ARCHITECTURE.md §7.4).
+view: ItemPrice.form
+entity: sales.ItemPrice
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_item, field: item }
+          - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_price, field: price }
+          - field: { id: f_valid_from, field: valid_from }
+          - field: { id: f_valid_until, field: valid_until }

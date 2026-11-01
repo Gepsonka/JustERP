@@ -1,0 +1,27 @@
+# Quotation form view (ARCHITECTURE.md §7.4). Every layout element
+# carries a stable id so other modules and tenant customizations can
+# target it; new sections and fields append new ids, never rename.
+view: Quotation.form
+entity: sales.Quotation
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_customer, field: customer }
+          - field: { id: f_valid_until, field: valid_until }
+          - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_status, field: status }
+      - section: { id: sec_lines, label: Lines }
+        children:
+          - field: { id: f_lines, field: lines }
+      - section: { id: sec_totals, label: Totals }
+        children:
+          - field: { id: f_subtotal, field: subtotal }
+          - field: { id: f_discount_total, field: discount_total }
+          - field: { id: f_tax_total, field: tax_total }
+          - field: { id: f_grand_total, field: grand_total }
+      - section: { id: sec_notes, label: Notes }
+        children:
+          - field: { id: f_notes, field: notes }

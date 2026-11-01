@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Sales Order: the confirmed demand a quotation turns into (issue #48).
+# Submittable: submitting flips the server-managed `status` from Draft
+# to To Deliver (deliveries then move it to Completed; cancelling sets
+# Cancelled). `source_quotation` links the Accepted quotation the order
+# was made from; totals are `read_only` and recomputed server-side like
+# the quotation's. Only `delivery_date` may change after submit
+# (`allow_on_submit`); everything else freezes with the lifecycle guard.
+entity: SalesOrder
+module: sales
+table: sales.sales_order
+label: Sales Order
+submittable: true
+naming:
+  series: "SAL-ORD-.#####"
+title_field: name
+search_fields: [name, customer]
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: source_quotation
+    type: link
+    target: sales.Quotation
+    label: Source quotation
+    in_list_view: true
+
+  - name: order_date
+    type: date
+    label: Order date
+    required: true
+    in_list_view: true
+
+  - name: delivery_date
+    type: date
+    label: Delivery date
+    allow_on_submit: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  # `status` stays editable after submit (`allow_on_submit`) so the
+  # lifecycle and delivery hooks can move it on the submitted document
+  # (the lifecycle trigger freezes everything else); client edits are
+  # still refused by the module's update guard.
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, To Deliver, Completed, Cancelled] }
+    default: Draft
+    allow_on_submit: true
+    in_list_view: true
+    in_filter: true
+
+  - name: lines
+    type: table
+    target: sales.SalesOrderLine
+    label: Lines
+
+  - name: subtotal
+    type: currency
+    label: Subtotal
+    in_list_view: true
+
+  - name: discount_total
+    type: currency
+    label: Discount total
+
+  - name: tax_total
+    type: currency
+    label: Tax total
+
+  - name: grand_total
+    type: currency
+    label: Grand total
+    in_list_view: true
+
+  - name: notes
+    type: text
+    label: Notes

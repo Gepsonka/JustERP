@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Item Price: the default selling rate of one item in one currency
+# (issue #48). The `sales.pricing` service reads these rows when a
+# document line leaves `rate` empty: the latest row for the item and
+# the document currency whose validity range covers the pricing date
+# wins (`valid_from` empty means since forever; `valid_until` empty
+# means no end). Tenants replace the service to price differently
+# (contracts, price lists); this entity is the simple default.
+entity: ItemPrice
+module: sales
+table: sales.item_price
+label: Item Price
+submittable: false
+naming:
+  series: "SAL-PRI-.#####"
+title_field: name
+search_fields: [name, item, currency_code]
+fields:
+  - name: item
+    type: link
+    target: inventory.Item
+    label: Item
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    required: true
+    default: USD
+    in_list_view: true
+    in_filter: true
+
+  - name: price
+    type: currency
+    label: Price
+    required: true
+    in_list_view: true
+
+  - name: valid_from
+    type: date
+    label: Valid from
+    in_list_view: true
+
+  - name: valid_until
+    type: date
+    label: Valid until
