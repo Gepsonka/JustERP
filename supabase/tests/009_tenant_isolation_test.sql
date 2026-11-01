@@ -144,6 +144,9 @@ select is(
        ('meta', 'entity'), ('meta', 'field'), ('meta', 'view'), ('meta', 'patch'),
        ('meta', 'installed_module'), ('meta', 'metadata_version'),
        ('meta', 'module_migrations'),
+       -- Runtime frontend bundle catalog from issue #67 (platform state
+       -- like installed_module: validated code references, no tenant data).
+       ('meta', 'frontend_bundle'),
        -- Workflow definitions from issue #44 (module catalog, like
        -- entities and views: shared by every tenant, engine-only).
        ('meta', 'workflow'),

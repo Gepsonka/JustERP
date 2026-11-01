@@ -193,7 +193,9 @@ async def test_admin_sees_both_modules(members: dict[str, Any]) -> None:
         f"/app/{COMPANY}",
         f"/app/{WIDGET}",
     }
-    assert set(body["enabled_modules"]) >= {"core", "t99"}
+    # The kernel is never listed: Company renders without a core entry.
+    assert set(body["enabled_modules"]) >= {"t99"}
+    assert "core" not in body["enabled_modules"]
     # Curated manifest entries carry sections and Lucide icons.
     by_path = {entry["path"]: entry for entry in body["navigation"]}
     assert by_path[f"/app/{COMPANY}"]["section"]
@@ -219,6 +221,22 @@ async def test_visitor_with_no_grants_gets_empty_menu(members: dict[str, Any]) -
     assert response.status_code == 200
     assert response.json()["navigation"] == []
     assert response.json()["enabled_modules"] == []
+
+
+async def test_tenant_with_no_enabled_module_sees_no_module_entries(
+    members: dict[str, Any],
+) -> None:
+    """Strict enablement: no rows means no optional module, never "everything installed"."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await disable_modules(admin, members["tenant_id"])
+    finally:
+        await admin.close()
+    response = await _get(_app_for(members["users"]["admin"], ("Tenant Admin",)))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["enabled_modules"] == []
+    assert not any("t99" in str(item) for item in body["navigation"])
 
 
 async def test_navigation_never_lists_child_entities(members: dict[str, Any]) -> None:

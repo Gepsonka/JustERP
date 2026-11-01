@@ -47,9 +47,9 @@ class ModuleLoadError(ModuleDiscoveryError):
 class ModuleActivationError(ModuleError):
     """A per-tenant enable/disable plan failed (§9.7).
 
-    Raised for unknown modules, missing dependencies, disabling ``core``
-    (always enabled), or disabling a module the tenant does not have
-    enabled. Carries what the caller asked for and what to do instead.
+    Raised for unknown modules, missing dependencies, or disabling a
+    module the tenant does not have enabled. Carries what the caller
+    asked for and what to do instead.
     """
 
 

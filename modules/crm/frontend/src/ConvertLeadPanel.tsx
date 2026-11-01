@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
 import { ArrowRightLeft } from "lucide-react";
-import { useFeature, type SlotProps } from "@justerp/engine";
+import { useFeature, useI18n, type SlotProps } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
 import { convertLead, fetchLead, type ConvertLeadResult } from "./convertApi.js";
 
@@ -17,6 +17,7 @@ export function ConvertLeadPanel(props: SlotProps): JSX.Element | null {
   const entity = props.entity;
   const documentId = props.documentId;
   const { available } = useFeature("crm.lead_conversion");
+  const { t } = useI18n();
   const [status, setStatus] = useState<string | null>(null);
   const [converted, setConverted] = useState(false);
   const [result, setResult] = useState<ConvertLeadResult | null>(null);
@@ -51,11 +52,11 @@ export function ConvertLeadPanel(props: SlotProps): JSX.Element | null {
       setResult(created);
       setConverted(true);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Conversion failed.");
+      setError(caught instanceof Error ? caught.message : t("crm.lead.convert_failed"));
     } finally {
       setBusy(false);
     }
-  }, [documentId]);
+  }, [documentId, t]);
 
   if (entity !== "crm.Lead" || typeof documentId !== "string") {
     return null;
@@ -67,19 +68,14 @@ export function ConvertLeadPanel(props: SlotProps): JSX.Element | null {
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-[15px]">Lead conversion</CardTitle>
+        <CardTitle className="text-[15px]">{t("crm.lead.convert_title")}</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {converted ? (
           <p className="text-sm text-muted-foreground">
-            This lead is already converted
-            {result !== null && (
-              <>
-                {" "}
-                to opportunity <span className="font-medium">{result.opportunity.name}</span>
-              </>
-            )}
-            .
+            {result !== null
+              ? t("crm.lead.converted", { name: result.opportunity.name })
+              : t("crm.lead.converted_simple")}
           </p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
@@ -91,10 +87,12 @@ export function ConvertLeadPanel(props: SlotProps): JSX.Element | null {
               onClick={() => void onConvert()}
             >
               <ArrowRightLeft className="size-4" aria-hidden="true" />
-              Convert to opportunity
+              {t("crm.lead.convert_action")}
             </Button>
             {status !== null && (
-              <span className="text-sm text-muted-foreground">Lead status: {status}</span>
+              <span className="text-sm text-muted-foreground">
+                {t("crm.lead.status", { status })}
+              </span>
             )}
           </div>
         )}

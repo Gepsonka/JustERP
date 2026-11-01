@@ -41,6 +41,11 @@ describe("isStandardSlotName", () => {
     "sales.SalesOrder.list.row_actions",
     "app.dashboard.widgets",
     "app.navbar.right",
+    // Generic contributions serve every entity (issue #223).
+    "{entity}.form.header",
+    "{entity}.form.footer",
+    "{entity}.list.toolbar",
+    "{entity}.list.row_actions",
   ])("accepts %s", (name) => {
     expect(isStandardSlotName(name)).toBe(true);
   });
@@ -200,6 +205,31 @@ describe("slots", () => {
     ]);
     expect(registry.getSlot("crm.Customer.form.footer")).toEqual([]);
   });
+
+  it("serves generic {entity}.* contributions to every entity", () => {
+    registry.registerModule(
+      defineFrontendModule({
+        name: "transfers",
+        slots: { "{entity}.list.toolbar": SidebarB },
+      }),
+    );
+    registry.registerModule(
+      defineFrontendModule({
+        name: "specific",
+        slots: { "crm.Customer.list.toolbar": [SidebarA] },
+      }),
+    );
+
+    // Module registration order dominates; exact and generic both apply.
+    expect(registry.getSlot("crm.Customer.list.toolbar")).toEqual([
+      { module: "transfers", component: SidebarB },
+      { module: "specific", component: SidebarA },
+    ]);
+    expect(registry.getSlot("sales.SalesOrder.list.toolbar")).toEqual([
+      { module: "transfers", component: SidebarB },
+    ]);
+    expect(registry.getSlot("crm.Customer.list.row_actions")).toEqual([]);
+  });
 });
 
 describe("enabled modules", () => {
@@ -292,5 +322,41 @@ describe("cross-module extension without touching core", () => {
     expect(registry.getNavigation()).toEqual([
       { section: "Sales", label: "Loyalty", path: "/loyalty", icon: "Gift" },
     ]);
+  });
+});
+
+describe("unregisterModule", () => {
+  it("removes the module and every ownership claim it holds", () => {
+    registry.registerModule(defineFrontendModule({ name: "core" }));
+    registry.registerModule(
+      defineFrontendModule({
+        name: "loyalty",
+        widgets: { "crm.Customer.loyalty_tier": TextWidget },
+        routes: [{ path: "/loyalty", component: SidebarB }],
+        navigation: [{ section: "Sales", label: "Loyalty", path: "/loyalty" }],
+      }),
+    );
+    expect(registry.hasModule("loyalty")).toBe(true);
+
+    expect(registry.unregisterModule("loyalty")).toBe(true);
+
+    expect(registry.hasModule("loyalty")).toBe(false);
+    expect(registry.getModuleNames()).toEqual(["core"]);
+    // Freed keys register again without duplicate errors.
+    expect(registry.resolveWidget("crm.Customer", "loyalty_tier", "select")).toBeUndefined();
+    expect(registry.getRoutes()).toEqual([]);
+    expect(registry.getNavigation()).toEqual([]);
+    registry.registerModule(
+      defineFrontendModule({
+        name: "loyalty",
+        widgets: { "crm.Customer.loyalty_tier": OtherWidget },
+        routes: [{ path: "/loyalty", component: SidebarB }],
+      }),
+    );
+    expect(registry.resolveWidget("crm.Customer", "loyalty_tier", "select")).toBe(OtherWidget);
+  });
+
+  it("returns false when nothing was registered under the name", () => {
+    expect(registry.unregisterModule("ghost")).toBe(false);
   });
 });

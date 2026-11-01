@@ -1278,6 +1278,132 @@ async def discard_customization(
     return None
 
 
+class StringOverrideCreate(BaseModel):
+    """One per-language label/string override (issue #254 §4)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Metadata label path (``crm.Customer.fields.name.label``) or catalog
+    #: key (``shell.nav.home``).
+    target: str
+    language: str
+    value: str
+
+
+class StringOverrideResponse(BaseModel):
+    """A stored per-language label/string override."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: UUID
+    target: str
+    language: str
+    value: str
+
+
+def _string_override_to_response(row: Any) -> StringOverrideResponse:
+    payload = _coerce_payload(row["payload"]) or {}
+    return StringOverrideResponse(
+        id=row["id"],
+        target=str(row["target"]),
+        language=str(payload.get("language", "")),
+        value=str(payload.get("value", "")),
+    )
+
+
+async def _require_tenant_admin(ctx: CurrentContext) -> None:
+    # String overrides are tenant chrome, not entity data: the Tenant
+    # Admin role gates them without an entity module check.
+    if _ADMIN_ROLE not in ctx.roles:
+        raise forbidden("core.tenant", "write")
+
+
+@router.get(
+    "/string-overrides",
+    response_model=list[StringOverrideResponse],
+    summary="List the tenant's per-language string overrides",
+    responses={403: {"description": "Missing the Tenant Admin role."}},
+)
+async def list_string_overrides(
+    ctx: CurrentContext, tx: TransactionContext
+) -> list[StringOverrideResponse]:
+    """Return this tenant's ``string_override`` rows for admin management."""
+    await _require_tenant_admin(ctx)
+    rows = await tx.connection.fetch(
+        "select id, target, payload from meta.customization"
+        " where kind = 'string_override' order by created_at"
+    )
+    return [_string_override_to_response(row) for row in rows]
+
+
+@router.post(
+    "/string-overrides",
+    response_model=StringOverrideResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Override one string for this tenant in one language",
+    responses={
+        400: {"description": "Invalid target, language or value."},
+        403: {"description": "Missing the Tenant Admin role."},
+    },
+)
+async def create_string_override(
+    body: StringOverrideCreate, ctx: CurrentContext, tx: TransactionContext
+) -> StringOverrideResponse:
+    """Store a per-language label/string override (tenant admin only)."""
+    await _require_tenant_admin(ctx)
+    if not body.target or len(body.target) > 500:
+        raise errors.ValidationError(
+            "string_override needs a non-empty target (max 500 chars)",
+            field_errors=[{"field": "target", "code": "invalid", "message": "invalid target"}],
+            code="invalid",
+        )
+    from erp_core.metadata.customizations import validate_customization_payload
+
+    stored = validate_customization_payload(
+        "string_override",
+        {"language": body.language, "value": body.value},
+        source=f"string override {body.target!r}",
+    )
+    assert isinstance(stored, dict)
+    row = await tx.connection.fetchrow(
+        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+        " values ($1::uuid, $2, 'string_override', $3::jsonb, $4) returning id, target, payload",
+        ctx.tenant_id,
+        body.target,
+        json.dumps(stored),
+        _created_by(ctx),
+    )
+    assert row is not None
+    return _string_override_to_response(row)
+
+
+@router.delete(
+    "/string-overrides/{override_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Discard one per-language string override",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown string override."},
+    },
+)
+async def delete_string_override(
+    override_id: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Delete a ``string_override`` row by id."""
+    await _require_tenant_admin(ctx)
+    try:
+        row_id = UUID(override_id)
+    except ValueError:
+        raise errors.NotFound(f"Unknown string override {override_id!r}") from None
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where id = $1 and kind = 'string_override'",
+        row_id,
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"Unknown string override {override_id!r}")
+    return None
+
+
 @router.post(
     "/{entity}/customizations/{customization_id}/repoint",
     response_model=CustomizationItem,

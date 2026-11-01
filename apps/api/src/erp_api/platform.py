@@ -171,7 +171,12 @@ def _modules_dir() -> Path | None:
 
 
 def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest]:
-    """Every manifest in the distribution, keyed by module name."""
+    """Every manifest in the distribution, keyed by module name.
+
+    The kernel (``core``) is never listed (§9.11).
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     directory = modules_dir if modules_dir is not None else _modules_dir()
     if directory is None:
         return {}
@@ -180,6 +185,8 @@ def _load_manifests(modules_dir: Path | None = None) -> dict[str, ModuleManifest
         try:
             manifest = load_manifest(candidate)
         except Exception:
+            continue
+        if manifest.name == KERNEL_NAME:
             continue
         manifests[manifest.name] = manifest
     return manifests
@@ -367,8 +374,15 @@ def _job_out(row: asyncpg.Record) -> JobOut:
 
 def _check_module_name(name: str) -> None:
     """Whitelist a module name before it reaches the filesystem or SQL."""
+    from erp_core.kernel import KERNEL_NAME
+
     if not is_valid_module_name(name):
         raise errors.ValidationError(f"invalid module name: {name!r}")
+    if name == KERNEL_NAME:
+        raise errors.ValidationError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it is never a module operation."
+        )
 
 
 def _load_module_instances() -> dict[str, Module]:
@@ -497,10 +511,11 @@ async def platform_create_tenant(
 ) -> TenantCreateOut:
     """Create a tenant with a Tenant Admin login (the API form of ``erp tenant create``).
 
-    Enables ``core`` plus the requested modules through the activation
-    planner, creates the admin as a Supabase Auth user through the Auth
-    Admin API, and returns the generated password **once** — it is never
-    stored or logged. Re-running with the same slug fails with 409.
+    Enables the requested modules through the activation planner, creates
+    the admin as a Supabase Auth user through the Auth Admin API, and
+    returns the generated password **once** — it is never stored or logged.
+    Re-running with the same slug fails with 409. The kernel needs no
+    enablement and is never listed.
     """
     slug = body.slug.strip()
     if not is_valid_slug(slug):
@@ -717,7 +732,7 @@ async def platform_disable_tenant_module(
                 applied=False,
             )
         extra = [name for name in plan.to_disable if name != module]
-        if extra and not body.force and module != "core":
+        if extra and not body.force:
             conflict = errors.ConflictError(
                 f"refusing to disable {module!r} while {', '.join(extra)} need it;"
                 " re-run with force=true to disable them too (data is kept)"
@@ -752,16 +767,20 @@ async def platform_list_modules(ctx: PlatformContext) -> list[PlatformModuleOut]
     configuration or personal data is returned.
     """
     del ctx
+    from erp_core.kernel import KERNEL_NAME
+
     manifests = _load_manifests()
     conn = await asyncpg.connect(_owner_dsn())
     try:
         installed_rows = await conn.fetch("select name, version, state from meta.installed_module")
         installed = {str(r["name"]): (str(r["version"]), str(r["state"])) for r in installed_rows}
+        installed.pop(KERNEL_NAME, None)  # legacy rows: the kernel is never listed.
         count_rows = await conn.fetch(
             "select module, count(*)::int as tenants from meta.tenant_module"
             " where state = 'enabled' group by module"
         )
         counts = {str(r["module"]): int(r["tenants"]) for r in count_rows}
+        counts.pop(KERNEL_NAME, None)
         names = sorted(set(manifests) | set(installed))
         out: list[PlatformModuleOut] = []
         for name in names:
@@ -961,8 +980,6 @@ async def platform_uninstall_module(
     slice deliberately does not offer (``purge: true`` is refused).
     """
     _check_module_name(name)
-    if name == "core":
-        raise errors.ValidationError("the core module cannot be uninstalled")
     manifests = _load_manifests()
     if name not in manifests:
         raise errors.NotFound(f"Unknown module: {name!r}")
@@ -1188,6 +1205,12 @@ async def _run_ensure(
         outcomes, warnings = await ensure_modules(conn, [target], modules_dir)
         outcome = outcomes[target]
         done_migrations += outcome.migrations_applied
+        # Runtime frontend bundle (issue #67, §17.5 Phase 2): when the
+        # module ships `frontend/dist/bundle.json`, validate it and
+        # publish it into the bundle store. A bad bundle fails the job.
+        bundle_message = await _sync_frontend_bundle(conn, target, modules_dir)
+        if bundle_message is not None:
+            await _append_log(conn, job_id, bundle_message)
         await _append_log(
             conn,
             job_id,
@@ -1284,6 +1307,80 @@ async def _run_upgrade_hooks(
         raise PlatformModuleError(f"on_upgrade failed for {', '.join(failures)} (tenant data kept)")
 
 
+async def _sync_frontend_bundle(
+    conn: asyncpg.Connection, module: str, modules_dir: Path
+) -> str | None:
+    """Publish the module's runtime frontend bundle, if it ships one.
+
+    ``<modules_dir>/<module>/frontend/dist/bundle.json`` (written by
+    ``erp modules publish-frontend`` or the module's release pipeline)
+    is validated with the shared :mod:`erp_core.frontend` engine, copied
+    into the bundle store, and recorded in ``meta.frontend_bundle``.
+    Returns a job-log line, or ``None`` when the module ships no bundle.
+    A bad bundle raises :class:`PlatformModuleError` and fails the job.
+    """
+    from erp_core.frontend import (
+        BundleError,
+        bundle_store_dir,
+        install_bundle_from_dir,
+        remove_bundle_files,
+        signing_previous_public_key,
+        signing_public_key,
+        signing_settings,
+        upsert_bundle_row,
+    )
+
+    bundle_dir = modules_dir / module / "frontend" / "dist"
+    if not (bundle_dir / "bundle.json").is_file():
+        return None
+    try:
+        from importlib import metadata as importlib_metadata
+
+        platform_version = importlib_metadata.version("erp-core")
+    except Exception as exc:
+        raise PlatformModuleError(
+            f"cannot determine the platform version for bundle validation: {exc}"
+        ) from exc
+    required, _key_id, public_key = signing_settings()
+    try:
+        manifest = install_bundle_from_dir(
+            bundle_dir,
+            module=module,
+            platform_version=platform_version,
+            root=bundle_store_dir(),
+            require_signature=required,
+            public_key_pem=public_key or signing_public_key(),
+            previous_public_key_pem=signing_previous_public_key(),
+        )
+    except BundleError as exc:
+        # A half-copied bundle must never serve: drop what we wrote.
+        remove_bundle_files(bundle_store_dir(), module)
+        raise PlatformModuleError(f"frontend bundle for {module!r} is invalid: {exc}") from exc
+    try:
+        await upsert_bundle_row(conn, manifest)
+    except Exception as exc:
+        remove_bundle_files(bundle_store_dir(), module)
+        raise PlatformModuleError(
+            f"frontend bundle for {module!r} could not be recorded: {exc}"
+        ) from exc
+    from erp_api.frontend_modules import invalidate_bundle_index
+
+    invalidate_bundle_index()
+    return f"{module}: frontend bundle {manifest.version} published ({len(manifest.files)} file(s))"
+
+
+async def _remove_frontend_bundle(conn: asyncpg.Connection, module: str) -> str:
+    """Drop the runtime frontend bundle (uninstall removes the files)."""
+    from erp_core.frontend import bundle_store_dir, delete_bundle_row, remove_bundle_files
+
+    from erp_api.frontend_modules import invalidate_bundle_index
+
+    remove_bundle_files(bundle_store_dir(), module)
+    await delete_bundle_row(conn, module)
+    invalidate_bundle_index()
+    return f"{module}: frontend bundle removed"
+
+
 async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) -> None:
     """Disable for every tenant and mark ``to_remove`` (data kept, no DDL)."""
     await _set_job(
@@ -1309,6 +1406,9 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     await _append_log(
         conn, job_id, f"{module}: marked to_remove (data kept, hidden from navigation)"
     )
+    # File removal is best-effort (missing files are fine); the catalog
+    # row delete runs inside the job so a stale bundle can never linger.
+    await _append_log(conn, job_id, await _remove_frontend_bundle(conn, module))
     await _set_job(
         conn,
         job_id,

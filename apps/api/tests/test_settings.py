@@ -101,6 +101,13 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
     await sync_metadata(admin, tmp_path)
     tenant_a = await _make_member(admin, "a", ["Tenant Admin"])
     tenant_b = await _make_member(admin, "b", ["Tenant Admin"])
+    # Both tenants enable the scratch module (a tenant only gets modules it enabled).
+    for tenant in (tenant_a, tenant_b):
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 't37', 'enabled')",
+            tenant["tenant_id"],
+        )
     # A grantless role in tenant A: the visitor sees nothing.
     visitor_id = uuid.uuid4()
     await admin.execute(
@@ -149,6 +156,9 @@ async def seed(tmp_path: Path) -> AsyncIterator[dict[str, Any]]:
             for member in (tenant_a, tenant_b, visitor):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
             for tenant in (tenant_a, tenant_b):
+                await admin.execute(
+                    "DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant["tenant_id"]
+                )
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
             for member in (tenant_a, tenant_b, visitor):
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
@@ -255,8 +265,8 @@ async def test_resource_routes_reject_singleton(seed: dict[str, Any]) -> None:
             else await _request(app, method, path)
         )
         assert response.status_code == 400, (method, path, response.text)
-        assert "singleton entity" in response.json()["title"]
-        assert f"/api/v1/settings/{SETTINGS}" in response.json()["title"]
+        assert "singleton entity" in response.json()["detail"]
+        assert f"/api/v1/settings/{SETTINGS}" in response.json()["detail"]
 
 
 async def test_patch_updates_with_version_and_hook_sees_new_value(
@@ -295,7 +305,7 @@ async def test_hook_rejects_based_on_setting(seed: dict[str, Any]) -> None:
 
     refused = await _request(app, "POST", f"/api/v1/resource/{TICKET}", json={"title": "Nope"})
     assert refused.status_code == 400
-    assert "disabled" in refused.json()["title"]
+    assert "disabled" in refused.json()["detail"]
 
 
 async def test_tenant_isolation_and_defaults(seed: dict[str, Any]) -> None:
@@ -324,7 +334,7 @@ async def test_unknown_and_non_singleton_settings_keys(seed: dict[str, Any]) -> 
 
     regular = await _request(app, "GET", f"/api/v1/settings/{TICKET}")
     assert regular.status_code == 400
-    assert "not a singleton" in regular.json()["title"]
+    assert "not a singleton" in regular.json()["detail"]
 
 
 async def test_settings_requires_grants(seed: dict[str, Any]) -> None:

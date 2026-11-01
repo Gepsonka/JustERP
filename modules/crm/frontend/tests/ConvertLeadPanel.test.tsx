@@ -1,7 +1,11 @@
+import type { ReactElement } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useFeatureStore } from "@justerp/engine";
+import { I18nProvider, useFeatureStore } from "@justerp/engine";
 import { ConvertLeadPanel } from "../src/ConvertLeadPanel.js";
+// Side-effect import: registers the module catalog loaders (issue 254 §5),
+// so these tests prove the real load path, not a stubbed one.
+import "../src/index.js";
 
 const LEAD = {
   id: "lead-1",
@@ -40,6 +44,11 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): strin
   return calls;
 }
 
+/** Render the panel under the real i18n provider (async catalog load). */
+function renderPanel(element: ReactElement): ReturnType<typeof render> {
+  return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
+}
+
 function allowFeature(): void {
   useFeatureStore.setState({ availableIds: ["crm.lead_conversion"] });
 }
@@ -53,20 +62,22 @@ describe("ConvertLeadPanel", () => {
   it("renders nothing for other entities", () => {
     allowFeature();
     mockFetch(() => LEAD);
-    const { container } = render(<ConvertLeadPanel entity="crm.Customer" documentId="lead-1" />);
+    const { container } = renderPanel(
+      <ConvertLeadPanel entity="crm.Customer" documentId="lead-1" />,
+    );
     expect(container).toBeEmptyDOMElement();
   });
 
   it("renders nothing while the feature is unavailable", () => {
     mockFetch(() => LEAD);
-    const { container } = render(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
+    const { container } = renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("converts the lead and reports the created opportunity", async () => {
     allowFeature();
     const calls = mockFetch((url, init) => (init?.method === "POST" ? CONVERTED : LEAD));
-    render(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
+    renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     fireEvent.click(await screen.findByText("Convert to opportunity"));
     await waitFor(() => expect(calls).toContain("POST /api/v1/m/crm/leads/lead-1/convert"));
     expect(await screen.findByText(/OPP-00001/)).toBeInTheDocument();
@@ -75,7 +86,7 @@ describe("ConvertLeadPanel", () => {
   it("shows the converted state without a button", async () => {
     allowFeature();
     mockFetch(() => ({ ...LEAD, converted_opportunity: "opp-1" }));
-    render(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
+    renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     expect(await screen.findByText(/already converted/)).toBeInTheDocument();
     expect(screen.queryByText("Convert to opportunity")).not.toBeInTheDocument();
   });
@@ -83,7 +94,7 @@ describe("ConvertLeadPanel", () => {
   it("reports a 409 from the convert call", async () => {
     allowFeature();
     mockFetch((_url, init) => (init?.method === "POST" ? 409 : LEAD));
-    render(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
+    renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     fireEvent.click(await screen.findByText("Convert to opportunity"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/already converted/);
   });

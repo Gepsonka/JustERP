@@ -3,52 +3,129 @@
   "title": "JustERP module manifest",
   "type": "object",
   "properties": {
-    "name": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
-    "title": { "type": "string" },
-    "version": { "type": "string" },
-    "license": { "type": "string" },
-    "python_package": { "type": "string" },
-    "frontend_package": { "type": "string" },
-    "depends": { "type": "array", "items": { "type": "string" } },
-    "optional_depends": { "type": "array", "items": { "type": "string" } },
-    "application": { "type": "boolean" },
-    "category": { "type": "string" },
-    "summary": { "type": "string" },
-    "description": { "type": "string" },
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "title": {
+      "type": "string"
+    },
+    "version": {
+      "type": "string"
+    },
+    "license": {
+      "type": "string"
+    },
+    "python_package": {
+      "type": "string"
+    },
+    "frontend_package": {
+      "type": "string"
+    },
+    "i18n": {
+      "type": "object",
+      "description": "Languages with complete module catalogs beyond English (issue 254): erp i18n check requires i18n/<lang>.json for exactly these.",
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "BCP-47 codes with a complete i18n/<lang>.json (English is always required)."
+        }
+      },
+      "additionalProperties": false
+    },
+    "depends": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "optional_depends": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "application": {
+      "type": "boolean"
+    },
+    "category": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string"
+    },
+    "description": {
+      "type": "string"
+    },
     "icon": {
       "type": "string",
       "description": "Lucide icon name (PascalCase like \"Gift\", or kebab-case like \"shopping-cart\") rendered by the shared Icon component; unknown names fall back to a neutral icon."
     },
-    "author": { "type": "string" },
-    "website": { "type": "string" },
+    "author": {
+      "type": "string"
+    },
+    "website": {
+      "type": "string"
+    },
     "auto_install": {
       "type": ["boolean", "array"],
-      "items": { "type": "string" },
+      "items": {
+        "type": "string"
+      },
       "description": "false (default), true (install when all depends are enabled), or a list of trigger modules"
     },
-    "demo": { "type": "array", "items": { "type": "string" } },
+    "demo": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
     "provides": {
       "type": "object",
       "properties": {
-        "entities": { "type": "array", "items": { "type": "string" } },
-        "roles": { "type": "array", "items": { "type": "string" } },
+        "entities": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "roles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "features": {
           "type": "array",
-          "items": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" },
-          "description": "Feature ids this module offers, `<owner>.<capability>` (ARCHITECTURE.md §9.12)."
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          },
+          "description": "Feature ids this module offers, `<owner>.<capability>` (ARCHITECTURE.md \u00a79.12)."
         }
       },
       "additionalProperties": false
     },
     "uses": {
       "type": "array",
-      "description": "Feature dependencies with graceful degradation (ARCHITECTURE.md §9.12).",
+      "description": "Feature dependencies with graceful degradation (ARCHITECTURE.md \u00a79.12).",
       "items": {
         "type": "object",
         "properties": {
-          "feature": { "type": "string", "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$" },
-          "fallback": { "type": "string", "enum": ["skip", "log", "error"] },
-          "reason": { "type": "string" }
+          "feature": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"
+          },
+          "fallback": {
+            "type": "string",
+            "enum": ["skip", "log", "error"]
+          },
+          "reason": {
+            "type": "string"
+          }
         },
         "required": ["feature", "fallback"],
         "additionalProperties": false
@@ -60,29 +137,55 @@
       "items": {
         "type": "object",
         "properties": {
-          "config": { "type": "string", "minLength": 1 },
-          "setting": { "type": "string", "minLength": 1 }
+          "config": {
+            "type": "string",
+            "minLength": 1
+          },
+          "setting": {
+            "type": "string",
+            "minLength": 1
+          }
         },
         "minProperties": 1,
         "maxProperties": 1,
         "additionalProperties": false
       }
     },
-    "trust": { "type": "string", "enum": ["first_party", "remote"] },
+    "trust": {
+      "type": "string",
+      "enum": ["first_party", "remote"]
+    },
     "navigation": {
       "type": "array",
       "description": "Menu entries for GET /api/v1/meta/navigation: each item links one entity or path",
       "items": {
         "type": "object",
         "properties": {
-          "label": { "type": "string" },
-          "icon": { "type": "string" },
-          "entity": { "type": "string" },
-          "path": { "type": "string" },
-          "section": { "type": "string" }
+          "label": {
+            "type": "string"
+          },
+          "icon": {
+            "type": "string"
+          },
+          "entity": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "section": {
+            "type": "string"
+          }
         },
         "required": ["label"],
-        "anyOf": [{ "required": ["entity"] }, { "required": ["path"] }],
+        "anyOf": [
+          {
+            "required": ["entity"]
+          },
+          {
+            "required": ["path"]
+          }
+        ],
         "additionalProperties": false
       }
     },

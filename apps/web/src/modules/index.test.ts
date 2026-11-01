@@ -18,8 +18,14 @@ function discovered(
   moduleName: string,
   depends: string[] = [],
   packageName?: string,
+  version = "0.1.0",
 ): DiscoveredFrontendModule {
-  return { moduleName, packageName: packageName ?? `@justerp/module-${moduleName}`, depends };
+  return {
+    moduleName,
+    version,
+    packageName: packageName ?? `@justerp/module-${moduleName}`,
+    depends,
+  };
 }
 
 describe("parseDepends", () => {
@@ -81,6 +87,12 @@ describe("renderModulesIndex", () => {
         "  loyaltyModule,",
         "];",
         "",
+        "/** Build-time module versions by name (the runtime loader's baseline). */",
+        "export const frontendModuleVersions: Record<string, string> = {",
+        '  "core": "0.1.0",',
+        '  "loyalty": "0.1.0",',
+        "};",
+        "",
       ].join("\n") + "\n",
     );
   });
@@ -94,10 +106,30 @@ describe("generated modules index", () => {
 
   it("discovers the installed frontend modules from the repo", () => {
     expect(discoverFrontendModules(repoRoot)).toEqual([
-      { moduleName: "core", packageName: "@justerp/module-core", depends: [] },
-      { moduleName: "crm", packageName: "@justerp/module-crm", depends: ["core"] },
-      { moduleName: "printing", packageName: "@justerp/module-printing", depends: ["core"] },
-      { moduleName: "webhooks", packageName: "@justerp/module-webhooks", depends: ["core"] },
+      {
+        moduleName: "crm",
+        version: "0.3.0",
+        packageName: "@justerp/module-crm",
+        depends: [],
+      },
+      {
+        moduleName: "import_export",
+        version: "0.1.0",
+        packageName: "@justerp/module-import-export",
+        depends: [],
+      },
+      {
+        moduleName: "printing",
+        version: "0.1.0",
+        packageName: "@justerp/module-printing",
+        depends: [],
+      },
+      {
+        moduleName: "webhooks",
+        version: "0.1.0",
+        packageName: "@justerp/module-webhooks",
+        depends: [],
+      },
     ]);
   });
 });

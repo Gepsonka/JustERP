@@ -3,7 +3,7 @@ title: "Optional modules: rules for authors"
 sidebar_position: 3
 ---
 
-`core` is the only required module. Every other module — including
+There is no required module: the kernel is always present (§9.11) and every other module — including
 first-party ones like CRM — must work when any other optional module is
 absent from the distribution. Follow these rules so a deployer can drop
 your module (or its neighbours) without breaking the build.
@@ -51,11 +51,11 @@ enabled". Apps are enabled by tenant admins, never smuggled in.
 
 ## Test your module alone
 
-Run your module's tests in a distribution that contains only `core` plus
+Run your module's tests in a distribution that contains only the kernel plus
 your module and its declared dependencies:
 
 ```bash
-erp build --manifest examples/core-only/justerp.deploy.yaml --modules mymodule
+erp build --manifest examples/minimal/justerp.deploy.yaml --modules mymodule
 ```
 
 Write tests against your own entities and fixtures. If a test needs

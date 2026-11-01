@@ -4,7 +4,7 @@
 - Status: accepted
 - Deciders: framework team
 - Supersedes: none
-- Superseded by: none
+- Superseded by: [0007](0007-runtime-frontend-module-loading.md) (partially: the rejection of runtime loading)
 
 ## Context
 

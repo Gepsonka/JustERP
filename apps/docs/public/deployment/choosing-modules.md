@@ -7,9 +7,9 @@ A distribution is the set of modules built into one deployment
 (ARCHITECTURE.md §9.13). Named distributions live in
 `distributions/<name>.yaml` and are selected with `--distribution`:
 `minimal` (the kernel only), `standard` (the kernel plus the first-party
-optional modules every business deployment wants: today master data and
-webhooks, and notifications, import and export and configuration as code join
-it as they are extracted into modules), and `crm` (`standard` plus CRM). A deployment's
+optional modules every business deployment wants: master data, webhooks,
+import/export and configuration as code — notifications joins it as it is
+extracted into a module), and `crm` (`standard` plus CRM). A deployment's
 `justerp.deploy.yaml` can `extends:` a named distribution and then add
 `modules:`, and every command also accepts an explicit list.
 

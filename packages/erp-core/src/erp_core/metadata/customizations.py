@@ -11,7 +11,9 @@ Kinds (``meta.customization.kind`` check constraint): ``custom_field``,
 a schema below; ``print_format``, ``report`` and ``automation`` and
 ``theme`` are accepted as mappings but have no compiler consumer yet —
 they are stored, never silently applied to something else, and reported
-by ``erp metadata orphans`` like any other row.
+by ``erp metadata orphans`` like any other row. ``string_override``
+(issue #254) carries per-language labels resolved at the API edge, not
+by the compiler, so the compiled cache stays language-neutral.
 
 Tightening (``ARCHITECTURE.md`` §8 safety rules): a tenant can never
 loosen a module constraint. The rule for every overridable property
@@ -29,6 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
+from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
 
@@ -60,6 +63,7 @@ CUSTOMIZATION_KINDS: Final = (
     "report",
     "automation",
     "theme",
+    "string_override",
 )
 
 #: Kinds the compiler or the permission engine consumes today. The rest
@@ -141,9 +145,79 @@ def validate_customization_payload(
         return _validate_workflow(payload, source=source)
     if kind == "theme":
         return _validate_theme(payload, source=source)
+    if kind == "string_override":
+        return _validate_string_override(payload, source=source)
     if not isinstance(payload, Mapping) or not payload:
         raise _fail(source, f"{kind} payload must be a non-empty mapping")
     return dict(payload)
+
+
+def _validate_string_override(payload: Any, *, source: str) -> dict[str, Any]:
+    """Validate a per-language label/string override (issue #254).
+
+    ``target`` is a metadata label path
+    (``crm.Customer.fields.customer_name.label``) or a catalog key
+    (``shell.nav.home``); the payload carries ``{language, value}``. The
+    language must be a supported catalog language (pseudo-locales only
+    when the tenant explicitly allows them — the API checks the tenant
+    list; structural validation accepts any registry code). Display-only:
+    labels cannot loosen module constraints, so the §8 ceiling needs no
+    tightening rule here — writes stay tenant-admin only via the API.
+    """
+    if not isinstance(payload, Mapping):
+        raise _fail(source, "string_override payload must be a mapping")
+    language = payload.get("language")
+    if not isinstance(language, str) or find_language(language) is None:
+        raise _fail(
+            source,
+            f"string_override needs 'language' to be a supported language, got {language!r}",
+            field_name="language",
+        )
+    value = payload.get("value")
+    if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+        raise _fail(
+            source,
+            "string_override needs 'value' to be a non-empty string (max 2000 chars)",
+            field_name="value",
+        )
+    return {"language": canonical_tag(language), "value": value}
+
+
+def _string_override_orphan(
+    target: str | None,
+    payload: Mapping[str, Any] | None,
+    entity_active: bool,
+    active_fields: set[str],
+    active_views: set[str],
+) -> str | None:
+    """Orphan reason for a ``string_override`` target, or ``None`` when live."""
+    _ = payload
+    if target is None:
+        return "string_override names no target"
+    if ".fields." in target or ".views." in target or target.endswith(".label"):
+        if not entity_active:
+            return f"entity {target!r} no longer exists"
+        field = _override_field(target)
+        if field is not None and field not in active_fields:
+            return f"field {field!r} no longer exists on {target!r}"
+        view = _override_view(target)
+        if view is not None and view not in active_views:
+            return f"view {view!r} no longer exists"
+    return None
+
+
+def _override_field(target: str) -> str | None:
+    marker = ".fields."
+    if marker not in target:
+        return None
+    return target.split(marker, 1)[1].split(".", 1)[0] or None
+
+
+def _override_view(target: str) -> str | None:
+    marker = ".views."
+    if marker not in target:
+        return None
+    return target.split(marker, 1)[1].split(".", 1)[0] or None
 
 
 def _validate_workflow(payload: Any, *, source: str) -> dict[str, Any]:
@@ -506,6 +580,11 @@ def find_orphan_reason(
                         f" {str(field_name)!r} which no longer exists on {target!r}"
                     )
         return None
+    if kind == "string_override":
+        # Metadata-path targets orphan when their entity/field/view is
+        # gone; catalog-key targets (shell.nav.home) never orphan — they
+        # are resolved by key, not by metadata.
+        return _string_override_orphan(target, payload, entity_active, active_fields, active_views)
     return None  # print_format/report/automation/theme: entity-scoped only
 
 

@@ -74,12 +74,20 @@ def resolve(manifests: Mapping[str, ModuleManifest]) -> ResolvedModules:
 
 
 def _dependency_edges(manifests: Mapping[str, ModuleManifest]) -> dict[str, set[str]]:
-    """Required plus present-optional dependency names per module, all checked."""
+    """Required plus present-optional dependency names per module, all checked.
+
+    ``core`` (the kernel, §9.11) is implicit: a legacy ``depends: [core]``
+    entry needs no manifest and adds no edge.
+    """
+    from erp_core.kernel import KERNEL_NAME
+
     edges: dict[str, set[str]] = {name: set() for name in manifests}
     for name in sorted(manifests):
         manifest = manifests[name]
         for requirement in manifest.requirements:
             target = requirement.name
+            if target == KERNEL_NAME:
+                continue  # implicit kernel dependency (§9.11).
             if target not in manifests:
                 raise MissingModuleError(
                     f"Module '{name}' depends on missing module '{target}' "
@@ -96,6 +104,8 @@ def _dependency_edges(manifests: Mapping[str, ModuleManifest]) -> dict[str, set[
             edges[name].add(target)
         for requirement in manifest.optional_requirements:
             target = requirement.name
+            if target == KERNEL_NAME:
+                continue  # implicit kernel dependency (§9.11).
             if target not in manifests:
                 continue  # optional and absent: no edge, no check (ARCH 9.2)
             installed = Version(manifests[target].version)

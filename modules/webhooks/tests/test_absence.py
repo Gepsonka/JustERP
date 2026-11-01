@@ -10,14 +10,13 @@ with the webhooks module registered, all of them exist. In-memory only
 from __future__ import annotations
 
 from erp_api.main import create_app
-from erp_core.modules.core import CoreModule
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
 from erp_webhooks import WebhooksModule
 
 
 def _entries(*names: str) -> dict[str, ModuleEntry]:
-    modules = {"core": CoreModule(), "webhooks": WebhooksModule()}
+    modules = {"webhooks": WebhooksModule()}
     return {
         name: ModuleEntry(
             manifest=ModuleManifest(name=name, version="0"),
@@ -29,7 +28,7 @@ def _entries(*names: str) -> dict[str, ModuleEntry]:
 
 async def test_minimal_boot_registers_no_webhook_trace() -> None:
     """Kernel-only registration: no routers, jobs, handlers or hooks."""
-    result = await register_modules(_entries("core"))
+    result = await register_modules(_entries())
     assert result.routers == ()
     assert result.jobs == ()
     assert result.scheduled == ()
@@ -39,7 +38,7 @@ async def test_minimal_boot_registers_no_webhook_trace() -> None:
 
 async def test_webhooks_module_registers_its_surface() -> None:
     """With the module: routes, deliver/prune jobs, fan-out and hooks."""
-    result = await register_modules(_entries("core", "webhooks"))
+    result = await register_modules(_entries("webhooks"))
     assert len(result.routers) == 1
     assert result.routers[0].module == "webhooks"
     assert {job.name for job in result.jobs} == {"webhooks.deliver", "webhooks.prune"}

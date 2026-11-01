@@ -2,6 +2,8 @@ import { parseFeaturesResponse } from "./features.js";
 import type { FeaturesResponse } from "./features.js";
 import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
+import { parseFrontendModulesResponse } from "./runtime-modules.js";
+import type { FrontendModulesResponse } from "./runtime-modules.js";
 import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
 import type {
   CompiledView,
@@ -17,13 +19,17 @@ import type {
   Invitation,
   InvitationList,
   InviteUserInput,
+  LanguageList,
   ListResponse,
   PendingInvitation,
   PropertyOverride,
   PropertyOverrideCreate,
+  TenantLanguageSettings,
   TenantMembership,
+  TenantStrings,
   TenantUser,
   UpdateProfileInput,
+  UpdateTenantLanguageInput,
   UpdateUserInput,
   UserAssignables,
   UserList,
@@ -137,7 +143,7 @@ export interface AggregateParams {
 }
 
 /**
- * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override plus
+ * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override plus
  * the compiled CSS the app injects into one `<style>`.
  */
 export interface TenantTheme {
@@ -148,7 +154,7 @@ export interface TenantTheme {
   etag: string;
 }
 
-/** Light / dark / system theme mode preference (issue #109). */
+/** Light / dark / system theme mode preference (issue 109). */
 export type ThemeMode = "light" | "dark" | "system";
 
 /** One aggregate group: raw key, display label and reduced value. */
@@ -158,102 +164,6 @@ export interface AggregateGroup {
   value: number;
   /** True only for the folded tail group (`key` `"__other__"`). */
   other?: boolean;
-}
-
-/** One CSV/XLSX column: parsed header plus the suggested writable field. */
-export interface ImportPreviewColumn {
-  header: string;
-  suggested: string | null;
-}
-
-/** One writable field the preview suggests mappings against. */
-export interface ImportPreviewField {
-  name: string;
-  label: string;
-  type: string;
-  required: boolean;
-}
-
-/** One dry-run row: coerced values plus that row's validation problems. */
-export interface ImportPreviewRow {
-  row: number;
-  values: Record<string, unknown>;
-  errors: { field: string; message: string }[];
-}
-
-/** `POST /api/v1/import/{entity}` response: preview, no writes. */
-export interface ImportPreview {
-  job: TransferJob;
-  columns: string[];
-  suggested_mapping: Record<string, string | null>;
-  fields: ImportPreviewField[];
-  rows: ImportPreviewRow[];
-  validation: { valid: number; invalid: number };
-}
-
-/** Options for `POST /api/v1/import/{entity}/{job}/run`. */
-export interface RunImportOptions {
-  columnMapping: Record<string, string | null>;
-  mode?: "create" | "update";
-  keyField?: string;
-  onMissing?: "create" | "error";
-  onError?: "collect" | "fail";
-  atomic?: boolean;
-}
-
-/** `POST .../run` response: per-row summary, never the row data. */
-export interface RunImportResult {
-  job_id: string;
-  status: string;
-  summary: {
-    created: number;
-    updated: number;
-    failed: number;
-    total: number;
-    truncated_report: boolean;
-  };
-  has_error_report: boolean;
-}
-
-/** One row of `core.transfer_job`: progress counters plus the summary. */
-export interface TransferJob {
-  id: string;
-  tenant_id: string;
-  kind: "import" | "export";
-  entity_key: string;
-  status: "preview" | "pending" | "running" | "done" | "failed" | "expired";
-  requested_by: string;
-  file_name: string | null;
-  content_type: string | null;
-  total_rows: number;
-  done_rows: number;
-  failed_rows: number;
-  expires_at: string;
-  summary: Record<string, unknown> | null;
-  has_result: boolean;
-}
-
-/** Options for `POST /api/v1/export/{entity}`. */
-export interface StartExportOptions {
-  columns?: string[] | null;
-  filters?: Record<string, unknown> | string | null;
-  orderBy?: string | null;
-  format?: "csv" | "xlsx";
-  limit?: number;
-}
-
-/** `POST /api/v1/export/{entity}` response: the finished-file job. */
-export interface StartExportResult {
-  job_id: string;
-  status: string;
-  summary: { rows: number; format: string; truncated: boolean };
-}
-
-/** A downloaded result file: payload plus the server's filename. */
-export interface DownloadedFile {
-  blob: Blob;
-  filename: string;
-  contentType: string;
 }
 
 /**
@@ -613,41 +523,6 @@ export function createApiClient(opts: ApiClientOptions) {
     return text.length > 0 ? `?${text}` : "";
   }
 
-  /**
-   * Download one result file (error report, finished export). The response
-   * is a Blob with the server's filename; failures surface as `ApiError`
-   * exactly like JSON endpoints, so dialogs share one error renderer.
-   */
-  async function download(path: string, init?: RequestInit): Promise<DownloadedFile> {
-    const token = opts.getToken();
-    const res = await fetch(`${opts.baseUrl}${path}`, {
-      ...init,
-      headers: {
-        ...(token !== undefined && token !== null && token.length > 0
-          ? { authorization: `Bearer ${token}` }
-          : {}),
-        ...init?.headers,
-      },
-    });
-    if (!res.ok) {
-      let message = `Request failed: ${res.status}`;
-      try {
-        message = errorMessage(await res.json(), message);
-      } catch {
-        message = res.status === 403 ? "Not allowed" : message;
-      }
-      if (res.status === 401) opts.onUnauthorized?.();
-      throw new ApiError(res.status, message);
-    }
-    const disposition = res.headers.get("content-disposition") ?? "";
-    const match = /filename="([^"]+)"/.exec(disposition);
-    return {
-      blob: await res.blob(),
-      filename: match?.[1] ?? "download",
-      contentType: res.headers.get("content-type") ?? "application/octet-stream",
-    };
-  }
-
   return {
     getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
       request<{ user_id: string; tenant_id: string; roles: string[] }>("/api/v1/me"),
@@ -679,6 +554,36 @@ export function createApiClient(opts: ApiClientOptions) {
         signal: options?.signal,
       });
       return parseFeaturesResponse(payload);
+    },
+
+    /**
+     * Enabled runtime frontend modules for the tenant
+     * (`ARCHITECTURE.md` §17.5, Phase 2): entry URL, SRI hash and
+     * version per module plus the bundle trust config. A 200 with an
+     * invalid shape reads as "no runtime modules" — the loader never
+     * breaks the shell over a backend bug — while a 404 (older
+     * backend) resolves to an empty module list.
+     */
+    getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
+      let payload: unknown;
+      const empty: FrontendModulesResponse = {
+        modules: [],
+        signing: { required: false, key_id: null, public_key: null },
+      };
+      let raw: unknown;
+      try {
+        raw = await request<unknown>("/api/v1/meta/frontend-modules", {
+          signal: options?.signal,
+        });
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.isNotFound()) return empty;
+        throw caught;
+      }
+      try {
+        return parseFrontendModulesResponse(raw);
+      } catch {
+        return empty;
+      }
     },
 
     /**
@@ -736,7 +641,7 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
-     * Tenant theme (issue #109, `ARCHITECTURE.md` §17.7): the override
+     * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
      * body so the loader can key its `localStorage` cache on it.
@@ -775,7 +680,7 @@ export function createApiClient(opts: ApiClientOptions) {
     },
 
     /**
-     * Save the tenant theme override (issue #109, Tenant Admin only).
+     * Save the tenant theme override (issue 109, Tenant Admin only).
      * A 400 carries every grammar and contrast issue at once in
      * `fieldErrors`, so the editor can list them all.
      */
@@ -791,11 +696,11 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
-    /** The caller's light / dark / system preference (issue #109). */
+    /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode"),
 
-    /** Persist the caller's light / dark / system preference (issue #109). */
+    /** Persist the caller's light / dark / system preference (issue 109). */
     putThemeMode: (mode: ThemeMode): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode", {
         method: "PUT",
@@ -1300,74 +1205,6 @@ export function createApiClient(opts: ApiClientOptions) {
       }),
 
     /**
-     * Store one CSV/XLSX upload and return its validation preview: detected
-     * columns, the suggested column mapping, sample rows and dry-run
-     * validation (no writes). Needs the entity's create right (issue #52).
-     */
-    previewImport: (entity: string, file: File): Promise<ImportPreview> => {
-      const form = new FormData();
-      form.append("file", file, file.name);
-      return request<ImportPreview>(`/api/v1/import/${entity}`, {
-        method: "POST",
-        body: form,
-      });
-    },
-
-    /**
-     * Run a confirmed import through the single write path. `column_mapping`
-     * maps file columns to writable field names (`null` skips the column).
-     */
-    runImport: (
-      entity: string,
-      jobId: string,
-      options: RunImportOptions,
-    ): Promise<RunImportResult> =>
-      request<RunImportResult>(`/api/v1/import/${entity}/${jobId}/run`, {
-        method: "POST",
-        body: JSON.stringify({
-          column_mapping: options.columnMapping,
-          mode: options.mode ?? "create",
-          key_field: options.keyField ?? null,
-          on_missing: options.onMissing ?? "error",
-          on_error: options.onError ?? "collect",
-          atomic: options.atomic ?? false,
-        }),
-      }),
-
-    /** Poll one import job (progress rows while running, summary when done). */
-    importJob: (entity: string, jobId: string, options?: RequestOptions): Promise<TransferJob> =>
-      request<TransferJob>(`/api/v1/import/${entity}/${jobId}`, { signal: options?.signal }),
-
-    /** The failed-rows CSV of a finished import (requester or Tenant Admin). */
-    downloadImportErrors: (entity: string, jobId: string): Promise<DownloadedFile> =>
-      download(`/api/v1/import/${entity}/${jobId}/errors`),
-
-    /**
-     * Export the list's current view as a finished-file job (issue #52).
-     * `columns` defaults to the list columns; `filters`/`order_by` carry the
-     * list's current state. Reads respect the list's permission checks.
-     */
-    startExport: (entity: string, options?: StartExportOptions): Promise<StartExportResult> =>
-      request<StartExportResult>(`/api/v1/export/${entity}`, {
-        method: "POST",
-        body: JSON.stringify({
-          columns: options?.columns ?? null,
-          filters: options?.filters ?? null,
-          order_by: options?.orderBy ?? null,
-          format: options?.format ?? "csv",
-          limit: options?.limit ?? 5000,
-        }),
-      }),
-
-    /** Poll one export job (done carries the row count and truncation flag). */
-    exportJob: (entity: string, jobId: string, options?: RequestOptions): Promise<TransferJob> =>
-      request<TransferJob>(`/api/v1/export/${entity}/${jobId}`, { signal: options?.signal }),
-
-    /** Download a finished export (the requester or a Tenant Admin only). */
-    downloadExport: (entity: string, jobId: string): Promise<DownloadedFile> =>
-      download(`/api/v1/export/${entity}/${jobId}/download`),
-
-    /**
      * Member directory (issue 215, Tenant Admins only): id, email,
      * display name, roles and profiles, last sign-in, active flag.
      */
@@ -1476,6 +1313,39 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Edit the caller's own display name, language and time zone. */
     updateProfile: (patch: UpdateProfileInput): Promise<UserProfile> =>
       request<UserProfile>("/api/v1/profile", {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+
+    /**
+     * Kernel language registry with the tenant's default language, the
+     * allowed-language restriction, and the resolved language for the
+     * caller (user, tenant default, Accept-Language, then English).
+     */
+    getLanguages: (options?: RequestOptions): Promise<LanguageList> =>
+      request<LanguageList>("/api/v1/meta/languages", { signal: options?.signal }),
+
+    /**
+     * Tenant string overrides for one language, merged by the shell over
+     * the static catalogs so a tenant admin can override any string.
+     */
+    getStrings: (language?: string, options?: RequestOptions): Promise<TenantStrings> =>
+      request<TenantStrings>(
+        language !== undefined && language !== ""
+          ? `/api/v1/meta/strings?language=${encodeURIComponent(language)}`
+          : "/api/v1/meta/strings",
+        { signal: options?.signal },
+      ),
+
+    /** The tenant's language settings (default + allowed list). */
+    getTenantLanguage: (options?: RequestOptions): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
+        signal: options?.signal,
+      }),
+
+    /** Update the tenant's language settings (tenant admin only). */
+    updateTenantLanguage: (patch: UpdateTenantLanguageInput): Promise<TenantLanguageSettings> =>
+      request<TenantLanguageSettings>("/api/v1/tenants/current", {
         method: "PATCH",
         body: JSON.stringify(patch),
       }),

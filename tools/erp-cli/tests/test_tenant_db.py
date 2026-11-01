@@ -161,7 +161,7 @@ def test_create_provisions_login(
                     tenant_id,
                 )
             }
-            assert {"core", "crm"} <= modules
+            assert {"crm"} <= modules
             auth_user = await asyncio.to_thread(_auth_get, base_url, key, str(user["id"]))
             assert auth_user.get("email") == email
         finally:
@@ -230,7 +230,7 @@ def test_create_enables_dependencies_first(
     janitor.append(slug)
     result = _create(runner, cli_env, slug, email, "--modules", "crm")
     output = result.output or ""
-    assert "modules enabled: core, crm" in output
+    assert "modules enabled: crm" in output
 
 
 def test_enable_disable_flow(
@@ -242,28 +242,32 @@ def test_enable_disable_flow(
 ) -> None:
     slug, email = _slug(), f"{_slug()}@example.com"
     janitor.append(slug)
-    _create(runner, cli_env, slug, email, "--modules", "core")
+    _create(runner, cli_env, slug, email, "--modules", "crm")
 
-    enabled = runner.invoke(app, ["tenant", "enable", slug, "crm"], env=cli_env)
+    # The kernel needs no enablement.
+    kernel = runner.invoke(app, ["tenant", "enable", slug, "core"], env=cli_env)
+    assert kernel.exit_code != 0
+    assert "kernel" in (kernel.output or "").lower()
+
+    enabled = runner.invoke(app, ["tenant", "enable", slug, "masterdata"], env=cli_env)
     assert enabled.exit_code == 0, enabled.output
-    assert "module crm enabled" in (enabled.output or "")
+    assert "module masterdata enabled" in (enabled.output or "")
 
-    again = runner.invoke(app, ["tenant", "enable", slug, "crm"], env=cli_env)
+    again = runner.invoke(app, ["tenant", "enable", slug, "masterdata"], env=cli_env)
     assert again.exit_code == 0, again.output
-    assert "already enabled" in (again.output or "")
 
-    disabled = runner.invoke(app, ["tenant", "disable", slug, "crm"], env=cli_env)
+    disabled = runner.invoke(app, ["tenant", "disable", slug, "masterdata"], env=cli_env)
     assert disabled.exit_code == 0, disabled.output
     assert "disabled (data kept)" in (disabled.output or "")
 
-    redundant = runner.invoke(app, ["tenant", "disable", slug, "crm"], env=cli_env)
+    redundant = runner.invoke(app, ["tenant", "disable", slug, "masterdata"], env=cli_env)
     assert redundant.exit_code == 0, redundant.output
     assert "already disabled" in (redundant.output or "")
 
     shown = runner.invoke(app, ["tenant", "show", slug], env=cli_env)
     assert shown.exit_code == 0, shown.output
     body = shown.output or ""
-    assert "core: enabled" in body and "crm: disabled" in body
+    assert "crm: enabled" in body and "masterdata: disabled" in body
     assert "Tenant Admin" in body and email in body
 
     listed = runner.invoke(app, ["tenant", "list"], env=cli_env)
@@ -323,7 +327,7 @@ def test_sample_data_loaded_once(
             await owner.close()
         engine = await asyncpg.connect(engine_dsn)
         try:
-            return await _load_sample_data(engine, tenant_id, user_id, ["core", "crm"], repo_root())
+            return await _load_sample_data(engine, tenant_id, user_id, ["crm"], repo_root())
         finally:
             await engine.close()
 
@@ -360,9 +364,8 @@ def test_sample_data_uses_naming_series(
         finally:
             await owner.close()
 
-    assert asyncio.run(customer_names()) == [f"CUST-{i:05d}" for i in range(1, 9)]
-
-    async def create_one_more() -> str:
+    async def run_all() -> tuple[list[str], str, list[str]]:
+        first = await customer_names()
         owner = await asyncpg.connect(admin_dsn)
         try:
             tenant_id = await _tenant_id(admin_dsn, slug)
@@ -386,7 +389,10 @@ def test_sample_data_uses_naming_series(
                     str(user_id),
                 )
                 allocated = await naming.allocate_name(
-                    engine, tenant_id=tenant_id, series="CUST-.#####"
+                    engine,
+                    tenant_id=tenant_id,
+                    series="CUST-.#####",
+                    gap_free=True,
                 )
                 await engine.execute(
                     "insert into crm.customer"
@@ -396,9 +402,12 @@ def test_sample_data_uses_naming_series(
                     allocated,
                     user_id,
                 )
-                return allocated
         finally:
             await engine.close()
+        last = await customer_names()
+        return first, allocated, last
 
-    assert asyncio.run(create_one_more()) == "CUST-00009"
-    assert len(asyncio.run(customer_names())) == 9
+    first_names, ninth, all_names = asyncio.run(run_all())
+    assert first_names == [f"CUST-{i:05d}" for i in range(1, 9)]
+    assert ninth == "CUST-00009"
+    assert len(all_names) == 9

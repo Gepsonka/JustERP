@@ -25,7 +25,7 @@ Open a record type from the sidebar or the Home tiles to see its list:
 - **Empty lists.** A list with no records says **No … records found** and
   offers a **New** button to create the first one.
 - **Import and Export.** The toolbar also shows **Import** and
-  **Export** buttons — see [Importing and exporting](import-export.md).
+  **Export** buttons — see [Importing and exporting](modules/import-export.md).
   Exports contain exactly what the list shows; imports run the same
   validation and hooks as manual edits.
 

@@ -472,7 +472,7 @@ async def test_bulk_respects_permissions(members: dict[str, Any]) -> None:
         json={"mode": "create", "items": [{"widget_name": "Nope"}]},
     )
     assert refused.status_code == 403
-    assert WIDGET in refused.json()["title"]
+    assert WIDGET in refused.json()["detail"] and "create" in refused.json()["detail"]
 
     # Non-atomic permission failure is per item, not a blanket 403.
     doc = (
