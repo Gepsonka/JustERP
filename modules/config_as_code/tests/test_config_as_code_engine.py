@@ -212,6 +212,11 @@ async def _delete_tenant(owner: asyncpg.Connection, tenant_id: UUID) -> None:
     user_ids = await owner.fetch(
         'SELECT id FROM core."user" WHERE active_tenant_id = $1', tenant_id
     )
+    # `core."user".active_tenant_id` has no ON DELETE CASCADE: user rows
+    # must go before the tenant itself, otherwise the delete fails and the
+    # tenant leaks into later suites (issue #224: the user-assignments test
+    # leaves users behind).
+    await owner.execute('DELETE FROM core."user" WHERE active_tenant_id = $1', tenant_id)
     await owner.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for row in user_ids:
         await owner.execute("DELETE FROM auth.users WHERE id = $1", row["id"])
