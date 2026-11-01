@@ -2,15 +2,11 @@
 
 Entry-point discovery (``erp.modules`` group), ``module.yaml`` manifests
 validated against ``schemas/module.schema.json``, semver dependency
-resolution with topological ordering, and process-start registration that
+resolution with topological ordering, process-start registration that
 runs each ``Module.register`` in dependency order before freezing the
 controller, hook and service registries (``ARCHITECTURE.md`` sections
-9.2-9.7).
-
-Per-tenant enablement (``meta.tenant_module``) is out of scope: it needs
-the database tables from issue #7. This package is free of database
-access; ``on_install`` / ``on_upgrade`` exist for modules to implement but
-nothing calls them yet.
+9.2-9.7), and per-tenant activation that applies enable/disable plans
+and runs ``on_install`` / ``on_upgrade`` (``ARCHITECTURE.md`` §9.7).
 """
 
 from __future__ import annotations
@@ -34,6 +30,16 @@ from erp_core.modules.errors import (
     ModuleRegistrationError,
     ModuleResolutionError,
     VersionConflictError,
+)
+from erp_core.modules.lifecycle import (
+    EnableOutcome,
+    EngineTenantContext,
+    UpgradeTenantOutcome,
+    apply_disable_plan,
+    apply_enable_plan,
+    fetch_enabled_tenant_ids,
+    run_upgrade_for_tenant,
+    run_upgrade_for_tenants,
 )
 from erp_core.modules.manifest import (
     ModuleManifest,
@@ -90,6 +96,8 @@ __all__ = [
     "CoreModule",
     "DependencyCycleError",
     "DuplicateRouterPrefixError",
+    "EnableOutcome",
+    "EngineTenantContext",
     "JobRegistration",
     "ManifestError",
     "MigrationChecksumError",
@@ -111,11 +119,15 @@ __all__ = [
     "RouterRegistry",
     "RouterRegistryError",
     "TenantContext",
+    "UpgradeTenantOutcome",
     "VersionConflictError",
+    "apply_disable_plan",
+    "apply_enable_plan",
     "apply_module_migrations",
     "discover",
     "discover_modules",
     "ensure_migrations_table",
+    "fetch_enabled_tenant_ids",
     "find_repo_schema",
     "load_manifest",
     "load_repo_manifests",
@@ -125,6 +137,8 @@ __all__ = [
     "register_modules",
     "resolve",
     "resolve_auto_install",
+    "run_upgrade_for_tenant",
+    "run_upgrade_for_tenants",
     "sha256_bytes",
     "sha256_file",
     "validate_against_schema",

@@ -53,6 +53,14 @@ uv run erp modules upgrade --all
 ([§9.6](/root/ARCHITECTURE#96-versioning-rules)) but not implemented —
 review drops, renames, and type changes by hand and follow expand/contract.
 
+After the version moves, `Module.on_upgrade(tenant_ctx, from_version)`
+runs for every tenant that has the module enabled, one transaction per
+tenant. The CLI and the Platform API upgrade job report per-tenant
+success or failure and keep going after one tenant fails; a failing
+tenant rolls back only its own transaction (hooks are idempotent by
+contract, so a retry is safe). The job log names each tenant slug with
+its old → new version or its error.
+
 ### Custom field name collisions
 
 If an upgrade adds a base field with the same name as a tenant's custom

@@ -310,6 +310,7 @@ async def test_routers_and_jobs_collect_in_module_order() -> None:
 @dataclass
 class StubTenant:
     tenant_id: UUID
+    connection: object | None = None
 
 
 async def test_lifecycle_hooks_default_to_noop() -> None:
