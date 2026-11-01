@@ -8,12 +8,13 @@ is deleted afterwards. The JWT layer is stubbed via
 ``dependency_overrides`` (as in the other API tests); only the database
 leg is real.
 
-Every route in the app's OpenAPI schema must be either covered by an
-isolation scenario in :data:`ISOLATION_SCENARIOS` or listed in
-:data:`ISOLATION_ALLOWLIST` with a one-line reason. A route in neither
-list FAILS :func:`test_every_route_has_isolation_coverage` with a message
-telling the next developer to add a scenario — that is how new endpoints
-are forced into this suite.
+Every route the app serves — enumerated from the mounted routes, not the
+OpenAPI schema — must be either covered by an isolation scenario in
+:data:`ISOLATION_SCENARIOS` or listed in :data:`ISOLATION_ALLOWLIST` with
+a one-line reason. A route in neither list FAILS
+:func:`test_every_route_has_isolation_coverage` with a message telling the
+next developer to add a scenario — that is how new endpoints are forced
+into this suite.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -41,7 +43,6 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
 from fastapi import FastAPI
-from fastapi.routing import APIRoute
 from scratch import (
     delete_node_rows,
     delete_widget_rows,
@@ -220,6 +221,18 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/modules/{name}": ("test_module_catalog_is_tenant_scoped",),
     "POST /api/v1/modules/{name}/enable": ("test_module_enable_disable_are_tenant_scoped",),
     "POST /api/v1/modules/{name}/disable": ("test_module_enable_disable_are_tenant_scoped",),
+    "GET /api/v1/meta/frontend-modules": ("test_frontend_module_listing_is_tenant_scoped",),
+    "GET /api/v1/frontend-modules/{module}/{version}/{path:path}": (
+        "test_frontend_bundle_serving_is_installed_only",
+    ),
+    "GET /api/v1/meta/string-overrides": ("test_string_override_routes_are_tenant_scoped",),
+    "POST /api/v1/meta/string-overrides": ("test_string_override_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/string-overrides/{override_id}": (
+        "test_string_override_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/meta/strings": ("test_strings_catalog_never_leaks_across_tenants",),
+    "GET /api/v1/tenants/current": ("test_tenants_current_is_caller_scoped",),
+    "PATCH /api/v1/tenants/current": ("test_tenant_language_update_stays_in_own_tenant",),
     "POST /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
     "GET /api/v1/shares": ("test_shares_cross_tenant_are_denied_and_empty",),
     "DELETE /api/v1/shares/{share_id}": ("test_shares_cross_tenant_are_denied_and_empty",),
@@ -312,6 +325,26 @@ ISOLATION_ALLOWLIST: dict[str, str] = {
     "POST /api/v1/platform/modules/{name}/upgrade": "operator job create: plan/job only",
     "POST /api/v1/platform/modules/{name}/uninstall": "operator job create: plan/job only",
     "GET /api/v1/platform/jobs/{job_id}": "operator job read: progress/log only, 403 for tenants",
+    # Static reference UI (ARCHITECTURE.md §9.14): no auth, no tenant data.
+    # /docs/tenant is a static shell — the per-tenant fetch happens in the
+    # browser with a pasted token, so nothing tenant-specific is served.
+    "GET /redoc": "redirect to /docs: no auth, no tenant data",
+    "GET /docs/tenant": (
+        "static ReDoc shell: no auth; the per-tenant document is fetched in "
+        "the browser, nothing tenant-specific served"
+    ),
+    "GET /docs/docs-tenant.js": "static loader script: no auth, no tenant data",
+    "GET /docs/redoc.standalone.js": (
+        "vendored ReDoc bundle: versioned static asset, no tenant data"
+    ),
+    "HEAD /openapi.json": (
+        "HEAD mirror of the static OpenAPI schema: route shapes only, no tenant data"
+    ),
+    # The language registry is public; the default/allowed/current members
+    # are the caller's own tenant settings (like /me and /api/v1/session/tenants).
+    "GET /api/v1/meta/languages": (
+        "public language registry; default/allowed/current are the caller's own settings"
+    ),
 }
 
 _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "options"})
@@ -320,10 +353,13 @@ _HTTP_METHODS = frozenset({"get", "post", "put", "patch", "delete", "head", "opt
 def _served_routes() -> tuple[set[str], set[str]]:
     """``(kernel_routes, module_routes)`` the app serves (issue #222).
 
-    Enumerated from the mounted routes — not the OpenAPI schema — so
-    module mounts (which stay out of the static schema) are found whenever
-    their module is installed in this environment. Module routes are
-    attributed via ``app.state.module_route_paths`` (recorded by
+    Enumerated from the mounted routes — not the OpenAPI schema — via
+    :func:`erp_api.module_routers.iter_served_routes`, which expands the
+    deferred ``include_router`` entries every FastAPI version keeps in
+    ``app.routes`` (a plain ``isinstance(route, APIRoute)`` walk only sees
+    routes declared directly on the app and silently misses every router
+    mount — issue #221 follow-up). Module routes are attributed via
+    ``app.state.module_route_paths`` (recorded by
     :func:`erp_api.module_routers.mount_module_routers`, both the default
     ``/api/v1/m/{module}`` mounts and stable ``api_prefix`` aliases); the
     kernel gate below covers kernel routes, and each module's own
@@ -331,15 +367,15 @@ def _served_routes() -> tuple[set[str], set[str]]:
     covers its module routes. A route that is neither kernel-covered nor
     module-attributed still fails loudly: no route ships without an owner.
     """
+    from erp_api.module_routers import iter_served_routes
+
     app = create_app()
     module_paths = set(getattr(app.state, "module_route_paths", frozenset()))
     served: set[str] = set()
-    for route in app.routes:
-        if not isinstance(route, APIRoute):
-            continue
-        for method in route.methods or ():
+    for path, methods in iter_served_routes(app.routes):
+        for method in methods:
             if method.lower() in _HTTP_METHODS:
-                served.add(f"{method.upper()} {route.path}")
+                served.add(f"{method.upper()} {path}")
     return served - module_paths, served & module_paths
 
 
@@ -347,6 +383,29 @@ def _openapi_routes() -> set[str]:
     """Every kernel "METHOD path" the app serves (see :func:`_served_routes`)."""
     kernel_routes, _module_routes = _served_routes()
     return kernel_routes
+
+
+def _kernel_snapshot_operations() -> set[str]:
+    """``METHOD path`` pairs of the committed kernel snapshot (issue #221)."""
+    snapshot = Path(__file__).resolve().parents[3] / "apps" / "api" / "openapi" / "kernel.v1.json"
+    spec = json.loads(snapshot.read_text(encoding="utf-8"))
+    operations: set[str] = set()
+    paths = spec.get("paths", {})
+    if not isinstance(paths, dict):
+        return operations
+    for path, item in paths.items():
+        if not isinstance(item, dict):
+            continue
+        for method in item:
+            if method.lower() in _HTTP_METHODS:
+                operations.add(f"{method.upper()} {path}")
+    return operations
+
+
+def _served_template(key: str) -> str:
+    """Normalize served ``{name:convertor}`` templates to OpenAPI ``{name}`` params."""
+    method, _, path = key.partition(" ")
+    return f"{method} {re.sub(r'\{([^{}:]+):[^{}]*\}', r'{\1}', path)}"
 
 
 def test_every_route_has_isolation_coverage() -> None:
@@ -375,6 +434,23 @@ def test_every_route_has_isolation_coverage() -> None:
         f"routes without isolation coverage: {uncovered}; add an isolation scenario "
         "to ISOLATION_SCENARIOS in apps/api/tests/test_isolation.py (and write it), "
         "or a one-line reason to ISOLATION_ALLOWLIST if the route carries no tenant data"
+    )
+    # The gate itself must not go hollow: a broken enumerator (the
+    # pre-#221 APIRoute-only walk saw 2 of ~139 kernel routes on this
+    # FastAPI version and passed vacuously) would green-light anything.
+    # The kernel serves well over a hundred routes, and every operation
+    # of the committed kernel snapshot must be among the served routes.
+    assert len(kernel_routes) >= 100, (
+        f"only {len(kernel_routes)} kernel routes enumerated: the route walk "
+        "is broken and the coverage check above would pass vacuously"
+    )
+    documented = _kernel_snapshot_operations()
+    assert documented, "kernel.v1.json carries no operations"
+    served_templates = {_served_template(key) for key in kernel_routes}
+    missing_from_app = sorted(documented - served_templates)
+    assert not missing_from_app, (
+        f"kernel snapshot operations with no served route: {missing_from_app}; "
+        "the enumerator or the snapshot split is broken"
     )
 
 
@@ -2664,3 +2740,296 @@ async def test_users_self_service_is_caller_scoped(
         headers={"Authorization": "Bearer iso-token"},
     )
     assert signed_out.status_code == 204, signed_out.text
+
+
+# ---------------------------------------------------------------------------
+# Tenant settings, string overrides and frontend bundles (issue #221)
+# ---------------------------------------------------------------------------
+
+
+async def test_tenants_current_is_caller_scoped(seed: dict[str, Any]) -> None:
+    """GET /api/v1/tenants/current only ever describes the caller's tenant."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    got_a = await _request(app_a, "GET", "/api/v1/tenants/current")
+    assert got_a.status_code == 200, got_a.text
+    assert got_a.json()["id"] == str(seed["tenant_a"]["tenant_id"])
+    got_b = await _request(app_b, "GET", "/api/v1/tenants/current")
+    assert got_b.status_code == 200, got_b.text
+    assert got_b.json()["id"] == str(seed["tenant_b"]["tenant_id"])
+    assert got_b.json()["slug"] != got_a.json()["slug"]
+
+
+async def test_tenant_language_update_stays_in_own_tenant(seed: dict[str, Any]) -> None:
+    """PATCH /api/v1/tenants/current writes the caller's tenant row only."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    patched = await _request(
+        app_a, "PATCH", "/api/v1/tenants/current", json={"default_language": "de"}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["default_language"] == "de"
+
+    still_b = await _request(app_b, "GET", "/api/v1/tenants/current")
+    assert still_b.status_code == 200, still_b.text
+    assert still_b.json()["default_language"] != "de"
+
+    admin = await _admin()
+    try:
+        assert (
+            await admin.fetchval(
+                "SELECT default_language FROM core.tenant WHERE id = $1",
+                seed["tenant_a"]["tenant_id"],
+            )
+            == "de"
+        )
+        assert (
+            await admin.fetchval(
+                "SELECT default_language FROM core.tenant WHERE id = $1",
+                seed["tenant_b"]["tenant_id"],
+            )
+            is None
+        )
+    finally:
+        await admin.close()
+
+
+async def test_string_override_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """Tenant B's admin can neither list, create into, nor delete A's overrides.
+
+    Overrides live in RLS-scoped ``meta.customization`` rows: the list shows
+    only the caller's rows, and deleting a foreign id is a 404 that changes
+    nothing.
+    """
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    admin = await _admin()
+    try:
+        created = await _request(
+            app_a,
+            "POST",
+            "/api/v1/meta/string-overrides",
+            json={"target": "shell.nav.home", "language": "de", "value": "Startseite"},
+        )
+        assert created.status_code == 201, created.text
+        override_id = created.json()["id"]
+
+        list_a = await _request(app_a, "GET", "/api/v1/meta/string-overrides")
+        assert list_a.status_code == 200, list_a.text
+        assert [row["id"] for row in list_a.json()] == [override_id]
+
+        list_b = await _request(app_b, "GET", "/api/v1/meta/string-overrides")
+        assert list_b.status_code == 200, list_b.text
+        assert list_b.json() == []
+
+        foreign = await _request(app_b, "DELETE", f"/api/v1/meta/string-overrides/{override_id}")
+        assert foreign.status_code == 404
+
+        reread = await _request(app_a, "GET", "/api/v1/meta/string-overrides")
+        assert reread.status_code == 200, reread.text
+        assert [row["id"] for row in reread.json()] == [override_id]
+
+        # B's own override lands in B and never in A.
+        created_b = await _request(
+            app_b,
+            "POST",
+            "/api/v1/meta/string-overrides",
+            json={"target": "shell.nav.home", "language": "fr", "value": "Accueil"},
+        )
+        assert created_b.status_code == 201, created_b.text
+        both_a = await _request(app_a, "GET", "/api/v1/meta/string-overrides")
+        assert [row["id"] for row in both_a.json()] == [override_id]
+    finally:
+        try:
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE kind = 'string_override'"
+                " AND tenant_id = ANY($1)",
+                [seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]],
+            )
+        finally:
+            await admin.close()
+
+
+async def test_strings_catalog_never_leaks_across_tenants(seed: dict[str, Any]) -> None:
+    """GET /api/v1/meta/strings merges only the caller's own overrides."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    admin = await _admin()
+    try:
+        created = await _request(
+            app_a,
+            "POST",
+            "/api/v1/meta/string-overrides",
+            json={"target": "shell.nav.home", "language": "de", "value": "Startseite-A"},
+        )
+        assert created.status_code == 201, created.text
+
+        catalog_a = await _request(app_a, "GET", "/api/v1/meta/strings?language=de")
+        assert catalog_a.status_code == 200, catalog_a.text
+        assert catalog_a.json()["language"] == "de"
+        assert catalog_a.json()["strings"].get("shell.nav.home") == "Startseite-A"
+
+        catalog_b = await _request(app_b, "GET", "/api/v1/meta/strings?language=de")
+        assert catalog_b.status_code == 200, catalog_b.text
+        assert "shell.nav.home" not in catalog_b.json()["strings"]
+    finally:
+        try:
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE kind = 'string_override'"
+                " AND tenant_id = ANY($1)",
+                [seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]],
+            )
+        finally:
+            await admin.close()
+
+
+async def _publish_scratch_bundle(
+    admin: asyncpg.Connection, store: Path, source: Path
+) -> dict[str, Any]:
+    """Publish a bundle for the scratch ``t99`` module into an isolated store."""
+    from erp_api.frontend_modules import invalidate_bundle_index
+    from erp_core.frontend import (
+        bundle_store_dir,
+        install_bundle_from_dir,
+        sha384_sri,
+        upsert_bundle_row,
+    )
+
+    module, version, entry = "t99", "1.0.0", "index.js"
+    body = b"export default {name: 't99-iso'};"
+    manifest_data = {
+        "name": module,
+        "version": version,
+        "entry": entry,
+        "files": [{"path": entry, "sha384": sha384_sri(body), "size": len(body)}],
+        "depends": ["core"],
+        "platform": ">=0.1",
+        "shared": {"react": "19.0.0"},
+        "navigation": [{"section": "Extras", "label": "T99 Board", "path": "/t99"}],
+    }
+    store.mkdir(parents=True, exist_ok=True)
+    source.mkdir(parents=True, exist_ok=True)
+    (source / "bundle.json").write_text(json.dumps(manifest_data), encoding="utf-8")
+    (source / entry).write_bytes(body)
+    await admin.execute(
+        "INSERT INTO meta.installed_module (name, version, state) VALUES ($1, $2, 'installed')"
+        " ON CONFLICT (name) DO UPDATE SET version = $2, state = 'installed'",
+        module,
+        version,
+    )
+    invalidate_bundle_index()
+    manifest = install_bundle_from_dir(
+        source, module=module, platform_version="0.1.0", root=bundle_store_dir()
+    )
+    await upsert_bundle_row(admin, manifest)
+    invalidate_bundle_index()
+    return {"module": module, "version": version, "entry": entry, "body": body}
+
+
+async def _unpublish_scratch_bundle(admin: asyncpg.Connection, module: str) -> None:
+    """Remove the scratch bundle rows and files (mirror of the publish above)."""
+    from erp_api.frontend_modules import invalidate_bundle_index
+    from erp_core.frontend import bundle_store_dir, delete_bundle_row, remove_bundle_files
+
+    invalidate_bundle_index()
+    try:
+        await delete_bundle_row(admin, module)
+        await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", module)
+    finally:
+        remove_bundle_files(bundle_store_dir(), module)
+        invalidate_bundle_index()
+
+
+async def test_frontend_module_listing_is_tenant_scoped(
+    seed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET /api/v1/meta/frontend-modules lists only the caller's enabled bundles.
+
+    A bundle published for the scratch ``t99`` module (enabled for A,
+    disabled for B mid-test) appears in A's listing with its entry URL
+    and SRI hash, never in B's.
+    """
+    monkeypatch.setenv("JUSTERP_FRONTEND_BUNDLES_DIR", str(tmp_path / "bundles-iso"))
+    admin = await _admin()
+    try:
+        published = await _publish_scratch_bundle(
+            admin, tmp_path / "bundles-iso", tmp_path / "source-iso"
+        )
+        await admin.execute(
+            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = $2",
+            seed["tenant_b"]["tenant_id"],
+            published["module"],
+        )
+
+        app_a = _app_for(seed["tenant_a"])
+        app_b = _app_for(seed["tenant_b"])
+        list_a = await _request(app_a, "GET", "/api/v1/meta/frontend-modules")
+        assert list_a.status_code == 200, list_a.text
+        modules_a = list_a.json()["modules"]
+        assert [entry["module"] for entry in modules_a] == [published["module"]]
+        assert modules_a[0]["entry"].startswith(
+            f"/api/v1/frontend-modules/{published['module']}/{published['version']}/"
+        )
+        assert modules_a[0]["integrity"]
+
+        list_b = await _request(app_b, "GET", "/api/v1/meta/frontend-modules")
+        assert list_b.status_code == 200, list_b.text
+        assert list_b.json()["modules"] == []
+    finally:
+        try:
+            await _unpublish_scratch_bundle(admin, "t99")
+        finally:
+            await admin.close()
+
+
+async def test_frontend_bundle_serving_is_installed_only(
+    seed: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bundle files are public static code: served when published, 404 otherwise.
+
+    Serving needs no authentication by design — the code carries no tenant
+    data and is identical for every tenant (the SRI-verified, tenant-scoped
+    listing above is the enablement boundary) — but only installed,
+    published modules resolve. Anything else is a 404.
+    """
+    monkeypatch.setenv("JUSTERP_FRONTEND_BUNDLES_DIR", str(tmp_path / "bundles-iso"))
+    admin = await _admin()
+    try:
+        published = await _publish_scratch_bundle(
+            admin, tmp_path / "bundles-iso", tmp_path / "source-iso"
+        )
+        # No dependency overrides: the route is public on purpose.
+        app = create_app()
+        served = await _request(
+            app,
+            "GET",
+            f"/api/v1/frontend-modules/{published['module']}"
+            f"/{published['version']}/{published['entry']}",
+        )
+        assert served.status_code == 200, served.text
+        assert served.content == published["body"]
+
+        assert (
+            await _request(app, "GET", "/api/v1/frontend-modules/ghost/9.9.9/index.js")
+        ).status_code == 404
+        assert (
+            await _request(
+                app,
+                "GET",
+                f"/api/v1/frontend-modules/{published['module']}/9.9.9/{published['entry']}",
+            )
+        ).status_code == 404
+        assert (
+            await _request(
+                app,
+                "GET",
+                f"/api/v1/frontend-modules/{published['module']}/{published['version']}/missing.js",
+            )
+        ).status_code == 404
+    finally:
+        try:
+            await _unpublish_scratch_bundle(admin, "t99")
+        finally:
+            await admin.close()

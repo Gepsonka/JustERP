@@ -7,6 +7,13 @@ first-party assets: the pinned ``redoc.standalone.js`` bundle vendored
 under ``erp_api/static/`` (no CDN, no inline script), so the reference
 renders fully offline.
 
+``/docs`` renders the deployment's live document, not a committed
+snapshot: a build contains exactly its distribution's modules
+(``ARCHITECTURE.md`` §9.11, issue #221), so the reference covers the
+kernel plus the enabled modules' stable-prefix mounts and nothing else.
+Excluding a module removes its paths from this page without changing any
+other page.
+
 The per-tenant document needs the caller's bearer token, which ReDoc
 cannot attach on its own: ``/docs/tenant`` asks for a token and fetches
 the document with it from a small self-hosted script
