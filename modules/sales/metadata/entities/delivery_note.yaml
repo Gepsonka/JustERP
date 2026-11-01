@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Delivery Note: the shipment against a submitted sales order (issue
+# #48). Submittable: submitting creates and submits an
+# `inventory.StockEntry` of type Issue for the note's lines (same
+# transaction, through the engine services) and stamps `stock_entry`;
+# cancelling the note cancels that entry, whose reversals restore the
+# bins. `sales_order` is required; each line optionally names the order
+# line it delivers (`sales_order_line`), which is what the
+# over-delivery guard and the delivered-quantity tracking read.
+# Totals mirror the order (discount and tax default to zero per line),
+# recomputed after every write. `stock_entry` is server-stamped on
+# submit (client changes are refused by a write guard).
+entity: DeliveryNote
+module: sales
+table: sales.delivery_note
+label: Delivery Note
+submittable: true
+naming:
+  series: "SAL-DN-.#####"
+title_field: name
+search_fields: [name, customer]
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: sales_order
+    type: link
+    target: sales.SalesOrder
+    label: Sales order
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+
+  - name: warehouse
+    type: link
+    target: inventory.Warehouse
+    label: Warehouse
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: stock_entry
+    type: link
+    target: inventory.StockEntry
+    label: Stock entry
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: lines
+    type: table
+    target: sales.DeliveryNoteLine
+    label: Lines
+
+  - name: subtotal
+    type: currency
+    label: Subtotal
+    in_list_view: true
+
+  - name: discount_total
+    type: currency
+    label: Discount total
+
+  - name: tax_total
+    type: currency
+    label: Tax total
+
+  - name: grand_total
+    type: currency
+    label: Grand total
+    in_list_view: true
+
+  - name: notes
+    type: text
+    label: Notes

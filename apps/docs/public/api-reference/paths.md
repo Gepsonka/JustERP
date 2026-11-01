@@ -2631,6 +2631,56 @@ Tags: `resource`
 | `404` | Unknown entity or document |
 | `422` | Validation Error |
 
+## `/api/v1/sales/orders/{order_id}/make-delivery`
+
+### `POST /api/v1/sales/orders/{order_id}/make-delivery`
+
+Create a delivery note for the undelivered quantities
+
+Operation ID: `sales_order_make_delivery`
+
+Tags: `sales`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `order_id` | path | yes | `string (uuid)` |
+
+Request body: `MakeDeliveryRequest`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Order not submitted, bad warehouse, or over-delivery |
+| `403` | No read grant on orders, or no write grant on this order |
+| `404` | Unknown order (or warehouse) in this tenant |
+| `409` | Order is fully delivered |
+| `422` | Validation Error |
+
+## `/api/v1/sales/quotations/{quotation_id}/make-order`
+
+### `POST /api/v1/sales/quotations/{quotation_id}/make-order`
+
+Convert an accepted quotation to a sales order
+
+Operation ID: `sales_quotation_make_order`
+
+Tags: `sales`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `quotation_id` | path | yes | `string (uuid)` |
+
+Request body: `MakeOrderRequest`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Quotation is not accepted, or the dates do not order |
+| `403` | No read grant on quotations, or no write grant on this quotation |
+| `404` | Unknown quotation in this tenant |
+| `409` | Quotation already converted to a sales order |
+| `422` | Validation Error |
+
 ## `/api/v1/session/switch-tenant`
 
 ### `POST /api/v1/session/switch-tenant`

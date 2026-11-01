@@ -197,6 +197,17 @@ Required: `kind`
 | `view` | `string \| null` |
 | `workflow` | `object \| null` |
 
+## `DeliveryLineRequest`
+
+Type: `object`
+
+Required: `sales_order_line`, `qty`
+
+| Property | Type |
+| --- | --- |
+| `qty` | `number \| string` |
+| `sales_order_line` | `string (uuid)` |
+
 ## `DisableRequest`
 
 Type: `object`
@@ -508,6 +519,29 @@ Required: `id`, `name`
 | --- | --- |
 | `id` | `string (uuid)` |
 | `name` | `string` |
+
+## `MakeDeliveryRequest`
+
+Type: `object`
+
+Required: `warehouse`
+
+| Property | Type |
+| --- | --- |
+| `lines` | `array[DeliveryLineRequest] \| null` |
+| `notes` | `string \| null` |
+| `posting_date` | `string (date) \| null` |
+| `warehouse` | `string (uuid)` |
+
+## `MakeOrderRequest`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `delivery_date` | `string (date) \| null` |
+| `notes` | `string \| null` |
+| `order_date` | `string (date) \| null` |
 
 ## `MakeReceiptLine`
 

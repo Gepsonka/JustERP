@@ -1,0 +1,75 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Quotation: the opening offer to a customer (issue #48). Tenant-scoped
+# like every sales entity; the audit trigger and RLS come from
+# `core.create_entity_table` via the module migration. Quotations are not
+# submittable: the quote moves Draft -> Sent -> Accepted (or Expired /
+# Lost) through the writable `status` field, and an Accepted quotation
+# converts to a Sales Order through `POST /api/v1/sales/quotations/{id}/make-order`.
+# Totals are server-computed: `subtotal`, `discount_total`, `tax_total`
+# and `grand_total` stay writable (so reads, lists and prints see them)
+# but the module recomputes them from the lines after every create and
+# update, overwriting anything the client supplied.
+entity: Quotation
+module: sales
+table: sales.quotation
+label: Quotation
+submittable: false
+naming:
+  series: "SAL-QTN-.#####"
+title_field: name
+search_fields: [name, customer]
+fields:
+  - name: customer
+    type: link
+    target: crm.Customer
+    label: Customer
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: valid_until
+    type: date
+    label: Valid until
+    required: true
+    in_list_view: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, Sent, Accepted, Expired, Lost] }
+    default: Draft
+    in_list_view: true
+    in_filter: true
+
+  - name: lines
+    type: table
+    target: sales.QuotationLine
+    label: Lines
+
+  - name: subtotal
+    type: currency
+    label: Subtotal
+    in_list_view: true
+
+  - name: discount_total
+    type: currency
+    label: Discount total
+
+  - name: tax_total
+    type: currency
+    label: Tax total
+
+  - name: grand_total
+    type: currency
+    label: Grand total
+    in_list_view: true
+
+  - name: notes
+    type: text
+    label: Notes
