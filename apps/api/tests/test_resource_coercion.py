@@ -362,6 +362,26 @@ async def test_patch_self_link_round_trip(seed: dict[str, Any]) -> None:
     assert relabeled.json()["friend"] == first["id"]
 
 
+async def test_bulk_update_keeps_typed_columns(seed: dict[str, Any]) -> None:
+    """Bulk update reuses the single PATCH path (issue #277)."""
+    app = _app_for(seed["member"])
+    document = await _create_full(app)
+    response = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}/bulk",
+        json={
+            "mode": "update",
+            "items": [{"id": document["id"], "version": document["version"], "title": "Bulk two"}],
+        },
+    )
+    assert response.status_code == 200, response.text
+    updated = response.json()["items"][0]
+    assert updated["title"] == "Bulk two"
+    assert updated["due_date"] == "2026-03-01"
+    assert updated["amount"] == "12.50"
+
+
 async def test_patch_date_only_value_for_timestamp_matches_create(
     seed: dict[str, Any],
 ) -> None:

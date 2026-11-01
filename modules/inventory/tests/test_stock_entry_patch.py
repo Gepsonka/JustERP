@@ -16,11 +16,24 @@ from inventory_helpers import api_request, app_for
 pytestmark = pytest.mark.db
 
 ENTRY = "inventory.StockEntry"
+ITEM = "inventory.Item"
+WAREHOUSE = "inventory.Warehouse"
 
 
 async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
     response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
     assert response.status_code == 201, response.text
+    return response.json()
+
+
+async def _action(app: Any, entry_id: str, action: str, version: int) -> dict[str, Any]:
+    response = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{entry_id}/actions/{action}",
+        json={"version": version},
+    )
+    assert response.status_code == 200, response.text
     return response.json()
 
 
@@ -61,3 +74,33 @@ async def test_stock_entry_patch_date_field(inventory_tenants: dict[str, Any]) -
     assert any(error["field"] == "posting_date" for error in malformed.json()["errors"]), (
         malformed.text
     )
+
+
+async def test_amend_copies_date_field(inventory_tenants: dict[str, Any]) -> None:
+    """Amend copies the cancelled document through the write model (issue #277)."""
+    app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
+    item = await _create(app, ITEM, {"item_code": "A-001", "item_name": "Amend item"})
+    warehouse = await _create(app, WAREHOUSE, {"warehouse_name": "A-Store"})
+    created = await _create(
+        app,
+        ENTRY,
+        {
+            "entry_type": "Receipt",
+            "posting_date": "2026-03-01",
+            "lines": [{"item": item["id"], "qty": "5", "target_warehouse": warehouse["id"]}],
+        },
+    )
+    submitted = await _action(app, created["id"], "submit", created["version"])
+    cancelled = await _action(app, created["id"], "cancel", submitted["version"])
+    amended = await _action(app, created["id"], "amend", cancelled["version"])
+    assert amended["posting_date"] == "2026-03-01"
+    assert amended["docstatus"] == 0
+
+    redated = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTRY}/{amended['id']}",
+        json={"version": amended["version"], "posting_date": "2026-04-15"},
+    )
+    assert redated.status_code == 200, redated.text
+    assert redated.json()["posting_date"] == "2026-04-15"
