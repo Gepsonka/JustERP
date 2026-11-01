@@ -474,7 +474,10 @@ async def _compile_filter_node(
         joiner = " AND " if keyword == "and" else " OR "
         return f"({joiner.join(parts)})", params
     if "field" in node:
-        extra = keys - {"field", "op", "value"}
+        allowed = {"field", "op", "value"}
+        if node.get("op") in TREE_OPERATORS:
+            allowed.add("include_self")
+        extra = keys - allowed
         if extra:
             raise FilterError(
                 f"{path}: unexpected keys {sorted(extra)}; a condition needs only field/op/value",

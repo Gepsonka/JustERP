@@ -527,7 +527,7 @@ async def _require_visible_document(
     its document the same way). Missing, deleted, foreign or hidden
     rows are all 404, never a leak.
     """
-    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=3)
+    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     query = (
         f"SELECT 1 FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
@@ -604,6 +604,13 @@ async def list_ancestor_documents(
     sql, bound = compile_to_sql(members)
     rows = await engine.tx.connection.fetch(sql, *list(bound.values()))
     ordered = sorted(rows, key=lambda row: int(row["depth"]), reverse=True)
-    return {
-        "items": [await read_document(engine, entity_key, UUID(str(row["id"]))) for row in ordered]
-    }
+    items = []
+    for row in ordered:
+        try:
+            items.append(await read_document(engine, entity_key, UUID(str(row["id"]))))
+        except errors.NotFound:
+            # An ancestor hidden by record rules (or deleted mid-flight)
+            # is omitted like a row filtered from a list: the caller
+            # learns nothing about it, and the visible path stays intact.
+            continue
+    return {"items": items}
