@@ -32,8 +32,10 @@ async def _connect() -> asyncpg.Connection:
         pytest.skip(f"no live database: {exc}")
 
 
-def test_load_core_company() -> None:
-    metadata = load_module_metadata("core", REPO_ROOT)
+def test_load_kernel_company() -> None:
+    from erp_core.kernel.sync import load_kernel_metadata
+
+    metadata = load_kernel_metadata()
     assert metadata.module == "core"
     assert metadata.version == "0.1.0"
     assert [entity.key for entity in metadata.entities] == [
@@ -96,10 +98,12 @@ def test_load_rejects_view_for_unknown_entity(tmp_path: Path) -> None:
 
 
 @pytest.mark.db
-async def test_sync_core_populates_company() -> None:
+async def test_sync_kernel_populates_company() -> None:
+    from erp_core.kernel.sync import sync_kernel_metadata
+
     conn = await _connect()
     try:
-        result = await sync_module_metadata("core", conn=conn, repo_root=REPO_ROOT)
+        result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert result.entities == 3
         assert result.fields == 10
         row = await conn.fetchrow(
@@ -122,17 +126,19 @@ async def test_sync_core_populates_company() -> None:
         installed = await conn.fetchrow(
             "select version, state from meta.installed_module where name = $1", "core"
         )
-        assert installed is not None and installed["state"] == "installed"
+        assert installed is None  # the kernel never writes installed_module.
     finally:
         await conn.close()
 
 
 @pytest.mark.db
 async def test_sync_is_idempotent() -> None:
+    from erp_core.kernel.sync import sync_kernel_metadata
+
     conn = await _connect()
     try:
-        first = await sync_module_metadata("core", conn=conn, repo_root=REPO_ROOT)
-        second = await sync_module_metadata("core", conn=conn, repo_root=REPO_ROOT)
+        first = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
+        second = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert second.changed is False
         assert second.version == first.version
         count = await conn.fetchval("select count(*) from meta.entity where module = $1", "core")

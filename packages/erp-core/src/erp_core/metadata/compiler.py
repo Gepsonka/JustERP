@@ -1287,10 +1287,14 @@ async def _enabled_patch_modules(
             tenant_id,
         )
     }
-    enabled.discard(KERNEL_NAME)  # legacy rows: the kernel needs no enablement.
-    if enabled:
-        return enabled | {KERNEL_NAME}
-    return None
+    if not enabled:
+        return None
+    # Legacy ``core`` rows need no enablement (§9.11): drop them, but a
+    # tenant with only ``core`` stays scoped to the kernel (not unscoped).
+    enabled.discard(KERNEL_NAME)
+    if not enabled:
+        return {KERNEL_NAME}
+    return enabled | {KERNEL_NAME}
 
 
 async def _fetch_customization_rows(

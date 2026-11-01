@@ -30,15 +30,15 @@ def write_manifest(tmp_path: Path, name: str, body: str) -> Path:
     return path
 
 
-def test_loads_core_manifest_from_repo() -> None:
-    manifest = load_manifest(repo_root() / "modules" / "core" / "module.yaml")
+def test_loads_crm_manifest_from_repo() -> None:
+    manifest = load_manifest(repo_root() / "modules" / "crm" / "module.yaml")
 
-    assert manifest.name == "core"
-    assert manifest.version == "0.1.0"
+    assert manifest.name == "crm"
+    assert manifest.version == "0.3.0"
     assert manifest.depends == ()
     assert manifest.optional_depends == ()
     assert manifest.auto_install is False
-    assert manifest.application is False
+    assert manifest.application is True
 
 
 def test_loads_odoo_style_fields(tmp_path: Path) -> None:
@@ -168,7 +168,7 @@ def test_find_repo_schema_returns_none_outside_checkout(tmp_path: Path) -> None:
 
 
 def test_find_repo_schema_finds_checkout_schema() -> None:
-    found = find_repo_schema(repo_root() / "modules" / "core" / "module.yaml")
+    found = find_repo_schema(repo_root() / "modules" / "crm" / "module.yaml")
 
     assert found == repo_root() / "schemas" / "module.schema.json"
 
@@ -312,3 +312,15 @@ def test_bad_available_when_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ManifestError, match="available_when"):
         load_manifest(path)
+
+
+def test_legacy_core_dependency_warns_but_loads(tmp_path: Path) -> None:
+    """Legacy ``depends: [core]`` loads with a DeprecationWarning (§9.11)."""
+    import warnings
+
+    path = write_manifest(tmp_path, "legacy", "version: 1.0.0\ndepends:\n  - core >=0.1\n")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        manifest = load_manifest(path)
+    assert manifest.depends == ("core >=0.1",)
+    assert any(issubclass(w.category, DeprecationWarning) for w in caught)

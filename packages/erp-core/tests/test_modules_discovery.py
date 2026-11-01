@@ -1,11 +1,10 @@
-"""Discovery: entry points, repo manifests, pairing, and the core module."""
+"""Discovery: entry points, repo manifests and pairing (§9.3)."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from erp_core.modules.core import CoreModule, module
 from erp_core.modules.discovery import (
     discover,
     discover_modules,
@@ -14,7 +13,7 @@ from erp_core.modules.discovery import (
 )
 from erp_core.modules.errors import ManifestError, ModuleDiscoveryError, ModuleLoadError
 from erp_core.modules.manifest import ModuleManifest
-from erp_core.modules.registration import Module, ModuleEntry
+from erp_core.modules.registration import Module
 
 
 def repo_root() -> Path:
@@ -36,23 +35,16 @@ def test_empty_entry_point_group_discovers_nothing() -> None:
     assert discover_modules("erp.modules.does.not.exist") == {}
 
 
-def test_installed_entry_point_exposes_core() -> None:
-    modules = discover_modules()
-
-    assert "core" in modules
-    assert isinstance(modules["core"], Module)
-    assert modules["core"].name == "core"
-
-
 def test_pairing_joins_instances_with_manifests() -> None:
-    instances = {"core": module}
-    manifests = {"core": ModuleManifest(name="core", version="0.1.0")}
+    instance = Module()
+    instance.name = "sales"
+    manifests = {"sales": ModuleManifest(name="sales", version="0.1.0")}
 
-    entries = pair_modules(instances, manifests)
+    entries = pair_modules({"sales": instance}, manifests)
 
-    assert set(entries) == {"core"}
-    assert entries["core"].module is module
-    assert entries["core"].manifest.version == "0.1.0"
+    assert set(entries) == {"sales"}
+    assert entries["sales"].module is instance
+    assert entries["sales"].manifest.version == "0.1.0"
 
 
 def test_manifest_without_installed_code_is_ignored() -> None:
@@ -62,18 +54,20 @@ def test_manifest_without_installed_code_is_ignored() -> None:
 
 
 def test_installed_code_without_manifest_fails() -> None:
+    instance = Module()
+    instance.name = "lonely"
     with pytest.raises(ModuleDiscoveryError, match="has no manifest"):
-        pair_modules({"lonely": module}, {})
+        pair_modules({"lonely": instance}, {})
 
 
 def test_load_repo_manifests_reads_every_module(tmp_path: Path) -> None:
-    write_manifest(tmp_path, "core")
-    write_manifest(tmp_path, "sales", version="1.2.0")
+    write_manifest(tmp_path, "sales")
+    write_manifest(tmp_path, "crm", version="1.2.0")
 
     manifests = load_repo_manifests(tmp_path)
 
-    assert set(manifests) == {"core", "sales"}
-    assert manifests["sales"].version == "1.2.0"
+    assert set(manifests) == {"crm", "sales"}
+    assert manifests["crm"].version == "1.2.0"
 
 
 def test_manifest_name_must_match_its_directory(tmp_path: Path) -> None:
@@ -95,18 +89,11 @@ def test_invalid_manifest_fails_discovery(tmp_path: Path) -> None:
         load_repo_manifests(tmp_path)
 
 
-def test_discover_end_to_end_finds_core() -> None:
+def test_discover_end_to_end_finds_first_party_modules() -> None:
     entries = discover(repo_root() / "modules")
 
-    assert "core" in entries
-    assert isinstance(entries["core"], ModuleEntry)
-    assert entries["core"].manifest.name == "core"
-    assert entries["core"].module.name == "core"
-
-
-def test_core_module_registers_nothing() -> None:
-    assert isinstance(module, CoreModule)
-    assert module.name == "core"
+    assert "crm" in entries
+    assert "core" not in entries
 
 
 class WrongName(Module):
