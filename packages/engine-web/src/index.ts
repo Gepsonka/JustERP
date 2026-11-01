@@ -118,6 +118,7 @@ export {
   FrontendRegistry,
   frontendRegistry,
   isStandardSlotName,
+  templateSlotName,
 } from "./registry.js";
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
@@ -131,7 +132,6 @@ export {
   moduleKeys,
   navigationKeys,
   settingsKeys,
-  transferKeys,
 } from "./query-keys.js";
 export {
   navigationEntrySchema,
@@ -159,10 +159,7 @@ export type {
   AttachmentListResponse,
   CommentItem,
   CommentListResponse,
-  DownloadedFile,
   EtagResult,
-  ImportPreview,
-  ImportPreviewField,
   LinkSearchItem,
   LinkSearchResult,
   InspectorLayer,
@@ -178,12 +175,8 @@ export type {
   RightsCell,
   RightsMatrix,
   RoleProfile,
-  RunImportOptions,
   TenantMember,
-  RunImportResult,
   SearchLinksOptions,
-  StartExportOptions,
-  StartExportResult,
   TenantTheme,
   UserPermission,
   UserPermissionBulkResult,
@@ -191,7 +184,6 @@ export type {
   TimelineChange,
   TimelineItem,
   TimelineResponse,
-  TransferJob,
 } from "./api-client.js";
 export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";

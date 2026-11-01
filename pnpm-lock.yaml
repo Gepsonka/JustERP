@@ -59,12 +59,12 @@ importers:
       '@justerp/engine':
         specifier: workspace:*
         version: link:../../packages/engine-web
-      '@justerp/module-core':
-        specifier: workspace:*
-        version: link:../../modules/core/frontend
       '@justerp/module-crm':
         specifier: workspace:*
         version: link:../../modules/crm/frontend
+      '@justerp/module-import-export':
+        specifier: workspace:*
+        version: link:../../modules/import_export/frontend
       '@justerp/module-printing':
         specifier: workspace:*
         version: link:../../modules/printing/frontend
@@ -166,7 +166,7 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0(vitest@2.1.9(@types/node@26.6.6)(jsdom@25.0.1)(msw@2.15.0(@types/node@26.6.6)(typescript@5.9.3))(terser@5.51.2))
 
-  modules/core/frontend:
+  modules/crm/frontend:
     devDependencies:
       '@justerp/engine':
         specifier: workspace:*
@@ -211,7 +211,7 @@ importers:
         specifier: ^2.1.0
         version: 2.1.9(@types/node@26.6.6)(jsdom@25.0.1)(msw@2.15.0(@types/node@26.6.6)(typescript@5.9.3))(terser@5.51.2)
 
-  modules/crm/frontend:
+  modules/import_export/frontend:
     devDependencies:
       '@justerp/engine':
         specifier: workspace:*
@@ -219,6 +219,9 @@ importers:
       '@justerp/ui':
         specifier: workspace:*
         version: link:../../../packages/ui
+      '@tanstack/react-query':
+        specifier: ^5.59.0
+        version: 5.105.0(@types/react@19.3.0)(react@19.3.1)
       '@testing-library/jest-dom':
         specifier: ^7.0.1
         version: 7.0.1(@testing-library/dom@10.4.2)(vitest@2.1.9(@types/node@26.6.6)(jsdom@25.0.1)(msw@2.15.0(@types/node@26.6.6)(typescript@5.9.3))(terser@5.51.2))
@@ -12804,7 +12807,7 @@ snapshots:
 
   compressible@2.0.18:
     dependencies:
-      mime-db: 1.52.0
+      mime-db: 1.54.0
 
   compression@1.8.2:
     dependencies:

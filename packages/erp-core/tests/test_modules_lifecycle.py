@@ -50,9 +50,8 @@ def _manifest(
 @pytest.fixture
 def scratch_manifests() -> dict[str, ModuleManifest]:
     return {
-        "core": _manifest("core"),
-        "sales": _manifest("sales", depends=("core",)),
-        "inventory": _manifest("inventory", depends=("core",)),
+        "sales": _manifest("sales"),
+        "inventory": _manifest("inventory"),
         "sales_inventory": _manifest(
             "sales_inventory",
             depends=("sales", "inventory"),
@@ -125,7 +124,7 @@ class RecordingModule(Module):
 
 def _modules_for(
     calls: list[tuple[str, str, UUID]],
-    names: tuple[str, ...] = ("core", "sales", "inventory", "sales_inventory"),
+    names: tuple[str, ...] = ("sales", "inventory", "sales_inventory"),
     *,
     fail: str | None = None,
     fail_upgrade_for: set[UUID] | None = None,
@@ -198,12 +197,12 @@ async def test_hook_runs_once_on_first_enable(
     tenant_id = tenants[0]
     plan = plan_enable({"sales"}, set(), scratch_manifests)
     outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
-    assert set(outcome.enabled) == {"core", "sales"}
-    assert {name for _, name, _ in calls} == {"core", "sales"}
-    assert await _enabled(admin, tenant_id) == {"core", "sales"}
+    assert set(outcome.enabled) == {"sales"}
+    assert {name for _, name, _ in calls} == {"sales"}
+    assert await _enabled(admin, tenant_id) == {"sales"}
 
     # Re-enabling an already-enabled module plans nothing and runs no hook.
-    again = plan_enable({"sales"}, {"core", "sales"}, scratch_manifests)
+    again = plan_enable({"sales"}, {"sales"}, scratch_manifests)
     assert again.to_enable == ()
     calls.clear()
     outcome2 = await apply_enable_plan(admin, tenant_id=tenant_id, plan=again, modules=modules)
@@ -211,15 +210,15 @@ async def test_hook_runs_once_on_first_enable(
     assert calls == []
 
     # Disable keeps data; re-enable does not run on_install again.
-    disable = plan_disable("sales", {"core", "sales"}, scratch_manifests)
+    disable = plan_disable("sales", {"sales"}, scratch_manifests)
     await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
-    assert await _enabled(admin, tenant_id) == {"core"}
-    re_plan = plan_enable({"sales"}, {"core"}, scratch_manifests)
+    assert await _enabled(admin, tenant_id) == set()
+    re_plan = plan_enable({"sales"}, set(), scratch_manifests)
     assert re_plan.to_enable == ("sales",)
     calls.clear()
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=re_plan, modules=modules)
     assert calls == [], "re-enable must not run on_install (data was kept)"
-    assert await _enabled(admin, tenant_id) == {"core", "sales"}
+    assert await _enabled(admin, tenant_id) == {"sales"}
 
 
 async def test_reinstall_on_enable_runs_again(
@@ -234,10 +233,10 @@ async def test_reinstall_on_enable_runs_again(
     plan = plan_enable({"sales"}, set(), scratch_manifests)
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
     assert len([c for c in calls if c[1] == "sales"]) == 1
-    disable = plan_disable("sales", {"core", "sales"}, scratch_manifests)
+    disable = plan_disable("sales", {"sales"}, scratch_manifests)
     await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
     calls.clear()
-    re_plan = plan_enable({"sales"}, {"core"}, scratch_manifests)
+    re_plan = plan_enable({"sales"}, set(), scratch_manifests)
     outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=re_plan, modules=modules)
     assert outcome.installed_first_time == ("sales",)
     assert [c[1] for c in calls] == ["sales"]
@@ -264,7 +263,7 @@ async def test_hook_failure_rolls_back_everything(
     markers = await admin.fetch("select * from lifecycle_marker")
     assert list(markers) == [], "hook writes roll back with the enable"
     # The failing hook ran (and its dependency ran first) before rollback.
-    assert [name for _, name, _ in calls] == ["core", "sales"]
+    assert [name for _, name, _ in calls] == ["sales"]
 
 
 async def test_hooks_run_in_dependency_order(
@@ -272,7 +271,7 @@ async def test_hooks_run_in_dependency_order(
     tenants: list[UUID],
     scratch_manifests: dict[str, ModuleManifest],
 ) -> None:
-    """Dependencies install before dependents (core, sales, inventory, bridge)."""
+    """Dependencies install before dependents (sales, inventory, bridge)."""
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)
     tenant_id = tenants[0]
@@ -281,8 +280,6 @@ async def test_hooks_run_in_dependency_order(
     assert "sales_inventory" in plan.to_enable
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
     order = [name for _, name, _ in calls]
-    assert order.index("core") < order.index("sales")
-    assert order.index("core") < order.index("inventory")
     assert order.index("sales") < order.index("sales_inventory")
     assert order.index("inventory") < order.index("sales_inventory")
 
@@ -341,7 +338,7 @@ async def test_hook_only_sees_its_own_tenant(
         by_tenant.setdefault(tid, []).append(name)
     assert set(by_tenant) == set(tenants)
     for tid, names in by_tenant.items():
-        assert set(names) == {"core", "sales"}, f"tenant {tid} saw {names}"
+        assert set(names) == {"sales"}, f"tenant {tid} saw {names}"
 
 
 async def test_cli_enable_goes_through_service(
@@ -360,17 +357,17 @@ async def test_cli_enable_goes_through_service(
 
     async def _fake_installed(conn: asyncpg.Connection) -> set[str]:
         _ = conn
-        return {"core", "sales", "inventory", "sales_inventory"}
+        return {"sales", "inventory", "sales_inventory"}
 
     monkeypatch.setattr(tenant_cli, "_installed_names", _fake_installed)
     tenant_id = tenants[0]
     row = await admin.fetchrow("select slug from core.tenant where id = $1", tenant_id)
     slug = str(row["slug"])
     plan, newly = await tenant_cli._enable_flow(ADMIN_DSN, slug, ["sales"], preview=False)
-    assert set(plan) == {"core", "sales"}
-    assert set(newly) == {"core", "sales"}
-    assert {name for _, name, _ in calls} == {"core", "sales"}
-    assert await _enabled(admin, tenant_id) == {"core", "sales"}
+    assert set(plan) == {"sales"}
+    assert set(newly) == {"sales"}
+    assert {name for _, name, _ in calls} == {"sales"}
+    assert await _enabled(admin, tenant_id) == {"sales"}
 
 
 async def test_apps_api_enable_goes_through_service(
@@ -397,7 +394,7 @@ async def test_apps_api_enable_goes_through_service(
             + ("auto_install: true\n" if manifest.auto_install else "")
         )
     monkeypatch.setenv("JUSTERP_MODULES_DIR", str(modules_dir))
-    for name in ("core", "sales", "inventory", "sales_inventory"):
+    for name in ("sales", "inventory", "sales_inventory"):
         await admin.execute(
             "insert into meta.installed_module (name, version, state)"
             " values ($1, '1.0.0', 'installed')"
@@ -424,9 +421,9 @@ async def test_apps_api_enable_goes_through_service(
     finally:
         for name in ("sales", "inventory", "sales_inventory"):
             await admin.execute("delete from meta.installed_module where name = $1", name)
-    assert set(result.to_enable) == {"core", "sales"}
-    assert {name for _, name, _ in calls} == {"core", "sales"}
-    assert await _enabled(admin, tenant_id) == {"core", "sales"}
+    assert set(result.to_enable) == {"sales"}
+    assert {name for _, name, _ in calls} == {"sales"}
+    assert await _enabled(admin, tenant_id) == {"sales"}
 
 
 async def test_config_apply_goes_through_service(
@@ -437,11 +434,11 @@ async def test_config_apply_goes_through_service(
     from erp_core.config.model import ConfigItem, TenantConfig
 
     calls: list[tuple[str, str, UUID]] = []
-    modules = _modules_for(calls, names=("core",))
+    modules = _modules_for(calls, names=("sales",))
     tenant_id = tenants[0]
     await admin.execute(
         "insert into meta.installed_module (name, version, state)"
-        " values ('core', '1.0.0', 'installed')"
+        " values ('sales', '1.0.0', 'installed')"
         " on conflict (name) do update set state = 'installed', updated_at = now()"
     )
     desired = TenantConfig(
@@ -451,14 +448,17 @@ async def test_config_apply_goes_through_service(
         metadata_hash={},
         combined_hash=None,
         kinds={
-            "modules": (ConfigItem(identifier="core", fingerprint=None, data={"module": "core"}),)
+            "modules": (ConfigItem(identifier="sales", fingerprint=None, data={"module": "sales"}),)
         },
     )
-    plan = await plan_for_apply(admin, tenant_id=tenant_id, desired=desired)
-    report = await apply_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
-    assert report.ok, report.errors
-    assert {name for _, name, _ in calls} == {"core"}
-    assert await _enabled(admin, tenant_id) >= {"core"}
+    try:
+        plan = await plan_for_apply(admin, tenant_id=tenant_id, desired=desired)
+        report = await apply_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
+        assert report.ok, report.errors
+        assert {name for _, name, _ in calls} == {"sales"}
+        assert await _enabled(admin, tenant_id) >= {"sales"}
+    finally:
+        await admin.execute("delete from meta.installed_module where name = 'sales'")
 
 
 async def test_fetch_enabled_tenant_ids(admin: asyncpg.Connection, tenants: list[UUID]) -> None:

@@ -754,7 +754,7 @@ a tag, never a branch: a distribution must rebuild byte-identically.
   `erp modules upgrade quality` re-syncs them. Metadata sync is
   authoritative: entities, views or permissions removed from YAML are
   deactivated for every tenant.
-- `depends` ranges (`core >=0.1`) are resolved at install time; widen a
+- `depends` ranges (e.g. `crm >=0.3`) are resolved at install time; widen a
   range only after testing against the newer dependency.
 
 ## Lifecycle hooks

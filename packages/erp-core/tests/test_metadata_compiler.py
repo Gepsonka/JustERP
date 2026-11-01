@@ -1103,12 +1103,15 @@ async def test_db_storage_order_is_sorted_into_dependency_order(
 ) -> None:
     """Patches apply in module order even when stored in the reverse."""
     entity_key = meta_seed["entity_key"]
-    # The 'test' patch applies wherever the installed-module fallback is in
-    # effect (mirrors the scoping in test_db_disabled_module_patch_is_absent).
+    # The 'test' patch applies only for a tenant that enabled the module.
     await admin.execute(
         "INSERT INTO meta.installed_module (name, version, state)"
         " VALUES ('test', '0.1.0', 'installed')"
         " ON CONFLICT (name) DO UPDATE SET state = 'installed'"
+    )
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'test', 'enabled')",
+        meta_seed["tenant_a"],
     )
     await admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
@@ -1131,6 +1134,10 @@ async def test_db_storage_order_is_sorted_into_dependency_order(
             )
     finally:
         await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        await admin.execute(
+            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'test'",
+            meta_seed["tenant_a"],
+        )
         await admin.execute("DELETE FROM meta.installed_module WHERE name = 'test'")
         invalidate_all_cached()
 
@@ -1143,11 +1150,12 @@ async def test_db_storage_order_is_sorted_into_dependency_order(
 async def test_db_disabled_module_patch_is_absent(
     meta_seed: dict[str, Any], admin: asyncpg.Connection, _pool_teardown: None
 ) -> None:
-    """Only patches from the tenant's enabled modules apply."""
+    """Only the kernel's patches and those of the tenant's enabled modules apply."""
     entity_key = meta_seed["entity_key"]
     tenant_a = meta_seed["tenant_a"]
-    # A second installed module the tenant has not enabled: the 'test'
-    # patch applies wherever the fallback (all installed) is in effect.
+    tenant_b = meta_seed["tenant_b"]
+    # A second installed module: tenant A has not enabled it (its patch must
+    # be absent, with only a legacy ``core`` row), tenant B has.
     await admin.execute(
         "INSERT INTO meta.installed_module (name, version, state)"
         " VALUES ('test', '0.1.0', 'installed')"
@@ -1156,6 +1164,10 @@ async def test_db_disabled_module_patch_is_absent(
     await admin.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'core', 'enabled')",
         tenant_a,
+    )
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 'test', 'enabled')",
+        tenant_b,
     )
     await admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
@@ -1177,20 +1189,20 @@ async def test_db_disabled_module_patch_is_absent(
         async with engine_transaction_for(
             user_id=str(meta_seed["user_b"]), tenant_id=str(meta_seed["tenant_b"])
         ) as tx:
-            unscoped, _ = await get_compiled_entity(
-                tx, tenant_id=meta_seed["tenant_b"], entity_key=entity_key
+            enabled_test, _ = await get_compiled_entity(
+                tx, tenant_id=tenant_b, entity_key=entity_key
             )
     finally:
         await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
         await admin.execute("DELETE FROM meta.installed_module WHERE name = 'test'")
         await admin.execute(
-            "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'core'",
-            tenant_a,
+            "DELETE FROM meta.tenant_module WHERE tenant_id = ANY($1)",
+            [tenant_a, tenant_b],
         )
         invalidate_all_cached()
 
     assert [field.name for field in scoped.fields] == ["title", "core_extra"]
-    assert [field.name for field in unscoped.fields] == [
+    assert [field.name for field in enabled_test.fields] == [
         "title",
         "core_extra",
         "test_extra",

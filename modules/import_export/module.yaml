@@ -1,0 +1,17 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: import_export
+title: Import and export
+version: 0.1.0
+python_package: erp_import_export
+frontend_package: "@justerp/module-import-export"
+summary: CSV/XLSX bulk import and export through the single write path
+icon: ArrowUpDown
+# Stable top-level prefix for the transfer API (ARCHITECTURE.md §9.11): the
+# module router mounts here (in addition to /api/v1/m/import_export) so the
+# paths the web client and the public API reference use never change.
+# The previous kernel paths `/api/v1/import/...` and `/api/v1/export/...`
+# move under this prefix (issue #223): `/api/v1/import_export/import/...`
+# and `/api/v1/import_export/export/...`.
+api_prefix: /api/v1/import_export
+provides:
+  features: [import.csv, import.xlsx, export.csv, export.xlsx]

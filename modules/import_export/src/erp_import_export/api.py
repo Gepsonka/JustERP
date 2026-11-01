@@ -1,0 +1,261 @@
+"""HTTP routes for CSV/XLSX import and export (issue #52).
+
+Moved into the optional ``import_export`` module (issue #223): the routes
+below are relative — the module registers this router, and the API mounts
+it at the stable ``api_prefix`` (``/api/v1/import_export``) plus the
+default module mount (``/api/v1/m/import_export``).
+
+Import is a two-call flow: ``POST /import/{entity}`` stores the upload
+and returns a preview (detected columns, suggested mapping, converted
+sample rows, dry-run validation); ``POST .../{job}/run`` executes the
+confirmed mapping through the single write path. Export is
+``POST /export/{entity}`` (columns, the list's current filters and
+ordering, format, row cap) with a ``.../{job}/download`` finish.
+Error reports and exports download only for the requester (or a Tenant
+Admin); everyone else reads the id as 404.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Annotated
+from uuid import UUID
+
+from erp_api.registries import EngineRegistries, get_engine_registries
+from erp_api.resource.common import _json_body
+from erp_api.resource.compiled import EngineHandle
+from erp_core import errors
+from erp_core.deps import CurrentContext, TransactionContext
+from fastapi import Depends, File, Request, UploadFile
+from fastapi.responses import JSONResponse, Response
+from fastapi.routing import APIRouter
+
+from erp_import_export import limits, service, tables
+
+#: Module router with paths relative to the mount point (``ARCHITECTURE.md``
+#: §10.6): authentication, tenant scoping, rate limits and the per-tenant
+#: enablement guard come from the mount itself, so routes only declare
+#: their own permission grants.
+router = APIRouter()
+
+
+RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
+
+
+def _engine(
+    ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
+) -> EngineHandle:
+    return EngineHandle(
+        tx=tx,
+        registries=registries,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Import
+# ---------------------------------------------------------------------------
+@router.post(
+    "/import/{entity}",
+    status_code=201,
+    responses={
+        400: {"description": "Unreadable file, too large, or unknown entity"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def preview_import_file(
+    entity: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    file: Annotated[UploadFile, File(...)],
+) -> JSONResponse:
+    """Store one CSV/XLSX upload and return its validation preview (§20)."""
+    engine = _engine(ctx, tx, registries)
+    data = await file.read()
+    preview = await service.preview_import(
+        engine, entity, file.filename or "upload.csv", bytes(data)
+    )
+    return JSONResponse(status_code=201, content=preview)
+
+
+@router.post(
+    "/import/{entity}/{job_id}/run",
+    responses={
+        400: {"description": "Bad mapping, options, or the import already ran"},
+        404: {"description": "Unknown import"},
+        409: {"description": "A row conflicts (atomic import)"},
+    },
+)
+async def run_import_job(
+    entity: str,
+    job_id: UUID,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Run the confirmed import through the single write path (§20)."""
+    del entity  # the job row carries the entity key; the path keeps URLs stable
+    body = await _json_body(request)
+    column_mapping = body.get("column_mapping")
+    if not isinstance(column_mapping, dict):
+        raise errors.ValidationError(
+            "Import needs a 'column_mapping' object",
+            field_errors=[{"field": "column_mapping", "message": "this field is required"}],
+        )
+    engine = _engine(ctx, tx, registries)
+    result = await service.run_import(
+        engine,
+        job_id,
+        column_mapping={
+            str(k): (str(v) if v is not None else None) for k, v in column_mapping.items()
+        },
+        mode=str(body.get("mode", "create")),
+        key_field=body.get("key_field"),
+        on_missing=str(body.get("on_missing", "error")),
+        on_error=str(body.get("on_error", "collect")),
+        atomic=bool(body.get("atomic", False)),
+    )
+    return JSONResponse(content=result)
+
+
+@router.get(
+    "/import/{entity}/{job_id}",
+    responses={404: {"description": "Unknown import"}},
+)
+async def import_job_status(
+    entity: str,
+    job_id: UUID,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Poll one import job (progress rows while running, summary when done)."""
+    del entity
+    engine = _engine(ctx, tx, registries)
+    job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
+    if job is None or job["kind"] != "import":
+        raise errors.NotFound(f"Unknown import {job_id}")
+    return JSONResponse(content=job)
+
+
+@router.get(
+    "/import/{entity}/{job_id}/errors",
+    responses={404: {"description": "Unknown import or no error report"}},
+)
+async def import_error_report(
+    entity: str,
+    job_id: UUID,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Download the failed-rows CSV (original values plus row/field/message)."""
+    del entity
+    engine = _engine(ctx, tx, registries)
+    name, content_type, data = await service.download_result(engine, job_id, kind="import")
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Export
+# ---------------------------------------------------------------------------
+@router.post(
+    "/export/{entity}",
+    status_code=201,
+    responses={
+        400: {"description": "Bad columns, filters, format or limit"},
+        404: {"description": "Unknown entity"},
+    },
+)
+async def start_export_job(
+    entity: str,
+    request: Request,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Export the list's current view as a finished-file job (§18)."""
+    body = await _json_body(request)
+    columns = body.get("columns")
+    if columns is not None and (
+        not isinstance(columns, list) or not all(isinstance(item, str) for item in columns)
+    ):
+        raise errors.ValidationError(
+            "Export 'columns' must be a list of field names",
+            field_errors=[{"field": "columns", "message": "must be a list of field names"}],
+        )
+    filters = body.get("filters")
+    if isinstance(filters, dict):
+        filters = json.dumps(filters)
+    if filters is not None and not isinstance(filters, str):
+        raise errors.ValidationError(
+            "Export 'filters' must be the list filter DSL as a JSON string",
+            field_errors=[{"field": "filters", "message": "must be a JSON string"}],
+        )
+    order_by = body.get("order_by")
+    if order_by is not None and not isinstance(order_by, str):
+        raise errors.ValidationError(
+            "Export 'order_by' must be a string",
+            field_errors=[{"field": "order_by", "message": "must be a string"}],
+        )
+    engine = _engine(ctx, tx, registries)
+    result = await service.start_export(
+        engine,
+        entity,
+        columns=list(columns) if columns is not None else None,
+        filters=filters,
+        order_by=order_by,
+        file_format=str(body.get("format", "csv")),
+        limit=int(body.get("limit", limits.EXPORT_DEFAULT_ROWS)),
+    )
+    return JSONResponse(status_code=201, content=result)
+
+
+@router.get(
+    "/export/{entity}/{job_id}",
+    responses={404: {"description": "Unknown export"}},
+)
+async def export_job_status(
+    entity: str,
+    job_id: UUID,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> JSONResponse:
+    """Poll one export job (done carries the row count and truncation flag)."""
+    del entity
+    engine = _engine(ctx, tx, registries)
+    job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
+    if job is None or job["kind"] != "export":
+        raise errors.NotFound(f"Unknown export {job_id}")
+    return JSONResponse(content=job)
+
+
+@router.get(
+    "/export/{entity}/{job_id}/download",
+    responses={404: {"description": "Unknown export, not finished, or expired"}},
+)
+async def export_download(
+    entity: str,
+    job_id: UUID,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> Response:
+    """Download a finished export (the requester or a Tenant Admin only)."""
+    del entity
+    engine = _engine(ctx, tx, registries)
+    name, content_type, data = await service.download_result(engine, job_id, kind="export")
+    return Response(
+        content=data,
+        media_type=content_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )

@@ -54,7 +54,8 @@ export type RuntimeBundleSignature = z.infer<typeof runtimeBundleSignatureSchema
 export const runtimeModuleInfoSchema = z.object({
   module: z.string().min(1),
   version: z.string().min(1),
-  entry: z.string().startsWith("/"),
+  // Only the platform's own bundle store: a protocol-relative or foreign URL is refused before any fetch.
+  entry: z.string().regex(/^\/api\/v1\/frontend-modules\/[^/]/),
   integrity: z.string().regex(/^sha384-/),
   shared: z.record(z.string(), z.string()).default({}),
   depends: z.array(z.string()).default([]),

@@ -3,8 +3,6 @@ name: inventory
 title: Inventory
 version: 0.1.0
 python_package: erp_inventory
-depends:
-  - core >=0.1
 application: true
 category: Stock
 summary: Stock items, warehouses, stock entries and balances on the ledger framework

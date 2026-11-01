@@ -4,7 +4,7 @@ sidebar_position: 1
 ---
 
 The CRM module (`crm`, version 0.3.0) keeps your customer master data
-and your sales pipeline. It depends on `core` and is enabled per tenant
+and your sales pipeline. It needs only the kernel and is enabled per tenant
 (see [Managing modules](../administration/modules.md)). When enabled, a
 **Customers** entry appears in the sidebar under Sales, alongside
 **Contacts**, **Leads** and **Opportunities**.

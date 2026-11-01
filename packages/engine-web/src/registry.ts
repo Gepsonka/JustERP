@@ -24,17 +24,33 @@ export const STANDARD_SLOT_NAMES: readonly string[] = [
 ];
 
 const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
-const ENTITY_SLOT_PATTERN = new RegExp(
-  `^${ENTITY_KEY_PATTERN}\\.(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)$`,
-);
+const ENTITY_SLOT_SUFFIX =
+  "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
+const ENTITY_SLOT_PATTERN = new RegExp(`^${ENTITY_KEY_PATTERN}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
+const TEMPLATE_SLOT_PATTERN = new RegExp(`^\\{entity\\}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 
 /** True for `app.dashboard.widgets`, `app.navbar.right` and `{entity}.*` slots. */
 export function isStandardSlotName(name: string): boolean {
   return (
     name === "app.dashboard.widgets" ||
     name === "app.navbar.right" ||
-    ENTITY_SLOT_PATTERN.test(name)
+    ENTITY_SLOT_PATTERN.test(name) ||
+    // Generic contributions serve every entity (e.g. the import/export
+    // list toolbar): `{entity}.list.toolbar` matches all lists.
+    TEMPLATE_SLOT_PATTERN.test(name)
   );
+}
+
+/**
+ * Generic template for a concrete entity slot, or `null` when the slot is
+ * not entity-scoped. `test.Customer.list.toolbar` maps to
+ * `{entity}.list.toolbar`, so one module contribution can serve every
+ * entity's region without enumerating entities it must not know.
+ */
+export function templateSlotName(name: string): string | null {
+  const match = new RegExp(`^(${ENTITY_KEY_PATTERN})\\.(${ENTITY_SLOT_SUFFIX})$`).exec(name);
+  if (match === null) return null;
+  return `{entity}.${match[2]}`;
 }
 
 /** A slot contribution with the module that registered it (stable render key). */
@@ -318,15 +334,28 @@ export class FrontendRegistry {
     return this.typeDefaults.get(fieldType);
   }
 
-  /** Slot contributions for `name`, in module registration order. */
+  /**
+   * Slot contributions for `name`, in module registration order.
+   * Generic `{entity}.*` contributions (e.g. `{entity}.list.toolbar`)
+   * apply to every entity's matching region alongside exact matches.
+   */
   getSlot(name: string): SlotEntry[] {
     const entries: SlotEntry[] = [];
+    const template = templateSlotName(name);
     for (const mod of this.modules) {
       if (!this.isEnabled(mod.name)) continue;
       const found = mod.slots?.[name];
-      if (found === undefined) continue;
-      const components = Array.isArray(found) ? found : [found];
-      for (const component of components) entries.push({ module: mod.name, component });
+      if (found !== undefined) {
+        const components = Array.isArray(found) ? found : [found];
+        for (const component of components) entries.push({ module: mod.name, component });
+      }
+      if (template !== null && template !== name) {
+        const generic = mod.slots?.[template];
+        if (generic !== undefined) {
+          const components = Array.isArray(generic) ? generic : [generic];
+          for (const component of components) entries.push({ module: mod.name, component });
+        }
+      }
     }
     return entries;
   }

@@ -11,7 +11,7 @@ import functools
 import os
 import re
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import pytest
 from erp_cli.common import repo_root
@@ -109,7 +109,19 @@ def cli_env() -> dict[str, str]:
 
 @pytest.fixture(scope="session")
 def installed() -> list[str]:
-    """Ensure core + crm are migrated and synced (idempotent; shared local DB)."""
-    names = ["core", "crm"]
+    """Ensure crm is migrated and synced (idempotent; shared local DB)."""
+    names = ["crm"]
     asyncio.run(_ensure_many(names, ADMIN_DSN, repo_root()))
     return names
+
+
+@pytest.fixture(autouse=True)
+def _close_engine_pools() -> Iterator[None]:
+    """Close process pools after each test (event loops are per-test)."""
+    yield
+    try:
+        from erp_core.db import close_pool
+
+        asyncio.run(close_pool())
+    except Exception:
+        pass

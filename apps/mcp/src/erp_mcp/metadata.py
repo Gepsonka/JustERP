@@ -35,10 +35,30 @@ def list_modules(repo_root: Path) -> list[str]:
 
 
 def get_module_manifest(repo_root: Path, module: str) -> dict[str, Any]:
+    from erp_core.kernel import KERNEL_NAME
+
+    if module == KERNEL_NAME:
+        raise ValueError(
+            "module 'core': core is the kernel and is always present"
+            " (§9.11, issue #218); it has no manifest."
+        )
     return _read_yaml(repo_root / "modules" / module / "module.yaml")
 
 
+def _kernel_entities_dir() -> Path:
+    from erp_core.kernel.sync import kernel_metadata_dir
+
+    return kernel_metadata_dir() / "entities"
+
+
 def list_entities(repo_root: Path, module: str) -> list[str]:
+    from erp_core.kernel import KERNEL_NAME
+
+    if module == KERNEL_NAME:
+        entities_dir = _kernel_entities_dir()
+        if not entities_dir.is_dir():
+            return []
+        return sorted(p.stem for p in entities_dir.glob("*.yaml"))
     entities_dir = repo_root / "modules" / module / "metadata" / "entities"
     if not entities_dir.is_dir():
         return []
@@ -46,4 +66,17 @@ def list_entities(repo_root: Path, module: str) -> list[str]:
 
 
 def get_entity_metadata(repo_root: Path, module: str, entity: str) -> dict[str, Any]:
+    from erp_core.kernel import KERNEL_NAME
+
+    if module == KERNEL_NAME:
+        path = _kernel_entities_dir() / f"{entity}.yaml"
+        # Strip the yaml-language-server modeline like module files.
+        text = path.read_text()
+        lines = [ln for ln in text.splitlines() if not ln.startswith("# yaml-language-server")]
+        import yaml as _yaml
+
+        data = _yaml.safe_load("\n".join(lines))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} must contain a mapping")
+        return data
     return _read_yaml(repo_root / "modules" / module / "metadata" / "entities" / f"{entity}.yaml")

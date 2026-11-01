@@ -8,6 +8,7 @@ import {
   orderRuntimeModules,
   parseFrontendModulesResponse,
   parseSri,
+  runtimeModuleInfoSchema,
   selectRuntimeModules,
   sha384Sri,
   verifyBundleSignature,
@@ -437,5 +438,31 @@ describe("loadRuntimeModules", () => {
       },
     );
     expect(failures[0]?.reason).toMatch(/signatures are required/);
+  });
+});
+
+describe("runtimeModuleInfoSchema entry", () => {
+  const base = {
+    module: "xrt",
+    version: "0.1.0",
+    integrity: "sha384-AAAA",
+  };
+
+  it("accepts the platform bundle store path", () => {
+    const parsed = runtimeModuleInfoSchema.safeParse({
+      ...base,
+      entry: "/api/v1/frontend-modules/xrt/0.1.0/index.js",
+    });
+    expect(parsed.success).toBe(true);
+  });
+
+  it.each([
+    "//evil.example/index.js",
+    "https://evil.example/index.js",
+    "/static/index.js",
+    "/api/v1/frontend-modules//evil/index.js",
+    "javascript:alert(1)",
+  ])("refuses %s before any fetch", (entry) => {
+    expect(runtimeModuleInfoSchema.safeParse({ ...base, entry }).success).toBe(false);
   });
 });

@@ -19,7 +19,7 @@ _DUP_FIELD = {"name": "company_name", "type": "data", "label": "Duplicate"}
 
 @pytest.fixture
 def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
-    """A throwaway tenant with core enabled; removed afterwards."""
+    """A throwaway tenant (the kernel needs no enablement); removed afterwards."""
     slug = f"mtest-{uuid.uuid4().hex[:10]}"
 
     async def setup() -> uuid.UUID:
@@ -34,14 +34,7 @@ def seed_tenant(admin_dsn: str) -> Iterator[tuple[uuid.UUID, str]]:
                     )
                 )
             )
-            for module in ("core",):
-                await conn.execute(
-                    "insert into meta.tenant_module (tenant_id, module, state)"
-                    " values ($1, $2, 'enabled')"
-                    " on conflict (tenant_id, module) do nothing",
-                    tenant_id,
-                    module,
-                )
+            pass  # the kernel needs no tenant_module row (§9.11).
             return tenant_id
         finally:
             await conn.close()
