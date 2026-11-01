@@ -52,7 +52,7 @@ def test_descendant_of_compiles_one_recursive_cte() -> None:
     assert "tree_1.depth < " in sql
     assert "NOT (tree_scan.id = ANY (tree_1.path))" in sql
     # The outer match is table-qualified (a bare id would resolve inward).
-    assert "tree_1.id = \"t99\".\"node\".\"id\"" in sql
+    assert 'tree_1.id = "t99"."node"."id"' in sql
     assert "tree_1.id != " in sql  # include_self defaults to false
     assert str(ROOT) not in sql
     assert ROOT in params.values()
@@ -70,9 +70,7 @@ def test_ancestor_of_climbs_parents() -> None:
 def test_include_self_keeps_the_anchor() -> None:
     """``include_self`` drops the anchor exclusion in both directions."""
     for op in ("descendant_of", "ancestor_of"):
-        sql, _ = render(
-            {"field": "parent", "op": op, "value": str(ROOT), "include_self": True}
-        )
+        sql, _ = render({"field": "parent", "op": op, "value": str(ROOT), "include_self": True})
         assert "!=" not in sql.split("FROM tree_1")[1]
 
 
@@ -221,4 +219,3 @@ def test_tree_member_select_rejects_bad_direction() -> None:
             include_self=False,
             tenant_id=TENANT,
         )
-

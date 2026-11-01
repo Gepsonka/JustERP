@@ -542,9 +542,7 @@ async def test_grants_and_record_rules_shape_tree_reads(seed: dict[str, Any]) ->
         f"/api/v1/resource/{NODE}/{tree['root']}/children",
         f"/api/v1/resource/{NODE}/{tree['gamma']}/ancestors",
     ):
-        denied = await _request(
-            stranger_app, "GET", path, params={"filters": json.dumps(leaf)}
-        )
+        denied = await _request(stranger_app, "GET", path, params={"filters": json.dumps(leaf)})
         assert denied.status_code == 403, (path, denied.text)
 
     admin = await asyncpg.connect(ADMIN_DSN)
@@ -605,14 +603,10 @@ async def test_tenant_isolation(seed: dict[str, Any]) -> None:
     assert listed.status_code == 200, listed.text
     assert listed.json()["items"] == []
 
-    children = await _request(
-        app_b, "GET", f"/api/v1/resource/{NODE}/{tree_a['root']}/children"
-    )
+    children = await _request(app_b, "GET", f"/api/v1/resource/{NODE}/{tree_a['root']}/children")
     assert children.status_code == 404, children.text
 
-    ancestors = await _request(
-        app_b, "GET", f"/api/v1/resource/{NODE}/{tree_a['gamma']}/ancestors"
-    )
+    ancestors = await _request(app_b, "GET", f"/api/v1/resource/{NODE}/{tree_a['gamma']}/ancestors")
     assert ancestors.status_code == 404, ancestors.text
 
     own = await _request(
