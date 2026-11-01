@@ -754,6 +754,21 @@ Operation ID: `me_api_v1_me_get`
 | --- | --- |
 | `200` | Successful Response |
 
+## `/api/v1/meta/features`
+
+### `GET /api/v1/meta/features`
+
+Read Features
+
+Operation ID: `read_features_api_v1_meta_features_get`
+
+Tags: `meta`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `304` | Feature verdicts unchanged (ETag match) |
+
 ## `/api/v1/meta/navigation`
 
 ### `GET /api/v1/meta/navigation`

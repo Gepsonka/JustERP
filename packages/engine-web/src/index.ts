@@ -59,6 +59,8 @@ export {
   toTagged,
 } from "./expressions/index.js";
 export { defineFrontendModule } from "./define-module.js";
+export type { FeatureState, FeaturesResponse } from "./features.js";
+export { IfFeature, parseFeaturesResponse, useFeature, useFeatureStore } from "./features.js";
 export type { SlotEntry } from "./registry.js";
 export {
   STANDARD_SLOT_NAMES,
@@ -71,6 +73,7 @@ export { Slot, useSlotComponents, useWidget } from "./slots.js";
 export {
   accessKeys,
   activityKeys,
+  featureKeys,
   resourceKeys,
   metaKeys,
   moduleKeys,
@@ -153,6 +156,8 @@ export type {
   DisableResult,
   EnableResult,
   ModuleDetail,
+  ModuleFeatureUse,
   ModuleFilter,
   ModuleSummary,
+  UnmetUse,
 } from "./modules.js";

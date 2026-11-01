@@ -192,3 +192,123 @@ def test_manifest_defaults() -> None:
     assert manifest.auto_install is False
     assert manifest.auto_install_triggers() == ()
     assert manifest.required_names == ()
+
+
+def test_loads_feature_fields(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "sender",
+        """version: 1.0.0
+provides:
+  entities: [OutboxMail]
+  roles: [Mail User]
+  features: [notifications.send, notifications.status]
+uses:
+  - feature: import.csv
+    fallback: skip
+    reason: Bulk contact import
+  - feature: attachments.upload
+    fallback: log
+available_when:
+  - config: SMTP_HOST
+  - setting: mail_enabled
+""",
+    )
+
+    manifest = load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+
+    assert manifest.provides_features == ("notifications.send", "notifications.status")
+    assert manifest.uses[0].feature == "import.csv"
+    assert manifest.uses[0].fallback == "skip"
+    assert manifest.uses[0].reason == "Bulk contact import"
+    assert manifest.uses[1].fallback == "log"
+    assert manifest.uses[1].reason is None
+    assert manifest.available_when[0].kind == "config"
+    assert manifest.available_when[0].name == "SMTP_HOST"
+    assert manifest.available_when[1].kind == "setting"
+    assert manifest.available_when[1].name == "mail_enabled"
+
+
+def test_feature_defaults_empty(tmp_path: Path) -> None:
+    manifest = load_manifest(write_manifest(tmp_path, "plain", "version: 1.0.0\n"))
+
+    assert manifest.provides_features == ()
+    assert manifest.uses == ()
+    assert manifest.available_when == ()
+
+
+@pytest.mark.parametrize("bad", ["Send", "NOTIFY.send", "notify.send!", ".send", "a..b", "9lives"])
+def test_bad_feature_id_fails(tmp_path: Path, bad: str) -> None:
+    path = write_manifest(tmp_path, "sender", f"version: 1.0.0\nprovides:\n  features: [{bad}]\n")
+
+    with pytest.raises(ManifestError, match="not a valid feature id"):
+        load_manifest(path)
+
+
+def test_bad_uses_feature_id_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "user",
+        "version: 1.0.0\nuses:\n  - feature: NOPE\n    fallback: skip\n",
+    )
+
+    with pytest.raises(ManifestError, match="not a valid feature id"):
+        load_manifest(path)
+
+
+def test_bad_uses_fallback_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "user",
+        "version: 1.0.0\nuses:\n  - feature: notifications.send\n    fallback: retry\n",
+    )
+
+    with pytest.raises(ManifestError, match=r"fallback.*skip.*log.*error"):
+        load_manifest(path)
+
+
+def test_uses_missing_fallback_fails_schema(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "user",
+        "version: 1.0.0\nuses:\n  - feature: notifications.send\n",
+    )
+
+    with pytest.raises(ManifestError, match="schema validation"):
+        load_manifest(path, schema_path=repo_root() / "schemas" / "module.schema.json")
+
+
+def test_uses_unknown_key_fails(tmp_path: Path) -> None:
+
+    path = write_manifest(
+        tmp_path,
+        "user",
+        "version: 1.0.0\nuses:\n  - feature: notifications.send\n"
+        "    fallback: skip\n    retries: 3\n",
+    )
+
+    schema = repo_root() / "schemas" / "module.schema.json"
+    with pytest.raises(ManifestError, match="schema validation"):
+        load_manifest(path, schema_path=schema)
+
+
+def test_duplicate_provided_feature_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "sender",
+        "version: 1.0.0\nprovides:\n  features: [notifications.send, notifications.send]\n",
+    )
+
+    with pytest.raises(ManifestError, match=r"lists .* twice"):
+        load_manifest(path)
+
+
+def test_bad_available_when_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "sender",
+        "version: 1.0.0\navailable_when:\n  - env: SMTP_HOST\n",
+    )
+
+    with pytest.raises(ManifestError, match="available_when"):
+        load_manifest(path)

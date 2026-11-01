@@ -689,6 +689,94 @@
         "title": "EnableResultOut",
         "type": "object"
       },
+      "FeatureStateOut": {
+        "description": "One feature's per-tenant verdict (matches engine-web's schema).",
+        "properties": {
+          "available": {
+            "default": false,
+            "title": "Available",
+            "type": "boolean"
+          },
+          "id": {
+            "minLength": 1,
+            "title": "Id",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "FeatureStateOut",
+        "type": "object"
+      },
+      "FeatureUseOut": {
+        "description": "One declared feature dependency with its fallback contract.",
+        "properties": {
+          "fallback": {
+            "minLength": 1,
+            "title": "Fallback",
+            "type": "string"
+          },
+          "feature": {
+            "minLength": 1,
+            "title": "Feature",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "feature",
+          "fallback"
+        ],
+        "title": "FeatureUseOut",
+        "type": "object"
+      },
+      "FeaturesResponse": {
+        "description": "Every feature the build provides, with this tenant's verdicts.",
+        "properties": {
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureStateOut"
+            },
+            "title": "Features",
+            "type": "array"
+          }
+        },
+        "title": "FeaturesResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1078,6 +1166,13 @@
             "title": "Provides Entities",
             "type": "array"
           },
+          "provides_features": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Provides Features",
+            "type": "array"
+          },
           "provides_roles": {
             "items": {
               "type": "string"
@@ -1100,6 +1195,20 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "unmet_uses": {
+            "items": {
+              "$ref": "#/components/schemas/UnmetUseOut"
+            },
+            "title": "Unmet Uses",
+            "type": "array"
+          },
+          "uses": {
+            "items": {
+              "$ref": "#/components/schemas/FeatureUseOut"
+            },
+            "title": "Uses",
+            "type": "array"
           },
           "version": {
             "minLength": 1,
@@ -1310,6 +1419,13 @@
             "minLength": 1,
             "title": "Title",
             "type": "string"
+          },
+          "unmet_uses": {
+            "items": {
+              "$ref": "#/components/schemas/UnmetUseOut"
+            },
+            "title": "Unmet Uses",
+            "type": "array"
           }
         },
         "required": [
@@ -2406,6 +2522,34 @@
           }
         },
         "title": "UninstallRequest",
+        "type": "object"
+      },
+      "UnmetUseOut": {
+        "description": "One ``uses`` entry with no provider in the build (read-only, §9.12).\n\nThe Apps catalog renders this as \"works without X, feature Y off\":\n``fallback`` says what the missing feature degrades to and\n``providers`` names the modules to add for full functionality.",
+        "properties": {
+          "fallback": {
+            "minLength": 1,
+            "title": "Fallback",
+            "type": "string"
+          },
+          "feature": {
+            "minLength": 1,
+            "title": "Feature",
+            "type": "string"
+          },
+          "providers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Providers",
+            "type": "array"
+          }
+        },
+        "required": [
+          "feature",
+          "fallback"
+        ],
+        "title": "UnmetUseOut",
         "type": "object"
       },
       "UserPermissionBulk": {
@@ -4629,6 +4773,36 @@
           }
         ],
         "summary": "Me"
+      }
+    },
+    "/api/v1/meta/features": {
+      "get": {
+        "description": "Return this tenant's feature verdicts for shell gating (§9.12).",
+        "operationId": "read_features_api_v1_meta_features_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeaturesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Feature verdicts unchanged (ETag match)"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Features",
+        "tags": [
+          "meta"
+        ]
       }
     },
     "/api/v1/meta/navigation": {

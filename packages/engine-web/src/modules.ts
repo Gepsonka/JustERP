@@ -6,6 +6,20 @@
  * the UI never invents install/upgrade/uninstall operations.
  */
 
+/** One `uses` entry with no provider in the build (read-only, §9.12). */
+export interface UnmetUse {
+  feature: string;
+  fallback: string;
+  providers: string[];
+}
+
+/** One declared feature dependency with its fallback contract. */
+export interface ModuleFeatureUse {
+  feature: string;
+  fallback: string;
+  reason: string | null;
+}
+
 /** One catalog row: manifest display fields plus per-tenant state. */
 export interface ModuleSummary {
   name: string;
@@ -17,6 +31,7 @@ export interface ModuleSummary {
   installed: boolean;
   enabled: boolean;
   dependents: string[];
+  unmet_uses: UnmetUse[];
 }
 
 /** One entity a module provides: its key plus the display label. */
@@ -36,6 +51,8 @@ export interface ModuleDetail extends ModuleSummary {
   demo: string[];
   provides_entities: ProvidedEntity[];
   provides_roles: string[];
+  provides_features: string[];
+  uses: ModuleFeatureUse[];
 }
 
 /** Result of `POST /api/v1/modules/{name}/enable` (preview or apply). */

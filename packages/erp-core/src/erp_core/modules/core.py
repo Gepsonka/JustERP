@@ -10,6 +10,7 @@ metadata entities and migrations.
 
 from __future__ import annotations
 
+from erp_core.modules.manifest import AvailableWhen
 from erp_core.modules.registration import Module, RegistrationContext
 
 __all__ = ["CoreModule", "module"]
@@ -24,6 +25,17 @@ class CoreModule(Module):
         from erp_core.webhooks import delivery as webhook_delivery
         from erp_core.webhooks import hooks as webhook_hooks
 
+        # Kernel features through the same registry as modules (§9.12):
+        # availability-only flags the UI gates on. ``attachments.upload``
+        # additionally needs the deployment's storage endpoint configured.
+        ctx.features.provide("views.kanban")
+        ctx.features.provide("views.calendar")
+        ctx.features.provide("comments")
+        ctx.features.provide("themes")
+        ctx.features.provide(
+            "attachments.upload",
+            available_when=(AvailableWhen(kind="config", name="S3_ENDPOINT_URL"),),
+        )
         ctx.jobs.load(webhook_delivery)
         ctx.hooks.register(
             "core.WebhookSubscription", "validate", webhook_hooks.validate_subscription
