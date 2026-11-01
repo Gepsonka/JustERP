@@ -75,9 +75,11 @@ GET /api/v1/resource/inventory.Warehouse?filters={"field":"parent_warehouse","op
 
 - `descendant_of` matches rows **below** the anchor, `ancestor_of`
   rows **above** it.
-- The value is a document **id or name** (names resolve tenant-scoped).
-  Unknown ids and names give an **empty result**, never an error that
-  leaks existence in another tenant; an ambiguous name is a `422`.
+- The value is a document **id or name** (names resolve tenant-scoped
+  on the list, search, aggregate and export paths; record rules anchor
+  tree operators with document ids). Unknown ids and names give an
+  **empty result**, never an error that leaks existence in another
+  tenant; an ambiguous name is a `422`.
 - `include_self: true` keeps the anchor row itself.
 - Every CTE level is tenant-scoped, bounded by `max_depth`, and carries
   a visited-path guard, so corrupted data cannot loop forever. Record

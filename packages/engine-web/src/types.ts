@@ -147,7 +147,7 @@ export interface EntityMeta {
    */
   has_attachments?: boolean;
   /**
-   * Tree declaration (`ARCHITECTURE.md` §7, issue #263): the entity is a
+   * Tree declaration (`ARCHITECTURE.md` §7): the entity is a
    * hierarchy whose rows link to their parent through `parent`; absent
    * on older backends and non-tree entities (falsy).
    */

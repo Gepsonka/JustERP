@@ -551,7 +551,7 @@ def _compile_tree(
     # a constant TRUE whenever the CTE is non-empty. The caller always
     # queries the unaliased base table (tree operators never compile under
     # a dot-path alias), so the qualified name resolves to the outer row.
-    outer_id = sa.literal_column(f'"{scope.schema}"."{scope.table}"."id"')
+    outer_id: ColumnElement[Any] = sa.literal_column(f'"{scope.schema}"."{scope.table}"."id"')
     match: ColumnElement[bool] = cte.c.id == outer_id
     if not include_self:
         match = sa.and_(match, cte.c.id != root_id)

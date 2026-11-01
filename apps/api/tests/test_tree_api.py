@@ -528,7 +528,6 @@ async def test_ancestors_endpoint_returns_root_first(seed: dict[str, Any]) -> No
 
 async def test_grants_and_record_rules_shape_tree_reads(seed: dict[str, Any]) -> None:
     """No grant is 403; record rules scope the subtree and omit hidden kin."""
-    app = _app_for(seed["tenant_a"])
     tree = seed["tree_a"]
     leaf: dict[str, Any] = {
         "field": "parent",
@@ -580,6 +579,71 @@ async def test_grants_and_record_rules_shape_tree_reads(seed: dict[str, Any]) ->
         assert hidden_anchor.status_code == 404, hidden_anchor.text
     finally:
         await admin.execute("DELETE FROM meta.record_rule WHERE entity_key = $1", NODE)
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_saved_filters_resolve_tree_names(seed: dict[str, Any]) -> None:
+    """Saved tree filters store the resolved anchor id (issue #263)."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO meta.view (key, entity_key, view_type, module, layout)"
+            " VALUES ('t99.Node.list', 't99.Node', 'list', 't99', '[]'::jsonb)"
+        )
+        invalidate_all_cached()
+        app = _app_for(seed["tenant_a"])
+        tree = seed["tree_a"]
+        path = f"/api/v1/meta/{NODE}/views/list/preferences"
+        put = await _request(
+            app,
+            "PUT",
+            path,
+            json={
+                "columns": ["title"],
+                "saved_filters": [
+                    {
+                        "name": "Sub",
+                        "filter": {
+                            "field": "parent",
+                            "op": "descendant_of",
+                            "value": "N-A",
+                        },
+                    }
+                ],
+                "default_sort": None,
+            },
+        )
+        assert put.status_code == 200, put.text
+        stored = put.json()["saved_filters"][0]["filter"]
+        assert stored["value"] == str(tree["alpha"])
+
+        got = await _request(app, "GET", path)
+        assert got.status_code == 200, got.text
+        assert got.json()["saved_filters"][0]["filter"] == stored
+
+        unknown = await _request(
+            app,
+            "PUT",
+            path,
+            json={
+                "columns": None,
+                "saved_filters": [
+                    {
+                        "name": "Ghost",
+                        "filter": {
+                            "field": "parent",
+                            "op": "descendant_of",
+                            "value": "N-NOPE",
+                        },
+                    }
+                ],
+                "default_sort": None,
+            },
+        )
+        assert unknown.status_code == 400, unknown.text
+    finally:
+        await admin.execute("DELETE FROM meta.view WHERE key = 't99.Node.list'")
         invalidate_all_cached()
         await admin.close()
 

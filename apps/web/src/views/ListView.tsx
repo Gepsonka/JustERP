@@ -155,7 +155,7 @@ function buildFilters(
       conditions.push({ field: field.name, op: "like", value: `%${raw}%` });
     }
   }
-  // Tree entities (issue #263): the filter builder offers `descendant_of`
+  // Tree entities: the filter builder offers `descendant_of`
   // on the tree's parent link, matching a subtree by ancestor name or id.
   const ancestor = (subtree?.value ?? "").trim();
   if (ancestor !== "" && meta.tree != null) {
