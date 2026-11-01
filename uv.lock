@@ -17,6 +17,7 @@ members = [
     "erp-remote-sdk",
     "erp-worker",
     "justerp",
+    "justerp-module-compliance",
     "justerp-module-config-as-code",
     "justerp-module-crm",
     "justerp-module-import-export",
@@ -1286,6 +1287,11 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [{ name = "pip-audit", specifier = ">=2.10" }]
+
+[[package]]
+name = "justerp-module-compliance"
+version = "0.1.0"
+source = { editable = "modules/compliance" }
 
 [[package]]
 name = "justerp-module-config-as-code"
