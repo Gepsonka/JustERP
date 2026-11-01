@@ -1,0 +1,17 @@
+# Currency list view (ARCHITECTURE.md §7.4). Column elements carry stable
+# ids; the table element pins the default sort (newest first).
+view: Currency.list
+entity: masterdata.Currency
+type: list
+layout:
+  - table:
+      id: tbl_currencies
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_code, field: code }
+      - column: { id: c_currency_name, field: currency_name }
+      - column: { id: c_symbol, field: symbol }
+      - column: { id: c_decimal_places, field: decimal_places }
+      - column: { id: c_rounding, field: rounding }
+      - column: { id: c_active, field: active }

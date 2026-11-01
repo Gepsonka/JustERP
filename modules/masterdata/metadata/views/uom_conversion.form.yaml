@@ -1,0 +1,12 @@
+# UOM conversion form view (ARCHITECTURE.md §7.4).
+view: UomConversion.form
+entity: masterdata.UomConversion
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_from_uom, field: from_uom }
+          - field: { id: f_to_uom, field: to_uom }
+          - field: { id: f_factor, field: factor }

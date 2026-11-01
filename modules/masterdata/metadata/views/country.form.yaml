@@ -1,0 +1,16 @@
+# Country form view (ARCHITECTURE.md §7.4).
+view: Country.form
+entity: masterdata.Country
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_alpha2, field: alpha2 }
+          - field: { id: f_alpha3, field: alpha3 }
+          - field: { id: f_country_name, field: country_name }
+          - field: { id: f_numeric_code, field: numeric_code }
+          - field: { id: f_calling_code, field: calling_code }
+          - field: { id: f_currency, field: currency }
+          - field: { id: f_active, field: active }

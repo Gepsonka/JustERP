@@ -1,0 +1,661 @@
+# ISO 4217 active currency codes with ISO minor units (decimal_places) and
+# the currency sign in common international use (null where no single
+# standard sign exists). Supranational and funds codes other than the
+# widely quoted Swiss and Latin-American units are left for tenants to add.
+currencies:
+  - code: AED
+    name: UAE Dirham
+    symbol: null
+    decimal_places: 2
+  - code: AFN
+    name: Afghani
+    symbol: null
+    decimal_places: 2
+  - code: ALL
+    name: Lek
+    symbol: L
+    decimal_places: 2
+  - code: AMD
+    name: Armenian Dram
+    symbol: null
+    decimal_places: 2
+  - code: ANG
+    name: Netherlands Antillean Guilder
+    symbol: ƒ
+    decimal_places: 2
+  - code: AOA
+    name: Kwanza
+    symbol: null
+    decimal_places: 2
+  - code: ARS
+    name: Argentine Peso
+    symbol: $
+    decimal_places: 2
+  - code: AUD
+    name: Australian Dollar
+    symbol: $
+    decimal_places: 2
+  - code: AWG
+    name: Aruban Florin
+    symbol: ƒ
+    decimal_places: 2
+  - code: AZN
+    name: Azerbaijan Manat
+    symbol: ₼
+    decimal_places: 2
+  - code: BAM
+    name: Convertible Mark
+    symbol: KM
+    decimal_places: 2
+  - code: BBD
+    name: Barbados Dollar
+    symbol: $
+    decimal_places: 2
+  - code: BDT
+    name: Taka
+    symbol: ৳
+    decimal_places: 2
+  - code: BGN
+    name: Bulgarian Lev
+    symbol: лв
+    decimal_places: 2
+  - code: BHD
+    name: Bahraini Dinar
+    symbol: null
+    decimal_places: 3
+  - code: BIF
+    name: Burundi Franc
+    symbol: null
+    decimal_places: 0
+  - code: BMD
+    name: Bermudian Dollar
+    symbol: $
+    decimal_places: 2
+  - code: BND
+    name: Brunei Dollar
+    symbol: $
+    decimal_places: 2
+  - code: BOB
+    name: Boliviano
+    symbol: Bs
+    decimal_places: 2
+  - code: BOV
+    name: Bolivian Mvdol (funds code)
+    symbol: null
+    decimal_places: 2
+  - code: BRL
+    name: Brazilian Real
+    symbol: R$
+    decimal_places: 2
+  - code: BSD
+    name: Bahamian Dollar
+    symbol: $
+    decimal_places: 2
+  - code: BTN
+    name: Ngultrum
+    symbol: Nu.
+    decimal_places: 2
+  - code: BWP
+    name: Pula
+    symbol: P
+    decimal_places: 2
+  - code: BYN
+    name: Belarusian Ruble
+    symbol: Br
+    decimal_places: 2
+  - code: BZD
+    name: Belize Dollar
+    symbol: $
+    decimal_places: 2
+  - code: CAD
+    name: Canadian Dollar
+    symbol: $
+    decimal_places: 2
+  - code: CDF
+    name: Congolese Franc
+    symbol: null
+    decimal_places: 2
+  - code: CHE
+    name: WIR Euro (funds code)
+    symbol: null
+    decimal_places: 2
+  - code: CHF
+    name: Swiss Franc
+    symbol: Fr
+    decimal_places: 2
+  - code: CHW
+    name: WIR Franc (funds code)
+    symbol: null
+    decimal_places: 2
+  - code: CLP
+    name: Chilean Peso
+    symbol: $
+    decimal_places: 0
+  - code: CNY
+    name: Yuan Renminbi
+    symbol: ¥
+    decimal_places: 2
+  - code: COP
+    name: Colombian Peso
+    symbol: $
+    decimal_places: 2
+  - code: COU
+    name: Unidad de Valor Real (funds code)
+    symbol: null
+    decimal_places: 2
+  - code: CRC
+    name: Costa Rican Colon
+    symbol: ₡
+    decimal_places: 2
+  - code: CUP
+    name: Cuban Peso
+    symbol: $
+    decimal_places: 2
+  - code: CVE
+    name: Cabo Verde Escudo
+    symbol: $
+    decimal_places: 2
+  - code: CZK
+    name: Czech Koruna
+    symbol: Kč
+    decimal_places: 2
+  - code: DJF
+    name: Djibouti Franc
+    symbol: null
+    decimal_places: 0
+  - code: DKK
+    name: Danish Krone
+    symbol: kr
+    decimal_places: 2
+  - code: DOP
+    name: Dominican Peso
+    symbol: $
+    decimal_places: 2
+  - code: DZD
+    name: Algerian Dinar
+    symbol: null
+    decimal_places: 2
+  - code: EGP
+    name: Egyptian Pound
+    symbol: E£
+    decimal_places: 2
+  - code: ERN
+    name: Nakfa
+    symbol: null
+    decimal_places: 2
+  - code: ETB
+    name: Ethiopian Birr
+    symbol: Br
+    decimal_places: 2
+  - code: EUR
+    name: Euro
+    symbol: €
+    decimal_places: 2
+  - code: FJD
+    name: Fiji Dollar
+    symbol: $
+    decimal_places: 2
+  - code: FKP
+    name: Falkland Islands Pound
+    symbol: £
+    decimal_places: 2
+  - code: GBP
+    name: Pound Sterling
+    symbol: £
+    decimal_places: 2
+  - code: GEL
+    name: Lari
+    symbol: ₾
+    decimal_places: 2
+  - code: GHS
+    name: Ghana Cedi
+    symbol: ₵
+    decimal_places: 2
+  - code: GIP
+    name: Gibraltar Pound
+    symbol: £
+    decimal_places: 2
+  - code: GMD
+    name: Dalasi
+    symbol: null
+    decimal_places: 2
+  - code: GNF
+    name: Guinean Franc
+    symbol: null
+    decimal_places: 0
+  - code: GTQ
+    name: Quetzal
+    symbol: Q
+    decimal_places: 2
+  - code: GYD
+    name: Guyana Dollar
+    symbol: $
+    decimal_places: 2
+  - code: HKD
+    name: Hong Kong Dollar
+    symbol: $
+    decimal_places: 2
+  - code: HNL
+    name: Lempira
+    symbol: L
+    decimal_places: 2
+  - code: HTG
+    name: Gourde
+    symbol: G
+    decimal_places: 2
+  - code: HUF
+    name: Forint
+    symbol: Ft
+    decimal_places: 2
+  - code: IDR
+    name: Rupiah
+    symbol: Rp
+    decimal_places: 2
+  - code: ILS
+    name: New Israeli Sheqel
+    symbol: ₪
+    decimal_places: 2
+  - code: INR
+    name: Indian Rupee
+    symbol: ₹
+    decimal_places: 2
+  - code: IQD
+    name: Iraqi Dinar
+    symbol: null
+    decimal_places: 3
+  - code: IRR
+    name: Iranian Rial
+    symbol: ﷼
+    decimal_places: 2
+  - code: ISK
+    name: Iceland Krona
+    symbol: kr
+    decimal_places: 0
+  - code: JMD
+    name: Jamaican Dollar
+    symbol: $
+    decimal_places: 2
+  - code: JOD
+    name: Jordanian Dinar
+    symbol: null
+    decimal_places: 3
+  - code: JPY
+    name: Yen
+    symbol: ¥
+    decimal_places: 0
+  - code: KES
+    name: Kenyan Shilling
+    symbol: KSh
+    decimal_places: 2
+  - code: KGS
+    name: Som
+    symbol: с
+    decimal_places: 2
+  - code: KHR
+    name: Riel
+    symbol: ៛
+    decimal_places: 2
+  - code: KMF
+    name: Comorian Franc
+    symbol: null
+    decimal_places: 0
+  - code: KPW
+    name: North Korean Won
+    symbol: ₩
+    decimal_places: 2
+  - code: KRW
+    name: Won
+    symbol: ₩
+    decimal_places: 0
+  - code: KWD
+    name: Kuwaiti Dinar
+    symbol: null
+    decimal_places: 3
+  - code: KYD
+    name: Cayman Islands Dollar
+    symbol: $
+    decimal_places: 2
+  - code: KZT
+    name: Tenge
+    symbol: ₸
+    decimal_places: 2
+  - code: LAK
+    name: Lao Kip
+    symbol: ₭
+    decimal_places: 2
+  - code: LBP
+    name: Lebanese Pound
+    symbol: null
+    decimal_places: 2
+  - code: LKR
+    name: Sri Lanka Rupee
+    symbol: Rs
+    decimal_places: 2
+  - code: LRD
+    name: Liberian Dollar
+    symbol: $
+    decimal_places: 2
+  - code: LSL
+    name: Loti
+    symbol: L
+    decimal_places: 2
+  - code: LYD
+    name: Libyan Dinar
+    symbol: null
+    decimal_places: 3
+  - code: MAD
+    name: Moroccan Dirham
+    symbol: DH
+    decimal_places: 2
+  - code: MDL
+    name: Moldovan Leu
+    symbol: L
+    decimal_places: 2
+  - code: MGA
+    name: Malagasy Ariary
+    symbol: Ar
+    decimal_places: 2
+  - code: MKD
+    name: Denar
+    symbol: ден
+    decimal_places: 2
+  - code: MMK
+    name: Kyat
+    symbol: K
+    decimal_places: 2
+  - code: MNT
+    name: Tugrik
+    symbol: ₮
+    decimal_places: 2
+  - code: MOP
+    name: Pataca
+    symbol: MOP$
+    decimal_places: 2
+  - code: MRU
+    name: Ouguiya
+    symbol: UM
+    decimal_places: 2
+  - code: MUR
+    name: Mauritius Rupee
+    symbol: ₨
+    decimal_places: 2
+  - code: MVR
+    name: Rufiyaa
+    symbol: Rf
+    decimal_places: 2
+  - code: MWK
+    name: Malawi Kwacha
+    symbol: MK
+    decimal_places: 2
+  - code: MXN
+    name: Mexican Peso
+    symbol: $
+    decimal_places: 2
+  - code: MXV
+    name: Mexican Unidad de Inversion (funds code)
+    symbol: null
+    decimal_places: 2
+  - code: MYR
+    name: Malaysian Ringgit
+    symbol: RM
+    decimal_places: 2
+  - code: MZN
+    name: Mozambique Metical
+    symbol: MT
+    decimal_places: 2
+  - code: NAD
+    name: Namibia Dollar
+    symbol: $
+    decimal_places: 2
+  - code: NGN
+    name: Naira
+    symbol: ₦
+    decimal_places: 2
+  - code: NIO
+    name: Cordoba Oro
+    symbol: C$
+    decimal_places: 2
+  - code: NOK
+    name: Norwegian Krone
+    symbol: kr
+    decimal_places: 2
+  - code: NPR
+    name: Nepalese Rupee
+    symbol: ₨
+    decimal_places: 2
+  - code: NZD
+    name: New Zealand Dollar
+    symbol: $
+    decimal_places: 2
+  - code: OMR
+    name: Rial Omani
+    symbol: null
+    decimal_places: 3
+  - code: PAB
+    name: Balboa
+    symbol: B/.
+    decimal_places: 2
+  - code: PEN
+    name: Sol
+    symbol: S/
+    decimal_places: 2
+  - code: PGK
+    name: Kina
+    symbol: K
+    decimal_places: 2
+  - code: PHP
+    name: Philippine Peso
+    symbol: ₱
+    decimal_places: 2
+  - code: PKR
+    name: Pakistan Rupee
+    symbol: ₨
+    decimal_places: 2
+  - code: PLN
+    name: Zloty
+    symbol: zł
+    decimal_places: 2
+  - code: PYG
+    name: Guarani
+    symbol: ₲
+    decimal_places: 0
+  - code: QAR
+    name: Qatari Rial
+    symbol: null
+    decimal_places: 2
+  - code: RON
+    name: Romanian Leu
+    symbol: lei
+    decimal_places: 2
+  - code: RSD
+    name: Serbian Dinar
+    symbol: дин
+    decimal_places: 2
+  - code: RUB
+    name: Russian Ruble
+    symbol: ₽
+    decimal_places: 2
+  - code: RWF
+    name: Rwanda Franc
+    symbol: null
+    decimal_places: 0
+  - code: SAR
+    name: Saudi Riyal
+    symbol: null
+    decimal_places: 2
+  - code: SBD
+    name: Solomon Islands Dollar
+    symbol: $
+    decimal_places: 2
+  - code: SCR
+    name: Seychelles Rupee
+    symbol: ₨
+    decimal_places: 2
+  - code: SDG
+    name: Sudanese Pound
+    symbol: null
+    decimal_places: 2
+  - code: SEK
+    name: Swedish Krona
+    symbol: kr
+    decimal_places: 2
+  - code: SGD
+    name: Singapore Dollar
+    symbol: $
+    decimal_places: 2
+  - code: SHP
+    name: Saint Helena Pound
+    symbol: £
+    decimal_places: 2
+  - code: SLE
+    name: Leone
+    symbol: Le
+    decimal_places: 2
+  - code: SOS
+    name: Somali Shilling
+    symbol: Sh
+    decimal_places: 2
+  - code: SRD
+    name: Surinam Dollar
+    symbol: $
+    decimal_places: 2
+  - code: SSP
+    name: South Sudanese Pound
+    symbol: null
+    decimal_places: 2
+  - code: STN
+    name: Dobra
+    symbol: Db
+    decimal_places: 2
+  - code: SVC
+    name: El Salvador Colon
+    symbol: ₡
+    decimal_places: 2
+  - code: SYP
+    name: Syrian Pound
+    symbol: null
+    decimal_places: 2
+  - code: SZL
+    name: Lilangeni
+    symbol: L
+    decimal_places: 2
+  - code: THB
+    name: Baht
+    symbol: ฿
+    decimal_places: 2
+  - code: TJS
+    name: Somoni
+    symbol: SM
+    decimal_places: 2
+  - code: TMT
+    name: Turkmenistan New Manat
+    symbol: T
+    decimal_places: 2
+  - code: TND
+    name: Tunisian Dinar
+    symbol: null
+    decimal_places: 3
+  - code: TOP
+    name: Pa'anga
+    symbol: T$
+    decimal_places: 2
+  - code: TRY
+    name: Turkish Lira
+    symbol: ₺
+    decimal_places: 2
+  - code: TTD
+    name: Trinidad and Tobago Dollar
+    symbol: $
+    decimal_places: 2
+  - code: TWD
+    name: New Taiwan Dollar
+    symbol: $
+    decimal_places: 2
+  - code: TZS
+    name: Tanzanian Shilling
+    symbol: TSh
+    decimal_places: 2
+  - code: UAH
+    name: Hryvnia
+    symbol: ₴
+    decimal_places: 2
+  - code: UGX
+    name: Uganda Shilling
+    symbol: USh
+    decimal_places: 0
+  - code: USD
+    name: US Dollar
+    symbol: $
+    decimal_places: 2
+  - code: USN
+    name: US Dollar (Next day, funds code)
+    symbol: null
+    decimal_places: 2
+  - code: UYI
+    name: Uruguay Peso en Unidades Indexadas (funds code)
+    symbol: null
+    decimal_places: 0
+  - code: UYU
+    name: Peso Uruguayo
+    symbol: $
+    decimal_places: 2
+  - code: UYW
+    name: Unidad Previsional (funds code)
+    symbol: null
+    decimal_places: 4
+  - code: UZS
+    name: Uzbekistan Sum
+    symbol: null
+    decimal_places: 2
+  - code: VED
+    name: Bolívar Soberano
+    symbol: Bs
+    decimal_places: 2
+  - code: VES
+    name: Bolívar Soberano
+    symbol: Bs
+    decimal_places: 2
+  - code: VND
+    name: Dong
+    symbol: ₫
+    decimal_places: 0
+  - code: VUV
+    name: Vatu
+    symbol: null
+    decimal_places: 0
+  - code: WST
+    name: Tala
+    symbol: T
+    decimal_places: 2
+  - code: XAF
+    name: CFA Franc BEAC
+    symbol: null
+    decimal_places: 0
+  - code: XCD
+    name: East Caribbean Dollar
+    symbol: $
+    decimal_places: 2
+  - code: XOF
+    name: CFA Franc BCEAO
+    symbol: null
+    decimal_places: 0
+  - code: XPF
+    name: CFP Franc
+    symbol: null
+    decimal_places: 0
+  - code: YER
+    name: Yemeni Rial
+    symbol: null
+    decimal_places: 2
+  - code: ZAR
+    name: Rand
+    symbol: R
+    decimal_places: 2
+  - code: ZMW
+    name: Zambian Kwacha
+    symbol: K
+    decimal_places: 2
+  - code: ZWL
+    name: Zimbabwe Dollar
+    symbol: $
+    decimal_places: 2
