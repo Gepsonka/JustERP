@@ -847,5 +847,6 @@
   "form.lifecycle.readonly_cancelled_hint": "‫Ćâñc̄e̅l̆l̇ëd̉ — t̊h̋ǐs̏ d̽óĉũm̄e̅n̆ṫ ïs̉ r̊e̋ǎd̏-o̽ńl̂ỹ. Ām̅ĕṅd̈ t̉o̊ c̋ǒȑr̽éĉt̃ īt̅.‬",
   "form.lifecycle.no_version": "‫T́ĥĩs̄ r̅ĕċör̉d̊ h̋ǎs̏ n̽ó v̂ẽr̄s̅ĭȯn̈ — r̉e̊l̋ǒȁd̽ án̂d̃ t̄r̅y̆ ȧg̈ải̊n̋.‬",
   "form.lifecycle.doc_state": "‫D́ôc̃ūm̅ĕṅẗ s̉t̊a̋ťȅ: {state}‬",
-  "form.lifecycle.reason_failed": "‫Ćâñc̄e̅l̆l̇ëd̉, b̊űť t̏h̽é r̂ẽās̅ŏṅ ẅảs̊ n̋ǒt̏ s̽áv̂ẽd̄.‬"
+  "form.lifecycle.reason_failed": "‫Ćâñc̄e̅l̆l̇ëd̉, b̊űť t̏h̽é r̂ẽās̅ŏṅ ẅảs̊ n̋ǒt̏ s̽áv̂ẽd̄.‬",
+  "form.lifecycle.saved": "‫Śâṽēd̅‬"
 }

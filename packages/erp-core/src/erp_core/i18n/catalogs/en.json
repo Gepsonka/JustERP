@@ -847,5 +847,6 @@
   "form.lifecycle.readonly_cancelled_hint": "Cancelled — this document is read-only. Amend to correct it.",
   "form.lifecycle.no_version": "This record has no version — reload and try again.",
   "form.lifecycle.doc_state": "Document state: {state}",
-  "form.lifecycle.reason_failed": "Cancelled, but the reason was not saved."
+  "form.lifecycle.reason_failed": "Cancelled, but the reason was not saved.",
+  "form.lifecycle.saved": "Saved"
 }

@@ -422,7 +422,7 @@ export function useDocumentActions({
     try {
       if (!settingsMode && documentId === null) {
         const created = await getApi().createDocument(entity, payload);
-        pushToast({ title: "Saved", variant: "success" });
+        pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
         return created;
       }
       if (currentVersion === null) {
@@ -440,7 +440,7 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
-      pushToast({ title: "Saved", variant: "success" });
+      pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 400) {
