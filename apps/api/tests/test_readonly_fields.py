@@ -15,6 +15,7 @@ reject them; flat filters and sorts reject names the caller cannot read
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import uuid
@@ -86,14 +87,29 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
 async def gauge() -> AsyncIterator[dict[str, Any]]:
     """Fresh scratch catalog plus one three-role tenant per test."""
     admin = await asyncpg.connect(ADMIN_DSN)
-    await ensure_gauge(admin)
-    tenant = await _make_tenant(admin, uuid.uuid4().hex[:8])
+    try:
+        await ensure_gauge(admin)
+        tenant = await _make_tenant(admin, uuid.uuid4().hex[:8])
+    except BaseException:
+        # Setup failures skip the yield teardown below: drop the fixed-name
+        # catalog rows and tables best-effort so a retry never trips over
+        # residue (tenant/user rows carry random UUIDs and cannot collide).
+        with contextlib.suppress(Exception):
+            await drop_gauge(admin)
+        await admin.close()
+        raise
     try:
         yield {"admin": admin, "tenant": tenant}
     finally:
         try:
             await admin.execute("DELETE FROM meta.customization WHERE target = $1", PARENT)
-            await delete_gauge_rows(admin, tenant["tenant_id"])
+            # Submitted and cancelled rows freeze child writes, so teardown
+            # bypasses triggers like the lifecycle suite (tenant-scoped only).
+            await admin.execute("SET session_replication_role = 'replica'")
+            try:
+                await delete_gauge_rows(admin, tenant["tenant_id"])
+            finally:
+                await admin.execute("RESET session_replication_role")
             await admin.execute(
                 "DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant["tenant_id"]
             )
@@ -305,13 +321,14 @@ async def test_level1_fields_hidden_in_list_and_get(gauge: dict[str, Any]) -> No
     low = _app_for(gauge["tenant"]["low"], "Sales User")
     admin_app = _app_for(gauge["tenant"]["admin"], "Tenant Admin")
 
-    listed = await _request(low, "GET", f"/api/v1/resource/{PARENT}")
+    listed = await _request(low, "GET", f"/api/v1/resource/{PARENT}", params={"order_by": "title"})
     assert listed.status_code == 200, listed.text
-    row = listed.json()["items"][0]
+    rows = {item["title"]: item for item in listed.json()["items"]}
+    row = rows["alpha"]
     assert str(row["balance"]) == "10", row
     assert "secret" not in row and "note" not in row, row
 
-    document_id = listed.json()["items"][0]["id"]
+    document_id = rows["alpha"]["id"]
     got = await _request(low, "GET", f"/api/v1/resource/{PARENT}/{document_id}")
     assert got.status_code == 200, got.text
     assert str(got.json()["balance"]) == "10", got.text
@@ -328,10 +345,14 @@ async def test_level1_fields_in_field_selection(gauge: dict[str, Any]) -> None:
     low = _app_for(gauge["tenant"]["low"], "Sales User")
 
     selected = await _request(
-        low, "GET", f"/api/v1/resource/{PARENT}", params={"fields": "secret,balance"}
+        low,
+        "GET",
+        f"/api/v1/resource/{PARENT}",
+        params={"fields": "secret,balance,title", "order_by": "title"},
     )
     assert selected.status_code == 200, selected.text
-    row = selected.json()["items"][0]
+    rows = {item["title"]: item for item in selected.json()["items"]}
+    row = rows["alpha"]
     assert "secret" not in row and str(row["balance"]) == "10", row
 
     document_id = row["id"]
@@ -458,7 +479,13 @@ async def test_hidden_fields_hidden_in_aggregates_and_search(gauge: dict[str, An
 
 
 async def test_submitted_table_patch_with_allow_on_submit(gauge: dict[str, Any]) -> None:
-    """A writable table flagged allow_on_submit stays writable when submitted."""
+    """A writable table flagged allow_on_submit passes the frozen gate when submitted.
+
+    Child rows of submitted documents stay frozen at the database trigger,
+    so the PATCH still fails — but it must fail at the trigger, not with a
+    "frozen after submit" field error (the round-3 regression rejected it
+    at the gate). A non-allow_on_submit field keeps the frozen error.
+    """
     admin = gauge["admin"]
     await admin.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", PARENT)
     await admin.execute(
@@ -484,15 +511,25 @@ async def test_submitted_table_patch_with_allow_on_submit(gauge: dict[str, Any])
             json={"version": 1},
         )
         assert submitted.status_code == 200, submitted.text
+        stored = await _request(app, "GET", f"/api/v1/resource/{PARENT}/{document_id}")
+        assert stored.status_code == 200, stored.text
+        line_id = stored.json()["lines"][0]["id"]
         patched = await _request(
             app,
             "PATCH",
             f"/api/v1/resource/{PARENT}/{document_id}",
-            json={"version": 2, "lines": [{"label": "a"}, {"label": "b"}]},
+            json={"version": 2, "lines": [{"id": line_id, "label": "a"}, {"label": "b"}]},
         )
-        assert patched.status_code == 200, patched.text
-        reread = await _request(app, "GET", f"/api/v1/resource/{PARENT}/{document_id}")
-        assert sorted(row["label"] for row in reread.json()["lines"]) == ["a", "b"]
+        assert patched.status_code == 400, patched.text
+        assert "frozen after submit" not in patched.text, patched.text
+        frozen = await _request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/{PARENT}/{document_id}",
+            json={"version": 2, "title": "renamed"},
+        )
+        assert frozen.status_code == 400, frozen.text
+        assert "frozen after submit" in frozen.text, frozen.text
     finally:
         await admin.execute("UPDATE meta.entity SET is_submittable = FALSE WHERE key = $1", PARENT)
         await admin.execute(

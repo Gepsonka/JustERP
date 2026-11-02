@@ -49,11 +49,15 @@ async def _add_user(
         'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
     )
     role_id = await admin.fetchval(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3) RETURNING id",
-        uuid.uuid4(),
-        tenant_id,
-        role,
+        "SELECT id FROM core.role WHERE tenant_id = $1 AND name = $2", tenant_id, role
     )
+    if role_id is None:
+        role_id = await admin.fetchval(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3) RETURNING id",
+            uuid.uuid4(),
+            tenant_id,
+            role,
+        )
     await admin.execute(
         "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
         tenant_id,

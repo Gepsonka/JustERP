@@ -300,7 +300,7 @@ _GAUGE_PERMISSION_ROWS = """INSERT INTO meta.permission
    can_create, can_delete, can_submit, can_cancel, can_share)
   VALUES
     ('t99.Gauge', 'Tenant Admin', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE),
+     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
     ('t99.Gauge', 'Tenant Admin', 1, 't99',
      TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE),
     ('t99.Gauge', 'Sales User', 0, 't99',
@@ -341,7 +341,7 @@ async def ensure_gauge(admin: asyncpg.Connection) -> None:
     )
     await admin.execute(_GAUGE_FIELD_ROWS)
     await admin.execute(
-        "UPDATE meta.field SET options = $2::jsonb"
+        "UPDATE meta.field SET options = $1::jsonb"
         " WHERE entity_key = 't99.Gauge' AND fieldname = 'kind'",
         json.dumps({"choices": ["k", "z"]}),
     )
