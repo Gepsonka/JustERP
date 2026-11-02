@@ -49,11 +49,11 @@ select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_is
 
 -- UPDATE serves the anonymization scrub of superseded personal values
 -- (issue #71, platform migration 0057): the diff column only, gated by a
--- trigger that additionally requires the anonymization setting.
+-- trigger that additionally requires the anonymization setting. The grant
+-- is column-level on purpose, so the table-level pin lists only
+-- SELECT and INSERT while the column pin carries the UPDATE.
 select table_privs_are('audit', 'change_log', 'erp_engine',
-  array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps select+insert+update on change_log');
--- Table-level grants apply to every column, so the column pin lists all
--- three (UPDATE is effectively diff-only through the column grant).
+  array['SELECT', 'INSERT'], 'engine keeps select+insert on change_log');
 select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps update on the diff column only');
 select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
