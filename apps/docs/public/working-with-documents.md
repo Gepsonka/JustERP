@@ -91,6 +91,12 @@ the banner **This record was changed by someone else.** Reload the record
 to see their version, then re-apply your change and save again. Your input
 is never silently overwritten.
 
+Every content change moves the record's version — including changes made
+by related documents (receiving goods completes the purchase order) — so
+after creating a record, always use the version from the create response
+for the next write. A draft whose totals are computed server-side may
+already be at version 2 straight after creation.
+
 ## The Activity panel
 
 Every record has an activity timeline beside the form (collapse it with the

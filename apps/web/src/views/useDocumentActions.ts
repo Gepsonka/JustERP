@@ -192,6 +192,18 @@ export function useDocumentActions({
   // Tracks the adopted cache version so a refetch after our own action
   // (or a realtime hint) never applies the same document twice.
   const syncedVersion = useRef<number | null>(version);
+  // Tracks the adopted cache document (identity) for the same-version
+  // refresh below; the version effect above keeps it in sync on moves.
+  const lastServerDoc = useRef<Document | undefined>(doc);
+  // Content baseline of the last adopted server state (editable fields
+  // serialized in metadata order). A refetch that only repeats what an
+  // earlier adopt already applied — e.g. our own save landing again —
+  // must not raise the banner, even when the version moved.
+  const serverBaseline = useRef<string | null>(
+    doc === undefined ? null : JSON.stringify(documentValues(meta, doc)),
+  );
+  // Bumped on every clean server adopt so attachment widgets rehydrate.
+  const [refreshNonce, setRefreshNonce] = useState(0);
   const userId = useSessionStore((state) => state.userId);
   const roles = useSessionStore((state) => state.roles ?? []);
 
@@ -213,14 +225,41 @@ export function useDocumentActions({
   useEffect(() => {
     if (version === syncedVersion.current) return;
     syncedVersion.current = version;
+    lastServerDoc.current = doc;
     setCurrentVersion(version);
     setRetryAction(null);
     if (doc !== undefined) {
       reset(documentValues(meta, doc));
+      serverBaseline.current = JSON.stringify(documentValues(meta, doc));
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
     }
   }, [version, doc, meta, reset]);
+
+  // Same-version server moves (issue 274): related-document writes can move
+  // content without moving `version` (a receipt completes its order through
+  // raw SQL), which the version adoption above cannot see. The query keeps
+  // the document reference on deep-equal refetches (structural sharing), so
+  // a new identity means the content moved: a clean form adopts it, a dirty
+  // form raises the changed-on-server banner and keeps the user's edits.
+  // Identity (not the fetch stamp) keys this, so identical refetches from
+  // window focus or realtime hints never raise the banner.
+  useEffect(() => {
+    if (settingsMode || documentId === null || doc === undefined) return;
+    if (doc === lastServerDoc.current) return;
+    lastServerDoc.current = doc;
+    const content = JSON.stringify(documentValues(meta, doc));
+    if (content === serverBaseline.current) return;
+    if (isDirty) {
+      setConflict(true);
+      return;
+    }
+    reset(documentValues(meta, doc));
+    serverBaseline.current = content;
+    const nextStatus = docStatusOf(doc);
+    if (nextStatus !== null) setLifecycleStatus(nextStatus);
+    setRefreshNonce((nonce) => nonce + 1);
+  }, [settingsMode, documentId, doc, isDirty, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -291,6 +330,12 @@ export function useDocumentActions({
     const nextVersion: unknown = saved["version"];
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
+    // NOTE: lastServerDoc intentionally still tracks the *cache* identity
+    // (not `saved`): the query cache keeps the pre-save document until the
+    // next refetch, and pointing the ref at `saved` would make this very
+    // effect immediately re-adopt the stale cache. The content baseline
+    // below is what recognizes our own save when it lands again.
+    serverBaseline.current = JSON.stringify(documentValues(meta, saved));
     setCurrentVersion(resolved);
     const nextStatus = docStatusOf(saved);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
@@ -591,6 +636,7 @@ export function useDocumentActions({
     lifecycleStatus,
     announcement,
     retryAction,
+    refreshNonce,
     userId,
     roles,
     workflow,
