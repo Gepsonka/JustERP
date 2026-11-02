@@ -32,26 +32,37 @@ Pytest imports `apps/api/tests/pilot_fixture.py` (shared `create`,
 `pilot_tenant` context manager; each `test_pilot_*.py` defines a thin
 per-test `pilot` fixture over it so masters stay isolated). The live
 stack uses the same steps through `apps/api/tests/pilot_seed.py`,
-which prints nothing secret. Bring up a stack the same way CI does,
-then read its env (keys masked, never logged):
+which prints nothing secret. Bring up a stack the same way CI does, then read its env. Never
+print the keys; mask them if your CI echoes the environment:
 
 ```bash
 supabase start -x studio,storage-api,imgproxy,mailpit,postgres-meta,edge-runtime,logflare,vector,supavisor
 supabase migration up --local
 STATUS="$(supabase status -o env)"
-# parse ANON_KEY / SERVICE_ROLE_KEY / API_URL from $STATUS, mask them,
-# and export SUPABASE_* / DATABASE_URL / ENGINE_DATABASE_URL plus
-# JWT_JWKS_URL=$API_URL/auth/v1/.well-known/jwks.json,
-# JWT_ISS=$API_URL/auth/v1, JWT_AUD=authenticated (see the pilot CI job).
+API_URL="$(printf '%s' "$STATUS" | sed -n 's/^API_URL="\(.*\)"$/\1/p')"
+export SUPABASE_URL="$API_URL"
+export SUPABASE_ANON_KEY="$(printf '%s' "$STATUS" | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')"
+export SUPABASE_SERVICE_ROLE_KEY="$(printf '%s' "$STATUS" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')"
+export VITE_SUPABASE_URL="$API_URL" VITE_SUPABASE_ANON_KEY="$SUPABASE_ANON_KEY"
+export DATABASE_URL="postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+export ENGINE_DATABASE_URL="postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
+export JWT_JWKS_URL="$API_URL/auth/v1/.well-known/jwks.json"
+export JWT_ISS="$API_URL/auth/v1" JWT_AUD="authenticated"
 ```
+
+The seed script refuses the shared dev stack's default ports
+(`:54321`, `:54322`) unless `PILOT_ALLOW_SHARED_STACK=1` is set:
+plain `supabase start` and the CI runner are throwaway stacks, so
+export the flag there — never against a database that holds real
+data, since seeding creates a tenant and seven Auth users.
 
 Seed one tenant (password via env only, never printed, logged or written):
 
 ```bash
 export PILOT_PASSWORD='…'  # one password for every pilot user, never logged
-uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --out /tmp/pilot.json
+PILOT_ALLOW_SHARED_STACK=1 uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --out /tmp/pilot.json
 # delete it again (the Playwright global teardown does this automatically):
-uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --cleanup
+PILOT_ALLOW_SHARED_STACK=1 uv run python apps/api/tests/pilot_seed.py --slug pilot-live-xyz --cleanup
 ```
 
 The summary JSON carries only non-secret ids (slug, tenant id, user
