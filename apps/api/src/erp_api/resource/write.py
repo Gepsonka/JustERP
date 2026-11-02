@@ -429,9 +429,7 @@ async def create_document(
     parent_values = {
         key: value for key, value in values.items() if key not in spec.writable_child_targets
     }
-    child_raw = {
-        key: value for key, value in values.items() if key in spec.writable_child_targets
-    }
+    child_raw = {key: value for key, value in values.items() if key in spec.writable_child_targets}
     validated = validate_write_values(entity_key, spec, parent_values)
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
@@ -639,9 +637,7 @@ async def patch_document(
     validated = validate_write_values(
         entity_key, spec, parent_body, exclude={"version"}, partial=True
     )
-    child_raw = {
-        key: value for key, value in body.items() if key in spec.writable_child_targets
-    }
+    child_raw = {key: value for key, value in body.items() if key in spec.writable_child_targets}
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=True
     )

@@ -354,9 +354,7 @@ async def drop_gauge(admin: asyncpg.Connection) -> None:
     await admin.execute(
         "DELETE FROM meta.permission WHERE entity_key IN ('t99.Gauge', 't99.GaugeLine')"
     )
-    await admin.execute(
-        "DELETE FROM meta.field WHERE entity_key IN ('t99.Gauge', 't99.GaugeLine')"
-    )
+    await admin.execute("DELETE FROM meta.field WHERE entity_key IN ('t99.Gauge', 't99.GaugeLine')")
     await admin.execute("DELETE FROM meta.entity WHERE key IN ('t99.Gauge', 't99.GaugeLine')")
     await admin.execute("DROP TABLE IF EXISTS t99.gauge_line")
     await admin.execute("DROP TABLE IF EXISTS t99.gauge")

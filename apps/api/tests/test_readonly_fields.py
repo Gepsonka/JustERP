@@ -104,12 +104,8 @@ async def gauge() -> AsyncIterator[dict[str, Any]]:
             )
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"])
             for key in ("admin", "low"):
-                await admin.execute(
-                    'DELETE FROM core."user" WHERE id = $1', tenant[key]["user_id"]
-                )
-                await admin.execute(
-                    "DELETE FROM auth.users WHERE id = $1", tenant[key]["user_id"]
-                )
+                await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant[key]["user_id"])
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant[key]["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
         finally:
             await drop_gauge(admin)
@@ -181,7 +177,10 @@ def _fields(response: httpx.Response) -> list[str]:
 async def test_read_only_table_post_and_patch_are_400(gauge: dict[str, Any]) -> None:
     app = _app_for(gauge["tenant"]["admin"], "Tenant Admin")
     created = await _request(
-        app, "POST", f"/api/v1/resource/{PARENT}", json={"title": "t", "locked_lines": [{"label": "sneaky"}]}
+        app,
+        "POST",
+        f"/api/v1/resource/{PARENT}",
+        json={"title": "t", "locked_lines": [{"label": "sneaky"}]},
     )
     assert created.status_code == 400, created.text
     assert "locked_lines" in _fields(created), created.text
@@ -217,7 +216,10 @@ async def test_tenant_locked_table_post_is_400(gauge: dict[str, Any]) -> None:
     assert override.status_code == 201, override.text
     try:
         created = await _request(
-            app, "POST", f"/api/v1/resource/{PARENT}", json={"title": "t", "lines": [{"label": "forced"}]}
+            app,
+            "POST",
+            f"/api/v1/resource/{PARENT}",
+            json={"title": "t", "lines": [{"label": "forced"}]},
         )
         assert created.status_code == 400, created.text
         assert "lines" in _fields(created), created.text
@@ -230,26 +232,26 @@ async def test_read_only_scalars_selects_virtuals_and_attachments_are_400(
     gauge: dict[str, Any],
 ) -> None:
     app = _app_for(gauge["tenant"]["admin"], "Tenant Admin")
-    for body in (
+    bodies: tuple[dict[str, Any], ...] = (
         {"title": "x", "balance": 5},
         {"title": "x", "secret": 5},
         {"title": "x", "kind": "evil"},
         {"title": "x", "calc": 5},
         {"title": "x", "photo": str(uuid.uuid4())},
-    ):
+    )
+    for body in bodies:
         created = await _request(app, "POST", f"/api/v1/resource/{PARENT}", json=body)
         assert created.status_code == 400, (body, created.text)
 
     seeded = await _seed_rows(gauge["admin"], gauge["tenant"]["tenant_id"])
-    for body in (
+    patches: tuple[dict[str, Any], ...] = (
         {"version": 1, "balance": 5},
         {"version": 1, "secret": 5},
         {"version": 1, "photo": str(uuid.uuid4())},
         {"version": 1, "photo": None},
-    ):
-        patched = await _request(
-            app, "PATCH", f"/api/v1/resource/{PARENT}/{seeded[0]}", json=body
-        )
+    )
+    for body in patches:
+        patched = await _request(app, "PATCH", f"/api/v1/resource/{PARENT}/{seeded[0]}", json=body)
         assert patched.status_code == 400, (body, patched.text)
 
 

@@ -566,7 +566,7 @@ def _require_flat_readable(
     bisection through filters and ordering. Standard columns and child link
     columns are readable to every read grant; ``custom.x`` gates on ``x``.
     """
-    base = field_name[len("custom."):] if field_name.startswith("custom.") else field_name
+    base = field_name[len("custom.") :] if field_name.startswith("custom.") else field_name
     if base in READABLE_STANDARD_FIELDS:
         return
     if bundle.spec.is_child and base in _CHILD_SORTABLE:
