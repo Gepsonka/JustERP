@@ -36,6 +36,11 @@ $$;
 revoke all on function accounting.is_finite_amount(numeric)
   from public, anon, authenticated;
 
+-- CHECK constraints evaluate as the calling role, so the engine needs
+-- execute rights (trigger functions need none: firing a trigger never
+-- checks them, only creating one does).
+grant execute on function accounting.is_finite_amount(numeric) to erp_engine;
+
 -- Account: the chart of accounts. The business key is the code (unique
 -- per tenant; soft-deleted rows stay out so re-adding a removed code
 -- never conflicts). `parent_account` builds the tree (cycles, foreign
