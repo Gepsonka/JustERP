@@ -26,7 +26,7 @@ begin
     select n.nspname as schema_name, c.relname as table_name
     from pg_class c
     join pg_namespace n on n.oid = c.relnamespace
-    where c.relkind = 'r'
+    where c.relkind = 'r' and not c.relispartition
       and exists (
         select 1 from pg_trigger g
         where g.tgrelid = c.oid and g.tgname = 'audit_change' and not g.tgisinternal)

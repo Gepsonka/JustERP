@@ -58,7 +58,7 @@ select has_trigger('core', 'comment', 'bump_version',
 select is(
   (select count(*)::int
      from pg_class c join pg_namespace n on n.oid = c.relnamespace
-    where n.nspname = 'core' and c.relkind = 'r'
+    where n.nspname = 'core' and c.relkind = 'r' and not c.relispartition
       and exists (select 1 from pg_trigger g
                    where g.tgrelid = c.oid and g.tgname = 'audit_change' and not g.tgisinternal)
       and exists (select 1 from pg_attribute a
