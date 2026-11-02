@@ -16,7 +16,7 @@
 -- inventory): the guards live on them, and the file ends with a
 -- rollback, so nothing persists.
 begin;
-select plan(65);
+select plan(78);
 
 create schema t45;
 
@@ -100,17 +100,17 @@ insert into accounting.account
   (id, tenant_id, name, account_code, account_name, root_type, is_group,
    owner_id, created_by, modified_by)
   values ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0',
-    '11111111-1111-1111-1111-111111111111', 'ACC-T42-G', 'T42-G', 'Group', 'Asset', true,
+    '11111111-1111-1111-1111-111111111111', 'ACC-T45-G', 'T45-G', 'Group', 'Asset', true,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
   ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1',
-    '11111111-1111-1111-1111-111111111111', 'ACC-T42-C', 'T42-C', 'Cash', 'Asset', false,
+    '11111111-1111-1111-1111-111111111111', 'ACC-T45-C', 'T45-C', 'Cash', 'Asset', false,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
   ('a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2',
-    '11111111-1111-1111-1111-111111111111', 'ACC-T42-I', 'T42-I', 'Income', 'Income', false,
+    '11111111-1111-1111-1111-111111111111', 'ACC-T45-I', 'T45-I', 'Income', 'Income', false,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
@@ -127,7 +127,7 @@ insert into accounting.fiscal_year
   (id, tenant_id, name, year_name, start_date, end_date,
    owner_id, created_by, modified_by)
   values ('f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0',
-    '11111111-1111-1111-1111-111111111111', 'FY-T42', 'FY-T42',
+    '11111111-1111-1111-1111-111111111111', 'FY-T45', 'FY-T45',
     '2026-01-01', '2026-12-31',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
@@ -136,7 +136,7 @@ select throws_ok(
   $$insert into accounting.fiscal_year
      (tenant_id, name, year_name, start_date, end_date,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'FY-T42-CLASH', 'FY-T42-CLASH',
+     values ('11111111-1111-1111-1111-111111111111', 'FY-T45-CLASH', 'FY-T45-CLASH',
        '2026-06-01', '2027-05-31',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
@@ -147,13 +147,13 @@ insert into accounting.fiscal_period
   (id, tenant_id, name, fiscal_year, period_name, start_date, end_date, is_closed,
    owner_id, created_by, modified_by)
   values ('c10c10c1-0c10-0c10-0c10-0c100c100c10',
-    '11111111-1111-1111-1111-111111111111', 'P-T42-OPEN',
+    '11111111-1111-1111-1111-111111111111', 'P-T45-OPEN',
     'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0', '2026-02', '2026-02-01', '2026-02-28', false,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
   ('c10c10c1-0c10-0c10-0c10-0c100c100c20',
-    '11111111-1111-1111-1111-111111111111', 'P-T42-SHUT',
+    '11111111-1111-1111-1111-111111111111', 'P-T45-SHUT',
     'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0', '2026-01', '2026-01-01', '2026-01-31', true,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
@@ -170,7 +170,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-G',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-G',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0a0', '2026-02-10', 10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b0',
        '11111111-1111-1111-1111-111111111111',
@@ -181,7 +181,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-SHUT',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-SHUT',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-01-10', 10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b1',
        '11111111-1111-1111-1111-111111111111',
@@ -195,7 +195,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-BOTH',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-BOTH',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 10, 10,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b2',
        '11111111-1111-1111-1111-111111111111',
@@ -206,7 +206,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-NEG',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-NEG',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0b3',
        '11111111-1111-1111-1111-111111111111',
@@ -220,13 +220,13 @@ savepoint t45_balanced;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
-  values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-OK1',
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-OK1',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0c0',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
-  ('11111111-1111-1111-1111-111111111111', 'GLE-T42-OK2',
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-OK2',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-02-10', 0, 100,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0c0',
     '11111111-1111-1111-1111-111111111111',
@@ -245,7 +245,7 @@ savepoint t45_partial;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
-  values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-HALF',
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-HALF',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0d0',
     '11111111-1111-1111-1111-111111111111',
@@ -264,13 +264,13 @@ savepoint t45_unbalanced;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
-  values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-U1',
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-U1',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0e0',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
-  ('11111111-1111-1111-1111-111111111111', 'GLE-T42-U2',
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-U2',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-02-10', 0, 90,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0e0',
     '11111111-1111-1111-1111-111111111111',
@@ -288,23 +288,23 @@ rollback to savepoint t45_unbalanced;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
-  values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-FROZEN',
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FROZEN',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0f0',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
-  ('11111111-1111-1111-1111-111111111111', 'GLE-T42-FROZEN2',
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FROZEN2',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-02-10', 0, 100,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b0f0',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
 select throws_ok(
-  $$update accounting.gl_entry set debit = 5 where name = 'GLE-T42-FROZEN'$$,
+  $$update accounting.gl_entry set debit = 5 where name = 'GLE-T45-FROZEN'$$,
   'P0001'::char(5), null::text, 'engine role cannot update ledger rows');
 select throws_ok(
-  $$delete from accounting.gl_entry where name = 'GLE-T42-FROZEN'$$,
+  $$delete from accounting.gl_entry where name = 'GLE-T45-FROZEN'$$,
   'P0001'::char(5), null::text, 'engine role cannot delete ledger rows');
 
 -- Finiteness: NaN and infinities are refused on every money column of
@@ -313,7 +313,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-NAN',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-NAN',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 'NaN', 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b101',
        '11111111-1111-1111-1111-111111111111',
@@ -324,7 +324,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-INF',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-INF',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 'Infinity', 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b102',
        '11111111-1111-1111-1111-111111111111',
@@ -336,7 +336,7 @@ select throws_ok(
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       transaction_amount, exchange_rate,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-NINF',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-NINF',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b103',
        '-Infinity', 1,
@@ -348,7 +348,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-HUGE',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-HUGE',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10',
        100000000000000000000, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b104',
@@ -359,7 +359,7 @@ select throws_ok(
 insert into accounting.journal_entry
   (id, tenant_id, name, posting_date, owner_id, created_by, modified_by)
   values ('b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b105',
-    '11111111-1111-1111-1111-111111111111', 'JV-T42-DRAFT', '2026-02-10',
+    '11111111-1111-1111-1111-111111111111', 'JV-T45-DRAFT', '2026-02-10',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
@@ -377,7 +377,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       is_reversal, owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-FAKE-REV',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FAKE-REV',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b106', true,
        '11111111-1111-1111-1111-111111111111',
@@ -388,7 +388,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       is_reversal, reversal_of, owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-FORGED-REV',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FORGED-REV',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b107', true,
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1',
@@ -400,7 +400,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       is_reversal, reversal_of, owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-SHUT-REV',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-SHUT-REV',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-01-10', -10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b108', true,
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1',
@@ -416,7 +416,7 @@ select throws_ok(
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       transaction_currency, transaction_amount, exchange_rate,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-FX',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FX',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b109',
        'EUR', 1000, 0.9,
@@ -447,7 +447,7 @@ select throws_ok(
   $$insert into accounting.fiscal_year
      (tenant_id, name, year_name, start_date, end_date,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'FY-T42-BAD', 'FY-T42-BAD',
+     values ('11111111-1111-1111-1111-111111111111', 'FY-T45-BAD', 'FY-T45-BAD',
        '2026-12-31', '2026-01-01',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
@@ -457,7 +457,7 @@ select throws_ok(
   $$insert into accounting.fiscal_year
      (tenant_id, name, year_name, start_date, end_date,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'FY-T42-LONG', 'FY-T42-LONG',
+     values ('11111111-1111-1111-1111-111111111111', 'FY-T45-LONG', 'FY-T45-LONG',
        '2026-01-01', '2126-01-01',
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111',
@@ -470,7 +470,7 @@ insert into accounting.journal_entry
   (id, tenant_id, name, posting_date, fiscal_year, is_closing_entry,
    owner_id, created_by, modified_by)
   values ('b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b200',
-    '11111111-1111-1111-1111-111111111111', 'JV-T42-CLOSE', '2026-12-31',
+    '11111111-1111-1111-1111-111111111111', 'JV-T45-CLOSE', '2026-12-31',
     'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0', true,
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
@@ -479,7 +479,7 @@ select throws_ok(
   $$insert into accounting.gl_entry
      (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
       owner_id, created_by, modified_by)
-     values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-CLOSE-OFF',
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-CLOSE-OFF',
        'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-01-10', 10, 0,
        'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b200',
        '11111111-1111-1111-1111-111111111111',
@@ -490,13 +490,13 @@ savepoint t45_closing;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
-  values ('11111111-1111-1111-1111-111111111111', 'GLE-T42-CLOSE-OK1',
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-CLOSE-OK1',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-12-31', 10, 0,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b200',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111'),
-  ('11111111-1111-1111-1111-111111111111', 'GLE-T42-CLOSE-OK2',
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-CLOSE-OK2',
     'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-12-31', 0, 10,
     'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b200',
     '11111111-1111-1111-1111-111111111111',
@@ -511,7 +511,7 @@ select lives_ok(
 rollback to savepoint t45_closing;
 
 -- A posted account cannot be deleted or reshaped, whatever the role.
--- (Posted here: the balanced FROZEN voucher debited T42-C above.)
+-- (Posted here: the balanced FROZEN voucher debited T45-C above.)
 select throws_ok(
   $$delete from accounting.account
      where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1'$$,
@@ -529,7 +529,163 @@ select throws_ok(
      where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2'$$,
   'P0001'::char(5), null::text, 'account cannot parent under a leaf');
 
--- Tenant isolation: the other tenant sees none of this tenant's rows.
+-- A valid reversal of a February voucher AFTER February is closed must
+-- be refused at the DB level (not a forged `reversal_of`: the linkage
+-- check would fire first and mask the period check).
+savepoint t45_rev_closed;
+insert into accounting.gl_entry
+  (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+   owner_id, created_by, modified_by)
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RC1',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a0',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111'),
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RC2',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-02-10', 0, 100,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a0',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+update accounting.fiscal_period set is_closed = true
+  where id = 'c10c10c1-0c10-0c10-0c10-0c100c100c10';
+select throws_ok(
+  $$insert into accounting.gl_entry
+     (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+      is_reversal, reversal_of, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RC-REV',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -100, 0,
+       'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a0', true,
+       (select id from accounting.gl_entry where name = 'GLE-T45-RC1'),
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), null::text, 'valid reversal into a closed period refused');
+rollback to savepoint t45_rev_closed;
+
+-- A reversal whose amount differs from its original is refused.
+savepoint t45_rev_amount;
+insert into accounting.gl_entry
+  (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+   owner_id, created_by, modified_by)
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RA1',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a1',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$insert into accounting.gl_entry
+     (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+      is_reversal, reversal_of, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RA-REV',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -5, 0,
+       'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a1', true,
+       (select id from accounting.gl_entry where name = 'GLE-T45-RA1'),
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), null::text, 'reversal with a different amount refused');
+rollback to savepoint t45_rev_amount;
+
+-- A reversal pointing at another voucher's row is refused.
+savepoint t45_rev_voucher;
+insert into accounting.gl_entry
+  (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+   owner_id, created_by, modified_by)
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RV1',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100, 0,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a2',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$insert into accounting.gl_entry
+     (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+      is_reversal, reversal_of, owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-RV-REV',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', -100, 0,
+       'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a3', true,
+       (select id from accounting.gl_entry where name = 'GLE-T45-RV1'),
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), null::text, 'reversal pointing at another voucher refused');
+rollback to savepoint t45_rev_voucher;
+
+-- A closed fiscal year with no periods refuses postings.
+savepoint t45_closed_year;
+insert into accounting.fiscal_year
+  (id, tenant_id, name, year_name, start_date, end_date, is_closed,
+   owner_id, created_by, modified_by)
+  values ('f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f1',
+    '11111111-1111-1111-1111-111111111111', 'FY-T45-SHUT', 'FY-T45-SHUT',
+    '2030-01-01', '2030-12-31', true,
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$insert into accounting.gl_entry
+     (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+      owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-CY',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2030-05-10', 10, 0,
+       'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a4',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), null::text, 'posting into a closed fiscal year refused');
+rollback to savepoint t45_closed_year;
+
+-- A sub-cent imbalance cannot commit (whole-unit deltas would mask a
+-- 2-decimal rounding of the balance check).
+savepoint t45_subcent;
+insert into accounting.gl_entry
+  (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+   owner_id, created_by, modified_by)
+  values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-SC1',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 100.0000, 0,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a5',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111'),
+  ('11111111-1111-1111-1111-111111111111', 'GLE-T45-SC2',
+    'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b2', '2026-02-10', 0, 99.9999,
+    'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a5',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111',
+    '11111111-1111-1111-1111-111111111111');
+select throws_ok(
+  $$SET CONSTRAINTS accounting.gl_voucher_balanced IMMEDIATE$$,
+  'P0001'::char(5), null::text, '0.0001 imbalance refused at commit');
+select lives_ok(
+  $$SET CONSTRAINTS accounting.gl_voucher_balanced DEFERRED$$,
+  'trigger mode reset');
+rollback to savepoint t45_subcent;
+
+-- An account-currency mismatch is refused at the database level (the
+-- conversion itself is consistent here: only the account is wrong).
+savepoint t45_fx_acct;
+update accounting.account set currency = 'USD'
+  where id = 'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1';
+select throws_ok(
+  $$insert into accounting.gl_entry
+     (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
+      transaction_currency, transaction_amount, exchange_rate,
+      owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'GLE-T45-FX',
+       'a0a0a0a0-a0a0-a0a0-a0a0-a0a0a0a0a0b1', '2026-02-10', 900, 0,
+       'accounting.JournalEntry', 'b0b0b0b0-b0b0-b0b0-b0b0-b0b0b0b0b1a6',
+       'EUR', 1000, 0.9,
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  'P0001'::char(5), null::text, 'EUR leg on a USD account refused');
+rollback to savepoint t45_fx_acct;
+
+-- Tenant isolation: the other tenant sees none of this tenant's rows,
+-- on every accounting table, and cannot write rows for this tenant.
 select set_config('app.tenant_id', '22222222-2222-2222-2222-222222222222', true);
 select is(
   (select count(*) from accounting.gl_entry)::int, 0,
@@ -537,6 +693,31 @@ select is(
 select is(
   (select count(*) from accounting.account)::int, 0,
   'cross-tenant account reads stay empty');
+select is(
+  (select count(*) from accounting.journal_entry)::int, 0,
+  'cross-tenant journal reads stay empty');
+select is(
+  (select count(*) from accounting.journal_entry_line)::int, 0,
+  'cross-tenant journal line reads stay empty');
+select is(
+  (select count(*) from accounting.fiscal_year)::int, 0,
+  'cross-tenant fiscal year reads stay empty');
+select is(
+  (select count(*) from accounting.fiscal_period)::int, 0,
+  'cross-tenant fiscal period reads stay empty');
+select is(
+  (select count(*) from accounting.gl_entry_balance)::int, 0,
+  'cross-tenant balance reads stay empty');
+select throws_ok(
+  $$insert into accounting.fiscal_year
+     (tenant_id, name, year_name, start_date, end_date,
+      owner_id, created_by, modified_by)
+     values ('11111111-1111-1111-1111-111111111111', 'FY-XT', 'FY-XT',
+       '2031-01-01', '2031-12-31',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111',
+       '11111111-1111-1111-1111-111111111111')$$,
+  '42501'::char(5), null::text, 'other tenant cannot write rows for this tenant');
 reset role;
 
 select * from finish();
