@@ -59,10 +59,11 @@ select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
 -- Pin the full set of updatable columns: UPDATE must be exactly
 -- {diff}, so a future `grant update (actor, action)` fails here.
 select is(
-  (select coalesce(array_agg(distinct column_name::text order by column_name), '{}')
-     from information_schema.column_privileges
-    where grantee = 'erp_engine' and table_schema = 'audit'
-      and table_name = 'change_log' and privilege_type = 'UPDATE'),
+  (select coalesce(array_agg(privs.column_name order by privs.column_name), '{}')
+     from (select distinct column_name
+             from information_schema.column_privileges
+            where grantee = 'erp_engine' and table_schema = 'audit'
+              and table_name = 'change_log' and privilege_type = 'UPDATE') privs),
   array['diff'], 'engine UPDATE on change_log is exactly the diff column');
 select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
   'change_log carries the scrub guard');
