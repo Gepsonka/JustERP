@@ -24,6 +24,7 @@ from conftest import (
     ADMIN_DSN,
     FakeS3,
     _add_user,
+    _enable,
     app_for,
     request,
     storage_key_for,
@@ -777,6 +778,54 @@ async def test_completeness_pins(seed: dict[str, Any]) -> None:
         assert row_counts["core.role"]["rows"] >= 1
         assert {entry["table"] for entry in manifest["excluded"]} == {
             schema + "." + table for schema, table, _ in EXCLUDED_TABLES
+        }
+    finally:
+        await admin.close()
+
+
+async def test_excluded_tables_leave_no_bytes(seed: dict[str, Any]) -> None:
+    """Excluded tables never reach the archive, not even as bytes.
+
+    A webhook subscription carrying a token in ``target_url`` and a
+    secret in ``custom`` is in scope (its module is enabled), yet the
+    export must contain neither its file nor its secrets anywhere: the
+    test scans the whole archive, not just the manifest strings.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _enable(admin, tenant_a["tenant_id"], "webhooks")
+        token = "tok-SECRET-" + uuid.uuid4().hex
+        secret = "shh-SECRET-" + uuid.uuid4().hex
+        await admin.execute(
+            "INSERT INTO webhooks.webhook_subscription"
+            " (id, tenant_id, name, title, target_url, event_types, active, custom)"
+            " VALUES ($1, $2, 'WH-SECRET', 'secret sub', $3, $4::text[], true, $5::jsonb)",
+            uuid.uuid4(),
+            tenant_a["tenant_id"],
+            "https://hooks.example/x?token=" + token,
+            ["a"],
+            json.dumps({"signing_secret": secret}),
+        )
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        ran = await request(
+            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+        )
+        assert ran.status_code == 200, ran.text
+        manifest = ran.json()["manifest"]
+        assert "webhooks.WebhookSubscription" not in manifest["row_counts"]
+        zf = zipfile.ZipFile(io.BytesIO(fake.objects[manifest["file"]]))
+        names = zf.namelist()
+        assert not [name for name in names if "webhook_subscription" in name], names
+        for name in names:
+            blob = zf.read(name)
+            assert token.encode() not in blob, name
+            assert secret.encode() not in blob, name
+        assert "webhooks.webhook_subscription" in {
+            entry["table"] for entry in manifest["excluded"]
         }
     finally:
         await admin.close()

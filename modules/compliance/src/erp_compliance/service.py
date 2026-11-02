@@ -282,15 +282,18 @@ async def _export_entities(
     progress: Any,
 ) -> None:
     """Stream every enabled entity table (parents and children) into the ZIP."""
-    from erp_compliance import service as _self  # noqa: F401  # chunked iterator below
-
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
+    excluded = {(schema, table) for schema, table, _ in EXCLUDED_TABLES}
     for entity in entities:
         if await progress.cancelled():
             await progress.cancel()
             raise ExportCancelled(str(progress.job_id))
         schema, _, table = str(entity["table_name"]).partition(".")
+        if (schema, table) in excluded:
+            # Deliberately NOT exported (secrets, transient state): the
+            # manifest names the exclusion with its reason instead.
+            continue
         arcname = common.zip_name("entities", str(entity["key"]) + ".ndjson")
         types = await common.column_types(connection, schema, table)
         stats = await _write_ndjson_file(
