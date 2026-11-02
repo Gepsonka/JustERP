@@ -443,3 +443,67 @@ async def test_non_submittable_entity_rejects_submit(members: dict[str, Any]) ->
         json={"version": doc["version"]},
     )
     assert refused.status_code == 400
+
+
+async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> None:
+    """Entity meta carries the caller's lifecycle rights (issue #272).
+
+    Tenant Admin holds every right on the scratch Widget; Sales User may
+    create and write but holds no delete/submit/cancel grant; a temporary
+    submit grant makes them a submit-but-not-cancel role. Rights mirror
+    the owner-blind gate the lifecycle routes enforce, and the ETag still
+    varies with roles so a role change never serves a stale verdict.
+    """
+    admin_app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+    seller_app = _app_for(members["users"]["seller"], ("Sales User",))
+
+    admin_meta = await _request(admin_app, "GET", f"/api/v1/meta/{WIDGET}")
+    assert admin_meta.status_code == 200, admin_meta.text
+    assert admin_meta.json()["caller_rights"] == {
+        "create": True,
+        "write": True,
+        "delete": True,
+        "submit": True,
+        "cancel": True,
+    }
+
+    seller_meta = await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")
+    assert seller_meta.status_code == 200, seller_meta.text
+    assert seller_meta.json()["caller_rights"] == {
+        "create": True,
+        "write": True,
+        "delete": False,
+        "submit": False,
+        "cancel": False,
+    }
+
+    admin_etag = admin_meta.headers["etag"]
+    seller_etag = seller_meta.headers["etag"]
+    assert admin_etag != seller_etag
+
+    # A stale role's ETag never validates another role's response.
+    cross = await _request(
+        seller_app, "GET", f"/api/v1/meta/{WIDGET}", headers={"if-none-match": admin_etag}
+    )
+    assert cross.status_code == 200, cross.text
+
+    admin = await _admin_conn()
+    try:
+        await admin.execute(
+            "UPDATE meta.permission SET can_submit = TRUE WHERE entity_key = $1 AND role = $2",
+            WIDGET,
+            "Sales User",
+        )
+        try:
+            granted = await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")
+            assert granted.status_code == 200, granted.text
+            assert granted.json()["caller_rights"]["submit"] is True
+            assert granted.json()["caller_rights"]["cancel"] is False
+        finally:
+            await admin.execute(
+                "UPDATE meta.permission SET can_submit = FALSE WHERE entity_key = $1 AND role = $2",
+                WIDGET,
+                "Sales User",
+            )
+    finally:
+        await admin.close()

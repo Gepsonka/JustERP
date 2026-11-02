@@ -385,6 +385,11 @@ async def amend_document(
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     assert row is not None
     amended_id = UUID(str(row["id"]))
+    # after_insert hooks resolve their document through the context (or
+    # the in-memory name, like creates do): stamp both before dispatching,
+    # or hooks such as the sales totals recalculation fail with a 500.
+    doc["name"] = amended_name
+    ctx.document_id = amended_id
     # The amendment owns its own rows: copy each table field so editing
     # the draft never touches the cancelled original's children.
     for field_name, child_key in spec.child_targets.items():
@@ -397,8 +402,6 @@ async def amend_document(
             parent_field=field_name,
         )
     await hooks.dispatch(entity_key, "after_insert", doc, ctx, controller=controller)
-    if ctx.document_id is None:
-        ctx.document_id = amended_id
     changed = {key: value for key, value in doc.items() if key in spec.writable or key == "name"}
     await _flush_hook_side_effects(
         engine,

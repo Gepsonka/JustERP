@@ -62,6 +62,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 
 | Property | Type |
 | --- | --- |
+| `caller_rights` | `object \| null` |
 | `fields` | `array[CompiledField]` |
 | `has_attachments` | `boolean` |
 | `is_child` | `boolean` |
