@@ -23,6 +23,7 @@ from uuid import UUID
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.compiled import EngineHandle
 from erp_api.resource.read import read_document
+from erp_core import errors as core_errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.permissions import require_permission
 from fastapi import APIRouter, Depends, Query
@@ -423,8 +424,6 @@ async def year_status(
         tenant_id,
     )
     if year is None:
-        from erp_core import errors as core_errors
-
         raise core_errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
     period_rows = await tx.connection.fetch(
         "SELECT id, period_name, start_date, end_date, is_closed"

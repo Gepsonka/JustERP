@@ -142,7 +142,7 @@ async function installBackend(page: Page, state: CloseState): Promise<void> {
     return json(route, 200, { items: [], next_cursor: null });
   });
   await stubEmptyActivity(page);
-  await page.route("**/api/v1/shares**", async (route) => json(route, 200, { shares: [] }));
+  await page.route("**/api/v1/shares**", async (route) => json(route, 200, []));
   await page.route(
     (url) => url.pathname === `/api/v1/accounting/years/${YEAR_ID}/status`,
     async (route) =>
@@ -204,11 +204,10 @@ test("generate, close and reopen flow through the close panel", async ({ page })
   await signIn(page);
   await page.goto(`/app/accounting.FiscalYear/${YEAR_ID}`);
 
+
   // Generate fills the empty year, then the period can close.
   await page.getByRole("button", { name: "Generate periods" }).click();
-  await expect(
-    page.getByRole("button", { name: "Close period 2026-01" }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Close period 2026-01" })).toBeVisible();
   await page.getByRole("button", { name: "Close period 2026-01" }).click();
   await page.getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByText("periods closed")).toBeVisible();

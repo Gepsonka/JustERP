@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final, Union
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
@@ -86,7 +86,7 @@ class GLVoucherLine:
 #: the optional ``transaction_currency``/``transaction_amount``/
 #: ``exchange_rate``/``party_type``/``party``/``remarks``). Mappings keep
 #: the contract import-free for modules without the accounting feature.
-VoucherLine = Union["GLVoucherLine", Mapping[str, Any]]
+VoucherLine = GLVoucherLine | Mapping[str, Any]
 
 
 @dataclass(frozen=True, slots=True)

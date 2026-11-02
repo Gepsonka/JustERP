@@ -10,9 +10,7 @@ vi.mock("@justerp/engine", async (importOriginal) => {
   };
 });
 
-const { fetchYearStatus, closePeriod, generatePeriods } = await import(
-  "../src/accountingApi.js"
-);
+const { fetchYearStatus, closePeriod, generatePeriods } = await import("../src/accountingApi.js");
 
 function stubFetch(handler: (url: string, init?: RequestInit) => unknown): void {
   vi.stubGlobal(

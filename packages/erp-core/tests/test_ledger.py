@@ -788,7 +788,7 @@ async def test_compile_rejects_dropped_dimension(
 
 EXTRA = "t99.FlowNote"
 
-_EXTRA_DEFINITION = {
+_EXTRA_DEFINITION: dict[str, Any] = {
     "entity": "FlowNote",
     "module": "t99",
     "table": "t99.flow_note",
@@ -857,9 +857,7 @@ async def extra_ledger(
 
 
 def _noted(region: str, qty: Any, memo: Any) -> LedgerEntry:
-    return LedgerEntry(
-        dimensions={"region": region}, amounts={"qty": qty}, extra={"memo": memo}
-    )
+    return LedgerEntry(dimensions={"region": region}, amounts={"qty": qty}, extra={"memo": memo})
 
 
 async def test_extra_rides_the_insert_but_not_the_cache(

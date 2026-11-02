@@ -140,7 +140,7 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
         )}
         {status !== null && (
           <div className="space-y-3">
-            <p className="flex items-center gap-2 text-sm">
+            <div className="flex items-center gap-2 text-sm">
               <StatusBadge tone={status.is_closed ? "danger" : "success"}>
                 {status.is_closed ? t("accounting.close.closed") : t("accounting.close.open")}
               </StatusBadge>
@@ -148,7 +148,7 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
                 {status.periods.filter((period) => period.is_closed).length}/{status.periods.length}{" "}
                 {t("accounting.close.periods_closed")}
               </span>
-            </p>
+            </div>
             <ul className="space-y-1">
               {status.periods.map((period) => {
                 const action: PendingAction = period.is_closed

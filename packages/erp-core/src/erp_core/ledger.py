@@ -675,16 +675,9 @@ async def reverse_entries(
                     id=UUID(str(row["id"])),
                     ledger_entity=entity_key,
                     reversal_of=UUID(str(row["reversal_of"])),
-                    dimensions={
-                        name: row[name] for name in by_key[entity_key].dimensions
-                    },
-                    amounts={
-                        name: Decimal(str(row[name]))
-                        for name in by_key[entity_key].amounts
-                    },
-                    extra={
-                        name: row[name] for name in by_key[entity_key].extra_columns
-                    },
+                    dimensions={name: row[name] for name in by_key[entity_key].dimensions},
+                    amounts={name: Decimal(str(row[name])) for name in by_key[entity_key].amounts},
+                    extra={name: row[name] for name in by_key[entity_key].extra_columns},
                 )
                 for (entity_key, _), row in existing.items()
             ),
