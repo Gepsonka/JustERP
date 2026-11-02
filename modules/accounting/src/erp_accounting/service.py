@@ -5,9 +5,10 @@ invoices and payments (issues #60/#61) post balanced vouchers through
 ``ctx.services.optional("accounting.posting")`` instead of touching the
 ledger tables themselves. Reads (trial balance, subtree balances) sit
 beside it so reports and the API share one implementation. Money stays
-:class:`~decimal.Decimal`, never float; rounding follows the currency's
-own ``decimal_places`` and ``rounding`` rule from masterdata when that
-module is enabled, half-up to 2 places otherwise.
+:class:`~decimal.Decimal`, never float; base legs carry the fixed
+ledger scale of 2, transaction amounts fit their currency's
+``decimal_places`` from masterdata when enabled (2 otherwise), and
+conversion rounds half-up at base scale.
 """
 
 from __future__ import annotations

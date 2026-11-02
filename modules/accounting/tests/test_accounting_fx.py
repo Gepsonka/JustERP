@@ -13,19 +13,13 @@ from typing import Any
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
 from erp_accounting.rules import currency_places
+from test_accounting_helpers import ADMIN_DSN, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
 ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
-
-
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
 
 
 async def _submit(app: Any, entry: dict[str, Any]) -> Any:
@@ -36,7 +30,7 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
     fx_tenant: dict[str, Any],
 ) -> None:
     app = app_for(fx_tenant["users"]["admin"], ("Tenant Admin",))
-    jpy_cash = await _create(
+    jpy_cash = await create_doc(
         app,
         ACCOUNT,
         {
@@ -46,10 +40,10 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
             "currency": "JPY",
         },
     )
-    income = await _create(
+    income = await create_doc(
         app, ACCOUNT, {"account_code": "J-4000", "account_name": "Sales", "root_type": "Income"}
     )
-    entry = await _create(
+    entry = await create_doc(
         app,
         ENTRY,
         {
@@ -70,7 +64,7 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
     submit = await _submit(app, entry)
     assert submit.status_code == 200, submit.text
 
-    kwd_cash = await _create(
+    kwd_cash = await create_doc(
         app,
         ACCOUNT,
         {
@@ -80,7 +74,7 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
             "currency": "KWD",
         },
     )
-    entry2 = await _create(
+    entry2 = await create_doc(
         app,
         ENTRY,
         {
@@ -102,7 +96,7 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
     assert submit2.status_code == 200, submit2.text
 
     # Unknown codes are refused once the feature is on.
-    entry3 = await _create(
+    entry3 = await create_doc(
         app,
         ENTRY,
         {

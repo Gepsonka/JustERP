@@ -2,7 +2,7 @@
 
 NaN and infinities defeat every comparison they touch, so the submit
 path refuses them with a clear 400 before the database CHECKs (proven
-in pgTAP `042`) ever fire. Amounts carry at most their currency's
+in pgTAP `045`) ever fire. Amounts carry at most their currency's
 decimal places (two by default) and stay below 1e16; anything else is
 a 400 naming the field.
 """
@@ -21,18 +21,19 @@ ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> Any:
+async def _post_raw(app: Any, entity: str, values: dict[str, Any]) -> Any:
+    """POST without asserting: finiteness can refuse at create or submit."""
     return await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
 
 
 async def _seed_pair(app: Any, prefix: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    cash = await _create(
+    cash = await _post_raw(
         app,
         ACCOUNT,
         {"account_code": f"{prefix}-1000", "account_name": "Cash", "root_type": "Asset"},
     )
     assert cash.status_code == 201, cash.text
-    income = await _create(
+    income = await _post_raw(
         app,
         ACCOUNT,
         {"account_code": f"{prefix}-4000", "account_name": "Sales", "root_type": "Income"},
@@ -44,7 +45,7 @@ async def _seed_pair(app: Any, prefix: str) -> tuple[dict[str, Any], dict[str, A
 async def _refused(
     app: Any, cash: dict[str, Any], income: dict[str, Any], leg: dict[str, Any]
 ) -> None:
-    entry = await _create(
+    entry = await _post_raw(
         app,
         ENTRY,
         {
@@ -72,9 +73,12 @@ async def test_non_finite_and_imprecise_amounts_are_refused(
         {"debit": "Infinity", "credit": "0"},
         {"debit": "-Infinity", "credit": "0"},
         {"debit": "100.005", "credit": "0"},
+        {"debit": "0", "credit": "NaN"},
         {"debit": "0.000000001", "credit": "0"},
         {"debit": "10000000000000000", "credit": "0"},
         {"debit": "1e400", "credit": "0"},
+        {"debit": "abc", "credit": "0"},
+        {"debit": True, "credit": "0"},
     ):
         await _refused(app, cash, income, leg)
 
@@ -89,12 +93,14 @@ async def test_non_finite_and_imprecise_amounts_are_refused(
         await admin.close()
 
 
-async def test_four_places_post_but_five_do_not(
+async def test_scale_boundary_two_places_ok_three_refused(
     accounting_tenants: dict[str, Any],
 ) -> None:
+    # Base legs carry the fixed ledger scale of 2: 2 dp posts on either
+    # side, 3 dp is refused naming the leg.
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     cash, income = await _seed_pair(app, "P")
-    entry = await _create(
+    entry = await _post_raw(
         app,
         ENTRY,
         {
@@ -108,3 +114,38 @@ async def test_four_places_post_but_five_do_not(
     assert entry.status_code == 201, entry.text
     submit = await submit_entry(app, ENTRY, entry.json())
     assert submit.status_code == 200, submit.text
+    await _refused(app, cash, income, {"debit": "100.005", "credit": "0"})
+    await _refused(app, cash, income, {"debit": "0", "credit": "100.005"})
+    # Exchange rates carry up to 6 dp: 6 posts, 7 is refused.
+    good_rate = await _post_raw(
+        app,
+        ENTRY,
+        {
+            "posting_date": "2026-02-01",
+            "lines": [
+                {
+                    "account": cash["id"],
+                    "debit": "100",
+                    "credit": "0",
+                    "transaction_currency": "EUR",
+                    "transaction_amount": "100",
+                    "exchange_rate": "1.000001",
+                },
+                {"account": income["id"], "debit": "0", "credit": "100"},
+            ],
+        },
+    )
+    assert good_rate.status_code == 201, good_rate.text
+    assert (await submit_entry(app, ENTRY, good_rate.json())).status_code == 200
+    await _refused(
+        app,
+        cash,
+        income,
+        {
+            "debit": "100",
+            "credit": "0",
+            "transaction_currency": "EUR",
+            "transaction_amount": "100",
+            "exchange_rate": "1.0000001",
+        },
+    )

@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for, submit_entry
+from test_accounting_helpers import app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -21,20 +21,14 @@ ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_consistent_conversion_posts_and_mismatches_refuse(
     accounting_tenants: dict[str, Any],
 ) -> None:
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
-    cash = await _create(
+    cash = await create_doc(
         app, ACCOUNT, {"account_code": "M-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    eur_cash = await _create(
+    eur_cash = await create_doc(
         app,
         ACCOUNT,
         {
@@ -44,11 +38,11 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
             "currency": "EUR",
         },
     )
-    income = await _create(
+    income = await create_doc(
         app, ACCOUNT, {"account_code": "M-4000", "account_name": "Sales", "root_type": "Income"}
     )
 
-    good = await _create(
+    good = await create_doc(
         app,
         ENTRY,
         {
@@ -70,7 +64,7 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
     assert submit.status_code == 200, submit.text
 
     # 1000 EUR @ 0.9 converts to 900, not 100: refused.
-    bad_rate = await _create(
+    bad_rate = await create_doc(
         app,
         ENTRY,
         {
@@ -92,7 +86,7 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
     assert submit_bad.status_code == 400, submit_bad.text
 
     # EUR leg against a USD account: refused.
-    usd_cash = await _create(
+    usd_cash = await create_doc(
         app,
         ACCOUNT,
         {
@@ -102,7 +96,7 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
             "currency": "USD",
         },
     )
-    wrong_account = await _create(
+    wrong_account = await create_doc(
         app,
         ENTRY,
         {

@@ -14,18 +14,12 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc
 
 pytestmark = pytest.mark.db
 
 PERIOD = "accounting.FiscalPeriod"
 YEAR = "accounting.FiscalYear"
-
-
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
 
 
 async def _audit_rows(tenant_id: UUID, entity: str, document_id: str) -> list[dict[str, Any]]:
@@ -57,7 +51,7 @@ async def test_reopen_is_audit_logged_with_actor_and_diff(
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
     tenant_id = accounting_tenants["tenant_id"]
     manager_id = accounting_tenants["users"]["manager"]["user_id"]
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -92,7 +86,7 @@ async def test_reopen_is_audit_logged_with_actor_and_diff(
             manager_app, "POST", f"/api/v1/accounting/periods/{row['id']}/close"
         )
         assert done.status_code == 200, done.text
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         "accounting.Account",
         {"account_code": "A-3200", "account_name": "Retained", "root_type": "Equity"},
@@ -122,12 +116,12 @@ async def test_accounts_user_cannot_close_or_reopen(
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     user_app = app_for(accounting_tenants["users"]["accounts_user"], ("Accounts User",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         "accounting.Account",
         {"account_code": "C-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(

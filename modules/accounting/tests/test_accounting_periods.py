@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -25,17 +25,11 @@ YEAR = "accounting.FiscalYear"
 PERIOD = "accounting.FiscalPeriod"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_overlapping_years_are_refused(
     accounting_tenants: dict[str, Any],
 ) -> None:
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
-    year = await _create(
+    year = await create_doc(
         app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     assert year["year_name"] == "FY26"
@@ -46,7 +40,7 @@ async def test_overlapping_years_are_refused(
         json={"year_name": "FY26B", "start_date": "2026-06-01", "end_date": "2027-05-31"},
     )
     assert clash.status_code == 400, clash.text
-    adjacent = await _create(
+    adjacent = await create_doc(
         app, YEAR, {"year_name": "FY27", "start_date": "2027-01-01", "end_date": "2027-12-31"}
     )
     assert adjacent["year_name"] == "FY27"
@@ -57,17 +51,17 @@ async def test_periods_close_in_order_and_block_postings(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "C-1000", "account_name": "Cash", "root_type": "Asset"},
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "C-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     generated = await api_request(
@@ -100,7 +94,7 @@ async def test_periods_close_in_order_and_block_postings(
     assert closed.status_code == 200, closed.text
     assert closed.json()["is_closed"] is True
 
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -128,33 +122,33 @@ async def test_year_end_closing_posts_closing_journal(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "Y-1000", "account_name": "Cash", "root_type": "Asset"},
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "Y-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    expense = await _create(
+    expense = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "Y-5000", "account_name": "Rent", "root_type": "Expense"},
     )
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "Y-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
         manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -167,7 +161,7 @@ async def test_year_end_closing_posts_closing_journal(
     )
     submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
-    entry2 = await _create(
+    entry2 = await create_doc(
         admin_app,
         ENTRY,
         {

@@ -17,26 +17,20 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for
-from erp_accounting.service import PostingService, post_gl_voucher
+from erp_accounting.service import PostingService
 from erp_core import errors
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc
 
 pytestmark = pytest.mark.db
 
 ACCOUNT = "accounting.Account"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def _accounts(app: Any) -> tuple[str, str]:
-    cash = await _create(
+    cash = await create_doc(
         app, ACCOUNT, {"account_code": "S-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         app, ACCOUNT, {"account_code": "S-4000", "account_name": "Sales", "root_type": "Income"}
     )
     return cash["id"], income["id"]
@@ -145,7 +139,7 @@ async def test_post_voucher_account_and_period_rules(
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
     tenant_id = accounting_tenants["tenant_id"]
-    group = await _create(
+    group = await create_doc(
         admin_app,
         ACCOUNT,
         {
@@ -191,12 +185,12 @@ async def test_post_voucher_account_and_period_rules(
                 lines=_legs(cash, income, debit="10", credit="10"),
             )
 
-        cash2 = await _create(
+        cash2 = await create_doc(
             admin_app,
             ACCOUNT,
             {"account_code": "G-1100", "account_name": "Cash 2", "root_type": "Asset"},
         )
-        year = await _create(
+        year = await create_doc(
             admin_app,
             "accounting.FiscalYear",
             {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"},

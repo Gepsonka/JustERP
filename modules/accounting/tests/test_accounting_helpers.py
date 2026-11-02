@@ -116,6 +116,13 @@ async def api_request(app: FastAPI, method: str, path: str, **kwargs: Any) -> ht
         return await client.request(method, path, **kwargs)
 
 
+async def create_doc(app: FastAPI, entity: str, values: dict[str, Any]) -> dict[str, Any]:
+    """Create a document, asserting the 201 (the happy-path shorthand)."""
+    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
 async def submit_entry(app: FastAPI, entity: str, doc: dict[str, Any]) -> httpx.Response:
     """Submit a draft, carrying the version the create returned.
 

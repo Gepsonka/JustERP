@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for, submit_entry
+from test_accounting_helpers import api_request, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -22,14 +22,8 @@ BALANCE = "accounting.AccountBalance"
 LEDGER = "accounting.GLEntry"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
-    root = await _create(
+    root = await create_doc(
         app,
         ACCOUNT,
         {
@@ -39,7 +33,7 @@ async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
             "is_group": True,
         },
     )
-    cash = await _create(
+    cash = await create_doc(
         app,
         ACCOUNT,
         {
@@ -50,7 +44,7 @@ async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
             "account_type": "cash",
         },
     )
-    bank = await _create(
+    bank = await create_doc(
         app,
         ACCOUNT,
         {
@@ -61,14 +55,14 @@ async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
             "account_type": "bank",
         },
     )
-    income = await _create(
+    income = await create_doc(
         app, ACCOUNT, {"account_code": "B-4000", "account_name": "Sales", "root_type": "Income"}
     )
     return {"root": root, "cash": cash, "bank": bank, "income": income}
 
 
 async def _post(app: Any, lines: list[dict[str, Any]], posting_date: str = "2026-02-01") -> None:
-    entry = await _create(app, ENTRY, {"posting_date": posting_date, "lines": lines})
+    entry = await create_doc(app, ENTRY, {"posting_date": posting_date, "lines": lines})
     submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
@@ -196,7 +190,7 @@ async def test_accounts_user_cannot_close_but_manager_can(
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
     chart = await _seed_chart(admin_app)
 
-    entry = await _create(
+    entry = await create_doc(
         user_app,
         ENTRY,
         {
@@ -210,7 +204,7 @@ async def test_accounts_user_cannot_close_but_manager_can(
     submit = await submit_entry(user_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
-    year = await _create(
+    year = await create_doc(
         admin_app,
         "accounting.FiscalYear",
         {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"},

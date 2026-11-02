@@ -17,7 +17,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
+from test_accounting_helpers import (
+    ADMIN_DSN,
+    api_request,
+    app_for,
+    cancel_entry,
+    create_doc,
+    submit_entry,
+)
 
 pytestmark = pytest.mark.db
 
@@ -27,12 +34,6 @@ LEDGER = "accounting.GLEntry"
 BALANCE = "accounting.AccountBalance"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def _seed_account(app: Any, code: str, **overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {
         "account_code": code,
@@ -40,13 +41,13 @@ async def _seed_account(app: Any, code: str, **overrides: Any) -> dict[str, Any]
         "root_type": "Asset",
     }
     values.update(overrides)
-    return await _create(app, ACCOUNT, values)
+    return await create_doc(app, ACCOUNT, values)
 
 
 async def _seed_entry(app: Any, lines: list[dict[str, Any]], **overrides: Any) -> dict[str, Any]:
     values: dict[str, Any] = {"posting_date": "2026-02-01", "lines": lines}
     values.update(overrides)
-    return await _create(app, ENTRY, values)
+    return await create_doc(app, ENTRY, values)
 
 
 async def _ledger_rows(tenant_id: UUID, entry_id: str | None = None) -> list[Any]:

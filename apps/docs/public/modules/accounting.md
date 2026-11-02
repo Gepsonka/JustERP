@@ -70,17 +70,18 @@ later release.)
 Money is stored as exact decimals, never floats — `NaN` and infinities
 are refused at the door and by the database — and amounts travel
 through the API as plain fixed-point strings (never exponent
-notation). Legs stay below 1e16 with at most 4 decimals; tighter, each
-amount fits its currency's own decimal places from Master data when
-that module is enabled (2 otherwise). A line in a foreign currency
-carries its amount and rate alongside the base leg, must convert to it
-within one smallest unit, and must match the account's currency when
-the account names one. Rounding follows the currency's own decimal
-places and rounding rule (`half_up` to 2 places otherwise).
+notation). Base legs carry the fixed ledger scale of 2 decimals;
+transaction amounts fit their own currency's places from Master data
+when that module is enabled (2 otherwise); everything stays below 1e16
+(the database holds the outer bound of 4 decimals). A line in a
+foreign currency carries its amount and rate alongside the base leg,
+must convert to it within one base unit (converted half-up at base
+scale), and must match the account's currency when the account names
+one.
 
 ## Closing
 
-Periods close in calendar order — every earlier period of the year
+Periods close in calendar order across the whole tenant — every earlier period
 closes first — and postings dated in a closed period are refused (the
 database enforces it, not just the app). Closing a fiscal year posts one
 closing Journal Entry (every Income and Expense balance to zero, offset

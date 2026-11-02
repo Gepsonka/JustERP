@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for, submit_entry
+from test_accounting_helpers import api_request, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -22,32 +22,26 @@ YEAR = "accounting.FiscalYear"
 PERIOD = "accounting.FiscalPeriod"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_predated_entries_close_by_date(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "W-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "W-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "W-3200", "account_name": "Retained", "root_type": "Equity"},
     )
     # Posted before any fiscal year exists: the year link stays NULL.
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -61,7 +55,7 @@ async def test_predated_entries_close_by_date(
     submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -100,18 +94,18 @@ async def test_posting_outside_every_year_is_refused(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "N-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "N-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    await _create(
+    await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -132,25 +126,25 @@ async def test_loss_year_debits_retained_earnings(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "E-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "E-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    expense = await _create(
+    expense = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "E-5000", "account_name": "Rent", "root_type": "Expense"},
     )
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "E-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -162,7 +156,7 @@ async def test_loss_year_debits_retained_earnings(
         },
     )
     assert (await submit_entry(admin_app, ENTRY, entry)).status_code == 200
-    entry2 = await _create(
+    entry2 = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -174,7 +168,7 @@ async def test_loss_year_debits_retained_earnings(
         },
     )
     assert (await submit_entry(admin_app, ENTRY, entry2)).status_code == 200
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(

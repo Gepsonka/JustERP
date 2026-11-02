@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for
+from test_accounting_helpers import api_request, app_for, create_doc
 
 pytestmark = pytest.mark.db
 
@@ -20,26 +20,20 @@ ENTRY = "accounting.JournalEntry"
 YEAR = "accounting.FiscalYear"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_other_tenant_ids_stay_isolated(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     other_app = app_for(accounting_tenants["other"], ("Tenant Admin",))
-    foreign_account = await _create(
+    foreign_account = await create_doc(
         other_app,
         ACCOUNT,
         {"account_code": "X-1000", "account_name": "Foreign", "root_type": "Asset"},
     )
-    own_cash = await _create(
+    own_cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "X-1100", "account_name": "Cash", "root_type": "Asset"}
     )
-    foreign_year = await _create(
+    foreign_year = await create_doc(
         other_app,
         YEAR,
         {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"},

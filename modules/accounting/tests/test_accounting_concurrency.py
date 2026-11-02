@@ -16,7 +16,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -28,12 +28,6 @@ PERIOD = "accounting.FiscalPeriod"
 START = "START TRANSACTION"
 COMMIT = "COMMIT"
 ROLLBACK = "ROLLBACK"
-
-
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
 
 
 async def _wait_for_lock(admin: asyncpg.Connection, pid: int, timeout: float = 10.0) -> None:
@@ -105,20 +99,20 @@ async def test_overlapping_years_serialize_and_fail(
 
 
 async def _seed_closable_year(app: Any, manager_app: Any) -> dict[str, Any]:
-    cash = await _create(
+    cash = await create_doc(
         app, ACCOUNT, {"account_code": "Q-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         app,
         ACCOUNT,
         {"account_code": "Q-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    retained = await _create(
+    retained = await create_doc(
         app,
         ACCOUNT,
         {"account_code": "Q-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    entry = await _create(
+    entry = await create_doc(
         app,
         ENTRY,
         {
@@ -131,7 +125,7 @@ async def _seed_closable_year(app: Any, manager_app: Any) -> dict[str, Any]:
     )
     submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
-    year = await _create(
+    year = await create_doc(
         app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -249,8 +243,7 @@ async def test_concurrent_period_close_and_reopen(
     """Two simultaneous closes agree; close+reopen ends in a valid state."""
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    tenant_id = accounting_tenants["tenant_id"]
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -296,15 +289,15 @@ async def test_posting_and_close_block_each_other(
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
     tenant_id = accounting_tenants["tenant_id"]
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "L-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "L-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(

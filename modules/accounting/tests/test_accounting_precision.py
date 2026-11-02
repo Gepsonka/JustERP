@@ -11,8 +11,8 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for, submit_entry
 from erp_accounting.api import _fmt
+from test_accounting_helpers import api_request, app_for, submit_entry
 
 pytestmark = pytest.mark.db
 

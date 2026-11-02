@@ -15,8 +15,8 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
 from erp_core.ledger import rebuild_balances
+from test_accounting_helpers import ADMIN_DSN, app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -24,24 +24,18 @@ ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_rebuild_repairs_a_corrupted_balance_cache(
     accounting_tenants: dict[str, Any],
 ) -> None:
     app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     tenant_id = accounting_tenants["tenant_id"]
-    cash = await _create(
+    cash = await create_doc(
         app, ACCOUNT, {"account_code": "RB-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         app, ACCOUNT, {"account_code": "RB-4000", "account_name": "Sales", "root_type": "Income"}
     )
-    entry = await _create(
+    entry = await create_doc(
         app,
         ENTRY,
         {

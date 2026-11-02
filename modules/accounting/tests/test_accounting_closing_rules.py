@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from test_accounting_helpers import api_request, app_for, patch_doc, submit_entry
+from test_accounting_helpers import api_request, app_for, create_doc, patch_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -24,18 +24,12 @@ YEAR = "accounting.FiscalYear"
 PERIOD = "accounting.FiscalPeriod"
 
 
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
-
-
 async def test_period_state_changes_only_through_routes(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     generated = await api_request(
@@ -94,12 +88,12 @@ async def test_year_close_needs_periods_and_order(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "O-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    year26 = await _create(
+    year26 = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     empty_close = await api_request(
@@ -109,7 +103,7 @@ async def test_year_close_needs_periods_and_order(
     )
     assert empty_close.status_code == 400, empty_close.text
 
-    year27 = await _create(
+    year27 = await create_doc(
         admin_app, YEAR, {"year_name": "FY27", "start_date": "2027-01-01", "end_date": "2027-12-31"}
     )
     await api_request(
@@ -155,15 +149,15 @@ async def test_retained_earnings_must_be_an_equity_leaf(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "R-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "R-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -176,7 +170,7 @@ async def test_retained_earnings_must_be_an_equity_leaf(
     )
     submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -203,15 +197,15 @@ async def test_closing_flag_cannot_be_set_after_posting(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "K-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "K-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -234,10 +228,10 @@ async def test_create_with_closing_flag_is_refused(
     # The live exposure is create-with-flag (a forged flag would bypass
     # the closed-period guard): read-only fields never survive a create.
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "F-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "F-4000", "account_name": "Sales", "root_type": "Income"},
@@ -263,7 +257,7 @@ async def test_year_status_route_exposes_closing_state(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(

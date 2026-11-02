@@ -15,7 +15,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from test_accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
+from test_accounting_helpers import (
+    ADMIN_DSN,
+    api_request,
+    app_for,
+    cancel_entry,
+    create_doc,
+    submit_entry,
+)
 
 pytestmark = pytest.mark.db
 
@@ -23,12 +30,6 @@ ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
 YEAR = "accounting.FiscalYear"
 PERIOD = "accounting.FiscalPeriod"
-
-
-async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
-    response = await api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
-    assert response.status_code == 201, response.text
-    return response.json()
 
 
 async def _net(tenant_id: UUID, account_id: str) -> Decimal:
@@ -53,22 +54,22 @@ async def test_cancel_into_closed_period_is_refused(
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
     tenant_id = accounting_tenants["tenant_id"]
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "V-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "V-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     generated = await api_request(
         manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
     )
     assert generated.status_code == 200, generated.text
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -105,26 +106,41 @@ async def test_cancel_into_closed_period_is_refused(
     assert cancel2.status_code == 200, cancel2.text
     assert await _net(tenant_id, cash["id"]) == Decimal(0)
 
+    fresh = await create_doc(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-02-01",
+            "lines": [
+                {"account": cash["id"], "debit": "20", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "20"},
+            ],
+        },
+    )
+    resubmit = await submit_entry(admin_app, ENTRY, fresh)
+    assert resubmit.status_code == 200, resubmit.text
+    assert await _net(tenant_id, cash["id"]) == Decimal(20)
+
 
 async def test_cancel_closing_journal_needs_reopen_first(
     accounting_tenants: dict[str, Any],
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "W-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "W-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    retained = await _create(
+    retained = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "W-3200", "account_name": "Retained", "root_type": "Equity"},
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
@@ -137,7 +153,7 @@ async def test_cancel_closing_journal_needs_reopen_first(
     )
     submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
-    year = await _create(
+    year = await create_doc(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
     )
     await api_request(
@@ -187,15 +203,15 @@ async def test_cancel_after_disabling_an_account_still_reverses(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     tenant_id = accounting_tenants["tenant_id"]
-    cash = await _create(
+    cash = await create_doc(
         admin_app, ACCOUNT, {"account_code": "D-1000", "account_name": "Cash", "root_type": "Asset"}
     )
-    income = await _create(
+    income = await create_doc(
         admin_app,
         ACCOUNT,
         {"account_code": "D-4000", "account_name": "Sales", "root_type": "Income"},
     )
-    entry = await _create(
+    entry = await create_doc(
         admin_app,
         ENTRY,
         {
