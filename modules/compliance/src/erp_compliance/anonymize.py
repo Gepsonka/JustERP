@@ -84,6 +84,7 @@ class PersonalCustom:
 
     name: str
     nullable: bool
+    field_type: str
 
 
 @dataclass(frozen=True)
@@ -110,9 +111,10 @@ def placeholder_for(
     Returns ``(value, skipped)``. Nullable fields become NULL (which never
     collides, not even under a unique index). Non-nullable fields on a
     unique column -- or required fields whose fixed marker could collide
-    with a sibling row -- get a unique random marker per row (never
-    derived from the original, so low-entropy values cannot be
-    brute-forced back). ``skipped`` is True when the field cannot be
+    with a sibling row -- get a unique marker per row, derived from the
+    row id (deterministic, so reruns and the audit scrub reproduce it;
+    never derived from the original value, so low-entropy values cannot
+    be brute-forced back). ``skipped`` is True when the field cannot be
     replaced safely (relations that must stay non-null, virtual fields):
     the run reports those instead of breaking referential integrity.
     """
@@ -133,6 +135,9 @@ def placeholder_for(
         return REDACTED_TEXT, False
     if field_type in ("int", "decimal", "currency", "percent", "quantity"):
         if unique:
+            if field_type == "int":
+                # int4 columns cannot hold the wider marker range.
+                return int(digest[:12], 16) % 2_000_000_000, False
             return int(digest[:12], 16) % 10**12, False
         return 0, False
     if field_type == "check":
@@ -447,7 +452,9 @@ async def _personals(engine: Any, entity_key: str) -> EntityPersonals:
         if not fld.personal_data:
             continue
         if fld.storage == "custom":
-            custom.append(PersonalCustom(name=fld.name, nullable=not fld.required))
+            custom.append(
+                PersonalCustom(name=fld.name, nullable=not fld.required, field_type=fld.type)
+            )
         elif fld.type in ("table", "computed", "attachment", "image", "link", "dynamic_link"):
             # Relations must keep pointing somewhere and virtual fields
             # have no stored value: report instead of breaking integrity.
@@ -749,11 +756,14 @@ async def _execute_resolved(
                         rows_done += 1
                 # Scrub while the setting is still open: the audit guard
                 # requires it, and the trigger would reject a scrub after
-                # the reset below. Per-row markers match what was written.
+                # the reset below. Every in-scope document is scrubbed --
+                # rewritten or not -- so cleared-earlier values leave no
+                # history behind either.
+                used_by_doc = affected.get(entity_key, {})
                 scrubbed = await _scrub_audit_diffs(
                     connection,
                     tenant_id,
-                    affected.get(entity_key, {}),
+                    {doc_id: used_by_doc.get(doc_id, {}) for doc_id in ids},
                     personals,
                 )
             finally:
@@ -890,7 +900,9 @@ def _replacements(
         used[col.name] = value
     custom_sets: list[tuple[str, Any]] = []
     for custom_def in personals.custom:
-        value, _ = placeholder_for("data", nullable=custom_def.nullable, unique=False, options=None)
+        value, _ = placeholder_for(
+            custom_def.field_type, nullable=custom_def.nullable, unique=False, options=None
+        )
         if custom_doc.get(custom_def.name) is None and value is None:
             continue
         custom_sets.append((custom_def.name, value))
@@ -953,6 +965,48 @@ def _to_json(value: Any) -> common.JsonValue:
     return str(value)
 
 
+def _scrub_markers(
+    doc_id: str, personals: EntityPersonals, used: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Placeholder for every personal field of one document (rewritten or not).
+
+    Starts from the markers actually written (exact for unique per-row
+    values), then fills every other personal field deterministically, so
+    history is scrubbed even for rows that needed no UPDATE (already
+    NULL) or cleared earlier. Skipped types stay out.
+    """
+    column_names = {col.name for col in personals.columns}
+    custom_names = {custom.name for custom in personals.custom}
+    column_ph = {
+        name: _to_json(value)
+        for name, value in used.items()
+        if name in column_names and name not in custom_names
+    }
+    custom_ph = {
+        name: _to_json(value) for name, value in used.items() if name in custom_names
+    }
+    for col in personals.columns:
+        if col.name in column_ph or col.name in custom_ph:
+            continue
+        value, skip = placeholder_for(
+            col.field_type,
+            nullable=col.nullable,
+            unique=col.unique,
+            options=dict(col.options),
+            row_key=doc_id,
+        )
+        if not skip:
+            column_ph[col.name] = _to_json(value)
+    for custom_def in personals.custom:
+        if custom_def.name in custom_ph or custom_def.name in column_ph:
+            continue
+        value, _ = placeholder_for(
+            custom_def.field_type, nullable=custom_def.nullable, unique=False, options=None
+        )
+        custom_ph[custom_def.name] = _to_json(value)
+    return column_ph, custom_ph
+
+
 async def _scrub_audit_diffs(
     connection: EngineConnection,
     tenant_id: UUID,
@@ -961,16 +1015,16 @@ async def _scrub_audit_diffs(
 ) -> int:
     """Replace personal old values inside ``audit.change_log`` diffs.
 
-    ``docs`` maps each affected document to the per-field placeholders
-    actually written, so unique per-row markers scrub to their exact
-    value. Precise per-field scrubbing -- never a blind find-and-replace,
-    so unrelated values that happen to match stay untouched. Returns the
-    number of audit rows rewritten.
+    ``docs`` maps EVERY in-scope document to the per-field placeholders
+    actually written (empty when the row needed no UPDATE). Markers for
+    untouched fields resolve deterministically per row, so unique
+    per-row values scrub to their exact value and already-cleared rows
+    are scrubbed too. Precise per-field scrubbing -- never a blind
+    find-and-replace, so unrelated values that happen to match stay
+    untouched. Returns the number of audit rows rewritten.
     """
     if not docs:
         return 0
-    column_names = {col.name for col in personals.columns}
-    custom_names = {custom.name for custom in personals.custom}
     rewritten = 0
     doc_ids = list(docs.keys())
     for start in range(0, len(doc_ids), limits.SCOPE_PAGE_ROWS):
@@ -982,13 +1036,9 @@ async def _scrub_audit_diffs(
             chunk,
         )
         for row in rows:
-            used = docs.get(row["document_id"], {})
-            column_ph = {
-                name: _to_json(used[name])
-                for name in column_names
-                if name in used and name not in custom_names
-            }
-            custom_ph = {name: _to_json(used[name]) for name in custom_names if name in used}
+            column_ph, custom_ph = _scrub_markers(
+                str(row["document_id"]), personals, docs.get(row["document_id"], {})
+            )
             if not column_ph and not custom_ph:
                 continue
             try:

@@ -151,6 +151,22 @@ def test_placeholders_are_type_aware_and_non_reversible() -> None:
     # Same row id reproduces the same marker (the audit scrub relies on it).
     repeat = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
     assert repeat == first
+    # The marker never derives from the original value: brute-forcing a
+    # low-entropy original back from its marker must be impossible.
+    import hashlib as _hashlib
+
+    original = "secret@example.com"
+    marker, skipped = placeholder_for(
+        "data", nullable=False, unique=True, options=None, row_key="row-9"
+    )
+    assert skipped is False and isinstance(marker, str)
+    assert original not in marker
+    assert marker not in _hashlib.sha256(original.encode()).hexdigest()
+    # Unique int markers fit int4 columns.
+    int_marker, _ = placeholder_for(
+        "int", nullable=False, unique=True, options=None, row_key="row-9"
+    )
+    assert isinstance(int_marker, int) and int_marker < 2_000_000_000
 
 
 async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
@@ -318,6 +334,48 @@ async def test_personals_builder_covers_columns_and_custom(seed: dict[str, Any])
             custom = json.loads(custom)
         assert custom["nickname"] is None
         assert custom["other"] == "keep"
+    finally:
+        await admin.close()
+
+
+async def test_scrub_clears_history_of_previously_cleared_rows(seed: dict[str, Any]) -> None:
+    """Audit history is scrubbed even when the row needs no rewrite.
+
+    A document whose personal fields were cleared before the run (and a
+    row that never held any) keeps its originals in ``audit.change_log``
+    -- the insert diff and the ``{old: ...}`` update diff. Execute must
+    scrub every personal field of every in-scope document, rewritten or
+    not, so no original survives anywhere.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        email, phone = "cy@example.com", "+363333"
+        cleared_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-CLEARED", email, phone
+        )
+        await admin.execute(
+            "UPDATE t71.person SET email = NULL, phone = NULL WHERE id = $1", cleared_id
+        )
+        never_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO t71.person (id, tenant_id, name, full_name, status)"
+            " VALUES ($1, $2, 'PRS-NEVER', 'PRS-NEVER', 'Active')",
+            never_id,
+            tenant_a["tenant_id"],
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["status"] == "done", executed.text
+        for text in await _audit_texts(admin, cleared_id):
+            assert email not in text and phone not in text, text
+        for text in await _audit_texts(admin, never_id):
+            assert email not in text and phone not in text, text
+        # The cleared row still reads cleared; the never-held row is intact.
+        assert (await _person(admin, cleared_id))["email"] is None
+        assert (await _person(admin, never_id))["email"] is None
     finally:
         await admin.close()
 
