@@ -895,12 +895,14 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
 
 
 async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) -> None:
-    """The diff grant's second gate, exercised as the engine role.
+    """The diff grant's second gate, exercised where each check bites.
 
-    Without the anonymization setting every ``change_log`` UPDATE is
-    rejected; with it, touching anything but ``diff`` is rejected while
-    a ``diff`` rewrite succeeds. Neutering the guard (or either of its
-    checks) lets a forbidden write through and fails this test.
+    As ``erp_engine`` (the realistic path) a ``diff`` rewrite without
+    the setting is rejected and with it succeeds; the grant itself stops
+    ``actor``/``action`` writes there, so the guard's own column check
+    is proven as superuser, where grants pass and only the trigger
+    judges. Neutering the guard (or either of its checks) lets a
+    forbidden write through and fails this test.
     """
     admin = await _admin()
     try:
@@ -929,6 +931,10 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
                     )
             assert no_setting.value.sqlstate == "P0001"
             await admin.execute("SELECT set_config('app.anonymize_entity', 't71.Person', true)")
+            await admin.execute("UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"])
+            await admin.execute("RESET ROLE")
+            # Grants pass for superuser, so only the trigger judges the
+            # column check: actor/action stay rejected with the setting.
             other_action = "delete" if row["action"] != "delete" else "insert"
             with pytest.raises(asyncpg.RaiseError) as actor_write:
                 async with admin.transaction():
@@ -946,7 +952,6 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
                         other_action,
                     )
             assert action_write.value.sqlstate == "P0001"
-            await admin.execute("UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"])
     finally:
         await admin.close()
 
