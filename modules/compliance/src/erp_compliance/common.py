@@ -106,17 +106,18 @@ def sanitize_segment(value: str) -> str:
 def zip_name(*parts: str) -> str:
     """Join sanitized segments into a ZIP arcname that cannot escape.
 
-    Every segment is sanitized, then the joined name is verified: any
-    ``..`` component or leading slash raises instead of writing outside
-    the archive (explicit check, never ``assert``).
+    Hostile input is rejected up front (explicit check, never ``assert``);
+    the remainder is sanitized, so entity and attachment names can never
+    write outside the archive no matter what the metadata holds.
     """
-    cleaned = [sanitize_segment(part) for part in parts]
-    if any(part == ".." for part in cleaned):
-        raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
-    name = "/".join(cleaned)
-    if name.startswith(("/", "..")):
-        raise errors.ValidationError(f"Invalid archive path {name!r}")
-    return name
+    for part in parts:
+        if not isinstance(part, str) or not part.strip(" ._"):
+            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
+        if ".." in part.replace("\\", "/").split("/"):
+            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
+        if part.startswith(("/", "\\")):
+            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
+    return "/".join(sanitize_segment(part) for part in parts)
 
 
 def _jsonable_loose(value: Any) -> JsonValue:
