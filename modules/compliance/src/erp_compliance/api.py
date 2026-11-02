@@ -246,6 +246,7 @@ async def get_export(ctx: CurrentContext, tx: TransactionContext, job_id: UUID) 
 @router.post(
     "/exports/{job_id}/run",
     summary="Run an export job inline (Tenant Admin only)",
+    response_model=None,
     responses={
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown export (or another tenant's or colleague's)."},
@@ -325,6 +326,7 @@ def _expiry_passed(expires_at: Any) -> bool:
 @router.get(
     "/exports/{job_id}/download",
     summary="Download a finished export (Tenant Admin only)",
+    response_model=None,
     responses={
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown, expired or foreign export."},
@@ -539,6 +541,7 @@ async def preview_anonymization(
 @router.post(
     "/anonymizations/execute",
     summary="Execute a previewed anonymization (Tenant Admin only)",
+    response_model=None,
     responses={
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown run (or another tenant's or colleague's)."},

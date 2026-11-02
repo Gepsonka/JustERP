@@ -269,7 +269,10 @@ async def _side_pool() -> Any:
         resolved = EngineSettings()
         fresh = await asyncpg.create_pool(
             resolved.database_url.get_secret_value(),
-            min_size=0,
+            # min_size 1: asyncpg does not support a zero floor (two
+            # racers could share one connection); the pool itself is
+            # still created lazily on first side-channel use.
+            min_size=1,
             max_size=limits.SIDE_POOL_MAX_SIZE,
             # Same Supavisor caveat as the engine pool (see erp_core.db).
             statement_cache_size=0,
