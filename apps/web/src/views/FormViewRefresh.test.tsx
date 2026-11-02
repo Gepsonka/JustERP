@@ -295,4 +295,33 @@ describe("<FormView> refresh on same-version server moves (issue 274)", () => {
     ).not.toBeInTheDocument();
     expect(name).toHaveValue("Acme (edited)");
   });
+
+  it("raises no banner after the user's own save lands again", async () => {
+    useStaleBackend();
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
+    });
+    render(<FormView entity={ENTITY} documentId="rec-1" />, {
+      wrapper: productionWrapper(queryClient),
+    });
+
+    const name = await screen.findByLabelText(/Customer name/);
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    await user.type(name, " (saved)");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(name).toHaveValue("Acme (saved)"));
+
+    // Edit again, then let a refetch bring back exactly what the save
+    // wrote (new version, identical content): the content baseline Adopted
+    // at save time matches, so no banner may appear.
+    await user.type(name, " (more)");
+    await waitFor(() => expect(name).toHaveValue("Acme (saved) (more)"));
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(
+      screen.queryByRole("alertdialog", { name: /changed by someone else/i }),
+    ).not.toBeInTheDocument();
+    expect(name).toHaveValue("Acme (saved) (more)");
+  });
 });

@@ -195,6 +195,13 @@ export function useDocumentActions({
   // Tracks the adopted cache document (identity) for the same-version
   // refresh below; the version effect above keeps it in sync on moves.
   const lastServerDoc = useRef<Document | undefined>(doc);
+  // Content baseline of the last adopted server state (editable fields
+  // serialized in metadata order). A refetch that only repeats what an
+  // earlier adopt already applied — e.g. our own save landing again —
+  // must not raise the banner, even when the version moved.
+  const serverBaseline = useRef<string | null>(
+    doc === undefined ? null : JSON.stringify(documentValues(meta, doc)),
+  );
   // Bumped on every clean server adopt so attachment widgets rehydrate.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const userId = useSessionStore((state) => state.userId);
@@ -223,6 +230,7 @@ export function useDocumentActions({
     setRetryAction(null);
     if (doc !== undefined) {
       reset(documentValues(meta, doc));
+      serverBaseline.current = JSON.stringify(documentValues(meta, doc));
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
     }
@@ -240,11 +248,14 @@ export function useDocumentActions({
     if (settingsMode || documentId === null || doc === undefined) return;
     if (doc === lastServerDoc.current) return;
     lastServerDoc.current = doc;
+    const content = JSON.stringify(documentValues(meta, doc));
+    if (content === serverBaseline.current) return;
     if (isDirty) {
       setConflict(true);
       return;
     }
     reset(documentValues(meta, doc));
+    serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
     setRefreshNonce((nonce) => nonce + 1);
@@ -319,6 +330,12 @@ export function useDocumentActions({
     const nextVersion: unknown = saved["version"];
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
+    // NOTE: lastServerDoc intentionally still tracks the *cache* identity
+    // (not `saved`): the query cache keeps the pre-save document until the
+    // next refetch, and pointing the ref at `saved` would make this very
+    // effect immediately re-adopt the stale cache. The content baseline
+    // below is what recognizes our own save when it lands again.
+    serverBaseline.current = JSON.stringify(documentValues(meta, saved));
     setCurrentVersion(resolved);
     const nextStatus = docStatusOf(saved);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
