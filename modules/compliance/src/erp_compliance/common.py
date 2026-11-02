@@ -46,6 +46,7 @@ __all__ = [
     "fetch_child_rows",
     "link_targets",
     "paged_list",
+    "parse_custom",
     "platform_version",
     "qi",
     "row_to_json",
@@ -137,6 +138,15 @@ def _jsonable_loose(value: Any) -> JsonValue:
     if isinstance(value, dict):
         return {str(key): _jsonable_loose(item) for key, item in value.items()}
     return str(value)
+
+
+def parse_custom(value: Any) -> dict[str, Any]:
+    """Decode a ``custom`` JSONB column (str without codec, or mapping)."""
+    try:
+        parsed = json.loads(value) if isinstance(value, str) else dict(value or {})
+    except (json.JSONDecodeError, ValueError, TypeError, AttributeError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def jsonable(value: Any, pgtype: str | None) -> JsonValue:

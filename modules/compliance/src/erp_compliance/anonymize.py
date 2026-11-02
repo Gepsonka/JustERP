@@ -550,14 +550,7 @@ async def _count_preview(
                         if row[name] is not None:
                             field_counts[name] = field_counts.get(name, 0) + 1
                     if personals.custom:
-                        try:
-                            custom_doc = (
-                                json.loads(row["custom"])
-                                if isinstance(row["custom"], str)
-                                else dict(row["custom"] or {})
-                            )
-                        except (json.JSONDecodeError, ValueError, TypeError):
-                            custom_doc = {}
+                        custom_doc = common.parse_custom(row["custom"])
                         for custom in personals.custom:
                             if custom_doc.get(custom.name) is not None:
                                 field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
@@ -822,15 +815,7 @@ async def _fetch_personal_rows(
     out: list[dict[str, Any]] = []
     for row in rows:
         old_values: dict[str, Any] = {name: row[name] for name in column_names}
-        try:
-            custom_doc = (
-                json.loads(row["custom"])
-                if isinstance(row["custom"], str)
-                else dict(row["custom"] or {})
-            )
-        except (json.JSONDecodeError, ValueError, TypeError):
-            custom_doc = {}
-        old_values["_custom"] = custom_doc
+        old_values["_custom"] = common.parse_custom(row["custom"])
         out.append({"id": row["id"], "_old_values": old_values})
     return out
 
