@@ -578,7 +578,8 @@ async def test_heavy_routes_shed_load_with_503(seed: dict[str, Any]) -> None:
         for _ in range(compliance_limits.MAX_CONCURRENT_REQUESTS):
             assert compliance_api._HEAVY_REQUESTS.acquire(blocking=False)
         try:
-            assert compliance_api._HEAVY_REQUESTS.locked()
+            # The cap is really hit: one more slot is unavailable.
+            assert not compliance_api._HEAVY_REQUESTS.acquire(blocking=False)
             shed = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
             assert shed.status_code == 503, shed.text
             assert shed.headers.get("retry-after") == "5", shed.headers
