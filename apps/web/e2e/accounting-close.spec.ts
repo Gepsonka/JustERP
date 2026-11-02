@@ -204,7 +204,6 @@ test("generate, close and reopen flow through the close panel", async ({ page })
   await signIn(page);
   await page.goto(`/app/accounting.FiscalYear/${YEAR_ID}`);
 
-
   // Generate fills the empty year, then the period can close.
   await page.getByRole("button", { name: "Generate periods" }).click();
   await expect(page.getByRole("button", { name: "Close period 2026-01" })).toBeVisible();
