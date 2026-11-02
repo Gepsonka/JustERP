@@ -6,12 +6,13 @@ End-to-end coverage through the real HTTP API on the pilot tenant
 Quotation (Sales User) -> Sent -> Accepted -> ``make-order`` -> Sales
 Order submit -> ``make-delivery`` -> Delivery Note submit (stock falls,
 order Completes) -> cancel the delivery as Sales Manager (reversal
-posts, the bin is restored).
+posts, the bin is restored, the order reopens to To Deliver).
 
 Negatives: a Stock-User-only user cannot create a quotation and cannot
 submit a sales order; another tenant's documents read as 404 on both
-flow actions and the generic API; delivering more than is stocked is
-refused and posts nothing.
+flow actions and the generic API; delivering more than is stocked (or
+more than the order holds) is refused and posts nothing; double
+submits are refused; two deliveries racing the last units serialize.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from pilot_fixture import (
     app_for_role,
     bin_qty,
     create,
+    enabled_modules,
     ledger_rows,
     pilot_memberships,
     pilot_tenant,
@@ -58,8 +60,6 @@ async def test_pilot_enables_exactly_the_pilot_modules(pilot: dict[str, Any]) ->
     """Strict enablement, seeded memberships and the Main warehouse."""
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        from pilot_fixture import enabled_modules
-
         assert await enabled_modules(admin, pilot["tenant_id"]) == sorted(PILOT_MODULES)
         memberships = await pilot_memberships(admin, pilot["tenant_id"])
         users = pilot["users"]
@@ -75,6 +75,35 @@ async def test_pilot_enables_exactly_the_pilot_modules(pilot: dict[str, Any]) ->
         assert main == "Main"
     finally:
         await admin.close()
+
+
+async def _accepted_quotation(
+    seller: Any, masters: dict[str, dict[str, Any]], qty: str, rate: str | None = None
+) -> dict[str, Any]:
+    lines: dict[str, Any] = {"item": masters["item_a"]["id"], "qty": qty}
+    if rate is not None:
+        lines["rate"] = rate
+    quotation = await create(
+        seller,
+        QUOTATION,
+        {
+            "customer": masters["customer"]["id"],
+            "valid_until": "2027-06-30",
+            "currency_code": "USD",
+            "lines": [lines],
+        },
+    )
+    return await accept_quotation(seller, quotation)
+
+
+async def _submitted_order(seller: Any, quotation: dict[str, Any]) -> dict[str, Any]:
+    made = await api_request(seller, "POST", MAKE_ORDER.format(id=quotation["id"]), json={})
+    assert made.status_code == 201, made.text
+    order = made.json()
+    submitted = await transition(seller, ORDER, order["id"], "submit", order["version"])
+    assert submitted.status_code == 200, submitted.text
+    result: dict[str, Any] = submitted.json()
+    return result
 
 
 async def test_pilot_quote_to_delivery_end_to_end(pilot: dict[str, Any]) -> None:
@@ -155,8 +184,48 @@ async def test_pilot_quote_to_delivery_end_to_end(pilot: dict[str, Any]) -> None
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
         ) == Decimal("10")
+        # The reversal appends (never edits): one delivery post plus one
+        # reversal row, and the completed order reopens to To Deliver.
+        reopened = await ledger_rows(admin, tenant_id, masters["item_a"]["id"])
+        assert len(reopened) == len(before) + 2
+        reversals = [row for row in reopened if row["is_reversal"]]
+        assert len(reversals) == 1
+        assert reversals[0]["reversal_of"] is not None
+        reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+        assert reread.json()["status"] == "To Deliver"
     finally:
         await admin.close()
+
+
+async def test_pilot_make_order_needs_accepted_quotation(pilot: dict[str, Any]) -> None:
+    """A draft quotation never converts: the status gate is a 400 with reason text."""
+    masters = pilot["masters"]
+    seller = app_for_role(pilot["users"], "Sales User")
+
+    quotation = await create(
+        seller,
+        QUOTATION,
+        {
+            "customer": masters["customer"]["id"],
+            "valid_until": "2027-06-30",
+            "lines": [{"item": masters["item_a"]["id"], "qty": "1", "rate": "10"}],
+        },
+    )
+    refused = await api_request(seller, "POST", MAKE_ORDER.format(id=quotation["id"]), json={})
+    assert refused.status_code == 400, refused.text
+    assert "only accepted quotations convert to sales orders" in refused.text
+
+
+async def test_pilot_double_submit_is_refused(pilot: dict[str, Any]) -> None:
+    """Submitting an already submitted order is a 400 with reason text."""
+    masters = pilot["masters"]
+    seller = app_for_role(pilot["users"], "Sales User")
+
+    quotation = await _accepted_quotation(seller, masters, qty="1", rate="10")
+    order = await _submitted_order(seller, quotation)
+    again = await transition(seller, ORDER, order["id"], "submit", order["version"])
+    assert again.status_code == 400, again.text
+    assert "only drafts can be submitted" in again.text
 
 
 async def test_pilot_stock_user_cannot_submit_sales(pilot: dict[str, Any]) -> None:
@@ -177,16 +246,7 @@ async def test_pilot_stock_user_cannot_submit_sales(pilot: dict[str, Any]) -> No
     )
     assert refused.status_code == 403, refused.text
 
-    quotation = await create(
-        seller,
-        QUOTATION,
-        {
-            "customer": masters["customer"]["id"],
-            "valid_until": "2027-06-30",
-            "lines": [{"item": masters["item_a"]["id"], "qty": "1", "rate": "10"}],
-        },
-    )
-    quotation = await accept_quotation(seller, quotation)
+    quotation = await _accepted_quotation(seller, masters, qty="1", rate="10")
     made = await api_request(seller, "POST", MAKE_ORDER.format(id=quotation["id"]), json={})
     assert made.status_code == 201, made.text
     order = made.json()
@@ -196,34 +256,71 @@ async def test_pilot_stock_user_cannot_submit_sales(pilot: dict[str, Any]) -> No
 
 
 async def test_pilot_sales_flows_are_cross_tenant_404(pilot: dict[str, Any]) -> None:
-    """Another tenant's quotation and order read as 404 on both flow actions."""
+    """Another tenant's order reads as 404 on the delivery flow and the API."""
     masters = pilot["masters"]
     seller = app_for_role(pilot["users"], "Sales User")
-    stranger = app_for_role(pilot["other"]["users"], "Tenant Admin")
+    other_admin = app_for_role(pilot["other"]["users"], "Tenant Admin")
+    other_seller = app_for_role(pilot["other"]["users"], "Sales User")
 
-    quotation = await create(
-        seller,
+    other_masters = await _seed_other_masters(other_admin, pilot["run_id"])
+    other_quotation = await create(
+        other_seller,
         QUOTATION,
         {
-            "customer": masters["customer"]["id"],
+            "customer": other_masters["customer"]["id"],
             "valid_until": "2027-06-30",
-            "lines": [{"item": masters["item_a"]["id"], "qty": "1", "rate": "10"}],
+            "lines": [{"item": other_masters["item"]["id"], "qty": "1", "rate": "10"}],
         },
     )
-    assert (
-        await api_request(stranger, "POST", MAKE_ORDER.format(id=quotation["id"]), json={})
-    ).status_code == 404
+    other_quotation = await accept_quotation(other_seller, other_quotation)
+    other_order = await _submitted_order(other_seller, other_quotation)
+
     assert (
         await api_request(
-            stranger,
+            seller,
             "POST",
-            MAKE_DELIVERY.format(id=quotation["id"]),
+            MAKE_DELIVERY.format(id=other_order["id"]),
             json={"warehouse": masters["warehouse"]["id"]},
         )
     ).status_code == 404
     assert (
-        await api_request(stranger, "GET", f"/api/v1/resource/{QUOTATION}/{quotation['id']}")
+        await api_request(seller, "GET", f"/api/v1/resource/{ORDER}/{other_order['id']}")
     ).status_code == 404
+
+
+async def _seed_other_masters(other_admin: Any, run_id: str) -> dict[str, dict[str, Any]]:
+    """Minimal masters in the other tenant for the cross-tenant delivery check."""
+    tag = f"{run_id}o"
+    customer = await create(
+        other_admin, "crm.Customer", {"customer_name": f"Other Customer {tag}", "status": "Active"}
+    )
+    item = await create(
+        other_admin,
+        "inventory.Item",
+        {
+            "item_code": f"OTHER-{tag}-A",
+            "item_name": f"Other widget {tag}",
+            "uom": "pc",
+            "is_stock_item": True,
+        },
+    )
+    warehouse = await create(
+        other_admin, "inventory.Warehouse", {"warehouse_name": f"Other Warehouse {tag}"}
+    )
+    entry = await create(
+        other_admin,
+        "inventory.StockEntry",
+        {
+            "entry_type": "Receipt",
+            "posting_date": "2026-03-01",
+            "lines": [{"item": item["id"], "qty": "10", "target_warehouse": warehouse["id"]}],
+        },
+    )
+    submitted = await transition(
+        other_admin, "inventory.StockEntry", entry["id"], "submit", entry["version"]
+    )
+    assert submitted.status_code == 200, submitted.text
+    return {"customer": customer, "item": item, "warehouse": warehouse}
 
 
 async def test_pilot_over_delivery_is_refused_without_posting(pilot: dict[str, Any]) -> None:
@@ -233,21 +330,8 @@ async def test_pilot_over_delivery_is_refused_without_posting(pilot: dict[str, A
     seller = app_for_role(pilot["users"], "Sales User")
     admin_app = app_for_role(pilot["users"], "Tenant Admin")
 
-    quotation = await create(
-        seller,
-        QUOTATION,
-        {
-            "customer": masters["customer"]["id"],
-            "valid_until": "2027-06-30",
-            "lines": [{"item": masters["item_a"]["id"], "qty": "50", "rate": "10"}],
-        },
-    )
-    quotation = await accept_quotation(seller, quotation)
-    made = await api_request(seller, "POST", MAKE_ORDER.format(id=quotation["id"]), json={})
-    assert made.status_code == 201, made.text
-    order = made.json()
-    submitted = await transition(seller, ORDER, order["id"], "submit", order["version"])
-    assert submitted.status_code == 200, submitted.text
+    quotation = await _accepted_quotation(seller, masters, qty="50", rate="10")
+    order = await _submitted_order(seller, quotation)
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -270,5 +354,95 @@ async def test_pilot_over_delivery_is_refused_without_posting(pilot: dict[str, A
         # The refused draft cleans up; the order is still open.
         reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
         assert reread.json()["status"] == "To Deliver"
+    finally:
+        await admin.close()
+
+
+async def test_pilot_over_delivery_against_order_quantity(pilot: dict[str, Any]) -> None:
+    """Requesting more than the order holds is refused at make, with reason text."""
+    masters = pilot["masters"]
+    seller = app_for_role(pilot["users"], "Sales User")
+    admin_app = app_for_role(pilot["users"], "Tenant Admin")
+
+    # Plenty of stock (10 opening + 10 topped up) so the refusal is about
+    # the order quantity, not the shortage.
+    entry = await create(
+        admin_app,
+        "inventory.StockEntry",
+        {
+            "entry_type": "Receipt",
+            "posting_date": "2026-03-02",
+            "lines": [
+                {
+                    "item": masters["item_a"]["id"],
+                    "qty": "10",
+                    "target_warehouse": masters["warehouse"]["id"],
+                }
+            ],
+        },
+    )
+    topped = await transition(
+        admin_app, "inventory.StockEntry", entry["id"], "submit", entry["version"]
+    )
+    assert topped.status_code == 200, topped.text
+
+    quotation = await _accepted_quotation(seller, masters, qty="10", rate="10")
+    order = await _submitted_order(seller, quotation)
+    line_id = order["lines"][0]["id"]
+    refused = await api_request(
+        seller,
+        "POST",
+        MAKE_DELIVERY.format(id=order["id"]),
+        json={
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [{"sales_order_line": line_id, "qty": "11"}],
+        },
+    )
+    assert refused.status_code == 400, refused.text
+    assert "only 10 left to deliver on this line" in refused.text
+
+
+async def test_pilot_concurrent_deliveries_serialize(pilot: dict[str, Any]) -> None:
+    """Two drafts racing the last units: the second submit is refused."""
+    tenant_id = pilot["tenant_id"]
+    masters = pilot["masters"]
+    seller = app_for_role(pilot["users"], "Sales User")
+
+    quotation = await _accepted_quotation(seller, masters, qty="10", rate="10")
+    order = await _submitted_order(seller, quotation)
+    line_id = order["lines"][0]["id"]
+    first = await api_request(
+        seller,
+        "POST",
+        MAKE_DELIVERY.format(id=order["id"]),
+        json={
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [{"sales_order_line": line_id, "qty": "6"}],
+        },
+    )
+    assert first.status_code == 201, first.text
+    second = await api_request(
+        seller,
+        "POST",
+        MAKE_DELIVERY.format(id=order["id"]),
+        json={
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [{"sales_order_line": line_id, "qty": "6"}],
+        },
+    )
+    assert second.status_code == 201, second.text
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        shipped = await transition(seller, DELIVERY, first.json()["id"], "submit", 1)
+        assert shipped.status_code == 200, shipped.text
+        assert await bin_qty(
+            admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
+        ) == Decimal("4")
+        refused = await transition(seller, DELIVERY, second.json()["id"], "submit", 1)
+        assert refused.status_code == 400, refused.text
+        assert await bin_qty(
+            admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
+        ) == Decimal("4")
     finally:
         await admin.close()

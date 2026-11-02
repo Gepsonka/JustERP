@@ -1,4 +1,4 @@
-"""Empty-body semantics for 204/304 (issue #58 review item 3).
+"""Empty-body semantics for 204/304 (issue #58 review).
 
 `JSONResponse(status_code=204, content=None)` and its 304 twin render
 the JSON body `"null"` (4 bytes) on statuses that must carry no body.
@@ -6,8 +6,8 @@ Under uvicorn/httptools that mismatch surfaces as ~100
 `RuntimeError: Response content longer than Content-Length` tracebacks
 per live-stack run (Starlette sets Content-Length for `"null"` while
 the server must send nothing for 204/304). The API layer now returns
-bare `Response` for both, and this suite pins the empty body through
-the real HTTP API.
+bare `Response` for all eleven such handlers, and this suite pins the
+empty body through the real HTTP API.
 """
 
 from __future__ import annotations
@@ -32,6 +32,27 @@ ADMIN_DSN = os.environ.get(
 )
 
 pytestmark = pytest.mark.db
+
+#: Every 204 handler the fix touched: (label, POST path, POST body, id getter, DELETE path).
+DELETES: tuple[tuple[str, str, dict[str, Any], str], ...] = (
+    ("role", "/api/v1/access/roles", {"name": "CustomEmpty"}, "id"),
+    ("role-profile", "/api/v1/access/role-profiles", {"name": "EmptyProfile"}, "id"),
+    (
+        "module-profile",
+        "/api/v1/access/module-profiles",
+        {"name": "EmptyModuleProfile", "blocked_modules": []},
+        "id",
+    ),
+)
+
+#: Every conditional-GET 304 handler the fix touched.
+ETAG_PATHS: tuple[str, ...] = (
+    "/api/v1/meta/features",
+    "/api/v1/meta/navigation",
+    "/api/v1/meta/strings",
+    "/api/v1/openapi.json",
+    "/api/v1/meta/frontend-modules",
+)
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
@@ -114,24 +135,62 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
         return await client.request(method, path, **kwargs)
 
 
-async def test_delete_returns_empty_204(seed: dict[str, Any]) -> None:
-    """DELETE role answers 204 with no body (was `"null"` before the fix)."""
+async def test_deletes_answer_empty_204(seed: dict[str, Any]) -> None:
+    """All six DELETE handlers answer 204 with no body (was `"null"`)."""
     app = _app_for(seed["member"])
-    created = await _request(app, "POST", "/api/v1/access/roles", json={"name": "CustomEmpty"})
-    assert created.status_code == 201, created.text
-    role_id = created.json()["id"]
-    deleted = await _request(app, "DELETE", f"/api/v1/access/roles/{role_id}")
-    assert deleted.status_code == 204, deleted.text
-    assert deleted.content == b"", deleted.content
+    user_id = str(seed["member"]["user_id"])
+    for label, post_path, body, id_key in DELETES:
+        created = await _request(app, "POST", post_path, json=body)
+        assert created.status_code == 201, f"{label}: {created.text}"
+        resource_id = created.json()[id_key]
+        if label.endswith("profile"):
+            assigned = await _request(
+                app, "POST", f"{post_path}/{resource_id}/members", json={"user_id": user_id}
+            )
+            assert assigned.status_code == 201, f"{label} assign: {assigned.text}"
+            unassigned = await _request(
+                app, "DELETE", f"{post_path}/{resource_id}/members/{user_id}"
+            )
+            assert unassigned.status_code == 204, f"{label} unassign: {unassigned.text}"
+            assert unassigned.content == b"", unassigned.content
+        if label == "module-profile":
+            delete_path = f"/api/v1/access/module-profiles/{resource_id}"
+        elif label == "role-profile":
+            delete_path = f"/api/v1/access/role-profiles/{resource_id}"
+        else:
+            delete_path = f"/api/v1/access/roles/{resource_id}"
+        deleted = await _request(app, "DELETE", delete_path)
+        assert deleted.status_code == 204, f"{label}: {deleted.text}"
+        assert deleted.content == b"", deleted.content
+    # The user-permission restriction needs an entity scope, unlike the
+    # bare profile/role rows above.
+    restricted = await _request(
+        app,
+        "POST",
+        "/api/v1/access/user-permissions",
+        json={
+            "user_id": user_id,
+            "entity_key": "core.Company",
+            "value": str(uuid.uuid4()),
+            "apply_to_all": True,
+        },
+    )
+    assert restricted.status_code == 201, restricted.text
+    removed = await _request(
+        app, "DELETE", f"/api/v1/access/user-permissions/{restricted.json()['id']}"
+    )
+    assert removed.status_code == 204, removed.text
+    assert removed.content == b"", removed.content
 
 
-async def test_etag_match_returns_empty_304(seed: dict[str, Any]) -> None:
-    """Conditional GET answers 304 with no body (was `"null"` before the fix)."""
+async def test_etag_matches_answer_empty_304(seed: dict[str, Any]) -> None:
+    """All five conditional GETs answer 304 with no body (was `"null"`)."""
     app = _app_for(seed["member"])
-    first = await _request(app, "GET", "/api/v1/meta/features")
-    assert first.status_code == 200, first.text
-    etag = first.headers.get("etag")
-    assert etag, "features response carries an ETag"
-    second = await _request(app, "GET", "/api/v1/meta/features", headers={"if-none-match": etag})
-    assert second.status_code == 304, second.text
-    assert second.content == b"", second.content
+    for path in ETAG_PATHS:
+        first = await _request(app, "GET", path)
+        assert first.status_code == 200, f"{path}: {first.text}"
+        etag = first.headers.get("etag")
+        assert etag, f"{path} response carries an ETag"
+        second = await _request(app, "GET", path, headers={"if-none-match": etag})
+        assert second.status_code == 304, f"{path}: {second.text}"
+        assert second.content == b"", f"{path}: {second.content!r}"

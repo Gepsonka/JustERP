@@ -27,6 +27,7 @@ from pilot_fixture import (
     app_for_role,
     bin_qty,
     create,
+    ledger_rows,
     pilot_tenant,
     transition,
 )
@@ -97,12 +98,17 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
         ) == Decimal("0")
+        rows_before = await ledger_rows(admin, tenant_id, masters["item_b"]["id"])
         submitted = await transition(manager, RECEIPT, receipt_id, "submit", 1)
         assert submitted.status_code == 200, submitted.text
         assert submitted.json()["stock_entry"] is not None
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
         ) == Decimal("10")
+        assert (
+            len(await ledger_rows(admin, tenant_id, masters["item_b"]["id"]))
+            == len(rows_before) + 1
+        )
 
         reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
         assert reread.json()["status"] == "Completed"
@@ -122,6 +128,13 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
         ) == Decimal("0")
+        # The reversal appends (never edits): one receipt post plus one
+        # reversal row, and the completed order reopens to To Receive.
+        reopened = await ledger_rows(admin, tenant_id, masters["item_b"]["id"])
+        assert len(reopened) == len(rows_before) + 2
+        reversals = [row for row in reopened if row["is_reversal"]]
+        assert len(reversals) == 1
+        assert reversals[0]["reversal_of"] is not None
         reread = await api_request(admin_app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
         assert reread.json()["status"] == "To Receive"
     finally:
@@ -205,6 +218,7 @@ async def test_pilot_over_receipt_is_refused(pilot: dict[str, Any]) -> None:
         },
     )
     assert refused.status_code == 400, refused.text
+    assert "only 10 is still open" in refused.text
 
     receipt = await create(
         manager,
@@ -225,6 +239,61 @@ async def test_pilot_over_receipt_is_refused(pilot: dict[str, Any]) -> None:
     )
     submit = await transition(manager, RECEIPT, receipt["id"], "submit", receipt["version"])
     assert submit.status_code == 400, submit.text
+
+
+async def test_pilot_concurrent_receipts_serialize(pilot: dict[str, Any]) -> None:
+    """Two receipts racing the last units: the second submit is refused."""
+    tenant_id = pilot["tenant_id"]
+    masters = pilot["masters"]
+    buyer = app_for_role(pilot["users"], "Purchase User")
+    manager = app_for_role(pilot["users"], "Purchase Manager")
+
+    order = await _seed_order(buyer, masters)
+    pending = await transition(buyer, ORDER, order["id"], "Submit for Approval", order["version"])
+    assert pending.status_code == 200, pending.text
+    approved = await transition(manager, ORDER, order["id"], "Approve", pending.json()["version"])
+    assert approved.status_code == 200, approved.text
+    line_id = approved.json()["lines"][0]["id"]
+    first = await create(
+        manager,
+        RECEIPT,
+        {
+            "supplier": masters["supplier"]["id"],
+            "purchase_order": order["id"],
+            "posting_date": "2026-03-06",
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [
+                {"item": masters["item_b"]["id"], "qty": "6", "purchase_order_line": line_id}
+            ],
+        },
+    )
+    second = await create(
+        manager,
+        RECEIPT,
+        {
+            "supplier": masters["supplier"]["id"],
+            "purchase_order": order["id"],
+            "posting_date": "2026-03-06",
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [
+                {"item": masters["item_b"]["id"], "qty": "6", "purchase_order_line": line_id}
+            ],
+        },
+    )
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        submitted = await transition(manager, RECEIPT, first["id"], "submit", first["version"])
+        assert submitted.status_code == 200, submitted.text
+        assert await bin_qty(
+            admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
+        ) == Decimal("6")
+        refused = await transition(manager, RECEIPT, second["id"], "submit", second["version"])
+        assert refused.status_code == 400, refused.text
+        assert await bin_qty(
+            admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
+        ) == Decimal("6")
+    finally:
+        await admin.close()
 
 
 async def test_pilot_make_receipt_is_cross_tenant_404(pilot: dict[str, Any]) -> None:

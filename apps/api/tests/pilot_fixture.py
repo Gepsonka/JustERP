@@ -35,6 +35,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -51,7 +52,6 @@ from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.modules.manifest import ModuleManifest
-from erp_core.modules.registration import Module
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get(
@@ -91,11 +91,6 @@ PILOT_ROLES: tuple[str, ...] = tuple(PILOT_ROLE_GRANTS)
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parents[3]
-
-
-def _discover_modules() -> dict[str, Module]:
-    """Installed ``Module`` objects for the enable hooks."""
-    return dict(discover_modules())
 
 
 async def make_pilot_tenant(
@@ -193,7 +188,7 @@ async def enable_pilot_modules(admin: asyncpg.Connection, tenant_id: UUID) -> li
         admin,
         tenant_id=tenant_id,
         plan=plan,
-        modules=_discover_modules(),
+        modules=dict(discover_modules()),
     )
     clear_module_enabled_cache()
     invalidate_all_cached()
@@ -284,10 +279,8 @@ async def accept_quotation(app: FastAPI, quotation: dict[str, Any]) -> dict[str,
 
 async def bin_qty(
     admin: asyncpg.Connection, tenant_id: UUID, warehouse_id: str, item_id: str
-) -> Any:
+) -> Decimal:
     """Bin balance for one warehouse/item straight from the ledger cache."""
-    from decimal import Decimal
-
     total = await admin.fetchval(
         "SELECT COALESCE(SUM(qty), 0) FROM inventory.stock_ledger_entry_balance"
         " WHERE tenant_id = $1 AND warehouse = $2 AND item = $3",
@@ -299,9 +292,9 @@ async def bin_qty(
 
 
 async def ledger_rows(admin: asyncpg.Connection, tenant_id: UUID, item_id: str) -> list[Any]:
-    """Ledger rows for one item, oldest first."""
+    """Ledger rows for one item, oldest first (with reversal markers)."""
     rows = await admin.fetch(
-        "SELECT id, qty FROM inventory.stock_ledger_entry"
+        "SELECT id, qty, is_reversal, reversal_of FROM inventory.stock_ledger_entry"
         " WHERE tenant_id = $1 AND item = $2 ORDER BY created_at",
         tenant_id,
         UUID(item_id),

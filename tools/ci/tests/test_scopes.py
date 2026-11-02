@@ -143,6 +143,16 @@ def test_openapi_contract_scope_selection() -> None:
     assert "openapi-contract" not in run("modules/crm/backend/src/erp_crm/service.py")
 
 
+def test_pilot_scope_selection() -> None:
+    # The pilot fixture, its flows and the live project run the pilot
+    # job (issue #58) alongside the scopes that own the touched files.
+    assert "pilot" in run("apps/api/tests/pilot_fixture.py")
+    assert "pilot" in run("apps/api/tests/test_pilot_quote_to_delivery.py")
+    assert "pilot" in run("apps/api/tests/pilot_seed.py")
+    assert "pilot" in run("apps/web/e2e-live/quote-to-delivery.spec.ts")
+    assert "pilot" in run("apps/web/playwright.live.config.ts")
+
+
 def test_module_dependencies_from_manifest(tmp_path: Path) -> None:
     for name, depends in [
         ("core", "depends: []"),
