@@ -327,7 +327,7 @@ def barcode_svg(value: Any) -> Any:
     if not text:
         raise TemplateRenderError("barcode() needs at least one character")
     try:
-        from barcode import Code128
+        from barcode import Code128  # type: ignore[import-untyped]
     except ImportError as exc:
         raise TemplateRenderError("barcode rendering needs the python-barcode package") from exc
     try:
