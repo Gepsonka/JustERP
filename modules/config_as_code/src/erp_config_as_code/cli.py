@@ -26,7 +26,7 @@ from uuid import UUID
 
 import asyncpg
 import typer
-from erp_cli.common import resolve_database_url
+from erp_cli.common import resolve_database_url  # type: ignore[import-untyped]
 from erp_core.config_kinds import ConfigFileError
 from erp_core.modules.registration import Module
 
