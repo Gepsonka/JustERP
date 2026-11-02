@@ -145,9 +145,12 @@ def test_placeholders_are_type_aware_and_non_reversible() -> None:
     # under a unique index); required unique fields get distinct random
     # markers per row instead of one shared fixed marker.
     assert placeholder_for("data", nullable=True, unique=True, options=None) == (None, False)
-    first = placeholder_for("data", nullable=False, unique=True, options=None, salt="aa")
-    second = placeholder_for("data", nullable=False, unique=True, options=None, salt="bb")
+    first = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
+    second = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-2")
     assert first[0] != second[0] and first[1] is False and second[1] is False
+    # Same row id reproduces the same marker (the audit scrub relies on it).
+    repeat = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
+    assert repeat == first
 
 
 async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:

@@ -69,18 +69,21 @@ class AnonymizationCancelled(RuntimeError):
 
 @dataclass(frozen=True)
 class PersonalColumn:
-    """One personal column field and its per-row placeholder."""
+    """One personal column field and how to replace it."""
 
     name: str
-    placeholder: common.Placeholder
+    field_type: str
+    nullable: bool
+    unique: bool
+    options: dict[str, Any]
 
 
 @dataclass(frozen=True)
 class PersonalCustom:
-    """One personal custom key and its per-row placeholder."""
+    """One personal custom key and how to replace it."""
 
     name: str
-    placeholder: common.Placeholder
+    nullable: bool
 
 
 @dataclass(frozen=True)
@@ -100,7 +103,7 @@ def placeholder_for(
     nullable: bool,
     unique: bool,
     options: dict[str, Any] | None,
-    salt: str = "",
+    row_key: str = "",
 ) -> tuple[common.Placeholder, bool]:
     """Type-aware, non-reversible placeholder for one personal field.
 
@@ -114,17 +117,23 @@ def placeholder_for(
     the run reports those instead of breaking referential integrity.
     """
     options = options or {}
+    # Row-stable unique markers: derived from the row id (sha256, stable
+    # across processes), so every row of a unique column gets a distinct
+    # marker and the audit scrub reproduces the exact same value for the
+    # same row. Never derived from the original value.
+    digest = hashlib.sha256(row_key.encode()).hexdigest() if row_key else secrets.token_hex(16)
+    marker = "redacted-" + digest[:12]
     if field_type in ("table", "computed", "attachment", "image"):
         return None, True
     if nullable:
         return None, False
     if field_type in ("data", "text", "long_text", "rich_text", "email"):
         if unique:
-            return "redacted-" + (salt or secrets.token_hex(4)), False
+            return marker, False
         return REDACTED_TEXT, False
     if field_type in ("int", "decimal", "currency", "percent", "quantity"):
         if unique:
-            return int.from_bytes(secrets.token_bytes(8), "big") % 10**12, False
+            return int(digest[:12], 16) % 10**12, False
         return 0, False
     if field_type == "check":
         return False, False
@@ -138,11 +147,11 @@ def placeholder_for(
         choices = options.get("choices")
         if isinstance(choices, list) and choices:
             if unique:
-                index = int((salt or secrets.token_hex(4)), 16) % len(choices)
+                index = int(digest[:12], 16) % len(choices)
                 return choices[index], False
             return choices[0], False
         if unique:
-            return "redacted-" + (salt or secrets.token_hex(4)), False
+            return marker, False
         return REDACTED_TEXT, False
     if field_type == "multi_select":
         return [], False
@@ -150,7 +159,7 @@ def placeholder_for(
         return None, True
     if field_type == "json":
         if unique:
-            return "redacted-" + (salt or secrets.token_hex(4)), False
+            return marker, False
         return REDACTED_TEXT, False
     return None, True
 
@@ -645,7 +654,7 @@ async def execute_run(
         )
 
     result_entities: dict[str, Any] = {}
-    affected: dict[str, list[UUID]] = {}
+    affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = 0
     try:
         total_rows = await _execute_resolved(
@@ -670,7 +679,7 @@ async def _execute_resolved(
     resolved: dict[str, list[UUID]],
     scope: dict[str, Any],
     result_entities: dict[str, Any],
-    affected: dict[str, list[UUID]],
+    affected: dict[str, dict[UUID, dict[str, Any]]],
 ) -> int:
     """Replace every personal value in the resolved id sets (one savepoint each)."""
     connection = engine.tx.connection
@@ -703,7 +712,7 @@ async def _execute_resolved(
                     chunk = ids[start : start + limits.SCOPE_PAGE_ROWS]
                     old_rows = await _fetch_personal_rows(connection, tenant_id, personals, chunk)
                     for old in old_rows:
-                        column_sets, custom_sets, custom_doc = _replacements(old, personals)
+                        column_sets, custom_sets, custom_doc, used = _replacements(old, personals)
                         if not column_sets and not custom_sets:
                             continue
                         await _update_personal_row(
@@ -716,13 +725,16 @@ async def _execute_resolved(
                             custom_sets,
                             custom_doc,
                         )
-                        affected.setdefault(entity_key, []).append(old["id"])
+                        affected.setdefault(entity_key, {})[old["id"]] = used
                         rows_done += 1
                 # Scrub while the setting is still open: the audit guard
                 # requires it, and the trigger would reject a scrub after
-                # the reset below.
+                # the reset below. Per-row markers match what was written.
                 scrubbed = await _scrub_audit_diffs(
-                    connection, tenant_id, affected.get(entity_key, []), personals
+                    connection,
+                    tenant_id,
+                    affected.get(entity_key, {}),
+                    personals,
                 )
             finally:
                 if not connection.is_closed():
@@ -764,7 +776,7 @@ async def _finish_run(
     scope: dict[str, Any],
     result_entities: dict[str, Any],
     total_rows: int,
-    affected: dict[str, list[UUID]],
+    affected: dict[str, dict[UUID, dict[str, Any]]],
     *,
     s3: Any,
     s3_settings: Any,
@@ -822,26 +834,42 @@ async def _fetch_personal_rows(
 
 def _replacements(
     old: dict[str, Any], personals: EntityPersonals
-) -> tuple[list[tuple[str, Any]], list[tuple[str, Any]], dict[str, Any]]:
+) -> tuple[list[tuple[str, Any]], list[tuple[str, Any]], dict[str, Any], dict[str, Any]]:
     """Split one row's personal values into column and custom replacements.
 
-    Assignments whose old value is already NULL and whose placeholder is
-    NULL are left out, so a row with nothing to redact keeps its audit
-    trail quiet (no UPDATE, no audit row, no version bump).
+    Placeholders resolve per row (unique markers derive from the row id,
+    so every row of a unique column gets a distinct marker). Assignments
+    whose old value is NULL and whose placeholder is NULL are left out,
+    so a row with nothing to redact keeps its audit trail quiet (no
+    UPDATE, no audit row, no version bump). Returns the sets plus the
+    per-field values used, so the audit scrub writes the exact same
+    markers.
     """
+    row_key = str(old.get("id", ""))
     old_values = old.get("_old_values", {})
     custom_doc = dict(old_values.get("_custom", {}))
-    column_sets = [
-        (col.name, col.placeholder)
-        for col in personals.columns
-        if old_values.get(col.name) is not None or col.placeholder is not None
-    ]
-    custom_sets = [
-        (custom.name, custom.placeholder)
-        for custom in personals.custom
-        if custom_doc.get(custom.name) is not None
-    ]
-    return column_sets, custom_sets, custom_doc
+    column_sets: list[tuple[str, Any]] = []
+    used: dict[str, Any] = {}
+    for col in personals.columns:
+        value, _ = placeholder_for(
+            col.field_type,
+            nullable=col.nullable,
+            unique=col.unique,
+            options=dict(col.options),
+            row_key=row_key,
+        )
+        if old_values.get(col.name) is None and value is None:
+            continue
+        column_sets.append((col.name, value))
+        used[col.name] = value
+    custom_sets: list[tuple[str, Any]] = []
+    for custom_def in personals.custom:
+        value, _ = placeholder_for("data", nullable=custom_def.nullable, unique=False, options=None)
+        if custom_doc.get(custom_def.name) is None and value is None:
+            continue
+        custom_sets.append((custom_def.name, value))
+        used[custom_def.name] = value
+    return column_sets, custom_sets, custom_doc, used
 
 
 async def _update_personal_row(
@@ -902,23 +930,23 @@ def _to_json(value: Any) -> common.JsonValue:
 async def _scrub_audit_diffs(
     connection: EngineConnection,
     tenant_id: UUID,
-    doc_ids: list[UUID],
+    docs: dict[UUID, dict[str, Any]],
     personals: EntityPersonals,
 ) -> int:
     """Replace personal old values inside ``audit.change_log`` diffs.
 
-    Update diffs name their field (``{field: {old, new}}``): the personal
-    field's ``old`` becomes the placeholder. Insert/delete diffs carry the
-    whole row: personal column keys and personal custom keys become the
-    placeholder. Precise per-field scrubbing -- never a blind
-    find-and-replace, so unrelated values that happen to match stay
-    untouched. Returns the number of audit rows rewritten.
+    ``docs`` maps each affected document to the per-field placeholders
+    actually written, so unique per-row markers scrub to their exact
+    value. Precise per-field scrubbing -- never a blind find-and-replace,
+    so unrelated values that happen to match stay untouched. Returns the
+    number of audit rows rewritten.
     """
-    if not doc_ids:
+    if not docs:
         return 0
-    column_ph = {col.name: _to_json(col.placeholder) for col in personals.columns}
-    custom_ph = {custom.name: _to_json(custom.placeholder) for custom in personals.custom}
+    column_names = {col.name for col in personals.columns}
+    custom_names = {custom.name for custom in personals.custom}
     rewritten = 0
+    doc_ids = list(docs.keys())
     for start in range(0, len(doc_ids), limits.SCOPE_PAGE_ROWS):
         chunk = doc_ids[start : start + limits.SCOPE_PAGE_ROWS]
         rows = await connection.fetch(
@@ -928,6 +956,15 @@ async def _scrub_audit_diffs(
             chunk,
         )
         for row in rows:
+            used = docs.get(row["document_id"], {})
+            column_ph = {
+                name: _to_json(used[name])
+                for name in column_names
+                if name in used and name not in custom_names
+            }
+            custom_ph = {name: _to_json(used[name]) for name in custom_names if name in used}
+            if not column_ph and not custom_ph:
+                continue
             try:
                 diff = (
                     json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
@@ -987,7 +1024,7 @@ def _scrub_one(
 
 async def _delete_scope_attachments(
     engine: Any,
-    affected: dict[str, list[UUID]],
+    affected: dict[str, dict[UUID, dict[str, Any]]],
     *,
     s3: Any = None,
     s3_settings: Any = None,
@@ -1004,7 +1041,7 @@ async def _delete_scope_attachments(
 
     doc_ids: list[UUID] = []
     for ids in affected.values():
-        doc_ids.extend(ids)
+        doc_ids.extend(ids.keys())
     if not doc_ids:
         return [], []
     if s3_settings is None:
