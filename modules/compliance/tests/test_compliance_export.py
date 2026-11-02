@@ -824,9 +824,7 @@ async def test_excluded_tables_leave_no_bytes(seed: dict[str, Any]) -> None:
             blob = zf.read(name)
             assert token.encode() not in blob, name
             assert secret.encode() not in blob, name
-        assert "webhooks.webhook_subscription" in {
-            entry["table"] for entry in manifest["excluded"]
-        }
+        assert "webhooks.webhook_subscription" in {entry["table"] for entry in manifest["excluded"]}
     finally:
         await admin.close()
 
