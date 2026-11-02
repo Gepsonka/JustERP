@@ -837,6 +837,56 @@ async def test_concurrent_executes_single_winner(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_concurrent_executes_fail_fast_under_load(seed: dict[str, Any]) -> None:
+    """Ten parallel executes never stall the API: fast 200s and 503s.
+
+    Each execute owns its run, so every admitted request succeeds; the
+    per-process cap answers 503 + Retry-After to the overflow instead
+    of queueing behind the engine pool. A normal request on the same
+    app still succeeds afterwards.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        app = app_for(tenant_a, FakeS3())
+        runs: list[dict[str, Any]] = []
+        for index in range(10):
+            person_id = await _insert_person(
+                admin,
+                tenant_a["tenant_id"],
+                "PRS-LOAD" + str(index),
+                "load" + str(index) + "@example.com",
+                "+31-6-95" + str(index),
+            )
+            _, run = await _preview(
+                app,
+                {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)},
+            )
+            runs.append(run)
+        started = _time.monotonic()
+        results = await _asyncio.wait_for(
+            _asyncio.gather(
+                *(_execute(app, run["id"], run["confirmation"]) for run in runs),
+                return_exceptions=True,
+            ),
+            timeout=180,
+        )
+        elapsed = _time.monotonic() - started
+        codes = sorted(
+            result.status_code for result in results if not isinstance(result, BaseException)
+        )
+        assert set(codes) <= {200, 503}, codes
+        assert codes.count(200) >= 1, codes
+        assert elapsed < 120, elapsed
+        listed = await request(app, "GET", "/api/v1/compliance/anonymizations")
+        assert listed.status_code == 200, listed.text
+    finally:
+        await admin.close()
+
+
 async def test_s3_delete_failure_keeps_key_and_reports(seed: dict[str, Any]) -> None:
     """A failed attachment delete keeps the row and reports the failure."""
     admin = await _admin()

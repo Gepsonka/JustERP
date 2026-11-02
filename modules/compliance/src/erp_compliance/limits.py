@@ -35,11 +35,30 @@ MAX_ATTACHMENT_BYTES: int = _int_env("COMPLIANCE_MAX_ATTACHMENT_BYTES", 500 * 10
 #: Hard ceiling for one export ZIP (S3 single-put and local disk).
 MAX_EXPORT_BYTES: int = _int_env("COMPLIANCE_MAX_EXPORT_BYTES", 4 * 1024**3)
 
-#: Data-subject exports ride on the job row (bounded by the row cap below).
+#: Data-subject exports ride on the ``export_job`` row: the service
+#: refuses payloads above this before writing, and the ``result_data``
+#: SQL CHECK (10 MB, ``0001_init.sql``) is the non-configurable backstop
+#: behind it. Keep this at or below that CHECK: above it every subject
+#: export would fail at the database instead of with a clear 400.
 SUBJECT_INLINE_MAX_BYTES: int = _int_env("COMPLIANCE_SUBJECT_INLINE_MAX_BYTES", 10 * 1024 * 1024)
 
 #: Rows fetched at once from small non-id tables (roles, counters, ...).
 EXTRA_TABLE_PAGE_ROWS: int = _int_env("COMPLIANCE_EXTRA_TABLE_PAGE_ROWS", 100_000)
+
+#: Heavy compliance requests served at once per process (export run,
+#: download, anonymization execute). Beyond this the route answers
+#: 503 + Retry-After immediately instead of queueing behind the
+#: engine pool, so one tenant's burst cannot stall the API for others.
+MAX_CONCURRENT_REQUESTS: int = _int_env("COMPLIANCE_MAX_CONCURRENT_REQUESTS", 8)
+
+#: Side-channel pool: its own connections so bookkeeping writes never
+#: wait on the request pool (the round-3 deadlock) nor starve it.
+#: Small on purpose: side operations are single short statements.
+SIDE_POOL_MAX_SIZE: int = _int_env("COMPLIANCE_SIDE_POOL_MAX_SIZE", 8)
+
+#: Fail fast when every side connection is busy instead of queueing
+#: behind the engine pool (seconds); the caller retries on 503.
+SIDE_POOL_ACQUIRE_TIMEOUT_S: int = _int_env("COMPLIANCE_SIDE_POOL_ACQUIRE_TIMEOUT_S", 10)
 
 #: Presigned download URLs stay valid this long (seconds; short-lived).
 DOWNLOAD_URL_TTL_SECONDS: int = _int_env("COMPLIANCE_DOWNLOAD_URL_TTL_SECONDS", 900)
@@ -50,5 +69,5 @@ STREAM_CHUNK_BYTES: int = _int_env("COMPLIANCE_STREAM_CHUNK_BYTES", 65536)
 #: Default export file retention (days); overridable per export at creation.
 DEFAULT_RETENTION_DAYS: int = _int_env("COMPLIANCE_DEFAULT_RETENTION_DAYS", 7)
 
-#: Data-subject preview tokens live this long (minutes).
+#: Anonymization preview tokens live this long (minutes).
 PREVIEW_TTL_MINUTES: int = _int_env("COMPLIANCE_PREVIEW_TTL_MINUTES", 30)

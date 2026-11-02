@@ -14,7 +14,9 @@ import base64
 import hashlib
 import json
 import re
+import threading
 import zipfile
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -23,6 +25,7 @@ from importlib import metadata as importlib_metadata
 from typing import IO, Any, Final, Protocol
 from uuid import UUID
 
+import asyncpg
 from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.db import EngineConnection
@@ -250,24 +253,64 @@ class HashWriter:
         return self._hash.hexdigest()
 
 
+_SIDE_POOL: Any = None
+
+#: Guards side-pool installation only, like ``erp_core.db``: never held
+#: across an await, so concurrent creation races just close the spare.
+_side_pool_lock = threading.Lock()
+
+
+async def _side_pool() -> Any:
+    """Process-wide side-channel pool, created lazily (see ``limits``)."""
+    global _SIDE_POOL
+    if _SIDE_POOL is None:
+        from erp_core.db import EngineSettings
+
+        resolved = EngineSettings()
+        fresh = await asyncpg.create_pool(
+            resolved.database_url.get_secret_value(),
+            min_size=0,
+            max_size=limits.SIDE_POOL_MAX_SIZE,
+            # Same Supavisor caveat as the engine pool (see erp_core.db).
+            statement_cache_size=0,
+        )
+        with _side_pool_lock:
+            if _SIDE_POOL is None:
+                _SIDE_POOL = fresh
+                return fresh
+        await fresh.close()
+    assert _SIDE_POOL is not None
+    return _SIDE_POOL
+
+
 @asynccontextmanager
-async def side_connection(tenant_id: UUID) -> Any:
+async def side_connection(tenant_id: UUID) -> AsyncIterator[EngineConnection]:
     """Second engine connection for progress writes and cancel checks.
 
     The request transaction stays invisible to pollers until it commits,
     so progress and the cancel flag live on this autocommitted side
     channel (tenant-scoped like the request: the same RLS policies
-    apply). Yields a connection inside an explicit transaction with the
-    tenant GUC set transaction-locally, so pooled connections stay clean.
+    apply). The pool is the module's own (never the request pool), so a
+    request holding its connection while the side channel works cannot
+    deadlock or starve the engine pool; acquisition fails fast with a
+    503 instead of queueing. Yields a connection inside an explicit
+    transaction with the tenant GUC set transaction-locally, plus short
+    lock/statement timeouts so a lock wait can never hang the request.
     """
-
-    from erp_core.db import get_pool
-
-    pool = await get_pool()
-    conn = await pool.acquire()
+    pool = await _side_pool()
+    try:
+        conn = await pool.acquire(timeout=limits.SIDE_POOL_ACQUIRE_TIMEOUT_S)
+    except TimeoutError as exc:
+        raise errors.FeatureUnavailable(
+            "Compliance side channel is busy; retry shortly.",
+            feature="compliance.side_channel",
+            reason="side-pool acquire timed out",
+        ) from exc
     try:
         async with conn.transaction():
             await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
+            await conn.execute("SET LOCAL lock_timeout = '10s'")
+            await conn.execute("SET LOCAL statement_timeout = '30s'")
             yield conn
     finally:
         await pool.release(conn)
@@ -292,12 +335,13 @@ async def write_job(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
 
     Commits immediately, so pollers see progress and the runner can never
     deadlock against its own row lock: the request transaction only ever
-    READS these rows. ``op`` names a ``tables`` helper; unknown names are
-    a programming error, never tenant input.
+    READS these rows. ``op`` names a ``tables`` helper from its
+    ``__all__``; anything else is a programming error, never tenant
+    input.
     """
-    helper = getattr(compliance_tables, op, None)
-    if not callable(helper):
+    if op not in compliance_tables.__all__:
         raise errors.IntegrationError(f"Unknown compliance job operation {op!r}")
+    helper = getattr(compliance_tables, op)
     async with side_connection(tenant_id) as conn:
         result = await helper(conn, tenant_id=tenant_id, **kwargs)
         return result

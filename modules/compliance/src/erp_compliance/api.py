@@ -19,16 +19,26 @@ calls as well (preview, then execute with the typed confirmation).
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
+from erp_api.problem import problem_response
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.compiled import EngineHandle
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-from erp_core.storage import S3Settings, get_s3_client, s3_settings_from_env
+from erp_core.storage import (
+    S3Settings,
+    get_s3_client,
+    presigned_get_url,
+    s3_settings_from_env,
+)
 from fastapi import APIRouter, Depends, Response
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_compliance import common, limits
@@ -53,7 +63,47 @@ __all__ = ["router"]
 #: record instead.
 _TENANT_ADMIN_ROLE: Final = "Tenant Admin"
 
+#: Per-process cap on heavy compliance requests (export run, download,
+#: anonymization execute). Beyond it the route answers 503 + Retry-After
+#: instead of queueing behind the engine pool, so one tenant's burst
+#: cannot stall the API for the others.
+_HEAVY_REQUESTS = asyncio.Semaphore(limits.MAX_CONCURRENT_REQUESTS)
+
+#: How long a 503 asks the client to wait before retrying (seconds).
+_RETRY_AFTER_SECONDS: Final = 5
+
 router = APIRouter()
+
+
+def _overloaded() -> JSONResponse:
+    """503 + Retry-After when the per-process heavy-request cap is hit."""
+    return problem_response(
+        503,
+        "overloaded",
+        "Server busy, retry shortly",
+        detail="Too many concurrent compliance requests; retry after a few seconds.",
+        retry_after=_RETRY_AFTER_SECONDS,
+        headers={"Retry-After": str(_RETRY_AFTER_SECONDS)},
+    )
+
+
+@asynccontextmanager
+async def _heavy_slot() -> AsyncIterator[JSONResponse | None]:
+    """One heavy-request slot, or the 503 answer when the cap is hit.
+
+    Yields ``None`` while holding a slot (released afterwards), else the
+    overload response to return directly.
+    """
+    try:
+        await asyncio.wait_for(_HEAVY_REQUESTS.acquire(), timeout=_RETRY_AFTER_SECONDS)
+    except TimeoutError:
+        yield _overloaded()
+        return
+    try:
+        yield None
+    finally:
+        _HEAVY_REQUESTS.release()
+
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
@@ -200,6 +250,7 @@ async def get_export(ctx: CurrentContext, tx: TransactionContext, job_id: UUID) 
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown export (or another tenant's or colleague's)."},
         409: {"description": "The export was cancelled."},
+        503: {"description": "Too many concurrent compliance requests; retry after 5 seconds."},
     },
 )
 async def run_export(
@@ -208,32 +259,35 @@ async def run_export(
     registries: RegistriesContext,
     store: ComplianceStore,
     job_id: UUID,
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     """Execute the job in the request: full exports stream a ZIP to S3."""
     _require_compliance_permission(ctx)
-    engine = _engine(ctx, tx, registries)
-    s3, s3_settings = store
-    job = await _owned_export(tx.connection, engine.tenant_id, engine.user_id, job_id)
-    params = job["params"] if isinstance(job.get("params"), dict) else {}
-    try:
-        if job["kind"] == "full":
-            return await run_full_export(
+    async with _heavy_slot() as overloaded:
+        if overloaded is not None:
+            return overloaded
+        engine = _engine(ctx, tx, registries)
+        s3, s3_settings = store
+        job = await _owned_export(tx.connection, engine.tenant_id, engine.user_id, job_id)
+        params = job["params"] if isinstance(job.get("params"), dict) else {}
+        try:
+            if job["kind"] == "full":
+                return await run_full_export(
+                    engine,
+                    job_id,
+                    s3=s3,
+                    s3_settings=s3_settings,
+                    include_attachments=bool(params.get("include_attachments", True)),
+                )
+            return await run_subject_export(
                 engine,
                 job_id,
-                s3=s3,
-                s3_settings=s3_settings,
-                include_attachments=bool(params.get("include_attachments", True)),
+                entity_key=str(params.get("entity") or ""),
+                document_id=UUID(str(params.get("document_id") or "")),
             )
-        return await run_subject_export(
-            engine,
-            job_id,
-            entity_key=str(params.get("entity") or ""),
-            document_id=UUID(str(params.get("document_id") or "")),
-        )
-    except ExportCancelled:
-        return await compliance_tables.get_export(
-            tx.connection, tenant_id=engine.tenant_id, job_id=job_id
-        )
+        except ExportCancelled:
+            return await compliance_tables.get_export(
+                tx.connection, tenant_id=engine.tenant_id, job_id=job_id
+            )
 
 
 @router.post(
@@ -275,6 +329,7 @@ def _expiry_passed(expires_at: Any) -> bool:
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown, expired or foreign export."},
         409: {"description": "The one-time link was already used."},
+        503: {"description": "Too many concurrent compliance requests; retry after 5 seconds."},
     },
 )
 async def download_export(
@@ -282,77 +337,73 @@ async def download_export(
     tx: TransactionContext,
     store: ComplianceStore,
     job_id: UUID,
-) -> Any:
+) -> dict[str, Any] | Response | JSONResponse:
     """Short-lived download: a presigned URL for ZIPs, bytes for subjects.
 
     One-time links claim a single download atomically: concurrent first
     uses serialize on the job row and every replay fails closed with 409.
-    (The minted presigned URL itself stays valid until its own short
-    expiry; only the API link is single-use.)
+    A losing replay only fails closed -- the winner's file and the minted
+    URL stay usable until retention deletes them. (The minted presigned
+    URL itself stays valid until its own short expiry; only the API link
+    is single-use.)
     """
 
-    from erp_core.storage import presigned_get_url
-
     _require_compliance_permission(ctx)
-    tenant_id = UUID(ctx.tenant_id)
-    try:
-        row = await compliance_tables.get_export_for_download(
-            tx.connection, tenant_id=tenant_id, job_id=job_id
-        )
-    except compliance_tables.ExportJobNotFound as exc:
-        raise errors.NotFound("Unknown export " + str(job_id)) from exc
-    if str(row.get("requested_by")) != str(ctx.user_id):
-        raise errors.NotFound("Unknown export " + str(job_id))
-    if row["status"] != "done":
-        raise errors.NotFound("Unknown export " + str(job_id))
-    if _expiry_passed(row["expires_at"]):
-        await common.write_job(tenant_id, "mark_expired", job_id=job_id)
-        raise errors.NotFound("Unknown export " + str(job_id))
-    max_downloads = row["max_downloads"]
-    if max_downloads is not None:
-        # The claim commits through the side channel so the request
-        # transaction never holds this row's lock: claiming here and
-        # expiring below in the same request used to deadlock, with the
-        # request awaiting the side channel while it waited on the
-        # request's own uncommitted claim.
-        claimed = await common.write_job(tenant_id, "claim_download", job_id=job_id)
-        if not claimed:
-            s3, s3_settings = store
-            if row["storage_key"] and s3 is not None:
-                ok, error = await common.delete_key(s3, s3_settings.bucket, str(row["storage_key"]))
-                if not ok:
-                    raise errors.IntegrationError(
-                        "One-time link exhausted but the file could not be deleted: " + str(error)
-                    )
+    async with _heavy_slot() as overloaded:
+        if overloaded is not None:
+            return overloaded
+        tenant_id = UUID(ctx.tenant_id)
+        try:
+            row = await compliance_tables.get_export_for_download(
+                tx.connection, tenant_id=tenant_id, job_id=job_id
+            )
+        except compliance_tables.ExportJobNotFound as exc:
+            raise errors.NotFound("Unknown export " + str(job_id)) from exc
+        if str(row.get("requested_by")) != str(ctx.user_id):
+            raise errors.NotFound("Unknown export " + str(job_id))
+        if row["status"] != "done":
+            raise errors.NotFound("Unknown export " + str(job_id))
+        if _expiry_passed(row["expires_at"]):
             await common.write_job(tenant_id, "mark_expired", job_id=job_id)
-            raise errors.ConflictError("This one-time download link was already used")
-    else:
-        await common.write_job(tenant_id, "record_download", job_id=job_id)
-    if row["storage_key"]:
-        s3, s3_settings = store
-        if s3 is None:
-            raise errors.IntegrationError("Export storage is not configured")
-        client = s3
-        url = presigned_get_url(
-            client,
-            s3_settings.bucket,
-            str(row["storage_key"]),
-            expires_in=limits.DOWNLOAD_URL_TTL_SECONDS,
-            download_filename="justerp-export-" + str(job_id) + ".zip",
+            raise errors.NotFound("Unknown export " + str(job_id))
+        max_downloads = row["max_downloads"]
+        if max_downloads is not None:
+            # The claim commits through the side channel so the request
+            # transaction never holds this row's lock: claiming here and
+            # writing below in the same request used to deadlock, with the
+            # request awaiting the side channel while it waited on the
+            # request's own uncommitted claim.
+            claimed = await common.write_job(tenant_id, "claim_download", job_id=job_id)
+            if not claimed:
+                # Only fail closed: retention (or an explicit delete)
+                # removes the file, never a losing replay.
+                raise errors.ConflictError("This one-time download link was already used")
+        else:
+            await common.write_job(tenant_id, "record_download", job_id=job_id)
+        if row["storage_key"]:
+            s3, s3_settings = store
+            if s3 is None:
+                raise errors.IntegrationError("Export storage is not configured")
+            url = presigned_get_url(
+                s3,
+                s3_settings.bucket,
+                str(row["storage_key"]),
+                expires_in=limits.DOWNLOAD_URL_TTL_SECONDS,
+                download_filename="justerp-export-" + str(job_id) + ".zip",
+            )
+            return {"url": url, "expires_in": limits.DOWNLOAD_URL_TTL_SECONDS}
+        raw = row["result_data"]
+        if raw is None:
+            raise errors.NotFound("Unknown export " + str(job_id))
+        return Response(
+            content=bytes(raw),
+            media_type="application/json",
+            headers={
+                "Content-Disposition": 'attachment; filename="'
+                + str(row["result_name"] or "export.json")
+                + '"'
+            },
         )
-        return {"url": url, "expires_in": limits.DOWNLOAD_URL_TTL_SECONDS}
-    raw = row["result_data"]
-    if raw is None:
-        raise errors.NotFound("Unknown export " + str(job_id))
-    return Response(
-        content=bytes(raw),
-        media_type="application/json",
-        headers={
-            "Content-Disposition": 'attachment; filename="'
-            + str(row["result_name"] or "export.json")
-            + '"'
-        },
-    )
 
 
 @router.delete(
@@ -492,6 +543,7 @@ async def preview_anonymization(
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown run (or another tenant's or colleague's)."},
         409: {"description": "Stale preview, expired preview, or cancelled run."},
+        503: {"description": "Too many concurrent compliance requests; retry after 5 seconds."},
     },
 )
 async def execute_anonymization(
@@ -500,7 +552,7 @@ async def execute_anonymization(
     tx: TransactionContext,
     registries: RegistriesContext,
     store: ComplianceStore,
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     """Irreversibly replace every previewed personal value (audited).
 
     Verifies the typed confirmation and re-hashes the dataset: anything
@@ -508,17 +560,20 @@ async def execute_anonymization(
     an ``anonymization_log`` row (field names, never values).
     """
     _require_compliance_permission(ctx)
-    engine = _engine(ctx, tx, registries)
-    s3, s3_settings = store
-    await _owned_run(tx.connection, UUID(ctx.tenant_id), UUID(ctx.user_id), body.run_id)
-    try:
-        return await execute_run(
-            engine, body.run_id, confirmation=body.confirmation, s3=s3, s3_settings=s3_settings
-        )
-    except AnonymizationCancelled:
-        return await compliance_tables.get_run(
-            tx.connection, tenant_id=UUID(ctx.tenant_id), run_id=body.run_id
-        )
+    async with _heavy_slot() as overloaded:
+        if overloaded is not None:
+            return overloaded
+        engine = _engine(ctx, tx, registries)
+        s3, s3_settings = store
+        await _owned_run(tx.connection, UUID(ctx.tenant_id), UUID(ctx.user_id), body.run_id)
+        try:
+            return await execute_run(
+                engine, body.run_id, confirmation=body.confirmation, s3=s3, s3_settings=s3_settings
+            )
+        except AnonymizationCancelled:
+            return await compliance_tables.get_run(
+                tx.connection, tenant_id=UUID(ctx.tenant_id), run_id=body.run_id
+            )
 
 
 async def _owned_run(

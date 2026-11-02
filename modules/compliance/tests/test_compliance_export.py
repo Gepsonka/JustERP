@@ -487,6 +487,54 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_concurrent_burst_fails_fast(seed: dict[str, Any]) -> None:
+    """A download burst never stalls the API: fast 200/409/503s.
+
+    Twenty parallel downloads on one link: the per-process cap serves a
+    few and answers 503 + Retry-After to the rest instead of queueing
+    behind the engine pool, and the side channel has its own pool, so no
+    request ever waits on a connection it holds. Exactly one download
+    wins the one-time claim either way, and a normal request on the
+    same app still succeeds afterwards.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-BURST", "burst@example.com", "+31-6-876"
+        )
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(
+            app, "POST", "/api/v1/compliance/exports", json={"kind": "full", "one_time_use": True}
+        )
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+
+        async def _download() -> object:
+            return await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+
+        started = _time.monotonic()
+        results = await _asyncio.wait_for(
+            _asyncio.gather(*(_download() for _ in range(20))), timeout=120
+        )
+        elapsed = _time.monotonic() - started
+        codes = sorted(result.status_code for result in results)
+        assert set(codes) <= {200, 409, 503}, codes
+        assert codes.count(200) == 1, codes
+        assert elapsed < 60, elapsed
+        # The API still answers afterwards: no pool is wedged.
+        listed = await request(app, "GET", "/api/v1/compliance/exports")
+        assert listed.status_code == 200, listed.text
+    finally:
+        await admin.close()
+
+
 async def test_export_failed_on_missing_storage(seed: dict[str, Any]) -> None:
     """Without a file backend the run fails closed on the job row."""
     from erp_core.storage import S3Settings
