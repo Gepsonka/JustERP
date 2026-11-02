@@ -97,8 +97,11 @@
             "type": "boolean"
           },
           "kind": {
-            "maxLength": 20,
-            "minLength": 1,
+            "enum": [
+              "document",
+              "entity",
+              "subject"
+            ],
             "title": "Kind",
             "type": "string"
           }
@@ -981,8 +984,10 @@
             "type": "boolean"
           },
           "kind": {
-            "maxLength": 20,
-            "minLength": 1,
+            "enum": [
+              "full",
+              "subject"
+            ],
             "title": "Kind",
             "type": "string"
           },
@@ -6232,7 +6237,7 @@
     },
     "/api/v1/compliance/anonymizations": {
       "get": {
-        "description": "Newest-first anonymization runs for the tenant (bounded page).",
+        "description": "Newest-first anonymization runs the caller requested (requester-only).",
         "operationId": "list_anonymizations_api_v1_compliance_anonymizations_get",
         "responses": {
           "200": {
@@ -6259,7 +6264,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List anonymization runs (Tenant Admin only)",
+        "summary": "List my anonymization runs (Tenant Admin only)",
         "tags": [
           "compliance"
         ]
@@ -6296,7 +6301,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown run (or another tenant's)."
+            "description": "Unknown run (or another tenant's or colleague's)."
           },
           "409": {
             "description": "Stale preview, expired preview, or cancelled run."
@@ -6360,7 +6365,7 @@
     },
     "/api/v1/compliance/anonymizations/preview": {
       "post": {
-        "description": "Dry-run: counts per entity and field plus the confirmation token.\n\nNever writes personal data anywhere. The token (the run id) binds the\nlater execute to this exact preview: changed datasets fail closed.",
+        "description": "Dry-run: counts per entity and field plus the confirmation token.\n\nNever writes personal data anywhere. Only the filter SHAPE is stored;\nvalues never touch a job or log row. The token (the run id) binds the\nlater execute to this exact preview: changed datasets fail closed.",
         "operationId": "preview_anonymization_api_v1_compliance_anonymizations_preview_post",
         "requestBody": {
           "content": {
@@ -6443,7 +6448,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown run (or another tenant's)."
+            "description": "Unknown run (or another tenant's or colleague's)."
           },
           "422": {
             "content": {
@@ -6500,7 +6505,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown run (or another tenant's)."
+            "description": "Unknown run (or another tenant's or colleague's)."
           },
           "422": {
             "content": {
@@ -6526,7 +6531,7 @@
     },
     "/api/v1/compliance/exports": {
       "get": {
-        "description": "Newest-first export jobs for the tenant (bounded page).",
+        "description": "Newest-first export jobs the caller requested (requester-only).",
         "operationId": "list_exports_api_v1_compliance_exports_get",
         "responses": {
           "200": {
@@ -6553,7 +6558,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List export jobs (Tenant Admin only)",
+        "summary": "List my export jobs (Tenant Admin only)",
         "tags": [
           "compliance"
         ]
@@ -6611,7 +6616,7 @@
     },
     "/api/v1/compliance/exports/{job_id}": {
       "delete": {
-        "description": "Delete the stored file now (the job row stays as the audit trail).",
+        "description": "Delete the stored file now (the job row stays as the audit trail).\n\nThe storage key clears only when the object is really gone (or was\nalready missing); a failed delete keeps the key and fails the request\nso the retention job can retry.",
         "operationId": "delete_export_api_v1_compliance_exports__job_id__delete",
         "parameters": [
           {
@@ -6642,7 +6647,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown export (or another tenant's)."
+            "description": "Unknown export (or another tenant's or colleague's)."
           },
           "422": {
             "content": {
@@ -6697,7 +6702,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown export (or another tenant's)."
+            "description": "Unknown export (or another tenant's or colleague's)."
           },
           "422": {
             "content": {
@@ -6754,7 +6759,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown export (or another tenant's)."
+            "description": "Unknown export (or another tenant's or colleague's)."
           },
           "422": {
             "content": {
@@ -6780,7 +6785,7 @@
     },
     "/api/v1/compliance/exports/{job_id}/download": {
       "get": {
-        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links refuse replays with 410 and delete the stored file, so a\nforwarded link never works twice.",
+        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links claim a single download atomically: concurrent first\nuses serialize on the job row and every replay fails closed with 409.\n(The minted presigned URL itself stays valid until its own short\nexpiry; only the API link is single-use.)",
         "operationId": "download_export_api_v1_compliance_exports__job_id__download_get",
         "parameters": [
           {
@@ -6809,10 +6814,10 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown export (or another tenant's)."
+            "description": "Unknown, expired or foreign export."
           },
-          "410": {
-            "description": "The one-time link was already used, or the file expired."
+          "409": {
+            "description": "The one-time link was already used."
           },
           "422": {
             "content": {
@@ -6869,7 +6874,7 @@
             "description": "Missing the Tenant Admin role."
           },
           "404": {
-            "description": "Unknown export (or another tenant's)."
+            "description": "Unknown export (or another tenant's or colleague's)."
           },
           "409": {
             "description": "The export was cancelled."
