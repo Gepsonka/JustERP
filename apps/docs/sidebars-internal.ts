@@ -18,6 +18,7 @@ const sidebars: SidebarsConfig = {
         "contributing/upgrade-tests",
         "contributing/adding-a-config-kind",
         "contributing/adding-a-cli-command",
+        "contributing/pilot",
       ],
     },
     {
