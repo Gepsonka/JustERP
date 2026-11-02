@@ -328,7 +328,7 @@ async def download_export(
         s3, s3_settings = store
         if s3 is None:
             raise errors.IntegrationError("Export storage is not configured")
-        client = s3 if s3 is not None else get_s3_client(s3_settings)
+        client = s3
         url = presigned_get_url(
             client,
             s3_settings.bucket,

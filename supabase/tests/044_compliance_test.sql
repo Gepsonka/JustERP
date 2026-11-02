@@ -41,7 +41,6 @@ insert into meta.entity (key, module, table_name, label, is_child, definition)
     '{"entity": "Doc", "fields": [{"name": "lines", "type": "table",'
     ' "target": "t44.Line"}]}'),
          ('t44.Line', 't44', 't44.line', 'Line', true, '{}');
-create schema if not exists t44;
 select core.create_entity_table('t44', 'line', true);
 alter table t44.line add column label text, add column ssn text;
 -- A real ledger table (append-only, no lifecycle): the anonymization
