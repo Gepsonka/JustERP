@@ -552,6 +552,49 @@ async def test_concurrent_burst_fails_fast(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_heavy_routes_shed_load_with_503(seed: dict[str, Any]) -> None:
+    """Beyond the per-process cap, heavy routes answer 503 + Retry-After.
+
+    Holding every heavy-request slot and then downloading proves the
+    fail-fast contract deterministically: a problem+json 503 with a
+    Retry-After header, and the slot count restored afterwards.
+    """
+    from erp_compliance import api as compliance_api
+    from erp_compliance import limits as compliance_limits
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-503", "s503@example.com", "+31-6-941"
+        )
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+        for _ in range(compliance_limits.MAX_CONCURRENT_REQUESTS):
+            assert compliance_api._HEAVY_REQUESTS.acquire(blocking=False)
+        try:
+            assert compliance_api._HEAVY_REQUESTS.locked()
+            shed = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+            assert shed.status_code == 503, shed.text
+            assert shed.headers.get("retry-after") == "5", shed.headers
+            body = shed.json()
+            assert body["type"] == "overloaded" and body["status"] == 503, body
+            assert body.get("retry_after") == 5, body
+        finally:
+            for _ in range(compliance_limits.MAX_CONCURRENT_REQUESTS):
+                compliance_api._HEAVY_REQUESTS.release()
+        # Slots restored: the same download works immediately after.
+        ok = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+        assert ok.status_code == 200, ok.text
+    finally:
+        await admin.close()
+
+
 async def test_export_failed_on_missing_storage(seed: dict[str, Any]) -> None:
     """Without a file backend the run fails closed on the job row."""
     from erp_core.storage import S3Settings
