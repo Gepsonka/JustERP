@@ -187,7 +187,7 @@ export { realtimeChannelName, parseRealtimeHint } from "./realtime.js";
 export type { RealtimeHint } from "./realtime.js";
 export { buildZodSchema } from "./schema.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
-export { ApiError, createApiClient } from "./api-client.js";
+export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
 export type {
   AggregateGroup,
   AggregateParams,

@@ -88,6 +88,17 @@ async def _compiled_for_request(
         catalogs=label_catalogs(entity, language),
         overrides=overrides,
     )
+    # Caller rights for the UI gate (issue #272): owner-blind role
+    # grants, the same check the lifecycle routes enforce through
+    # ``_ensure_any_grant`` minus per-document shares. Record rules and
+    # ``if_owner`` stay server-side (403 on the click), so entity meta
+    # can never promise a row the query layer will hide. The role suffix
+    # already in the ETag below invalidates the cache when roles change.
+    wanted = set(ctx.roles)
+    localized["caller_rights"] = {
+        right: any(row.role in wanted and right in row.rights for row in bundle.permissions)
+        for right in ("create", "write", "delete", "submit", "cancel")
+    }
     roles_suffix = hashlib.sha256(",".join(sorted(ctx.roles)).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language
 
