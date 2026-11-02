@@ -6,7 +6,7 @@ ships no ledger tables. A module declares a ledger in its entity YAML
 with ``core.apply_ledger_standards`` and creates the generated
 ``<table>_balance`` cache in its migration, then posts through this
 module only. Ledgers whose rows carry voucher details beyond dimensions
-and amounts (the general ledger's posting date, currency and party,\
+and amounts (the general ledger's posting date, currency and party —
 issue #59) declare those as ordinary stored-column fields: they travel
 on :class:`LedgerEntry` as ``extra``, ride the INSERT in the same
 transaction, and are copied onto reversals — but they never enter the
@@ -668,6 +668,7 @@ async def reverse_entries(
         if (spec.entity_key, UUID(str(original["id"]))) not in existing
     ]
     if not pending:
+        by_key = {spec.entity_key: spec for spec, _ in originals}
         ordered = sorted(
             (
                 LedgerReversal(
@@ -675,26 +676,14 @@ async def reverse_entries(
                     ledger_entity=entity_key,
                     reversal_of=UUID(str(row["reversal_of"])),
                     dimensions={
-                        name: row[name]
-                        for name in next(
-                            spec.dimensions
-                            for spec, _ in originals
-                            if spec.entity_key == entity_key
-                        )
+                        name: row[name] for name in by_key[entity_key].dimensions
                     },
                     amounts={
                         name: Decimal(str(row[name]))
-                        for name in next(
-                            spec.amounts for spec, _ in originals if spec.entity_key == entity_key
-                        )
+                        for name in by_key[entity_key].amounts
                     },
                     extra={
-                        name: row[name]
-                        for name in next(
-                            spec.extra_columns
-                            for spec, _ in originals
-                            if spec.entity_key == entity_key
-                        )
+                        name: row[name] for name in by_key[entity_key].extra_columns
                     },
                 )
                 for (entity_key, _), row in existing.items()

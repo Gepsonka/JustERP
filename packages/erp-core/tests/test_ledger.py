@@ -780,3 +780,272 @@ async def test_compile_rejects_dropped_dimension(
             FLOW,
         )
         invalidate_all_cached()
+
+
+# ---------------------------------------------------------------------------
+# Voucher-detail (`extra`) columns (issue #59)
+# ---------------------------------------------------------------------------
+
+EXTRA = "t99.FlowNote"
+
+_EXTRA_DEFINITION = {
+    "entity": "FlowNote",
+    "module": "t99",
+    "table": "t99.flow_note",
+    "label": "Flow Note",
+    "fields": [
+        {"name": "region", "type": "data"},
+        {"name": "qty", "type": "quantity"},
+        {"name": "memo", "type": "data"},
+    ],
+}
+
+
+async def _ensure_extra_ledger(admin: asyncpg.Connection) -> None:
+    """Scratch ledger with one voucher-detail column (`memo`, issue #59)."""
+    await admin.execute("SELECT core.create_entity_table('t99', 'flow_note', false)")
+    await admin.execute(
+        "ALTER TABLE t99.flow_note"
+        " ADD COLUMN IF NOT EXISTS region text,"
+        " ADD COLUMN IF NOT EXISTS qty numeric,"
+        " ADD COLUMN IF NOT EXISTS memo text"
+    )
+    await admin.execute("SELECT core.apply_ledger_standards('t99', 'flow_note')")
+    await admin.execute("SELECT core.create_entity_table('t99', 'flow_note_balance', false)")
+    await admin.execute(
+        "ALTER TABLE t99.flow_note_balance"
+        " ADD COLUMN IF NOT EXISTS region text,"
+        " ADD COLUMN IF NOT EXISTS qty numeric NOT NULL DEFAULT 0"
+    )
+    await admin.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_flow_note_balance_dims"
+        " ON t99.flow_note_balance (tenant_id, region)"
+    )
+    definition = dict(_EXTRA_DEFINITION)
+    definition["ledger"] = {"dimensions": ["region"], "amounts": ["qty"]}
+    await admin.execute(_ENTITY_SQL, EXTRA, "t99.flow_note", "Flow Note", json.dumps(definition))
+    await admin.execute(
+        "INSERT INTO meta.field"
+        " (entity_key, fieldname, module, fieldtype, label, storage,"
+        "  required, read_only, in_list_view, in_filter)"
+        " VALUES"
+        "  ($1, 'region', 't99', 'data', 'Region', 'column', TRUE, FALSE, TRUE, TRUE),"
+        "  ($1, 'qty', 't99', 'quantity', 'Qty', 'column', TRUE, FALSE, FALSE, FALSE),"
+        "  ($1, 'memo', 't99', 'data', 'Memo', 'column', FALSE, FALSE, FALSE, FALSE)",
+        EXTRA,
+    )
+
+
+async def _drop_extra_ledger(admin: asyncpg.Connection) -> None:
+    """Remove the scratch extra ledger."""
+    await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", EXTRA)
+    await admin.execute("DELETE FROM meta.entity WHERE key = $1", EXTRA)
+    for table in ("flow_note_balance", "flow_note"):
+        await admin.execute(f"DROP TABLE IF EXISTS t99.{table}")
+
+
+@pytest_asyncio.fixture
+async def extra_ledger(
+    admin: asyncpg.Connection, tenants: tuple[UUID, UUID]
+) -> AsyncIterator[tuple[UUID, UUID]]:
+    """Base ledgers plus the extra-column ledger."""
+    await _ensure_extra_ledger(admin)
+    try:
+        yield tenants
+    finally:
+        await _drop_extra_ledger(admin)
+
+
+def _noted(region: str, qty: Any, memo: Any) -> LedgerEntry:
+    return LedgerEntry(
+        dimensions={"region": region}, amounts={"qty": qty}, extra={"memo": memo}
+    )
+
+
+async def test_extra_rides_the_insert_but_not_the_cache(
+    engine_pool: asyncpg.Pool, extra_ledger: tuple[UUID, UUID]
+) -> None:
+    """Voucher details land on the row; the cache still sums amounts only."""
+    tenant_a, _ = extra_ledger
+    source_id = uuid.uuid4()
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        await post_entries(
+            tx.connection,
+            tenant_id=tenant_a,
+            entity_key=EXTRA,
+            source_entity="t99.Source",
+            source_id=source_id,
+            entries=[_noted("north", 5, "first posting")],
+        )
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        row = await tx.connection.fetchrow(
+            "SELECT region, qty, memo FROM t99.flow_note WHERE tenant_id = $1", tenant_a
+        )
+        assert row is not None
+        assert (str(row["region"]), Decimal(str(row["qty"])), str(row["memo"])) == (
+            "north",
+            Decimal(5),
+            "first posting",
+        )
+        cached = await tx.connection.fetch(
+            "SELECT region, qty FROM t99.flow_note_balance WHERE tenant_id = $1", tenant_a
+        )
+        assert [(str(item["region"]), Decimal(str(item["qty"]))) for item in cached] == [
+            ("north", Decimal(5))
+        ]
+
+
+async def test_extra_unknown_key_rejected(
+    engine_pool: asyncpg.Pool, extra_ledger: tuple[UUID, UUID]
+) -> None:
+    """Extra keys must name declared voucher-detail fields (400)."""
+    tenant_a, _ = extra_ledger
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        with pytest.raises(errors.ValidationError, match="extra"):
+            await post_entries(
+                tx.connection,
+                tenant_id=tenant_a,
+                entity_key=EXTRA,
+                source_entity="t99.Source",
+                source_id=uuid.uuid4(),
+                entries=[
+                    LedgerEntry(
+                        dimensions={"region": "north"},
+                        amounts={"qty": 1},
+                        extra={"nope": 1},
+                    )
+                ],
+            )
+    assert await _entry_count(engine_pool, tenant_a, table="flow_note") == 0
+
+
+async def test_extra_unmappable_type_rejected(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    extra_ledger: tuple[UUID, UUID],
+) -> None:
+    """A voucher-detail field without a column cast fails loudly, not silently."""
+    tenant_a, _ = extra_ledger
+    await admin.execute(
+        "INSERT INTO meta.field"
+        " (entity_key, fieldname, module, fieldtype, label, storage,"
+        "  required, read_only, in_list_view, in_filter)"
+        " VALUES ($1, 'items', 't99', 'table', 'Items', 'column',"
+        "  FALSE, FALSE, FALSE, FALSE)",
+        EXTRA,
+    )
+    try:
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            with pytest.raises(errors.IntegrationError, match="cannot ride ledger postings"):
+                await post_entries(
+                    tx.connection,
+                    tenant_id=tenant_a,
+                    entity_key=EXTRA,
+                    source_entity="t99.Source",
+                    source_id=uuid.uuid4(),
+                    entries=[_noted("north", 1, "x")],
+                )
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = $1 AND fieldname = 'items'", EXTRA
+        )
+
+
+async def test_extra_undefined_column_is_integration_error(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    extra_ledger: tuple[UUID, UUID],
+) -> None:
+    """A declared detail field missing from the table names the migration fix."""
+    tenant_a, _ = extra_ledger
+    await admin.execute(
+        "INSERT INTO meta.field"
+        " (entity_key, fieldname, module, fieldtype, label, storage,"
+        "  required, read_only, in_list_view, in_filter)"
+        " VALUES ($1, 'ghost', 't99', 'data', 'Ghost', 'column',"
+        "  FALSE, FALSE, FALSE, FALSE)",
+        EXTRA,
+    )
+    try:
+        async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+            with pytest.raises(errors.IntegrationError, match="missing a declared column"):
+                await post_entries(
+                    tx.connection,
+                    tenant_id=tenant_a,
+                    entity_key=EXTRA,
+                    source_entity="t99.Source",
+                    source_id=uuid.uuid4(),
+                    entries=[
+                        LedgerEntry(
+                            dimensions={"region": "north"},
+                            amounts={"qty": 1},
+                            extra={"memo": "x", "ghost": "y"},
+                        )
+                    ],
+                )
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = $1 AND fieldname = 'ghost'", EXTRA
+        )
+
+
+async def test_reversal_copies_extra(
+    engine_pool: asyncpg.Pool, extra_ledger: tuple[UUID, UUID]
+) -> None:
+    """Reversals carry the original's voucher details, idempotently."""
+    tenant_a, _ = extra_ledger
+    source_id = uuid.uuid4()
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        await post_entries(
+            tx.connection,
+            tenant_id=tenant_a,
+            entity_key=EXTRA,
+            source_entity="t99.Source",
+            source_id=source_id,
+            entries=[_noted("north", 5, "keep me")],
+        )
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        reversals = await reverse_entries(
+            tx.connection, tenant_id=tenant_a, source_entity="t99.Source", source_id=source_id
+        )
+        assert len(reversals) == 1
+        assert reversals[0].extra == {"memo": "keep me"}
+        assert reversals[0].amounts == {"qty": Decimal(-5)}
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        stored = await tx.connection.fetch(
+            "SELECT memo, qty, is_reversal FROM t99.flow_note"
+            " WHERE tenant_id = $1 ORDER BY qty DESC",
+            tenant_a,
+        )
+        assert [str(row["memo"]) for row in stored] == ["keep me", "keep me"]
+        assert [bool(row["is_reversal"]) for row in stored] == [False, True]
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        again = await reverse_entries(
+            tx.connection, tenant_id=tenant_a, source_entity="t99.Source", source_id=source_id
+        )
+        assert [item.extra for item in again] == [{"memo": "keep me"}]
+
+
+async def test_plain_ledgers_carry_no_extra(
+    engine_pool: asyncpg.Pool, tenants: tuple[UUID, UUID]
+) -> None:
+    """Stock-style ledgers resolve zero extra columns and reject extras."""
+    tenant_a, _ = tenants
+    assert LedgerEntry(dimensions={}, amounts={}).extra == {}
+    async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
+        with pytest.raises(errors.ValidationError, match="extra"):
+            await post_entries(
+                tx.connection,
+                tenant_id=tenant_a,
+                entity_key=FLOW,
+                source_entity="t99.Source",
+                source_id=uuid.uuid4(),
+                entries=[
+                    LedgerEntry(
+                        dimensions={"region": "north", "category": "a"},
+                        amounts={"qty": 1, "amount": 1},
+                        extra={"memo": "x"},
+                    )
+                ],
+            )
+    assert await _entry_count(engine_pool, tenant_a) == 0

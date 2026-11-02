@@ -66,3 +66,6 @@ but a privileged database session can) before trusting the numbers.
   run converges anyway.
 - Zero-sum combinations (posted then fully reversed) keep their cache row
   at zero; cache rows with no entries behind them are deleted.
+- Voucher-detail (`extra`) columns never enter the cache: the rebuild
+  aggregates the declared amounts per dimension only, so adding a detail
+  field to a ledger entity changes no cache shape and no rebuild query.
