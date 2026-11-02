@@ -3,7 +3,7 @@
 -- Tenant data export (GDPR access requests and the hosted offboarding path)
 -- and personal data anonymization. Everything lives in the module schema
 -- `compliance`: the kernel only carries the `personal_data` field flag
--- (platform migration 0056) and never imports this module (§9.11).
+-- (platform migration 0057) and never imports this module (§9.11).
 --
 -- `compliance.export_job` is the record of one export: the API creates the
 -- row, runs the export inline in the request (keyset-paged reads inside the

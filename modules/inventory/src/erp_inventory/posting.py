@@ -101,11 +101,12 @@ async def _master_ok(
     master_id: UUID,
 ) -> dict[str, Any] | None:
     """Load a live Item/Warehouse row tenant-scoped (``None`` when gone)."""
-    return await connection.fetchrow(
+    row = await connection.fetchrow(
         f"SELECT id, disabled FROM {table} WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         master_id,
         tenant_id,
     )
+    return dict(row) if row is not None else None
 
 
 async def validate_stock_lines(

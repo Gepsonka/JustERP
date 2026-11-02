@@ -97,6 +97,14 @@ export interface DocumentListParams {
   cursor?: string | null;
 }
 
+/**
+ * Revisit guarantee (issue 274): a related document's lifecycle action (a
+ * receipt completing its order through raw SQL) changes rows without
+ * touching this query's cache, so a remounted view refetches even inside
+ * the shell's 30s stale window. Realtime hints cover already-open views.
+ */
+const REFETCH_ON_REVISIT = "always" as const;
+
 /** Keyset page of documents, driven by the resource query keys. */
 export function useDocumentList(entity: string, params: DocumentListParams = {}) {
   const tenantId = useSessionStore((state) => state.tenantId);
@@ -104,6 +112,7 @@ export function useDocumentList(entity: string, params: DocumentListParams = {})
   return useQuery({
     queryKey: resourceKeys.list(entity, { filters, orderBy, limit, cursor: cursor ?? null }),
     enabled: tenantId !== null && entity !== "",
+    refetchOnMount: REFETCH_ON_REVISIT,
     queryFn: ({ signal }): Promise<ListResponse> =>
       getApi().listDocuments(entity, {
         ...(filters === undefined ? {} : { filters }),
@@ -121,6 +130,7 @@ export function useDocument(entity: string, id: string | null) {
   return useQuery({
     queryKey: id === null ? resourceKeys.list(entity, {}) : resourceKeys.detail(entity, id),
     enabled: tenantId !== null && entity !== "" && id !== null,
+    refetchOnMount: REFETCH_ON_REVISIT,
     queryFn: ({ signal }): Promise<Document> => {
       if (id === null) throw new Error("useDocument requires an id");
       return getApi().getDocument(entity, id, { signal });

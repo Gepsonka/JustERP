@@ -48,7 +48,7 @@ select is(
 select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_isolation policy kept');
 
 -- UPDATE serves the anonymization scrub of superseded personal values
--- (issue #71, platform migration 0056): the diff column only, gated by a
+-- (issue #71, platform migration 0057): the diff column only, gated by a
 -- trigger that additionally requires the anonymization setting.
 select table_privs_are('audit', 'change_log', 'erp_engine',
   array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps select+insert+update on change_log');

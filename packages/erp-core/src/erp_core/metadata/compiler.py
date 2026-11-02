@@ -344,6 +344,12 @@ class CompiledEntity(BaseModel):
     fields: list[CompiledField] = Field(default_factory=list)
     views: dict[str, CompiledView] = Field(default_factory=dict)
     workflow: dict[str, JsonValue] | None = None
+    #: The caller's entity-level rights (``GET /api/v1/meta/{entity}``,
+    #: issue #272). Owner-blind role grants mirroring the lifecycle
+    #: route gate: the UI hides what the caller cannot do, the server
+    #: still enforces record rules, shares and ``if_owner`` per request.
+    #: ``None`` on documents compiled without a request context.
+    caller_rights: dict[str, bool] | None = None
 
 
 def _coerce_json(value: Any) -> Any:

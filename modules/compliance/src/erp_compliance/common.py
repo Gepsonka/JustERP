@@ -60,7 +60,7 @@ __all__ = [
 
 #: Transaction-local setting the immutability triggers honour for the
 #: anonymization service, and only for `personal_data` columns (platform
-#: migration 0056). Neutral on purpose: the kernel never names the module.
+#: migration 0057). Neutral on purpose: the kernel never names the module.
 ANONYMIZE_SETTING: Final = "app.anonymize_entity"
 
 

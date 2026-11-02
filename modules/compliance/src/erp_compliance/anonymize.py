@@ -16,7 +16,7 @@ Immutability (section 19): submitted documents and ledger entries are
 protected by triggers; the anonymization path is the ONLY exception -- a
 transaction-local ``app.anonymize_entity`` setting the triggers honour
 solely for ``personal_data`` columns and custom keys (platform migration
-0056), set here only after the Tenant Admin check in the API layer. The
+0057), set here only after the Tenant Admin check in the API layer. The
 service writes a unique random marker per row for unique or required
 fields (nullable fields become NULL, which never collides), so unique
 indexes can never abort a run. Every other column of a submitted
@@ -697,7 +697,7 @@ async def _execute_resolved(
         # own writes, and the outer transaction (with the log rows) rolls
         # back as a whole on any error -- nothing is ever half-claimed.
         async with connection.transaction():
-            # The ONLY trigger exception (platform migration 0056): this
+            # The ONLY trigger exception (platform migration 0057): this
             # setting lets exactly the personal_data columns and custom
             # keys change on submitted and cancelled rows, with docstatus
             # pinned. Set per entity, cleared after; the API layer sets it

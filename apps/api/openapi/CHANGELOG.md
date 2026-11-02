@@ -15,6 +15,13 @@ the public API conventions page
 
 ## Unreleased (additive, no version bump)
 
+- Caller rights in entity metadata (issue #272): `GET /api/v1/meta/{entity}`
+  now reports the caller's entity-level rights (`create`, `write`,
+  `delete`, `submit`, `cancel`) as `caller_rights`, derived from the same
+  owner-blind role grants the lifecycle routes enforce. Purely additive:
+  a new optional `CompiledEntity` property, no existing path, operation,
+  or schema changed.
+
 - User management and invitations (issue #215): 19 new paths under
   `/api/v1/users`, `/api/v1/invitations` and `/api/v1/profile` (member
   directory, invite/resend/revoke/accept lifecycle, deactivate/reactivate

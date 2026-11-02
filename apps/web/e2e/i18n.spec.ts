@@ -214,8 +214,9 @@ test.describe("pseudo locales", () => {
     await signIn(page);
     await expect.poll(async () => page.evaluate(() => document.documentElement.dir)).toBe("rtl");
     await page.goto("/app/profile");
-    // The profile content renders (translated or source text, never keys).
-    await expect(page.getByRole("heading").first()).toBeVisible();
+    // The profile content renders translated (right-to-left pseudo strings carry U+202B), never as raw message
+    // keys: a key is far wider than any translation and would fail the overflow check below on a slow first paint.
+    await expect(page.getByRole("heading").first()).toHaveText(/\u202b/);
     const overflow = await page.evaluate(() => ({
       scroll: document.documentElement.scrollWidth,
       inner: window.innerWidth,

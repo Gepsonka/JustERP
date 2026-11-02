@@ -161,7 +161,7 @@ async def test_seller_submits_but_never_cancels(sales_tenants: dict[str, Any]) -
         seller,
         "POST",
         f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
-        json={"version": 1},
+        json={"version": order["version"]},
     )
     assert submitted.status_code == 200, submitted.text
 
@@ -169,7 +169,7 @@ async def test_seller_submits_but_never_cancels(sales_tenants: dict[str, Any]) -
         seller,
         "POST",
         f"/api/v1/resource/{ORDER}/{order['id']}/actions/cancel",
-        json={"version": 2},
+        json={"version": submitted.json()["version"]},
     )
     assert cancelled.status_code == 403, cancelled.text
 
@@ -216,7 +216,7 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
             admin,
             "POST",
             f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit",
-            json={"version": 1},
+            json={"version": order["version"]},
         )
     ).status_code == 200
 
@@ -242,7 +242,7 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
         stocker,
         "POST",
         f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/submit",
-        json={"version": 1},
+        json={"version": note["version"]},
     )
     assert shipped.status_code == 200, shipped.text
     assert shipped.json()["stock_entry"] is not None
@@ -251,7 +251,7 @@ async def test_stock_user_delivers_but_never_cancels(sales_tenants: dict[str, An
         stocker,
         "POST",
         f"/api/v1/resource/{DELIVERY}/{note['id']}/actions/cancel",
-        json={"version": 2},
+        json={"version": shipped.json()["version"]},
     )
     assert cancelled.status_code == 403, cancelled.text
 

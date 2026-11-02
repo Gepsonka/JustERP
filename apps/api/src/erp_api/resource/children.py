@@ -30,7 +30,14 @@ from erp_api.resource.compiled import (
     _readable_names,
     _strip_unreadable,
 )
-from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+from erp_api.resource.errors import (
+    _column_types,
+    _unique_index_columns,
+    check_text_values,
+    coerce_column_values,
+    reraise_db_error,
+    validate_write_values,
+)
 
 
 def _require_parent_entity(bundle: CompiledRequest, entity_key: str, action: str) -> None:
@@ -284,9 +291,18 @@ async def _insert_child_rows(
     spec = bundle.spec
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    column_types = await _column_types(
+        engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
+    )
     try:
         for offset, (_, values) in enumerate(rows):
             columns, custom = spec.split_storage(values)
+            # Child rows skip hooks, but range/encoding limits still need
+            # field-named 400s instead of the ``DataError`` net (issue #277).
+            columns = coerce_column_values(
+                bundle.entity.key, spec, columns, column_types=column_types
+            )
+            check_text_values(bundle.entity.key, custom)
             insert_columns = [
                 "tenant_id",
                 "parent_id",
@@ -372,10 +388,19 @@ async def _save_child_diff(
     unique_columns = await _unique_index_columns(
         engine.tx.connection, child_bundle.schema, child_bundle.table
     )
+    child_column_types = await _column_types(
+        engine.tx.connection, child_bundle.schema, child_bundle.table, etag=child_bundle.etag
+    )
     try:
         seen: set[UUID] = set()
         for index, (row_id, values) in enumerate(incoming):
             columns, custom = spec.split_storage(values)
+            # Child diffs carry only changed fields; range/encoding limits
+            # still need field-named 400s (issue #277).
+            columns = coerce_column_values(
+                child_bundle.entity.key, spec, columns, column_types=child_column_types
+            )
+            check_text_values(child_bundle.entity.key, custom)
             if row_id is None:
                 await _insert_child_rows(
                     engine,

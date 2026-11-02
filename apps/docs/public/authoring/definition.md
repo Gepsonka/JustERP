@@ -74,7 +74,7 @@ Field flags (`_normalize_field`):
 | `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                                         |
 | `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
 | `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                                        |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                                                          |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability (`read_only` still reads: below)                         |
 | `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                                                 |
 | `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                                                   |
 | `depends_on`                    | string  | —                                                  | Expression gating field visibility                                                |
@@ -89,6 +89,13 @@ Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `select`, `multi_select`, `link`, `dynamic_link`, `table`, `attachment`,
 `image`, `json`, `computed`. `computed` is reserved — nothing reads it
 yet; compute derived values in a `before_validate` hook instead.
+
+`read_only` never hides a field from reads (issue #274): a stored
+`read_only` field (for example a balance cache such as `inventory.Bin.qty`)
+is returned by gets and lists, and accepts `?fields`, filters, sorts and
+aggregates exactly like a writable field, subject to the caller's field
+permissions. To hide a field from reads, raise its `permlevel` and grant
+only the roles that may see it — never use `read_only` for visibility.
 
 `attachment` holds many files, `image` holds one picture. Both are
 virtual: no column is created and the form reads/writes attachment ids

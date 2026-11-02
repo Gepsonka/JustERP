@@ -3,7 +3,7 @@
 # Submittable: submitting flips the server-managed `status` from Draft
 # to To Deliver (deliveries then move it to Completed; cancelling sets
 # Cancelled). `source_quotation` links the Accepted quotation the order
-# was made from; totals are `read_only` and recomputed server-side like
+# was made from; totals stay writable but server-computed like
 # the quotation's. Only `delivery_date` may change after submit
 # (`allow_on_submit`); everything else freezes with the lifecycle guard.
 entity: SalesOrder
