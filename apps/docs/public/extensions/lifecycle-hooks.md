@@ -97,3 +97,28 @@ module, telling you to register it from `Module.register`.
 
 To fail startup instead of warning, set `STRICT_GLOBAL_DECORATORS=true`
 (default `false`).
+
+## How hooks show up in the UI
+
+The generic form derives its lifecycle buttons from document state, not
+from your module code: a submittable entity (`submittable: true` in the
+entity definition) offers **Submit** on drafts, **Cancel** on submitted
+documents and **Amend** on cancelled ones, and the engine runs your
+`before_submit`/`on_submit` (or `before_cancel`/`on_cancel`) hooks inside
+those transitions. Postings belong in `on_submit`; reversals in
+`on_cancel`. Fields your users may still edit after submit carry
+`allow_on_submit: true`; everything else renders read-only once
+submitted.
+
+Workflow transitions whose target state moves `docstatus` run the same
+submit/cancel hooks, and the form lists every transition the caller may
+take from the current state next to the lifecycle actions — no frontend
+code needed. Transitions run immediately (only ones needing a comment
+open a dialog); buttons beyond the lifecycle (module-contributed actions)
+are a separate planned extension point (ticket #273).
+
+Submit and Cancel act purely on `docstatus`: they never consult a
+workflow. A workflow whose states carry `docstatus` moves it only
+through its own transitions — plain `submit` on such an entity would
+bypass the approval flow, so gate it with transition roles instead of
+relying on the lifecycle buttons.

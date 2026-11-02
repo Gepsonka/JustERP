@@ -43,7 +43,14 @@ from erp_api.resource.compiled import (
     _record_clause,
     reject_ledger_write,
 )
-from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+from erp_api.resource.errors import (
+    _column_types,
+    _unique_index_columns,
+    check_text_values,
+    coerce_column_values,
+    reraise_db_error,
+    validate_write_values,
+)
 from erp_api.resource.read import read_document
 from erp_api.resource.write import RequestHookContext
 
@@ -138,6 +145,40 @@ async def _load_for_action(
     return bundle, _row_to_document(row)
 
 
+async def _lock_version_for_action(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    expected: int,
+) -> None:
+    """Lock the row and enforce the caller's optimistic lock (issue #274).
+
+    The entry check in the caller reads without a lock, so a concurrent
+    commit between that read and this lock would otherwise slip through:
+    the row lock serializes writers, and the locked version is compared
+    against ``expected`` BEFORE any hook runs, raising the same 409 shape
+    (with ``current_version``) as the entry check. Hook side-effects then
+    move the version freely; the write guards on the post-hook re-read.
+    """
+    row = await engine.tx.connection.fetchrow(
+        f"SELECT version, name FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        document_id,
+        engine.tenant_id,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    if int(row["version"]) != expected:
+        conflict = errors.ConflictError(
+            f"{entity_key} {row['name']} was modified concurrently"
+            f" (current version: {row['version']})"
+        )
+        conflict.details["current_version"] = int(row["version"])
+        raise conflict
+
+
 async def _transition_docstatus(
     engine: EngineHandle,
     bundle: CompiledRequest,
@@ -161,9 +202,27 @@ async def _transition_docstatus(
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )
+    # Lock the row before hooks run: hook side-effects move the version
+    # through raw SQL (see the post-hook guard below), so concurrent writers
+    # must queue behind this transaction, and a commit between the entry
+    # check and this lock still 409s instead of reading as our own effect.
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
+    # Hooks may move the row through raw SQL (receipts completing orders);
+    # the platform version trigger bumps on every such content change, so
+    # guard the write on the post-hook version, not the entry one. A stale
+    # caller still fails fast at the entry check above, and a concurrent
+    # commit in between still misses below and 409s (issue #274, round 5).
+    guarded = await engine.tx.connection.fetchval(
+        f"SELECT version FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        document_id,
+        engine.tenant_id,
+    )
+    if guarded is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     try:
@@ -177,7 +236,7 @@ async def _transition_docstatus(
             engine.user_id,
             document_id,
             engine.tenant_id,
-            expected,
+            int(guarded),
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
@@ -354,9 +413,18 @@ async def amend_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    column_types = await _column_types(
+        engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
+    )
     stored_columns, stored_custom = spec.split_storage(
         {key: value for key, value in doc.items() if key in spec.writable}
     )
+    # Hook mutations bypass the write model: coerce them with the create
+    # semantics (issue #277), so garbage is a 400 naming the field.
+    stored_columns = coerce_column_values(
+        entity_key, spec, stored_columns, column_types=column_types
+    )
+    check_text_values(entity_key, stored_custom)
     insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
     insert_values: list[Any] = [
         engine.tenant_id,
@@ -385,6 +453,11 @@ async def amend_document(
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     assert row is not None
     amended_id = UUID(str(row["id"]))
+    # after_insert hooks resolve their document through the context (or
+    # the in-memory name, like creates do): stamp both before dispatching,
+    # or hooks such as the sales totals recalculation fail with a 500.
+    doc["name"] = amended_name
+    ctx.document_id = amended_id
     # The amendment owns its own rows: copy each table field so editing
     # the draft never touches the cancelled original's children.
     for field_name, child_key in spec.child_targets.items():
@@ -397,8 +470,6 @@ async def amend_document(
             parent_field=field_name,
         )
     await hooks.dispatch(entity_key, "after_insert", doc, ctx, controller=controller)
-    if ctx.document_id is None:
-        ctx.document_id = amended_id
     changed = {key: value for key, value in doc.items() if key in spec.writable or key == "name"}
     await _flush_hook_side_effects(
         engine,
@@ -658,10 +729,24 @@ async def run_workflow_transition(
         document_id=document_id,
     )
     controller = _build_controller(engine.registries, entity_key, doc)
+    # Lock the row before hooks run (see _transition_docstatus): hook
+    # side-effects move the version through raw SQL, so the write below
+    # guards on the post-hook version and concurrent writers queue here.
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     hooks = engine.registries.hooks
     if hook_events is not None:
         await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
         await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
+    # Guard on the post-hook version (issue #274, round 5): hooks may have
+    # moved it through raw-SQL side effects that the version trigger bumped.
+    guarded = await engine.tx.connection.fetchval(
+        f"SELECT version FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        document_id,
+        engine.tenant_id,
+    )
+    if guarded is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     try:
@@ -676,7 +761,7 @@ async def run_workflow_transition(
             engine.user_id,
             document_id,
             engine.tenant_id,
-            expected,
+            int(guarded),
         )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)

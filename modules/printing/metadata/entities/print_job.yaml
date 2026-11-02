@@ -21,16 +21,23 @@ fields:
     label: Document ID
     required: true
     read_only: true
+    # Who-printed-what is sensitive (issue #274): the generic read API has
+    # no per-row owner rule, so the identifying and diagnostic fields sit at
+    # permlevel 1, granted to Tenant Admin only. `status` stays level 0 so
+    # every role keeps its list-view badge.
+    permlevel: 1
 
   - name: document_version
     type: int
     label: Document version
     read_only: true
+    permlevel: 1
 
   - name: format_version
     type: int
     label: Template version
     read_only: true
+    permlevel: 1
 
   - name: status
     type: select
@@ -45,3 +52,5 @@ fields:
     type: text
     label: Error
     read_only: true
+    # Render exception text may quote other tenants' field values.
+    permlevel: 1

@@ -98,10 +98,28 @@ Why a chain of one-shots and not one recurring job: cron fires at fixed minutes,
 
 ## 3. Review
 
-When an agent finishes, read its final report at the end of `.orchestrator/issue-<n>/round-<k>.log`, then run the checks:
+### Review by parts (the default since 1 Nov 2026, user directive)
+
+The user's directive: **review is outsourced to subagents, each covering one part and reporting back; the orchestrator's own review work is only the e2e (Playwright) tests**. Orchestration (briefing agents, feedback, merging master, PRs, merging) stays with the orchestrator. Per finished ticket:
+
+1. Merge `origin/master` into the worktree (resolve conflicts, renumber, regenerate generated files as before), push, then run `scripts/review.sh <n> --prepare` once (fetch, `pnpm install`, `uv sync`, commits and diff stat). The parts below must not install dependencies themselves (concurrent installs race).
+2. Spawn three subagents in ONE message with the Agent tool (`subagent_type: "general-purpose"`), one per part. Each prompt is short: *"You are the `<kind>` reviewer for JustERP ticket #N. Read `/Users/macbook/Documents/GitHub/JustERP/.claude/skills/orchestrate/reviewers/common.md` and then `<kind>.md` in the same directory and follow them exactly. Worktree: `/Users/macbook/Documents/GitHub/JustERP-worktrees/issue-N`; state: `/Users/macbook/Documents/GitHub/JustERP/.orchestrator/issue-N`. Extra context: <flags such as `--docs`, or `--db` for the tests part, and anything special about the ticket>."* The parts:
+   - `functionality`: acceptance criteria and the orchestrator's decisions, architecture conformance (kernel/module rules), security and tenant isolation, attacks on the live code of the ticket's private stack. Verdict kind `functionality`.
+   - `quality`: runs `review.sh <n> --only static [--docs]` (ruff, format, mypy, typecheck, theme, licenses, docs build), then reads the diff for clean code, conventions, docs, i18n, design-system rules. Verdict kind `quality`.
+   - `tests`: runs `review.sh <n> --only tests --db` (private database, private stack, pytest per module, vitest, pgTAP), diagnoses failures, and judges whether the new tests prove the acceptance criteria. Verdict kind `tests`.
+3. While they work, the orchestrator runs the e2e part: `scripts/review.sh <n> --only e2e` (every hermetic Playwright spec on the ticket's own port). When the ticket adds a live-stack project (`pnpm test:e2e:live`, as #58 did), run it too with the stack environment sourced inside a subshell (never print values). For a change that cannot affect the browser (tests, docs, CI files only) record `review.sh <n> --waive-e2e "<reason>"` instead; say so in the PR.
+4. The subagents' final reports arrive as notifications. Read them, and decide: any BLOCKER or MAJOR goes back to the coding agent with `feedback.sh` (merge the findings into one numbered message, quote paths and reproductions); small unambiguous fixes can be done by the orchestrator as before (then the verdicts are void: rerun the affected parts). A reviewer's FAIL can be overridden only with a reason, by recording the verdict yourself: `scripts/review-verdict.sh <n> <kind> PASS "orchestrator accepted: <reason>"`.
+5. `review.sh` writes `reviewed-sha` (what `merge.sh --local-green` checks) once the three mechanical parts (static, tests, e2e) match the current commit AND the current master, and the three verdicts (functionality, quality, tests) match the ticket's OWN change set (the patch-id of `git diff origin/master...HEAD`, recorded by `review-verdict.sh`). `review.sh <n> --finalize` re-checks. Consequences: when master moves (any merge), merge it into the branch and rerun the three mechanical parts yourself (cheap: `--only static`, `--only tests --db`, `--only e2e`, no subagents needed); the verdicts survive as long as the merge did not change the ticket's own lines. A push by the coding agent that changes the ticket's own diff voids the verdicts: spawn the reviewers again (they only need to look at what changed since their last report, say so in their prompt).
+6. Run at most two tickets' reviews at once (each ticket: up to three subagents plus the e2e run); the machine's load average must stay under about 60 (`uptime`). Subagents are read-only on the worktree and use only the ticket's own services.
+
+The text below describes the single-run script and what a reviewer looks for; the reviewer briefs in `reviewers/` are the authoritative checklist for subagents.
+
+### Single-run script (fallback, and what the parts are made of)
+
+When an agent finishes, read its final report at the end of `.orchestrator/issue-<n>/round-<k>.log`. `review.sh` can still run everything in one go (it then writes `reviewed-sha` directly, without verdicts); use it for tiny tickets and harness work:
 
 ```bash
-.claude/skills/orchestrate/scripts/review.sh <issue-number>
+.claude/skills/orchestrate/scripts/review.sh <issue-number> [--db] [--docs] [--e2e]
 ```
 
 The Python tests (erp-core, remote-sdk, api, mcp, worker, erp-cli, ci tools) run in a **private database** built per review like CI's: the supabase shim (`review-db-shim.sql`), every migration of the branch from scratch, then `erp modules install --all`; it is dropped afterwards. Never run them against the shared dev database while agents work: its fixed-name scratch tables (`t99.widget`) and any agent's unmerged migrations make reviews fail at random.

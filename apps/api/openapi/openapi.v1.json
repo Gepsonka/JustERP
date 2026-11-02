@@ -115,6 +115,20 @@
         "additionalProperties": false,
         "description": "The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5).",
         "properties": {
+          "caller_rights": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "boolean"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Rights"
+          },
           "fields": {
             "items": {
               "$ref": "#/components/schemas/CompiledField"

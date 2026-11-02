@@ -75,3 +75,14 @@ diff per the guide before touching the migration.
 database affect every agent and developer sharing the stack. If your change
 needs a stack restart (for example a `supabase/config.toml` change), stop and
 say so in your report instead of doing it.
+
+## Table-wide backfills
+
+A platform migration that loops over every entity table (for example
+`0056_version_bump_trigger.sql`, which installs a trigger on each one)
+takes brief table-level DDL locks table by table. On a hosted database
+with live traffic, apply it in a low-traffic window: concurrent writes
+to a table wait behind its lock for milliseconds, and the migration holds
+no long transaction across tables (each `CREATE TRIGGER` commits with the
+migration's own transaction scope). Fresh installs are unaffected — new
+tables carry the trigger from `core.create_entity_table` directly.

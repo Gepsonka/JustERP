@@ -149,7 +149,7 @@ async def test_partial_deliveries_complete_the_order(sales_tenants: dict[str, An
         },
     )
     assert first.status_code == 201, first.text
-    shipped = await _submit(app, DELIVERY, first.json()["id"], version=1)
+    shipped = await _submit(app, DELIVERY, first.json()["id"], version=first.json()["version"])
     assert shipped.status_code == 200, shipped.text
 
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
@@ -160,7 +160,9 @@ async def test_partial_deliveries_complete_the_order(sales_tenants: dict[str, An
     )
     assert second.status_code == 201, second.text
     assert second.json()["lines"][0]["qty"] == "6"
-    shipped_two = await _submit(app, DELIVERY, second.json()["id"], version=1)
+    shipped_two = await _submit(
+        app, DELIVERY, second.json()["id"], version=second.json()["version"]
+    )
     assert shipped_two.status_code == 200, shipped_two.text
 
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
@@ -180,7 +182,9 @@ async def test_fully_delivered_order_is_a_409(sales_tenants: dict[str, Any]) -> 
         app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
     )
     assert first.status_code == 201, first.text
-    assert (await _submit(app, DELIVERY, first.json()["id"], version=1)).status_code == 200
+    assert (
+        await _submit(app, DELIVERY, first.json()["id"], version=first.json()["version"])
+    ).status_code == 200
 
     second = await api_request(
         app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
@@ -322,7 +326,7 @@ async def test_cancel_reverses_stock_and_reopens_the_order(
     made = await api_request(
         app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
     )
-    shipped = await _submit(app, DELIVERY, made.json()["id"], version=1)
+    shipped = await _submit(app, DELIVERY, made.json()["id"], version=made.json()["version"])
     assert shipped.status_code == 200, shipped.text
     assert (await _bin_qty(tenant_id, warehouse["id"], item["id"])) == Decimal("0")
 
@@ -397,3 +401,48 @@ async def test_manual_unlinked_lines_skip_the_order_guard(
     assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == Decimal("30")
     reread = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
     assert reread.json()["status"] == "To Deliver"
+
+
+async def test_completed_order_etag_moves_with_status(sales_tenants: dict[str, Any]) -> None:
+    """A delivery completing the order must move its ETag (issue #274, round 5).
+
+    Same contract as the purchasing receipt flow: the delivery submit moves
+    the order status with raw SQL, the platform version trigger bumps the
+    row, and a conditional GET with the old ``If-None-Match`` answers 200
+    with the new status and ETag instead of a stale 304.
+    """
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "ETAG-001")
+    warehouse = await _seed_warehouse(app, "ETag store")
+    await _receipt(app, item["id"], warehouse["id"], "10")
+    order = await _order_for(app, customer["id"], item["id"], "10")
+    assert order["status"] == "To Deliver"
+
+    first = await api_request(app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+    assert first.status_code == 200, first.text
+    old_etag = first.headers["etag"]
+    old_version = first.json()["version"]
+
+    made = await api_request(
+        app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
+    )
+    assert made.status_code == 201, made.text
+    shipped = await _submit(app, DELIVERY, made.json()["id"], version=made.json()["version"])
+    assert shipped.status_code == 200, shipped.text
+
+    stale = await api_request(
+        app, "GET", f"/api/v1/resource/{ORDER}/{order['id']}", headers={"If-None-Match": old_etag}
+    )
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["status"] == "Completed", stale.text
+    assert stale.json()["version"] == old_version + 1, stale.text
+    assert stale.headers["etag"] != old_etag, stale.headers
+
+    fresh = await api_request(
+        app,
+        "GET",
+        f"/api/v1/resource/{ORDER}/{order['id']}",
+        headers={"If-None-Match": stale.headers["etag"]},
+    )
+    assert fresh.status_code == 304, fresh.text

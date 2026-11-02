@@ -320,6 +320,62 @@ describe("<FormView>", () => {
     expect(bodies[0]).not.toHaveProperty("owner");
   });
 
+  it("PATCHes an edited date as an ISO string", async () => {
+    // The API only accepts ISO dates on create and update (issue #277:
+    // the update path coerces them back to dates server-side); the date
+    // widget must keep sending `YYYY-MM-DD`, never a Date or locale text.
+    const meta = {
+      ...customerMeta,
+      fields: [...customerMeta.fields, { name: "since", type: "date" as const, label: "Since" }],
+    };
+    const formView = {
+      ...customerFormView,
+      layout: [
+        {
+          section: { id: "sec_main", label: "Main", columns: 1 },
+          children: [
+            { field: { id: "f_name", field: "customer_name" } },
+            { field: { id: "f_since", field: "since" } },
+          ],
+        },
+      ],
+    };
+    const bodies: unknown[] = [];
+    server.events.on("request:start", ({ request }) => {
+      const url = new URL(request.url);
+      if (request.method === "PATCH" && url.pathname.startsWith("/api/v1/resource")) {
+        void request
+          .clone()
+          .json()
+          .then((body: unknown) => {
+            bodies.push(body);
+          })
+          .catch(() => undefined);
+      }
+    });
+    // Fixed month (May 2026): the calendar opens on the stored value's
+    // month, so the test never depends on the real clock.
+    const records = customerRecords.map((record) =>
+      record["id"] === "rec-1" ? { ...record, since: "2026-05-01" } : record,
+    );
+    server.use(...fakeBackend(ENTITY, { meta, formView, records }));
+    const user = userEvent.setup();
+    renderForm("rec-1");
+
+    await user.click(await screen.findByLabelText("Since"));
+    // 2026-05-15 is a Friday; the day-picker labels days `PPPP`-style.
+    await user.click(await screen.findByRole("button", { name: "Friday, May 15th, 2026" }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    await waitFor(() => {
+      expect(bodies).toHaveLength(1);
+    });
+    const body = bodies[0] as Record<string, unknown>;
+    expect(body["since"]).toBe("2026-05-15");
+    expect(body["version"]).toBe(2);
+  });
+
   it("renders the server forbidden message instead of a blank page", async () => {
     useBackend();
     server.use(

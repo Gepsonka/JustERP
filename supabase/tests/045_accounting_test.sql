@@ -18,7 +18,7 @@
 begin;
 select plan(65);
 
-create schema t42;
+create schema t45;
 
 select has_schema('accounting', 'accounting schema exists');
 select has_table('accounting', 'account', 'account table exists');
@@ -216,7 +216,7 @@ select throws_ok(
 
 -- A balanced voucher commits: both legs land, the deferred trigger
 -- fires clean at IMMEDIATE, and the sums agree.
-savepoint t42_balanced;
+savepoint t45_balanced;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
@@ -238,10 +238,10 @@ select lives_ok(
 select lives_ok(
   $$SET CONSTRAINTS accounting.gl_voucher_balanced DEFERRED$$,
   'trigger mode reset for the next scenario');
-rollback to savepoint t42_balanced;
+rollback to savepoint t45_balanced;
 
 -- A partially posted voucher (one leg only) can never commit.
-savepoint t42_partial;
+savepoint t45_partial;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
@@ -257,10 +257,10 @@ select throws_ok(
 select lives_ok(
   $$SET CONSTRAINTS accounting.gl_voucher_balanced DEFERRED$$,
   'trigger mode reset for the next scenario');
-rollback to savepoint t42_partial;
+rollback to savepoint t45_partial;
 
 -- A fully posted but unbalanced voucher can never commit either.
-savepoint t42_unbalanced;
+savepoint t45_unbalanced;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
@@ -282,7 +282,7 @@ select throws_ok(
 select lives_ok(
   $$SET CONSTRAINTS accounting.gl_voucher_balanced DEFERRED$$,
   'trigger mode reset for the tenant check');
-rollback to savepoint t42_unbalanced;
+rollback to savepoint t45_unbalanced;
 
 -- Immutability: updates and deletes fail for the engine role too.
 insert into accounting.gl_entry
@@ -486,7 +486,7 @@ select throws_ok(
        '11111111-1111-1111-1111-111111111111',
        '11111111-1111-1111-1111-111111111111')$$,
   'P0001'::char(5), null::text, 'closing journal off its year-end date refused');
-savepoint t42_closing;
+savepoint t45_closing;
 insert into accounting.gl_entry
   (tenant_id, name, account, posting_date, debit, credit, source_entity, source_id,
    owner_id, created_by, modified_by)
@@ -508,7 +508,7 @@ select lives_ok(
 select lives_ok(
   $$SET CONSTRAINTS accounting.gl_voucher_balanced DEFERRED$$,
   'trigger mode reset');
-rollback to savepoint t42_closing;
+rollback to savepoint t45_closing;
 
 -- A posted account cannot be deleted or reshaped, whatever the role.
 -- (Posted here: the balanced FROZEN voucher debited T42-C above.)

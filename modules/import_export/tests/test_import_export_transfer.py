@@ -758,3 +758,118 @@ async def test_upload_rejects_wrong_extension_content(seed: dict[str, Any]) -> N
     app = _app_for(seed["tenant_a"])
     forged = await _upload(app, b"Widget name\nAcme\n", "evil.xlsx")
     assert forged.status_code == 400
+
+
+async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
+    """Update-mode imports share the PATCH coercion (issue #277, item 2).
+
+    Updating only ``rate`` leaves the stored ``rate_date`` string in the
+    merged document: without the shared coercion the write fails, and an
+    out-of-range value is a field-named 400 instead of a 500.
+    """
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    try:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'masterdata', 'enabled')",
+            tenant_id,
+        )
+        clear_module_enabled_cache()
+        invalidate_all_cached()
+        app = _app_for(seed["tenant_a"])
+        usd = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.Currency",
+                json={"code": "USD", "currency_name": "US Dollar"},
+            )
+        ).json()
+        eur = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.Currency",
+                json={"code": "EUR", "currency_name": "Euro"},
+            )
+        ).json()
+        rate = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.CurrencyRate",
+                json={
+                    "from_currency": usd["id"],
+                    "to_currency": eur["id"],
+                    "rate_date": "2026-03-01",
+                    "rate": "0.90",
+                    "source": "ECB",
+                },
+            )
+        ).json()
+        payload = b"Source,Rate\nECB,0.95\n"
+        upload = await _request(
+            app,
+            "POST",
+            "/api/v1/import_export/import/masterdata.CurrencyRate",
+            files={"file": ("rates.csv", payload, "application/octet-stream")},
+        )
+        assert upload.status_code == 201, upload.text
+        job_id = upload.json()["job"]["id"]
+        run = await _request(
+            app,
+            "POST",
+            f"/api/v1/import_export/import/masterdata.CurrencyRate/{job_id}/run",
+            json={
+                "column_mapping": {"Source": "source", "Rate": "rate"},
+                "mode": "update",
+                "key_field": "source",
+            },
+        )
+        assert run.status_code == 200, run.text
+        assert run.json()["summary"]["updated"] == 1
+        reread = (
+            await _request(app, "GET", f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}")
+        ).json()
+        assert reread["rate"] == "0.95"
+        assert reread["rate_date"] == "2026-03-01"
+
+        bad = b"Source,Rate\nECB,1e999999999\n"
+        bad_upload = await _request(
+            app,
+            "POST",
+            "/api/v1/import_export/import/masterdata.CurrencyRate",
+            files={"file": ("bad.csv", bad, "application/octet-stream")},
+        )
+        assert bad_upload.status_code == 201, bad_upload.text
+        bad_id = bad_upload.json()["job"]["id"]
+        bad_run = await _request(
+            app,
+            "POST",
+            f"/api/v1/import_export/import/masterdata.CurrencyRate/{bad_id}/run",
+            json={
+                "column_mapping": {"Source": "source", "Rate": "rate"},
+                "mode": "update",
+                "key_field": "source",
+            },
+        )
+        assert bad_run.status_code == 200, bad_run.text
+        assert bad_run.json()["summary"]["failed"] == 1
+        report = await _request(
+            app, "GET", f"/api/v1/import_export/import/masterdata.CurrencyRate/{bad_id}/errors"
+        )
+        assert report.status_code == 200, report.text
+        assert "rate" in report.text, report.text
+    finally:
+        try:
+            for table in ("masterdata.currency_rate", "masterdata.currency"):
+                await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'masterdata'",
+                tenant_id,
+            )
+        finally:
+            clear_module_enabled_cache()
+            invalidate_all_cached()
+            await admin.close()

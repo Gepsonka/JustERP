@@ -1519,9 +1519,9 @@ async def render_batch(
     assert batch is not None
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     for snapshot in snapshots:
-        document_id = snapshot.get("id")
+        snapshot_id = snapshot.get("id")
         try:
-            parsed_id = UUID(str(document_id)) if document_id else None
+            parsed_id = UUID(str(snapshot_id)) if snapshot_id else None
         except ValueError:
             parsed_id = None
         await _write_print_log(
