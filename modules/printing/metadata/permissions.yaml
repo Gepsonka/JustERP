@@ -37,6 +37,13 @@ permissions:
     create: true
     delete: true
     print: true
+  # Level-1 read for the identifying and diagnostic job fields (issue #274):
+  # `document_id`, the versions and `error` sit at permlevel 1 so member
+  # roles keep `status` but never see another user's job details.
+  - entity: printing.PrintJob
+    role: Tenant Admin
+    permlevel: 1
+    read: true
   - entity: printing.PrintJob
     role: Sales Manager
     permlevel: 0

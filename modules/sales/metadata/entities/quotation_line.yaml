@@ -5,7 +5,7 @@
 # the module fills it from the `sales.pricing` service before computing
 # `amount` (qty x rate less the line discount plus the line tax, rounded
 # with the document currency's rule). Like the header totals, `amount`
-# is `read_only` — the client never supplies it.
+# stays writable but server-computed — the client never supplies it.
 entity: QuotationLine
 module: sales
 table: sales.quotation_line

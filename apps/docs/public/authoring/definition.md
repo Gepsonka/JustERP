@@ -68,26 +68,33 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 
 Field flags (`_normalize_field`):
 
-| Flag                            | Type    | Default                                            | Meaning                                      |
-| ------------------------------- | ------- | -------------------------------------------------- | -------------------------------------------- |
-| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label       |
-| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity    |
+| Flag                            | Type    | Default                                            | Meaning                                                   |
+| ------------------------------- | ------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label                    |
+| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                 |
 | `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
-| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual   |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability                     |
-| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                            |
-| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents              |
-| `depends_on`                    | string  | —                                                  | Expression gating field visibility           |
-| `permlevel`                     | integer | `0`                                                | Permission level                             |
-| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                    |
-| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter         |
-| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping |
+| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability (`read_only` still reads: below) |
+| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                         |
+| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                           |
+| `depends_on`                    | string  | —                                                  | Expression gating field visibility                        |
+| `permlevel`                     | integer | `0`                                                | Permission level                                          |
+| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                                 |
+| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                      |
+| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping              |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
 `select`, `multi_select`, `link`, `dynamic_link`, `table`, `attachment`,
 `image`, `json`, `computed`. `computed` is reserved — nothing reads it
 yet; compute derived values in a `before_validate` hook instead.
+
+`read_only` never hides a field from reads (issue #274): a stored
+`read_only` field (for example a balance cache such as `inventory.Bin.qty`)
+is returned by gets and lists, and accepts `?fields`, filters, sorts and
+aggregates exactly like a writable field, subject to the caller's field
+permissions. To hide a field from reads, raise its `permlevel` and grant
+only the roles that may see it — never use `read_only` for visibility.
 
 `attachment` holds many files, `image` holds one picture. Both are
 virtual: no column is created and the form reads/writes attachment ids

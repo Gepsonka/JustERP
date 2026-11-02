@@ -546,6 +546,7 @@ function FormBody({
     lifecycleStatus,
     announcement,
     retryAction,
+    refreshNonce,
     userId,
     transitions,
     lock,
@@ -588,7 +589,9 @@ function FormBody({
       .filter((field) => field.type === "attachment" || field.type === "image")
       .map((field) => field.name);
     if (names.length === 0) return;
-    const key = `${entity}:${documentId}:${currentVersion ?? 0}:${hydrateNonce}`;
+    // `refreshNonce` re-runs hydration after a same-version server adopt
+    // (issue 274): the adopt reset drops widgets back to raw ids.
+    const key = `${entity}:${documentId}:${currentVersion ?? 0}:${hydrateNonce}:${refreshNonce}`;
     if (hydratedKey.current === key) return;
     let cancelled = false;
     void (async () => {
@@ -636,7 +639,7 @@ function FormBody({
     return () => {
       cancelled = true;
     };
-  }, [entity, documentId, currentVersion, hydrateNonce, meta, settingsMode, form]);
+  }, [entity, documentId, currentVersion, hydrateNonce, refreshNonce, meta, settingsMode, form]);
 
   return (
     <section aria-label={meta.label} className="mx-auto w-full max-w-7xl">

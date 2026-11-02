@@ -12,6 +12,7 @@ refused.
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -657,3 +658,91 @@ async def test_empty_order_cannot_approve(purchasing_tenants: dict[str, Any]) ->
     assert pending.status_code == 200, pending.text
     refused = await _transition(manager, ORDER, order["id"], "Approve", pending.json()["version"])
     assert refused.status_code == 400, refused.text
+
+
+async def test_completed_order_etag_moves_with_status(purchasing_tenants: dict[str, Any]) -> None:
+    """A receipt completing the order must move its ETag (issue #274, round 5).
+
+    The receipt submit updates the order status with raw SQL; the platform
+    version trigger bumps the row, so a conditional GET with the old
+    ``If-None-Match`` answers 200 with the new status and ETag — never a
+    stale 304 — and the fresh ETag still 304s.
+    """
+    users = purchasing_tenants["users"]
+    buyer = app_for(users["buyer"], ("Purchase User", "Stock User"))
+    manager = app_for(users["manager"], ("Purchase Manager", "Purchase User", "Stock Manager"))
+    masters = await _seed_masters(manager, tag="ETAG")
+
+    order = await _seed_order(buyer, masters)
+    order = await _approve(manager, order)
+    assert order["status"] == "To Receive"
+
+    first = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+    assert first.status_code == 200, first.text
+    old_etag = first.headers["etag"]
+    old_version = first.json()["version"]
+
+    made = await api_request(
+        manager,
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": masters["warehouse"]["id"], "posting_date": "2026-03-05"},
+    )
+    assert made.status_code == 201, made.text
+    submitted = await _transition(manager, RECEIPT, made.json()["receipt"]["id"], "submit", 1)
+    assert submitted.status_code == 200, submitted.text
+
+    stale = await api_request(
+        manager,
+        "GET",
+        f"/api/v1/resource/{ORDER}/{order['id']}",
+        headers={"If-None-Match": old_etag},
+    )
+    assert stale.status_code == 200, stale.text
+    assert stale.json()["status"] == "Completed", stale.text
+    assert stale.json()["version"] == old_version + 1, stale.text
+    assert stale.headers["etag"] != old_etag, stale.headers
+
+    fresh = await api_request(
+        manager,
+        "GET",
+        f"/api/v1/resource/{ORDER}/{order['id']}",
+        headers={"If-None-Match": stale.headers["etag"]},
+    )
+    assert fresh.status_code == 304, fresh.text
+
+
+async def test_concurrent_approve_single_winner(purchasing_tenants: dict[str, Any]) -> None:
+    """Six simultaneous Approves: exactly one 200, five 409s, hooks once.
+
+    The row lock serializes the transitions and the locked version check
+    rejects the losers: without it all six succeed and the hooks run six
+    times (issue #274, round 6). Looped to prove it is not flaky.
+    """
+    users = purchasing_tenants["users"]
+    buyer = app_for(users["buyer"], ("Purchase User", "Stock User"))
+    manager = app_for(users["manager"], ("Purchase Manager", "Purchase User", "Stock Manager"))
+    masters = await _seed_masters(manager, tag="RACE")
+    for _ in range(10):
+        order = await _seed_order(buyer, masters)
+        pending = await _transition(
+            manager, ORDER, order["id"], "Submit for Approval", order["version"]
+        )
+        assert pending.status_code == 200, pending.text
+        pending_version = pending.json()["version"]
+        results = await asyncio.gather(
+            *(
+                _transition(manager, ORDER, order["id"], "Approve", pending_version)
+                for _ in range(6)
+            )
+        )
+        codes = sorted(response.status_code for response in results)
+        assert codes == [200, 409, 409, 409, 409, 409], codes
+        final = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+        assert final.json()["docstatus"] == 1, final.text
+        assert final.json()["status"] == "To Receive", final.text
+        # One hook bump plus one transition bump: every loser rolled back.
+        assert final.json()["version"] == pending_version + 2, final.text
+        for response in results:
+            if response.status_code == 409:
+                assert response.json()["details"]["current_version"] == final.json()["version"]
