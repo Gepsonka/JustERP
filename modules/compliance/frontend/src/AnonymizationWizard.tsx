@@ -109,7 +109,7 @@ export function AnonymizationWizard(): JSX.Element {
       </CardHeader>
       <CardContent>
         <div aria-live="polite" role="status" className="sr-only">
-          {error ?? result?.status ?? run?.status ?? ""}
+          {result?.status ?? run?.status ?? ""}
         </div>
         <ol className="mb-4 flex gap-4 text-sm" aria-label={t("compliance.wizard.steps")}>
           {[1, 2, 3].map((number) => (
@@ -192,6 +192,7 @@ export function AnonymizationWizard(): JSX.Element {
           <div
             ref={previewRef}
             tabIndex={-1}
+            role="region"
             className="mt-4 rounded border p-3 outline-none"
             aria-label={t("compliance.anonymization.preview_result")}
           >
@@ -254,6 +255,7 @@ export function AnonymizationWizard(): JSX.Element {
         ) : null}
         {result !== null ? (
           <div
+            role="region"
             className="mt-4 rounded border p-3 text-sm"
             aria-label={t("compliance.anonymization.result")}
           >

@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { FileJson } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
-import { createComplianceClient } from "./complianceApi.js";
+import { createComplianceClient, saveDownload } from "./complianceApi.js";
 
 /**
  * Data-subject request screen (issue #71): one record, its child rows and
@@ -38,6 +38,17 @@ export function SubjectRequest(): JSX.Element {
     }
   }
 
+  async function downloadSubject(): Promise<void> {
+    if (done === null) return;
+    setError(null);
+    try {
+      // The subject file returns as an attachment; same branch as the list.
+      saveDownload(await createComplianceClient().downloadExport(done));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }
+
   return (
     <Card>
       <CardHeader>
@@ -48,7 +59,7 @@ export function SubjectRequest(): JSX.Element {
       </CardHeader>
       <CardContent>
         <div aria-live="polite" role="status" className="sr-only">
-          {error ?? done ?? ""}
+          {done ?? ""}
         </div>
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -86,7 +97,12 @@ export function SubjectRequest(): JSX.Element {
           </p>
         ) : null}
         {done !== null ? (
-          <p className="mt-2 text-sm">{t("compliance.subject.done", { id: done })}</p>
+          <p className="mt-2 text-sm">
+            {t("compliance.subject.done", { id: done })}{" "}
+            <Button variant="outline" size="sm" onClick={() => void downloadSubject()}>
+              {t("compliance.subject.download")}
+            </Button>
+          </p>
         ) : null}
       </CardContent>
     </Card>

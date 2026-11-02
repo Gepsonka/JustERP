@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { Download, Play, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { useI18n } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
-import { createComplianceClient, type ExportJob } from "./complianceApi.js";
+import { createComplianceClient, saveDownload, type ExportJob } from "./complianceApi.js";
 
 /**
  * Export list for Administration / Compliance (issue #71).
@@ -49,13 +49,9 @@ export function ExportList(): JSX.Element {
   async function download(job: ExportJob): Promise<void> {
     setError(null);
     try {
-      const { url } = await createComplianceClient().downloadExport(job.id);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.rel = "noopener";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
+      // Full exports mint links, subject exports return the file itself:
+      // the client branches on Content-Disposition, the save follows.
+      saveDownload(await createComplianceClient().downloadExport(job.id));
       await refresh();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));

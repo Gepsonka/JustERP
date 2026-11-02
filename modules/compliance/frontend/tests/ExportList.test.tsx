@@ -14,11 +14,18 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): strin
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       calls.push(`${init?.method ?? "GET"} ${url}`);
       const payload = handler(url, init);
+      // A real Response already carries ok/status/headers/blob for the
+      // download branch; plain payloads become JSON link bodies.
+      if (typeof payload === "object" && payload !== null && "__response" in payload) {
+        return Promise.resolve((payload as { __response: Response }).__response);
+      }
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
       return Promise.resolve({
         ok: status >= 200 && status < 300,
         status,
+        headers: { get: () => null },
+        blob: () => Promise.resolve(new Blob([JSON.stringify(body)])),
         json: () => Promise.resolve(body),
       });
     }),
@@ -75,6 +82,45 @@ describe("ExportList", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Download" }));
       await waitFor(() => expect(click).toHaveBeenCalled());
       expect(calls).toContain("GET /api/v1/m/compliance/exports");
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it("downloads a subject job as a file, not a link", async () => {
+    const subject = { ...JOBS[0], kind: "subject", result_name: "subject-x.json" };
+    mockFetch((url) => {
+      if (url === "/api/v1/m/compliance/exports") return [subject];
+      if (url === "/api/v1/m/compliance/exports/job-1/download") {
+        return {
+          __response: new Response('{"format":"justerp-subject-export"}', {
+            status: 200,
+            headers: {
+              "content-type": "application/json",
+              "content-disposition": 'attachment; filename="subject-x.json"',
+            },
+          }),
+        };
+      }
+      return 404;
+    });
+    const created: string[] = [];
+    vi.stubGlobal("URL", {
+      createObjectURL: vi.fn((blob: Blob) => {
+        created.push("blob");
+        return `blob:${(blob as Blob).size}`;
+      }),
+      revokeObjectURL: vi.fn(),
+    });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    try {
+      renderList(<ExportList />);
+      fireEvent.click(await screen.findByRole("button", { name: "Download" }));
+      await waitFor(() => expect(click).toHaveBeenCalled());
+      expect(created).toEqual(["blob"]);
+      const anchor = click.mock.instances[0] as unknown as HTMLAnchorElement;
+      expect(anchor.download).toBe("subject-x.json");
+      expect(anchor.href).toContain("blob:");
     } finally {
       click.mockRestore();
     }

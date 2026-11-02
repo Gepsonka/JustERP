@@ -34,10 +34,15 @@ export interface ExportJob {
   created_at: string;
 }
 
-export interface ExportDownload {
-  url: string;
-  expires_in: number;
-}
+/** A finished export download: a short-lived link, or the file itself.
+
+Full exports mint a presigned S3 URL; subject exports ride on the job
+row, so the API returns the JSON bytes directly as an attachment. The
+branch keys off ``Content-Disposition`` (both bodies are JSON), never
+on a guess from the job kind. */
+export type ExportDownloadResult =
+  | { kind: "link"; url: string; expires_in: number }
+  | { kind: "file"; blob: Blob; filename: string };
 
 export interface AnonymizationScope {
   kind: "document" | "entity" | "subject";
@@ -93,6 +98,45 @@ async function readError(response: Response): Promise<string> {
   return `request failed with status ${response.status}`;
 }
 
+/** Fetch a download, branching on ``Content-Disposition`` (link vs file). */
+async function downloadResult(fetchImpl: FetchImpl, path: string): Promise<ExportDownloadResult> {
+  const response = await fetchImpl(path);
+  if (!response.ok) throw new ComplianceApiError(response.status, await readError(response));
+  const disposition = response.headers.get("content-disposition") ?? "";
+  if (disposition.toLowerCase().startsWith("attachment")) {
+    const filename = /filename="([^"]+)"/.exec(disposition)?.[1] ?? "export.json";
+    return { kind: "file", blob: await response.blob(), filename };
+  }
+  const body = (await response.json()) as { url: string; expires_in: number };
+  return { kind: "link", url: body.url, expires_in: body.expires_in };
+}
+
+let lastObjectUrl: string | null = null;
+
+/** Save a download the way its kind demands: navigate to links, anchor blobs.
+
+The previous blob URL (if any) is revoked when the next download starts:
+no timers, no race with the click, no leak growth. */
+export function saveDownload(result: ExportDownloadResult): void {
+  if (lastObjectUrl !== null) {
+    URL.revokeObjectURL(lastObjectUrl);
+    lastObjectUrl = null;
+  }
+  const anchor = document.createElement("a");
+  if (result.kind === "link") {
+    anchor.href = result.url;
+    anchor.rel = "noopener";
+  } else {
+    const objectUrl = URL.createObjectURL(result.blob);
+    lastObjectUrl = objectUrl;
+    anchor.href = objectUrl;
+    anchor.download = result.filename;
+  }
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
 export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
   const impl: FetchImpl = fetchImpl ?? ((url, init) => fetch(url, init));
   async function call<T>(path: string, init?: RequestInit): Promise<T> {
@@ -117,10 +161,10 @@ export function createComplianceClient(fetchImpl?: FetchImpl, token?: string) {
     }) => call<ExportJob>(`${base}/exports`, { method: "POST", body: JSON.stringify(body) }),
     runExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}/run`, { method: "POST" }),
+    downloadExport: (jobId: string) => downloadResult(impl, `${base}/exports/${jobId}/download`),
     cancelExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}/cancel`, { method: "POST" }),
     getExport: (jobId: string) => call<ExportJob>(`${base}/exports/${jobId}`),
-    downloadExport: (jobId: string) => call<ExportDownload>(`${base}/exports/${jobId}/download`),
     deleteExport: (jobId: string) =>
       call<ExportJob>(`${base}/exports/${jobId}`, { method: "DELETE" }),
     previewAnonymization: (scope: AnonymizationScope) =>

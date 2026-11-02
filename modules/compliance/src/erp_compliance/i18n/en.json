@@ -8,7 +8,6 @@
     "cldr": "47"
   },
   "compliance.exports.title": "Data exports",
-  "compliance.exports.full": "Full tenant export",
   "compliance.exports.run": "Run export",
   "compliance.exports.download": "Download",
   "compliance.exports.delete": "Delete file",
@@ -55,6 +54,7 @@
   "compliance.subject.document_id": "Document ID",
   "compliance.subject.document_id_placeholder": "Record UUID",
   "compliance.subject.done": "Subject export ready: {id}",
+  "compliance.subject.download": "Download JSON",
   "compliance.exports.kind.full": "Full tenant export",
   "compliance.exports.kind.subject": "Data-subject export",
   "compliance.exports.refresh": "Refresh",

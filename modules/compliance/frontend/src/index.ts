@@ -15,13 +15,13 @@ registerModuleCatalogs(
 export { AnonymizationWizard } from "./AnonymizationWizard.js";
 export { ExportList } from "./ExportList.js";
 export { SubjectRequest } from "./SubjectRequest.js";
-export { createComplianceClient, ComplianceApiError } from "./complianceApi.js";
+export { createComplianceClient, saveDownload, ComplianceApiError } from "./complianceApi.js";
 export type {
   AnonymizationLogEntry,
   AnonymizationRun,
   AnonymizationScope,
   ComplianceClient,
-  ExportDownload,
+  ExportDownloadResult,
   ExportJob,
 } from "./complianceApi.js";
 
