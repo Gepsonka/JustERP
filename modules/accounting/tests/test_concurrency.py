@@ -15,7 +15,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -123,12 +123,7 @@ async def test_double_year_close_posts_once(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
     year = await _create(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}

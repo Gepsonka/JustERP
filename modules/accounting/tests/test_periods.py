@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -45,7 +45,7 @@ async def test_overlapping_years_are_refused(
         f"/api/v1/resource/{YEAR}",
         json={"year_name": "FY26B", "start_date": "2026-06-01", "end_date": "2027-05-31"},
     )
-    assert clash.status_code in (400, 409), clash.text
+    assert clash.status_code == 400, clash.text
     adjacent = await _create(
         app, YEAR, {"year_name": "FY27", "start_date": "2027-01-01", "end_date": "2027-12-31"}
     )
@@ -111,25 +111,15 @@ async def test_periods_close_in_order_and_block_postings(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
-    assert submit.status_code in (400, 422), submit.text
+    submit = await submit_entry(admin_app, ENTRY, entry)
+    assert submit.status_code == 400, submit.text
     assert "closed" in submit.text.lower()
 
     reopened = await api_request(
         manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/reopen"
     )
     assert reopened.status_code == 200, reopened.text
-    submit2 = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit2 = await submit_entry(admin_app, ENTRY, entry)
     assert submit2.status_code == 200, submit2.text
 
 
@@ -175,12 +165,7 @@ async def test_year_end_closing_posts_closing_journal(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
     entry2 = await _create(
         admin_app,
@@ -193,12 +178,7 @@ async def test_year_end_closing_posts_closing_journal(
             ],
         },
     )
-    submit2 = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry2['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit2 = await submit_entry(admin_app, ENTRY, entry2)
     assert submit2.status_code == 200, submit2.text
 
     periods = await api_request(

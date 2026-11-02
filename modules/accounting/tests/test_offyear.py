@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for
+from accounting_helpers import api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -58,12 +58,7 @@ async def test_predated_entries_close_by_date(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     year = await _create(
@@ -127,11 +122,6 @@ async def test_posting_outside_every_year_is_refused(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 400, submit.text
     assert "fiscal year" in submit.text.lower()

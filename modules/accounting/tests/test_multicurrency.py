@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for
+from accounting_helpers import api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -66,12 +66,7 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
             ],
         },
     )
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{good['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, good)
     assert submit.status_code == 200, submit.text
 
     # 1000 EUR @ 0.9 converts to 900, not 100: refused.
@@ -93,12 +88,7 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
             ],
         },
     )
-    submit_bad = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{bad_rate['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit_bad = await submit_entry(app, ENTRY, bad_rate)
     assert submit_bad.status_code == 400, submit_bad.text
 
     # EUR leg against a USD account: refused.
@@ -130,10 +120,5 @@ async def test_consistent_conversion_posts_and_mismatches_refuse(
             ],
         },
     )
-    submit_wrong = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{wrong_account['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit_wrong = await submit_entry(app, ENTRY, wrong_account)
     assert submit_wrong.status_code == 400, submit_wrong.text

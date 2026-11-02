@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for
+from accounting_helpers import api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -69,12 +69,7 @@ async def _seed_chart(app: Any) -> dict[str, dict[str, Any]]:
 
 async def _post(app: Any, lines: list[dict[str, Any]], posting_date: str = "2026-02-01") -> None:
     entry = await _create(app, ENTRY, {"posting_date": posting_date, "lines": lines})
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
 
@@ -174,12 +169,7 @@ async def test_accounts_user_cannot_close_but_manager_can(
             ],
         },
     )
-    submit = await api_request(
-        user_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(user_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     year = await _create(

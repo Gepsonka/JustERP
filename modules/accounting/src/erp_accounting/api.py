@@ -417,14 +417,18 @@ async def close_year(
             },
         )
         draft_id = UUID(str(created["id"]))
-        await tx.connection.execute(
+        # The flag is read-only in metadata (tenants can never set it),
+        # so the close path stamps it directly — and re-reads the
+        # version, because the platform version-bump trigger (#274)
+        # moves it on every content-changing UPDATE.
+        marked_version = await tx.connection.fetchval(
             "UPDATE accounting.journal_entry SET is_closing_entry = true"
-            " WHERE id = $1 AND tenant_id = $2",
+            " WHERE id = $1 AND tenant_id = $2 RETURNING version",
             draft_id,
             tenant_id,
         )
         submitted = await submit_document(
-            engine, JOURNAL_ENTRY, draft_id, {"version": int(created["version"])}
+            engine, JOURNAL_ENTRY, draft_id, {"version": int(marked_version)}
         )
         closing_id = str(submitted["id"])
     await tx.connection.execute(

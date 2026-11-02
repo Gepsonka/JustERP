@@ -13,7 +13,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -58,12 +58,7 @@ async def _refused(
     if entry.status_code != 201:
         assert entry.status_code == 400, entry.text
         return
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry.json()['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, entry.json())
     assert submit.status_code == 400, submit.text
 
 
@@ -111,10 +106,5 @@ async def test_four_places_post_but_five_do_not(
         },
     )
     assert entry.status_code == 201, entry.text
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry.json()['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, entry.json())
     assert submit.status_code == 200, submit.text

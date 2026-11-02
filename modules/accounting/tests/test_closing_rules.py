@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for
+from accounting_helpers import api_request, app_for, patch_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -77,11 +77,16 @@ async def test_period_state_changes_only_through_routes(
         manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/close"
     )
     assert closed.status_code == 200, closed.text
+    # The close route bumps the row version (#274): re-read before patching.
+    fresh = await api_request(
+        admin_app, "GET", f"/api/v1/resource/{PERIOD}/{first['id']}"
+    )
+    assert fresh.status_code == 200, fresh.text
     moved = await api_request(
         manager_app,
         "PATCH",
         f"/api/v1/resource/{PERIOD}/{first['id']}",
-        json={"version": first["version"], "end_date": "2026-01-30"},
+        json={"version": fresh.json()["version"], "end_date": "2026-01-30"},
     )
     assert moved.status_code == 400, moved.text
 
@@ -171,12 +176,7 @@ async def test_retained_earnings_must_be_an_equity_leaf(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
     year = await _create(
         admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
@@ -224,19 +224,9 @@ async def test_closing_flag_cannot_be_set_after_posting(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
-    flagged = await api_request(
-        admin_app,
-        "PATCH",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}",
-        json={"version": 2, "is_closing_entry": True},
-    )
+    flagged = await patch_doc(admin_app, ENTRY, submit.json(), {"is_closing_entry": True})
     assert flagged.status_code == 400, flagged.text
 
 

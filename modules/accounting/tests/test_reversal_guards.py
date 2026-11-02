@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -78,12 +78,7 @@ async def test_cancel_into_closed_period_is_refused(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     periods = await api_request(
@@ -96,12 +91,7 @@ async def test_cancel_into_closed_period_is_refused(
         )
         assert closed.status_code == 200, closed.text
 
-    cancel = await api_request(
-        manager_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
-        json={"version": 2},
-    )
+    cancel = await cancel_entry(manager_app, ENTRY, submit.json())
     assert cancel.status_code == 400, cancel.text
     assert "reopen" in cancel.text.lower()
     assert await _net(tenant_id, cash["id"]) == Decimal(100)
@@ -110,12 +100,7 @@ async def test_cancel_into_closed_period_is_refused(
         manager_app, "POST", f"/api/v1/accounting/periods/{jan_feb[1]['id']}/reopen"
     )
     assert reopened.status_code == 200, reopened.text
-    cancel2 = await api_request(
-        manager_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
-        json={"version": 2},
-    )
+    cancel2 = await cancel_entry(manager_app, ENTRY, submit.json())
     assert cancel2.status_code == 200, cancel2.text
     assert await _net(tenant_id, cash["id"]) == Decimal(0)
 
@@ -144,12 +129,7 @@ async def test_cancel_after_disabling_an_account_still_reverses(
             ],
         },
     )
-    submit = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     patched = await api_request(
@@ -160,12 +140,7 @@ async def test_cancel_after_disabling_an_account_still_reverses(
     )
     assert patched.status_code == 200, patched.text
 
-    cancel = await api_request(
-        admin_app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/cancel",
-        json={"version": 2},
-    )
+    cancel = await cancel_entry(admin_app, ENTRY, submit.json())
     assert cancel.status_code == 200, cancel.text
     assert await _net(tenant_id, cash["id"]) == Decimal(0)
     assert await _net(tenant_id, income["id"]) == Decimal(0)

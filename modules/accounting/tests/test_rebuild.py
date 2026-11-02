@@ -15,7 +15,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, submit_entry, app_for
 from erp_core.ledger import rebuild_balances
 
 pytestmark = pytest.mark.db
@@ -52,12 +52,7 @@ async def test_rebuild_repairs_a_corrupted_balance_cache(
             ],
         },
     )
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     admin = await asyncpg.connect(ADMIN_DSN)

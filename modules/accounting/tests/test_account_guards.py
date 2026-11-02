@@ -13,7 +13,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from accounting_helpers import api_request, app_for
+from accounting_helpers import api_request, submit_entry, app_for
 
 pytestmark = pytest.mark.db
 
@@ -39,12 +39,7 @@ async def _post(app: Any, cash: dict[str, Any], income: dict[str, Any]) -> None:
             ],
         },
     )
-    submit = await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry['id']}/actions/submit",
-        json={"version": 1},
-    )
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
 

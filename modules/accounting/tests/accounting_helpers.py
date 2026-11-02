@@ -116,6 +116,53 @@ async def api_request(app: FastAPI, method: str, path: str, **kwargs: Any) -> ht
         return await client.request(method, path, **kwargs)
 
 
+async def submit_entry(app: FastAPI, entity: str, doc: dict[str, Any]) -> httpx.Response:
+    """Submit a draft, carrying the version the create returned.
+
+    Hard-coding ``{"version": 1}`` breaks the moment any hook or route
+    between create and submit touches the row (the platform version-bump
+    trigger, #274); carrying the version keeps the submit exact.
+    """
+    return await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{entity}/{doc['id']}/actions/submit",
+        json={"version": doc["version"]},
+    )
+
+
+async def cancel_entry(app: FastAPI, entity: str, doc: dict[str, Any]) -> httpx.Response:
+    """Cancel a submitted document, carrying the version the submit returned."""
+    return await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{entity}/{doc['id']}/actions/cancel",
+        json={"version": doc["version"]},
+    )
+
+
+async def patch_doc(
+    app: FastAPI, entity: str, doc: dict[str, Any], values: dict[str, Any]
+) -> httpx.Response:
+    """PATCH a document, carrying its current version plus ``values``."""
+    return await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{entity}/{doc['id']}",
+        json={"version": doc["version"], **values},
+    )
+
+
+async def delete_doc(app: FastAPI, entity: str, doc: dict[str, Any]) -> httpx.Response:
+    """DELETE a document, carrying its current version."""
+    return await api_request(
+        app,
+        "DELETE",
+        f"/api/v1/resource/{entity}/{doc['id']}",
+        json={"version": doc["version"]},
+    )
+
+
 async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: list[UUID]) -> None:
     """Delete everything a test seeded for one tenant.
 

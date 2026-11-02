@@ -17,7 +17,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -47,24 +47,6 @@ async def _seed_entry(app: Any, lines: list[dict[str, Any]], **overrides: Any) -
     values: dict[str, Any] = {"posting_date": "2026-02-01", "lines": lines}
     values.update(overrides)
     return await _create(app, ENTRY, values)
-
-
-async def _submit(app: Any, entry_id: str, version: int = 1) -> Any:
-    return await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry_id}/actions/submit",
-        json={"version": version},
-    )
-
-
-async def _cancel(app: Any, entry_id: str, version: int) -> Any:
-    return await api_request(
-        app,
-        "POST",
-        f"/api/v1/resource/{ENTRY}/{entry_id}/actions/cancel",
-        json={"version": version},
-    )
 
 
 async def _ledger_rows(tenant_id: UUID, entry_id: str | None = None) -> list[Any]:
@@ -118,7 +100,7 @@ async def test_balanced_voucher_posts_per_line_and_cancel_reverses(
             {"account": income["id"], "debit": "0", "credit": "100"},
         ],
     )
-    submit = await _submit(app, entry["id"])
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 200, submit.text
 
     rows = await _ledger_rows(tenant_id, entry["id"])
@@ -130,7 +112,7 @@ async def test_balanced_voucher_posts_per_line_and_cancel_reverses(
     assert await _net_balance(tenant_id, cash["id"]) == Decimal(100)
     assert await _net_balance(tenant_id, income["id"]) == Decimal(-100)
 
-    cancel = await _cancel(app, entry["id"], 2)
+    cancel = await cancel_entry(app, ENTRY, submit.json())
     assert cancel.status_code == 200, cancel.text
     rows = await _ledger_rows(tenant_id, entry["id"])
     assert len(rows) == 4
@@ -138,8 +120,8 @@ async def test_balanced_voucher_posts_per_line_and_cancel_reverses(
     assert await _net_balance(tenant_id, cash["id"]) == Decimal(0)
     assert await _net_balance(tenant_id, income["id"]) == Decimal(0)
 
-    again = await _cancel(app, entry["id"], 3)
-    assert again.status_code in (400, 409), again.text
+    again = await cancel_entry(app, ENTRY, cancel.json())
+    assert again.status_code == 400, again.text
 
 
 async def test_unbalanced_voucher_is_refused_with_nothing_posted(
@@ -156,7 +138,7 @@ async def test_unbalanced_voucher_is_refused_with_nothing_posted(
             {"account": income["id"], "debit": "0", "credit": "90"},
         ],
     )
-    submit = await _submit(app, entry["id"])
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 400, submit.text
     assert await _ledger_rows(tenant_id, entry["id"]) == []
     assert await _net_balance(tenant_id, cash["id"]) == Decimal(0)
@@ -177,7 +159,7 @@ async def test_group_and_disabled_accounts_hold_no_postings(
             {"account": income["id"], "debit": "0", "credit": "50"},
         ],
     )
-    submit = await _submit(app, entry["id"])
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 400, submit.text
     assert "group" in submit.text.lower()
     assert await _ledger_rows(tenant_id, entry["id"]) == []
@@ -196,7 +178,7 @@ async def test_group_and_disabled_accounts_hold_no_postings(
             {"account": income["id"], "debit": "0", "credit": "50"},
         ],
     )
-    submit2 = await _submit(app, entry2["id"])
+    submit2 = await submit_entry(app, ENTRY, entry2)
     assert submit2.status_code == 400, submit2.text
     assert await _ledger_rows(tenant_id, entry2["id"]) == []
 
@@ -217,7 +199,7 @@ async def test_voucher_line_cap_is_enforced(
         for index in range(1001)
     ]
     entry = await _seed_entry(app, lines)
-    submit = await _submit(app, entry["id"])
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 400, submit.text
     assert "1000" in submit.text
     assert await _ledger_rows(tenant_id, entry["id"]) == []
@@ -237,6 +219,6 @@ async def test_one_sided_legs_are_refused(
             {"account": income["id"], "debit": "0", "credit": "50"},
         ],
     )
-    submit = await _submit(app, entry["id"])
+    submit = await submit_entry(app, ENTRY, entry)
     assert submit.status_code == 400, submit.text
     assert await _ledger_rows(tenant_id, entry["id"]) == []
