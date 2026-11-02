@@ -6,7 +6,12 @@ sidebar_position: 11
 Tenant Admins answer data requests and offboard cleanly from
 **Administration / Compliance**: full-tenant exports, data-subject
 exports, and the anonymization wizard. Everything here is Tenant Admin
-only — the API answers 403 otherwise.
+only — the API answers 403 otherwise. The Tenant Admin role _is_ the
+explicit compliance permission: it is checked by name on every route and
+recorded on every job and run, and it cannot be delegated to a lesser
+role. Exports and anonymization runs are additionally requester-only: a
+Tenant Admin sees, downloads and deletes only their own jobs, never a
+colleague's (another tenant's jobs read as missing entirely).
 
 ## Full tenant export
 
