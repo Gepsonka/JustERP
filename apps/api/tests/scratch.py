@@ -209,3 +209,158 @@ async def drop_node(admin: asyncpg.Connection) -> None:
 async def delete_node_rows(admin: asyncpg.Connection, tenant_id: object) -> None:
     """Delete one tenant's node rows (per-test teardown)."""
     await admin.execute("DELETE FROM t99.node WHERE tenant_id = $1", tenant_id)
+
+
+GAUGE = "t99.Gauge"
+GAUGE_LINE = "t99.GaugeLine"
+
+_CREATE_GAUGE_TABLE = "SELECT core.create_entity_table('t99', 'gauge', false)"
+
+_GAUGE_COLUMNS = """ALTER TABLE t99.gauge
+  ADD COLUMN title text,
+  ADD COLUMN balance numeric,
+  ADD COLUMN secret numeric,
+  ADD COLUMN note text,
+  ADD COLUMN kind text"""
+
+_CREATE_GAUGE_LINE_TABLE = "SELECT core.create_entity_table('t99', 'gauge_line', true)"
+
+_GAUGE_LINE_COLUMNS = """ALTER TABLE t99.gauge_line
+  ADD COLUMN label text,
+  ADD COLUMN weight integer"""
+
+_GAUGE_DEFINITION = json.dumps(
+    {
+        "entity": "Gauge",
+        "fields": [
+            {"name": "title", "type": "data"},
+            {"name": "balance", "type": "decimal", "read_only": True},
+            {"name": "secret", "type": "decimal", "read_only": True, "permlevel": 1},
+            {"name": "note", "type": "data", "permlevel": 1},
+            {
+                "name": "kind",
+                "type": "select",
+                "read_only": True,
+                "options": {"choices": ["k", "z"]},
+            },
+            {"name": "calc", "type": "computed", "read_only": True},
+            {"name": "lines", "type": "table", "target": GAUGE_LINE},
+            {
+                "name": "locked_lines",
+                "type": "table",
+                "target": GAUGE_LINE,
+                "read_only": True,
+            },
+            {"name": "photo", "type": "image", "read_only": True},
+        ],
+    }
+)
+
+_GAUGE_LINE_DEFINITION = json.dumps(
+    {
+        "entity": "GaugeLine",
+        "fields": [
+            {"name": "label", "type": "data"},
+            {"name": "weight", "type": "int", "read_only": True},
+        ],
+    }
+)
+
+_GAUGE_FIELD_ROWS = """INSERT INTO meta.field
+  (entity_key, fieldname, module, fieldtype, label, storage,
+   read_only, permlevel, in_list_view)
+  VALUES
+    ('t99.Gauge', 'title', 't99', 'data', 'title', 'column',
+     FALSE, 0, TRUE),
+    ('t99.Gauge', 'balance', 't99', 'decimal', 'balance', 'column',
+     TRUE, 0, TRUE),
+    ('t99.Gauge', 'secret', 't99', 'decimal', 'secret', 'column',
+     TRUE, 1, FALSE),
+    ('t99.Gauge', 'note', 't99', 'data', 'note', 'column',
+     FALSE, 1, FALSE),
+    ('t99.Gauge', 'kind', 't99', 'select', 'kind', 'column',
+     TRUE, 0, FALSE),
+    ('t99.Gauge', 'calc', 't99', 'computed', 'calc', 'virtual',
+     TRUE, 0, FALSE),
+    ('t99.Gauge', 'lines', 't99', 'table', 'lines', 'virtual',
+     FALSE, 0, FALSE),
+    ('t99.Gauge', 'locked_lines', 't99', 'table', 'locked_lines', 'virtual',
+     TRUE, 0, FALSE),
+    ('t99.Gauge', 'photo', 't99', 'image', 'photo', 'virtual',
+     TRUE, 0, FALSE)"""
+
+_GAUGE_LINE_FIELD_ROWS = """INSERT INTO meta.field
+  (entity_key, fieldname, module, fieldtype, label, storage, read_only)
+  VALUES
+    ('t99.GaugeLine', 'label', 't99', 'data', 'label', 'column', FALSE),
+    ('t99.GaugeLine', 'weight', 't99', 'int', 'weight', 'column', TRUE)"""
+
+_GAUGE_PERMISSION_ROWS = """INSERT INTO meta.permission
+  (entity_key, role, permlevel, module, can_read, can_write,
+   can_create, can_delete, can_submit, can_cancel, can_share)
+  VALUES
+    ('t99.Gauge', 'Tenant Admin', 0, 't99',
+     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
+    ('t99.Gauge', 'Tenant Admin', 1, 't99',
+     TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE),
+    ('t99.Gauge', 'Sales User', 0, 't99',
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
+    ('t99.GaugeLine', 'Tenant Admin', 0, 't99',
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
+    ('t99.GaugeLine', 'Sales User', 0, 't99',
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE)"""
+
+
+async def ensure_gauge(admin: asyncpg.Connection) -> None:
+    """Create the scratch ``t99.Gauge`` parent/child catalog rows and tables.
+
+    A neutral vehicle for read-only and permlevel rules (issue #274): a
+    read-only level-0 scalar (``balance``), a read-only level-1 scalar
+    (``secret``), a writable level-1 scalar (``note``), a read-only select
+    (``kind``), a computed field (``calc``), a writable table (``lines``),
+    a read-only table (``locked_lines``), a read-only image (``photo``),
+    and a read-only column on the child (``weight``).
+    """
+    await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
+    await admin.execute(_CREATE_GAUGE_TABLE)
+    await admin.execute(_GAUGE_COLUMNS)
+    await admin.execute(_CREATE_GAUGE_LINE_TABLE)
+    await admin.execute(_GAUGE_LINE_COLUMNS)
+    await admin.execute(
+        "INSERT INTO meta.entity (key, module, table_name, label, is_submittable,"
+        " naming_rule, title_field, search_fields, definition)"
+        " VALUES ('t99.Gauge', 't99', 't99.gauge', 'Gauge', FALSE,"
+        " $1::jsonb, 'title', ARRAY['title'], $2::jsonb)",
+        json.dumps({"series": "T99G-.#####"}),
+        _GAUGE_DEFINITION,
+    )
+    await admin.execute(
+        "INSERT INTO meta.entity (key, module, table_name, label, is_child, definition)"
+        " VALUES ('t99.GaugeLine', 't99', 't99.gauge_line', 'Gauge Line', TRUE, $1::jsonb)",
+        _GAUGE_LINE_DEFINITION,
+    )
+    await admin.execute(_GAUGE_FIELD_ROWS)
+    await admin.execute(
+        "UPDATE meta.field SET options = $1::jsonb"
+        " WHERE entity_key = 't99.Gauge' AND fieldname = 'kind'",
+        json.dumps({"choices": ["k", "z"]}),
+    )
+    await admin.execute(_GAUGE_LINE_FIELD_ROWS)
+    await admin.execute(_GAUGE_PERMISSION_ROWS)
+
+
+async def drop_gauge(admin: asyncpg.Connection) -> None:
+    """Remove every ``t99.Gauge`` catalog row and table."""
+    await admin.execute(
+        "DELETE FROM meta.permission WHERE entity_key IN ('t99.Gauge', 't99.GaugeLine')"
+    )
+    await admin.execute("DELETE FROM meta.field WHERE entity_key IN ('t99.Gauge', 't99.GaugeLine')")
+    await admin.execute("DELETE FROM meta.entity WHERE key IN ('t99.Gauge', 't99.GaugeLine')")
+    await admin.execute("DROP TABLE IF EXISTS t99.gauge_line")
+    await admin.execute("DROP TABLE IF EXISTS t99.gauge")
+
+
+async def delete_gauge_rows(admin: asyncpg.Connection, tenant_id: object) -> None:
+    """Delete one tenant's gauge rows (per-test teardown)."""
+    await admin.execute("DELETE FROM t99.gauge_line WHERE tenant_id = $1", tenant_id)
+    await admin.execute("DELETE FROM t99.gauge WHERE tenant_id = $1", tenant_id)

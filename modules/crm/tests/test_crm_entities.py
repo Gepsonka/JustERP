@@ -194,3 +194,57 @@ async def test_tables_force_rls_and_hide_rows_without_tenant(
     finally:
         await engine.close()
     await close_pool()
+
+
+async def test_opportunity_patch_date_field(crm_tenants: dict[str, Any]) -> None:
+    """PATCH on a date-bearing CRM document keeps typed columns (issue #277).
+
+    The update path rewrites every physical column from the merged
+    document; without the shared write coercion the unchanged
+    ``expected_close_date`` (and the ``decimal``/``link`` columns) reached
+    asyncpg as strings (500 ``toordinal``). A malformed date is a 400
+    naming the field instead.
+    """
+    app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _create(app, "crm.Customer", {"customer_name": "Date Co"})
+    created = await _create(
+        app,
+        "crm.Opportunity",
+        {
+            "opportunity_name": "Date Deal",
+            "customer": customer["id"],
+            "expected_close_date": "2026-03-01",
+            "expected_value": "1000.50",
+        },
+    )
+
+    dated = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/crm.Opportunity/{created['id']}",
+        json={"version": created["version"], "expected_close_date": "2026-04-15"},
+    )
+    assert dated.status_code == 200, dated.text
+    assert dated.json()["expected_close_date"] == "2026-04-15"
+
+    renamed = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/crm.Opportunity/{created['id']}",
+        json={"version": dated.json()["version"], "opportunity_name": "Renamed Deal"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["opportunity_name"] == "Renamed Deal"
+    assert renamed.json()["expected_close_date"] == "2026-04-15"
+    assert renamed.json()["expected_value"] == "1000.50"
+
+    malformed = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/crm.Opportunity/{created['id']}",
+        json={"version": renamed.json()["version"], "expected_close_date": "not-a-date"},
+    )
+    assert malformed.status_code == 400, malformed.text
+    assert any(error["field"] == "expected_close_date" for error in malformed.json()["errors"]), (
+        malformed.text
+    )

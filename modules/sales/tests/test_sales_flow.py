@@ -132,6 +132,49 @@ async def _bin_qty(tenant_id: UUID, warehouse_id: str, item_id: str) -> Decimal:
         await admin.close()
 
 
+async def test_quotation_patch_date_field(sales_tenants: dict[str, Any]) -> None:
+    """PATCH on a dated sales document works without the hook workaround.
+
+    The engine-wide write coercion (issue #277) replaced the sales-local
+    ``coerce_dates`` hook: updating ``valid_until`` — and any unrelated
+    field afterwards — must succeed through the shared path.
+    """
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "DATE-001")
+    await _seed_price(app, item["id"], price="42.50")
+    quotation = await _seed_quotation(app, customer["id"], [{"item": item["id"], "qty": "3"}])
+
+    dated = await _patch(
+        app, QUOTATION, quotation["id"], quotation["version"], {"valid_until": "2027-07-31"}
+    )
+    assert dated.status_code == 200, dated.text
+    assert dated.json()["valid_until"] == "2027-07-31"
+
+    relabeled = await _patch(
+        app,
+        QUOTATION,
+        quotation["id"],
+        dated.json()["version"],
+        {"currency_code": "EUR"},
+    )
+    assert relabeled.status_code == 200, relabeled.text
+    assert relabeled.json()["currency_code"] == "EUR"
+    assert relabeled.json()["valid_until"] == "2027-07-31"
+
+    malformed = await _patch(
+        app,
+        QUOTATION,
+        quotation["id"],
+        relabeled.json()["version"],
+        {"valid_until": "not-a-date"},
+    )
+    assert malformed.status_code == 400, malformed.text
+    assert any(error["field"] == "valid_until" for error in malformed.json()["errors"]), (
+        malformed.text
+    )
+
+
 async def test_quotation_to_delivery_end_to_end(sales_tenants: dict[str, Any]) -> None:
     """Acceptance: Quotation → Sales Order → Delivery Note with stock effects."""
     app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any
 from uuid import UUID
 
 from erp_core import errors
@@ -26,7 +26,6 @@ from erp_sales import documents
 from erp_sales.documents import (
     DELIVERY_NOTE,
     DOCUMENT_KINDS,
-    QUOTATION,
     SALES_ORDER,
     DocumentKind,
     delivered_per_order_line,
@@ -34,7 +33,6 @@ from erp_sales.documents import (
 )
 
 __all__ = [
-    "coerce_dates",
     "guard_delivery_link_on_insert",
     "guard_delivery_link_on_update",
     "guard_order_status_on_insert",
@@ -48,41 +46,6 @@ __all__ = [
 ]
 
 STOCK_ENTRY: str = "inventory.StockEntry"
-
-#: Date fields per priced document, for the PATCH coercion below.
-_DATE_FIELDS: Final = {
-    QUOTATION: ("valid_until",),
-    SALES_ORDER: ("order_date", "delivery_date"),
-    DELIVERY_NOTE: ("posting_date",),
-}
-
-
-def coerce_dates(entity: str) -> Any:
-    """Build the ``before_update`` date-coercion hook for ``entity``.
-
-    The generic PATCH merges the stored document (dates serialized as
-    ISO strings by the read path) with the body and binds the merged
-    values raw, so updating any dated document fails in asyncpg's date
-    codec. Coercing the entity's date fields back to :class:`date`
-    before the engine UPDATE keeps sales PATCHes working without
-    touching the shared write path.
-    """
-    fields = _DATE_FIELDS[entity]
-
-    async def _coerce(doc: Any, ctx: Any) -> None:
-        del ctx
-        if not isinstance(doc, dict):
-            return
-        for field in fields:
-            value = doc.get(field)
-            if isinstance(value, str) and value:
-                try:
-                    doc[field] = date.fromisoformat(value)
-                except ValueError:
-                    continue
-
-    _coerce.__name__ = f"coerce_{entity.split('.')[1].lower()}_dates_on_update"
-    return _coerce
 
 
 async def guard_order_status_on_insert(doc: Any, ctx: Any) -> None:

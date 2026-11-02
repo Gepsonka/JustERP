@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_api.registries import EngineRegistries, get_engine_registries
@@ -156,7 +156,7 @@ async def make_receipt(
         )
 
     stored = await remaining_for_order(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
-    open_lines = {
+    open_lines: dict[UUID, dict[str, Any]] = {
         UUID(str(row["id"])): {
             "item": UUID(str(row["item"])),
             "rate": to_decimal(row["rate"] or 0),

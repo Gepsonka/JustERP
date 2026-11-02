@@ -23,10 +23,10 @@ changes must keep.
   the engine's standard fields; ownership is the standard `owner_id`
   column. Totals (`subtotal`, `discount_total`, `tax_total`,
   `grand_total`) and line `amount` are intentionally **writable**
-  metadata: `read_only` columns are excluded from the engine's SELECTs
-  (child rows and lists alike), so hiding them would also hide them
-  from reads. The module recomputes them after every create and update
-  instead, overwriting anything the client supplied.
+  metadata: `read_only` fields stay readable (lists, gets, filters,
+  sorts), and these money fields must stay visible in reads, so the
+  module keeps them writable and recomputes them after every create
+  and update instead, overwriting anything the client supplied.
 - `metadata/views/` — list plus form for every entity; kanban for
   Sales Order by `status`. Element ids are stable: new fields only
   append new ids.
@@ -63,17 +63,9 @@ stored and persist line amounts plus header totals with the same
 connection. Raising rolls the write back, so a refused document leaves
 no trace.
 
-Related workarounds, both documented at the call site:
-
-- `coerce_dates_*` (`before_update`): PATCH merges the serialized read
-  (dates as ISO strings) and binds them raw, which asyncpg's date codec
-  rejects. The hook coerces the entity's date fields back before the
-  engine UPDATE. Engine fix is out of scope for this module.
-- Totals stay writable (above); server-managed fields keep their
-  integrity through guards instead: `status` (Sales Order) and
-  `stock_entry` (Delivery Note) reset on insert (so amendments start
-  clean) and refuse client edits on update, while the hooks move them
-  through raw SQL.
+Server-managed fields keep their integrity through guards instead: `status` (Sales Order) and
+`stock_entry` (Delivery Note) reset on insert (so amendments start clean)
+and refuse client edits on update, while the hooks move them through raw SQL.
 
 ## Pricing service (§10.7)
 

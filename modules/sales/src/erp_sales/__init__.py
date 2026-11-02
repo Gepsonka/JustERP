@@ -65,11 +65,8 @@ class SalesModule(Module):
         ctx.hooks.register(
             DELIVERY_NOTE, "before_update", sales_hooks.guard_delivery_link_on_update
         )
-        # PATCH merges the serialized read (dates as ISO strings);
-        # coerce them back before the engine UPDATE (see hooks).
         # Server-side totals after every create and update.
         for entity in (QUOTATION, SALES_ORDER, DELIVERY_NOTE):
-            ctx.hooks.register(entity, "before_update", sales_hooks.coerce_dates(entity))
             ctx.hooks.register(entity, "after_insert", sales_hooks.recalculate(entity))
             ctx.hooks.register(entity, "after_update", sales_hooks.recalculate(entity))
         # Order status follows the lifecycle.
