@@ -22,9 +22,11 @@ metadata plus the stored blobs, and a manifest.
 
 - **Contents.** Every row of every table of the modules enabled for the
   tenant (kernel entities plus enabled modules — never a hardcoded
-  list), keyset-ordered by id. Soft-deleted rows are included and marked
-  by their `deleted_at` value, never dropped. `audit/change_log.ndjson`
-  carries the tenant's audit rows; `attachments.ndjson` carries
+  list — minus the deliberately excluded tables named in the manifest
+  and on the [module page](../modules/compliance.md)), keyset-ordered
+  by id. Soft-deleted rows are included and marked by their
+  `deleted_at` value, never dropped. `audit/change_log.ndjson` carries
+  the tenant's audit rows (same exclusions apply); `attachments.ndjson` carries
   finalized-attachment metadata (never storage keys) with the blobs
   under `attachments/files/`.
 - **Customizations.** `meta/config-as-code.json` holds tenant
@@ -41,7 +43,10 @@ metadata plus the stored blobs, and a manifest.
   progress on the job row and cancellation between files. The finished
   ZIP lands in tenant-namespaced storage; download links are
   short-lived (15 minutes) and optionally one-time-use (a forwarded
-  link refuses the replay with a 410 and the file is deleted).
+  link refuses the replay with a 409, while the file stays until
+  retention — so an already-issued presigned URL keeps working for its
+  15 minutes). Heavy bursts answer 503 + `Retry-After` instead of
+  queueing: retry after the indicated seconds.
 
 ## Retention and offboarding
 
@@ -64,8 +69,11 @@ Compliance / Subject request** exports the document, its child rows,
 and the rows that link to it (one hop through the metadata link graph)
 as JSON. The root loads through the single read path and linked rows
 page through the list endpoint, so what you may not read reads as not
-found — even for a Tenant Admin. Larger histories belong to a full
-export (subject files are capped at 10 MB on purpose).
+found — even for a Tenant Admin. Child rows come from raw SQL under
+RLS (like the full export): field permission levels apply to the root
+document and to the linked rows, but not to children. Larger histories
+belong to a full export (subject files are capped at 10 MB on purpose
+— see [Tuning](#tuning) for the cap and its hard backstop).
 
 ## Anonymization
 
@@ -91,8 +99,43 @@ run, and every execution appends an `anonymization_log` row (who,
 when, scope, entity, counts, field names — never values) that the
 anonymization itself cannot touch.
 
-Attachments are deleted only when the scope explicitly asks. What
-anonymization does **not** touch: notification deliveries, print-job
-snapshots and rendered PDFs, outbox event payloads, comment and
-free-text bodies, and pending uploads — review those by hand when a
-data subject asks.
+Attachments are deleted only when the scope explicitly asks. Scopes
+must not filter on personal data (the preview refuses personal filter
+fields): select the subject or the entity, never `email = ...`.
+
+What anonymization does **not** touch — these are real copies of
+personal data, review them by hand when a data subject asks:
+
+- earlier compliance exports until retention deletes them (the S3 ZIP
+  and the inline `export_job.result_data` payload),
+- `import_export.transfer_job` files imported or produced earlier,
+- `webhooks.delivery_log` payloads already delivered,
+- audit rows outside the executed scope (only in-scope documents are
+  scrubbed),
+- comment and free-text bodies (no field flag can mark prose),
+- notification deliveries, print-job snapshots and rendered PDFs,
+- outbox event payloads and pending uploads,
+- soft-deleted rows: the scope only sees live documents, so personal
+  data in soft-deleted rows is out of scope — hard-delete (or restore
+  and re-run) when a request covers them.
+
+## Tuning
+
+Every cap reads a `COMPLIANCE_*` environment variable (documented
+default applies when unset or unparseable):
+
+| Variable                                 | Default      | Meaning                                                                                                                                                                                                                                                                            |
+| ---------------------------------------- | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `COMPLIANCE_DEFAULT_RETENTION_DAYS`      | `7`          | Export file retention; overridable per export at creation.                                                                                                                                                                                                                         |
+| `COMPLIANCE_DOWNLOAD_URL_TTL_SECONDS`    | `900`        | Presigned download URL lifetime (15 minutes).                                                                                                                                                                                                                                      |
+| `COMPLIANCE_MAX_CONCURRENT_REQUESTS`     | `8`          | Heavy compliance requests served at once per process; overflow answers 503 + `Retry-After: 5`.                                                                                                                                                                                     |
+| `COMPLIANCE_SUBJECT_INLINE_MAX_BYTES`    | `10485760`   | Largest data-subject payload; larger histories are refused with a 400. Must stay at or below the `result_data` SQL CHECK (10 MB, `0001_init.sql`), which is the non-configurable backstop: above it every subject export would fail at the database instead of with a clear error. |
+| `COMPLIANCE_MAX_ATTACHMENT_BYTES`        | `524288000`  | Largest single attachment blob streamed into an export (500 MB); larger blobs are listed as skipped.                                                                                                                                                                               |
+| `COMPLIANCE_MAX_EXPORT_BYTES`            | `4294967296` | Hard ceiling for one export ZIP (4 GB).                                                                                                                                                                                                                                            |
+| `COMPLIANCE_EXPORT_CHUNK_ROWS`           | `500`        | Rows per keyset page while streaming.                                                                                                                                                                                                                                              |
+| `COMPLIANCE_SCOPE_PAGE_ROWS`             | `200`        | Rows per page while resolving anonymization scopes.                                                                                                                                                                                                                                |
+| `COMPLIANCE_SIDE_POOL_MAX_SIZE`          | `8`          | Bookkeeping-channel pool size (never the request pool).                                                                                                                                                                                                                            |
+| `COMPLIANCE_SIDE_POOL_ACQUIRE_TIMEOUT_S` | `10`         | Fail-fast timeout for a bookkeeping connection (503 on exhaustion).                                                                                                                                                                                                                |
+| `COMPLIANCE_STREAM_CHUNK_BYTES`          | `65536`      | S3 streaming read size.                                                                                                                                                                                                                                                            |
+| `COMPLIANCE_EXTRA_TABLE_PAGE_ROWS`       | `100000`     | Rows fetched at once from small non-id tables.                                                                                                                                                                                                                                     |
+| `COMPLIANCE_PREVIEW_TTL_MINUTES`         | `30`         | Anonymization preview token lifetime.                                                                                                                                                                                                                                              |

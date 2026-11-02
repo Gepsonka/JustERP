@@ -233,7 +233,10 @@ def _export_readme(excluded: list[dict[str, str]]) -> str:
     lines += [
         "",
         "The export file is deleted after the retention window (default 7 days);",
-        "download links are short-lived (15 minutes) and optionally one-time-use.",
+        "download links are short-lived (15 minutes) and optionally one-time-use",
+        "(a replayed one-time link answers 409; the file itself stays until",
+        "retention deletes it, so an already-issued URL keeps working).",
+
     ]
     return "\n".join(lines) + "\n"
 
