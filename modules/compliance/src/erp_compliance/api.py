@@ -293,6 +293,7 @@ async def download_export(
 
     from erp_core.storage import presigned_get_url
 
+    _require_compliance_permission(ctx)
     tenant_id = UUID(ctx.tenant_id)
     try:
         row = await compliance_tables.get_export_for_download(

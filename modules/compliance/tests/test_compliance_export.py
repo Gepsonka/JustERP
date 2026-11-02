@@ -450,8 +450,10 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         )
         codes = sorted([first.status_code, second.status_code])
         assert codes == [200, 409], [first.text, second.text]
+        # The loser's 409 already consumed and expired the link (file
+        # deleted), so the next replay reads as gone.
         replay = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
-        assert replay.status_code == 409, replay.text
+        assert replay.status_code == 404, replay.text
 
         # Row level: three racing claims admit exactly one winner.
         job2 = await admin.fetchrow(
@@ -576,7 +578,7 @@ async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> No
         person_id = await _insert_person(
             admin, tenant_a["tenant_id"], "PRS-SU", "su@example.com", "+31-6-878"
         )
-        note_id = await _insert_note(admin, tenant_a["tenant_id"], person_id)
+        note_id = await _insert_note(admin, tenant_a["tenant_id"], person_id, "linked note")
         sales = await _add_user(admin, tenant_a["tenant_id"], "a-seller", "Sales User")
         await admin.execute(
             "DELETE FROM meta.permission WHERE entity_key = 't71.Note' AND role = 'Sales User'"
@@ -634,7 +636,9 @@ async def test_memory_bound_streaming_and_caps(seed: dict[str, Any]) -> None:
             key,
             len(big),
         )
-        compliance_limits.MAX_ATTACHMENT_BYTES = 64 * 1024 + 1
+        # The cap admits the blob (it proves chunked streaming by exceeding
+        # the 64 KiB stream chunk); the refusal cases below lower it.
+        compliance_limits.MAX_ATTACHMENT_BYTES = len(big) + 1
         app = app_for(tenant_a, fake)
         created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
         assert created.status_code == 201, created.text

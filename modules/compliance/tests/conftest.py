@@ -363,14 +363,23 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                             "DELETE FROM " + table + " WHERE tenant_id = $1",
                             tenant["tenant_id"],
                         )
-            # All tenant user rows first (the visitor lives in tenant A),
-            # then tenants, then auth identities.
-            for member in members:
-                await admin.execute('DELETE FROM core."user" WHERE id = $1', member["user_id"])
+            # All tenant user rows first -- including users individual tests
+            # added after the fixture members -- then tenants, then auth
+            # identities. Anything left pointing at a scratch tenant blocks
+            # its delete through fk_user_active_tenant_id.
+            leftover: list[UUID] = []
+            for tenant in tenants:
+                rows = await admin.fetch(
+                    'SELECT id FROM core."user" WHERE active_tenant_id = $1',
+                    tenant["tenant_id"],
+                )
+                leftover.extend(row["id"] for row in rows)
+            for user_id in leftover:
+                await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
             for tenant in tenants:
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
-            for member in members:
-                await admin.execute("DELETE FROM auth.users WHERE id = $1", member["user_id"])
+            for user_id in leftover:
+                await admin.execute("DELETE FROM auth.users WHERE id = $1", user_id)
         finally:
             await drop_t71(admin)
             invalidate_all_cached()
