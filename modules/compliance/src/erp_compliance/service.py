@@ -236,7 +236,6 @@ def _export_readme(excluded: list[dict[str, str]]) -> str:
         "download links are short-lived (15 minutes) and optionally one-time-use",
         "(a replayed one-time link answers 409; the file itself stays until",
         "retention deletes it, so an already-issued URL keeps working).",
-
     ]
     return "\n".join(lines) + "\n"
 
