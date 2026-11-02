@@ -52,12 +52,13 @@ async def purge_expired(ctx: Any) -> dict[str, Any]:
     connection = ctx.connection
     tenant_id = UUID(str(ctx.tenant_id))
     settings = s3_settings_from_env()
+    client = get_s3_client(settings)
     expired = await compliance_tables.expired_export_keys(connection, tenant_id=tenant_id)
     deleted = 0
     for row in expired:
         key = row.get("storage_key")
         if key:
-            ok, error = await common.delete_key(get_s3_client(settings), settings.bucket, str(key))
+            ok, error = await common.delete_key(client, settings.bucket, str(key))
             if not ok:
                 # Keep the key so the next run retries; the file is still
                 # there and the job must not pretend otherwise.

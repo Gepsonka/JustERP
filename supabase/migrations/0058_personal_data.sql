@@ -1,7 +1,8 @@
 -- 0058: `personal_data` field flag and the anonymization exception (issue #71).
 --
--- GDPR access/anonymization support (ARCHITECTURE.md §19) needs two small
--- kernel additions; anonymization itself lives in an optional module, which the kernel never imports (§9.11):
+-- GDPR access/anonymization support (ARCHITECTURE.md §19) needs two
+-- small kernel additions; anonymization itself lives in an optional
+-- module, which the kernel never imports (§9.11):
 --
 -- * `meta.field.personal_data` flags the fields that hold personal data.
 --   The metadata sync carries it from `personal_data: true` in entity YAML
@@ -21,7 +22,7 @@
 --   it through the API.
 --
 -- Forward-only (function replace, existing triggers keep calling it).
--- Roll back by hand: drop the column default use and re-apply the 0046
+-- Roll back by hand: drop the column and re-apply the 0046
 -- definition of the function.
 
 set lock_timeout = '5s';
@@ -191,7 +192,8 @@ begin
   if nullif(current_setting('app.anonymize_entity', true), '') is null then
     raise exception 'audit.change_log may only be updated by the anonymization service'
       using errcode = 'P0001',
-            hint = 'Anonymization sets app.anonymize_entity transaction-locally; nothing else updates the audit trail';
+            hint = 'Anonymization sets app.anonymize_entity transaction-locally;'
+              ' nothing else updates the audit trail';
   end if;
   if (to_jsonb(old) - 'diff') is distinct from (to_jsonb(new) - 'diff') then
     raise exception 'audit.change_log updates may only rewrite the diff'

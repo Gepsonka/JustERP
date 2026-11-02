@@ -281,7 +281,7 @@ async def _unique_columns(connection: EngineConnection, schema: str, table: str)
 
 
 async def _resolve_ids(
-    engine: Any, scope: dict[str, Any]
+    engine: common.EngineHandle, scope: dict[str, Any]
 ) -> tuple[dict[str, list[UUID]], list[str]]:
     """Resolve a scope to per-entity document ids (permission-checked).
 
@@ -396,7 +396,9 @@ def _filter_fields(node: Any) -> set[str]:
     return found
 
 
-async def _reject_personal_filter(engine: Any, entity_key: str, filters: str) -> None:
+async def _reject_personal_filter(
+    engine: common.EngineHandle, entity_key: str, filters: str
+) -> None:
     """Refuse anonymization filters on personal data (fail closed, with guidance).
 
     A personal value in the filter would otherwise sit in the run scope;
@@ -426,7 +428,7 @@ async def _reject_personal_filter(engine: Any, entity_key: str, filters: str) ->
         )
 
 
-async def _compiled(engine: Any, entity_key: str) -> Any:
+async def _compiled(engine: common.EngineHandle, entity_key: str) -> Any:
     """Compiled metadata for one entity (404 for unknown entities)."""
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -439,7 +441,7 @@ async def _compiled(engine: Any, entity_key: str) -> Any:
     return compiled
 
 
-async def _personals(engine: Any, entity_key: str) -> EntityPersonals:
+async def _personals(engine: common.EngineHandle, entity_key: str) -> EntityPersonals:
     """Personal column fields, personal custom fields and skips for one entity."""
     connection = engine.tx.connection
     compiled = await _compiled(engine, entity_key)
@@ -478,7 +480,7 @@ async def _personals(engine: Any, entity_key: str) -> EntityPersonals:
     )
 
 
-async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
+async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> dict[str, Any]:
     """Dry-run preview: per-entity rows plus per-field non-null counts.
 
     Never writes. The counts plus the sorted id set hash into the
@@ -503,7 +505,7 @@ async def build_preview(engine: Any, scope: dict[str, Any]) -> dict[str, Any]:
 
 
 async def _count_preview(
-    engine: Any, resolved: dict[str, list[UUID]]
+    engine: common.EngineHandle, resolved: dict[str, list[UUID]]
 ) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, Any], dict[str, str]]:
     """Count preview rows plus the identity set execute re-verifies.
 
@@ -585,7 +587,7 @@ async def _count_preview(
 
 
 async def execute_run(
-    engine: Any,
+    engine: common.EngineHandle,
     run_id: UUID,
     *,
     confirmation: str,
@@ -680,7 +682,13 @@ async def execute_run(
         total_rows = await _execute_resolved(
             engine, run_id, resolved, scope, result_entities, affected
         )
-    except (AnonymizationCancelled, errors.DomainError):
+    except AnonymizationCancelled:
+        raise
+    except errors.DomainError as exc:
+        # Terminal failure state, no half-claim: the main transaction
+        # rolls back, so the log never claims erasures that did not
+        # happen; the side-channel status lets operators see it.
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
         raise
     except Exception as exc:
         # Terminal failure state only (no audit rows): the main
@@ -701,7 +709,7 @@ async def execute_run(
 
 
 async def _execute_resolved(
-    engine: Any,
+    engine: common.EngineHandle,
     run_id: UUID,
     resolved: dict[str, list[UUID]],
     scope: dict[str, Any],
@@ -720,21 +728,24 @@ async def _execute_resolved(
         personals = await _personals(engine, entity_key)
         ids = resolved[entity_key]
         rows_done = 0
-        # One savepoint per entity: a failing entity rolls back only its
-        # own writes, and the outer transaction (with the log rows) rolls
-        # back as a whole on any error -- nothing is ever half-claimed.
-        async with connection.transaction():
-            # The ONLY trigger exception (platform migration 0058): this
-            # setting lets exactly the personal_data columns and custom
-            # keys change on submitted and cancelled rows, with docstatus
-            # pinned. Set per entity, cleared after; the API layer sets it
-            # only after the Tenant Admin check, and the setting is
-            # transaction-local: commit or rollback clears it. Never set
-            # on an aborted transaction (it would mask the real error).
-            await connection.execute(
-                "SELECT set_config($1, $2, true)", common.ANONYMIZE_SETTING, entity_key
-            )
-            try:
+        # The ONLY trigger exception (platform migration 0058): this
+        # setting lets exactly the personal_data columns and custom
+        # keys change on submitted and cancelled rows, with docstatus
+        # pinned. Set per entity, cleared after; the API layer sets it
+        # only after the Tenant Admin check, and the setting is
+        # transaction-local: commit or rollback clears it.
+        await connection.execute(
+            "SELECT set_config($1, $2, true)", common.ANONYMIZE_SETTING, entity_key
+        )
+        try:
+            # One savepoint per entity: a failing entity rolls back only
+            # its own writes, and the outer transaction (with the log
+            # rows) rolls back as a whole on any error -- nothing is ever
+            # half-claimed. The reset lives outside the savepoint: after
+            # a rollback to savepoint the transaction is healthy again,
+            # while resetting on the aborted savepoint itself masked the
+            # real error behind "current transaction is aborted".
+            async with connection.transaction():
                 for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
                     chunk = ids[start : start + limits.SCOPE_PAGE_ROWS]
                     old_rows = await _fetch_personal_rows(connection, tenant_id, personals, chunk)
@@ -766,11 +777,11 @@ async def _execute_resolved(
                     {doc_id: used_by_doc.get(doc_id, {}) for doc_id in ids},
                     personals,
                 )
-            finally:
-                if not connection.is_closed():
-                    await connection.execute(
-                        "SELECT set_config($1, '', true)", common.ANONYMIZE_SETTING
-                    )
+        finally:
+            if not connection.is_closed():
+                await connection.execute(
+                    "SELECT set_config($1, '', true)", common.ANONYMIZE_SETTING
+                )
         fields = sorted(
             [col.name for col in personals.columns]
             + [custom.name for custom in personals.custom]
@@ -801,7 +812,7 @@ async def _execute_resolved(
 
 
 async def _finish_run(
-    engine: Any,
+    engine: common.EngineHandle,
     run_id: UUID,
     scope: dict[str, Any],
     result_entities: dict[str, Any],
@@ -951,7 +962,7 @@ async def _update_personal_row(
     )
 
 
-def _to_db(value: Any) -> Any:
+def _to_db(value: common.Placeholder) -> common.Placeholder:
     """Render a placeholder for asyncpg (dates pass through natively)."""
     return value
 
@@ -1097,7 +1108,7 @@ def _scrub_one(
 
 
 async def _delete_scope_attachments(
-    engine: Any,
+    engine: common.EngineHandle,
     resolved: dict[str, list[UUID]],
     *,
     s3: Any = None,

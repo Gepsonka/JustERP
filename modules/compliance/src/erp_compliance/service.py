@@ -26,11 +26,13 @@ import io
 import json
 import tempfile
 import zipfile
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, BinaryIO
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.db import EngineConnection
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
@@ -90,7 +92,9 @@ EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
 )
 
 
-async def list_export_entities(connection: Any, tenant_id: UUID) -> list[dict[str, Any]]:
+async def list_export_entities(
+    connection: EngineConnection, tenant_id: UUID
+) -> list[dict[str, Any]]:
     """Tables in scope: kernel entities plus the tenant's enabled modules.
 
     Strict enablement: ``meta.entity`` rows whose module is ``core`` or has
@@ -111,7 +115,7 @@ async def list_export_entities(connection: Any, tenant_id: UUID) -> list[dict[st
     return [dict(row) for row in rows]
 
 
-async def installed_module_versions(connection: Any) -> dict[str, str]:
+async def installed_module_versions(connection: EngineConnection) -> dict[str, str]:
     """Installed module versions for the manifest (code versions at install)."""
     rows = await connection.fetch(
         "SELECT name, version FROM meta.installed_module WHERE state = 'installed'"
@@ -119,19 +123,21 @@ async def installed_module_versions(connection: Any) -> dict[str, str]:
     return {str(row["name"]): str(row["version"]) for row in rows}
 
 
-async def table_exists(connection: Any, schema: str, table: str) -> bool:
+async def table_exists(connection: EngineConnection, schema: str, table: str) -> bool:
     """Whether a table exists (extra tables ride on module installation)."""
     return bool(
         await connection.fetchval("SELECT to_regclass($1) IS NOT NULL", schema + "." + table)
     )
 
 
-async def _cancel(connection: Any, tenant_id: UUID, *, job_id: UUID) -> None:
+async def _cancel(connection: EngineConnection, tenant_id: UUID, *, job_id: UUID) -> None:
     """Mark the job cancelled through the side channel."""
     await common.write_job(tenant_id, "cancel_export", job_id=job_id)
 
 
-async def _iter_entity_rows(connection: Any, schema: str, table: str, tenant_id: UUID) -> Any:
+async def _iter_entity_rows(
+    connection: EngineConnection, schema: str, table: str, tenant_id: UUID
+) -> AsyncIterator[list[dict[str, Any]]]:
     """Yield pages of one tenant table, keyset-ordered on id."""
     last: UUID | None = None
     while True:
@@ -148,12 +154,19 @@ async def _iter_entity_rows(connection: Any, schema: str, table: str, tenant_id:
         )
         if not rows:
             return
-        yield rows
+        yield [dict(row) for row in rows]
         last = rows[-1]["id"]
 
 
+async def _single_page(
+    connection: EngineConnection, schema: str, table: str, tenant_id: UUID
+) -> AsyncIterator[list[dict[str, Any]]]:
+    """One page for id-less tables (no loop variable to capture)."""
+    yield await _fetch_small_table(connection, schema, table, tenant_id)
+
+
 async def _fetch_small_table(
-    connection: Any, schema: str, table: str, tenant_id: UUID
+    connection: EngineConnection, schema: str, table: str, tenant_id: UUID
 ) -> list[dict[str, Any]]:
     """Read a small id-less table in one bounded query (roles, counters)."""
     rows = await connection.fetch(
@@ -171,7 +184,7 @@ async def _fetch_small_table(
 async def _write_ndjson_file(
     zf: zipfile.ZipFile,
     arcname: str,
-    rows_pages: Any,
+    rows_pages: AsyncIterator[list[dict[str, Any]]],
     types: dict[str, str],
 ) -> dict[str, Any]:
     """Stream pages of rows into one ZIP entry; return rows/deleted/sha256."""
@@ -248,7 +261,9 @@ def _excluded_entries() -> list[dict[str, str]]:
     ]
 
 
-async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple[bool, Any, str]:
+async def _config_as_code_payload(
+    engine: common.EngineHandle, tenant_id: UUID
+) -> tuple[bool, Any, str]:
     """Tenant customizations in config-as-code format, or the skip reason.
 
     Returns ``(included, payload, reason)``: the payload when the
@@ -277,11 +292,11 @@ async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple[bool, A
 
 async def _export_entities(
     zf: zipfile.ZipFile,
-    engine: Any,
+    engine: common.EngineHandle,
     entities: list[dict[str, Any]],
     files: dict[str, Any],
     row_counts: dict[str, Any],
-    progress: Any,
+    progress: _Progress,
 ) -> None:
     """Stream every enabled entity table (parents and children) into the ZIP."""
     connection = engine.tx.connection
@@ -307,7 +322,9 @@ async def _export_entities(
         await progress.advanced(row_counts)
 
 
-async def _iter_audit_rows(connection: Any, tenant_id: UUID) -> Any:
+async def _iter_audit_rows(
+    connection: EngineConnection, tenant_id: UUID
+) -> AsyncIterator[list[dict[str, Any]]]:
     """Yield tenant audit pages, skipping deliberately excluded tables.
 
     ``audit.change_log.entity`` carries ``schema.table`` (see the audit
@@ -329,16 +346,16 @@ async def _iter_audit_rows(connection: Any, tenant_id: UUID) -> Any:
         )
         if not rows:
             return
-        yield rows
+        yield [dict(row) for row in rows]
         last = rows[-1]["id"]
 
 
 async def _export_audit(
     zf: zipfile.ZipFile,
-    engine: Any,
+    engine: common.EngineHandle,
     files: dict[str, Any],
     row_counts: dict[str, Any],
-    progress: Any,
+    progress: _Progress,
 ) -> None:
     """Append the tenant's audit trail (section 19).
 
@@ -365,10 +382,10 @@ async def _export_audit(
 
 async def _export_extra_tables(
     zf: zipfile.ZipFile,
-    engine: Any,
+    engine: common.EngineHandle,
     files: dict[str, Any],
     row_counts: dict[str, Any],
-    progress: Any,
+    progress: _Progress,
 ) -> None:
     """Append the non-entity tenant tables (identity, RBAC, logs, jobs)."""
     connection = engine.tx.connection
@@ -385,16 +402,7 @@ async def _export_extra_tables(
         if "id" in types:
             pages = _iter_entity_rows(connection, schema, table, tenant_id)
         else:
-
-            async def _one_page(
-                _connection: Any = connection,
-                _schema: str = schema,
-                _table: str = table,
-                _tenant_id: UUID = tenant_id,
-            ) -> Any:
-                yield await _fetch_small_table(_connection, _schema, _table, _tenant_id)
-
-            pages = _one_page()
+            pages = _single_page(connection, schema, table, tenant_id)
         stats = await _write_ndjson_file(zf, arcname, pages, types)
         stats["table"] = key
         files[key] = stats
@@ -404,10 +412,10 @@ async def _export_extra_tables(
 
 async def _export_identity(
     zf: zipfile.ZipFile,
-    engine: Any,
+    engine: common.EngineHandle,
     files: dict[str, Any],
     row_counts: dict[str, Any],
-    progress: Any,
+    progress: _Progress,
 ) -> None:
     """Append the tenant row itself and its member users (no credentials)."""
     connection = engine.tx.connection
@@ -416,8 +424,10 @@ async def _export_identity(
         await progress.cancel()
         raise ExportCancelled(str(progress.job_id))
     tenant_rows = await connection.fetch("SELECT * FROM core.tenant WHERE id = $1", tenant_id)
+    # Explicit user columns: active_tenant_id names another tenant (the
+    # member's current one) and must never leave in the file.
     user_rows = await connection.fetch(
-        'SELECT u.* FROM core."user" AS u'
+        'SELECT u.id, u.display_name, u.created_at FROM core."user" AS u'
         " JOIN core.tenant_member AS m ON m.user_id = u.id"
         " WHERE m.tenant_id = $1",
         tenant_id,
@@ -425,11 +435,11 @@ async def _export_identity(
     tenant_types = await common.column_types(connection, "core", "tenant")
     user_types = await common.column_types(connection, "core", "user")
 
-    async def _tenant_page() -> Any:
-        yield tenant_rows
+    async def _tenant_page() -> AsyncIterator[list[dict[str, Any]]]:
+        yield [dict(row) for row in tenant_rows]
 
-    async def _user_page() -> Any:
-        yield user_rows
+    async def _user_page() -> AsyncIterator[list[dict[str, Any]]]:
+        yield [dict(row) for row in user_rows]
 
     for key, _schema, _table, pages, types in (
         ("core.tenant", "core", "tenant", _tenant_page(), tenant_types),
@@ -475,7 +485,7 @@ class _Progress:
 
 async def _write_attachments(
     zf: zipfile.ZipFile,
-    engine: Any,
+    engine: common.EngineHandle,
     skipped: list[dict[str, Any]],
     progress: _Progress,
     *,
@@ -622,7 +632,9 @@ def _require_storage(s3_settings: Any) -> None:
         )
 
 
-async def _load_job(connection: Any, tenant_id: UUID, job_id: UUID, kind: str) -> dict[str, Any]:
+async def _load_job(
+    connection: EngineConnection, tenant_id: UUID, job_id: UUID, kind: str
+) -> dict[str, Any]:
     """Fetch the job or raise 404; reject wrong kinds and finished runs."""
     try:
         job = await compliance_tables.get_export(connection, tenant_id=tenant_id, job_id=job_id)
@@ -644,7 +656,7 @@ async def _load_job(connection: Any, tenant_id: UUID, job_id: UUID, kind: str) -
 
 
 async def run_full_export(
-    engine: Any,
+    engine: common.EngineHandle,
     job_id: UUID,
     *,
     s3: Any,
@@ -775,7 +787,7 @@ async def run_full_export(
 
 
 async def run_subject_export(
-    engine: Any,
+    engine: common.EngineHandle,
     job_id: UUID,
     *,
     entity_key: str,
@@ -842,7 +854,7 @@ async def run_subject_export(
         raise
 
 
-async def _subject_compiled(engine: Any, entity_key: str) -> Any:
+async def _subject_compiled(engine: common.EngineHandle, entity_key: str) -> Any:
     """Compiled metadata for the subject root (404 for unknown entities)."""
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -855,7 +867,9 @@ async def _subject_compiled(engine: Any, entity_key: str) -> Any:
     return compiled
 
 
-async def _subject_children(engine: Any, compiled: Any, document_id: UUID) -> dict[str, Any]:
+async def _subject_children(
+    engine: common.EngineHandle, compiled: Any, document_id: UUID
+) -> dict[str, Any]:
     """Child rows of the subject, keyed by child entity."""
     from erp_core.metadata.compiler import get_compiled_entity, sql_column_map
 
@@ -881,7 +895,7 @@ async def _subject_children(engine: Any, compiled: Any, document_id: UUID) -> di
 
 
 async def _subject_linked(
-    engine: Any, entity_key: str, document_id: UUID
+    engine: common.EngineHandle, entity_key: str, document_id: UUID
 ) -> tuple[dict[str, Any], list[str]]:
     """Rows that link to the subject, permission-checked as the caller.
 

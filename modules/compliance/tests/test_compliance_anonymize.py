@@ -18,7 +18,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from conftest import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
+from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
 from erp_compliance.anonymize import placeholder_for
 
 pytestmark = pytest.mark.db

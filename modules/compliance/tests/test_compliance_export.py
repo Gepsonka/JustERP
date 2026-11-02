@@ -20,7 +20,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from conftest import (
+from compliance_testkit import (
     ADMIN_DSN,
     FakeS3,
     _add_user,

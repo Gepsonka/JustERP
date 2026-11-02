@@ -412,19 +412,23 @@ async def download_export(
 @router.delete(
     "/exports/{job_id}",
     summary="Delete an export file (Tenant Admin only)",
+    response_model=None,
     responses={
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown export (or another tenant's or colleague's)."},
+        409: {"description": "The export is still running: cancel it first."},
+        502: {"description": "Export storage is unreachable; nothing was forgotten."},
     },
 )
 async def delete_export(
     ctx: CurrentContext, tx: TransactionContext, store: ComplianceStore, job_id: UUID
-) -> dict[str, Any]:
+) -> dict[str, Any] | JSONResponse:
     """Delete the stored file now (the job row stays as the audit trail).
 
     The storage key clears only when the object is really gone (or was
     already missing); a failed delete keeps the key and fails the request
-    so the retention job can retry.
+    so the retention job can retry. Deleting a running export is refused:
+    its finish would flip the row back to done with the file.
     """
 
     _require_compliance_permission(ctx)
@@ -437,12 +441,21 @@ async def delete_export(
         raise errors.NotFound("Unknown export " + str(job_id)) from exc
     if str(row.get("requested_by")) != str(ctx.user_id):
         raise errors.NotFound("Unknown export " + str(job_id))
+    if str(row.get("status")) in ("queued", "running"):
+        raise errors.ConflictError(
+            "Export " + str(job_id) + " is still running: cancel it before deleting"
+        )
     s3, s3_settings = store
     if row["storage_key"] and s3 is not None:
         ok, error = await common.delete_key(s3, s3_settings.bucket, str(row["storage_key"]))
         if not ok:
-            raise errors.IntegrationError(
-                "Export file could not be deleted, nothing was forgotten: " + str(error)
+            from erp_api.problem import problem_response as _problem
+
+            return _problem(
+                502,
+                "upstream_error",
+                "Export storage is unreachable",
+                detail="Export file could not be deleted, nothing was forgotten: " + str(error),
             )
     await common.write_job(tenant_id, "mark_expired", job_id=job_id)
     return await compliance_tables.get_export(tx.connection, tenant_id=tenant_id, job_id=job_id)

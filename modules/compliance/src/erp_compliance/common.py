@@ -128,8 +128,8 @@ def zip_name(*parts: str) -> str:
     return name
 
 
-def _jsonable_loose(value: Any) -> JsonValue:
-    """Encode array elements and unknown values without ever raising."""
+def _jsonable_scalar(value: Any) -> JsonValue:
+    """Encode one scalar without ever raising (shared by both encoders)."""
     if value is None or isinstance(value, (bool, int, str)):
         return value
     if isinstance(value, float):
@@ -142,11 +142,16 @@ def _jsonable_loose(value: Any) -> JsonValue:
         return value.isoformat()
     if isinstance(value, (bytes, bytearray, memoryview)):
         return {"$bytes_base64": base64.b64encode(bytes(value)).decode("ascii")}
+    return str(value)
+
+
+def _jsonable_loose(value: Any) -> JsonValue:
+    """Encode array elements and unknown values without ever raising."""
     if isinstance(value, (list, tuple)):
         return [_jsonable_loose(item) for item in value]
     if isinstance(value, dict):
         return {str(key): _jsonable_loose(item) for key, item in value.items()}
-    return str(value)
+    return _jsonable_scalar(value)
 
 
 def parse_custom(value: Any) -> dict[str, Any]:
@@ -164,24 +169,9 @@ def jsonable(value: Any, pgtype: str | None) -> JsonValue:
     Numerics encode as strings (a Decimal never survives a float round
     trip), arrays stay arrays, and ``json``/``jsonb`` columns embed as
     parsed JSON instead of a double-encoded string. Plain text is never
-    parsed, even when it looks like JSON.
+    parsed, even when it looks like JSON. The ``json`` check comes first
+    because asyncpg hands ``jsonb`` back as ``str`` without a codec.
     """
-    if value is None or isinstance(value, (bool, int, str)):
-        return value
-    if isinstance(value, float):
-        return value
-    if isinstance(value, Decimal):
-        return str(value)
-    if isinstance(value, UUID):
-        return str(value)
-    if isinstance(value, (datetime, date, time)):
-        return value.isoformat()
-    if isinstance(value, (bytes, bytearray, memoryview)):
-        return {"$bytes_base64": base64.b64encode(bytes(value)).decode("ascii")}
-    if isinstance(value, (list, tuple)):
-        return [_jsonable_loose(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _jsonable_loose(item) for key, item in value.items()}
     if isinstance(value, str) and pgtype in ("json", "jsonb"):
         try:
             parsed = json.loads(value)
@@ -190,7 +180,11 @@ def jsonable(value: Any, pgtype: str | None) -> JsonValue:
         if isinstance(parsed, (dict, list)):
             return _jsonable_loose(parsed)
         return value
-    return str(value)
+    if isinstance(value, (list, tuple)):
+        return [_jsonable_loose(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _jsonable_loose(item) for key, item in value.items()}
+    return _jsonable_scalar(value)
 
 
 async def column_types(connection: EngineConnection, schema: str, table: str) -> dict[str, str]:
@@ -374,7 +368,7 @@ async def paged_list(
     filters: str | None,
     fields: str | None,
     page_size: int = 200,
-) -> Any:
+) -> AsyncIterator[list[dict[str, Any]]]:
     """Yield list-endpoint pages (record rules and field levels apply)."""
     from erp_api.resource.read import list_documents
 
@@ -443,10 +437,7 @@ async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget
         key = str(row["key"])
         if key == entity_key:
             continue
-        try:
-            compiled, _ = await get_compiled_entity(engine.tx, tenant_id=tenant_id, entity_key=key)
-        except errors.DomainError:
-            raise
+        compiled, _ = await get_compiled_entity(engine.tx, tenant_id=tenant_id, entity_key=key)
         for field in compiled.fields:
             if field.type == "link" and field.target == entity_key:
                 targets.append(LinkTarget(entity=key, field=field.name))
