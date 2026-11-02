@@ -389,6 +389,12 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
 async def _close_engine_pool() -> AsyncIterator[None]:
     yield
     await close_pool()
+    # The compliance side channel has its own pool (never the request
+    # pool): same per-test lifecycle, or foreign-loop connections leak
+    # into the next test and fail under concurrency.
+    from erp_compliance.common import close_side_pool
+
+    await close_side_pool()
 
 
 def _ctx_for(member: dict[str, Any], roles: tuple[str, ...] = ("Tenant Admin",)) -> RequestContext:

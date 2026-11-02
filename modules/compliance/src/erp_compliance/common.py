@@ -43,6 +43,7 @@ __all__ = [
     "Placeholder",
     "S3Client",
     "cancel_requested",
+    "close_side_pool",
     "column_types",
     "delete_key",
     "export_storage_key",
@@ -253,7 +254,12 @@ class HashWriter:
         return self._hash.hexdigest()
 
 
-_SIDE_POOL: Any = None
+#: Side-channel pools keyed by event loop. asyncpg connections bind to
+#: the loop that created them and pytest gives every test a fresh loop,
+#: so a single process-global pool would serve foreign-loop connections
+#: (InterfaceError under concurrency); the per-test close below is the
+#: primary lifecycle and the loop key is the backstop for combined runs.
+_SIDE_POOLS: dict[int, Any] = {}
 
 #: Guards side-pool installation only, like ``erp_core.db``: never held
 #: across an await, so concurrent creation races just close the spare.
@@ -261,9 +267,10 @@ _side_pool_lock = threading.Lock()
 
 
 async def _side_pool() -> Any:
-    """Process-wide side-channel pool, created lazily (see ``limits``)."""
-    global _SIDE_POOL
-    if _SIDE_POOL is None:
+    """Side-channel pool for the running loop, created lazily (see ``limits``)."""
+    loop_key = id(asyncio.get_running_loop())
+    pool = _SIDE_POOLS.get(loop_key)
+    if pool is None:
         from erp_core.db import EngineSettings
 
         resolved = EngineSettings()
@@ -278,12 +285,22 @@ async def _side_pool() -> Any:
             statement_cache_size=0,
         )
         with _side_pool_lock:
-            if _SIDE_POOL is None:
-                _SIDE_POOL = fresh
+            pool = _SIDE_POOLS.get(loop_key)
+            if pool is None:
+                _SIDE_POOLS[loop_key] = fresh
                 return fresh
         await fresh.close()
-    assert _SIDE_POOL is not None
-    return _SIDE_POOL
+    assert pool is not None
+    return pool
+
+
+async def close_side_pool() -> None:
+    """Close the running loop's side-channel pool (tests, shutdown)."""
+    loop_key = id(asyncio.get_running_loop())
+    with _side_pool_lock:
+        pool = _SIDE_POOLS.pop(loop_key, None)
+    if pool is not None:
+        await pool.close()
 
 
 @asynccontextmanager
