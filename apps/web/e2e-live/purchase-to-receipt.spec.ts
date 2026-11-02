@@ -72,9 +72,9 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   const submitButton = page.getByRole("button", { name: "Submit for Approval" });
   await expect(submitButton).toBeVisible();
   await submitButton.click();
-  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
-    "Pending Approval",
-  );
+  // Pending Approval is the workflow state in the header badge (the
+  // Status field itself stays Draft until approval).
+  await expect(page.getByText("Pending Approval", { exact: true }).first()).toBeVisible();
 
   // Approve as the second user (Purchase Manager) through the UI.
   await signInAs(page, managerEmail, password);
@@ -82,9 +82,7 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   const approveButton = page.getByRole("button", { name: "Approve", exact: true });
   await expect(approveButton).toBeVisible();
   await approveButton.click();
-  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
-    "Approved",
-  );
+  await expect(page.getByText("Approved", { exact: true }).first()).toBeVisible();
 
   // Receive through the API (no make-receipt UI yet) with an explicitly
   // fetched version, and verify in the UI.

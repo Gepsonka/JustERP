@@ -402,47 +402,54 @@ async def test_pilot_over_delivery_against_order_quantity(pilot: dict[str, Any])
     assert "only 10 left to deliver on this line" in refused.text
 
 
+async def _delivery_draft(
+    seller: Any, masters: dict[str, dict[str, Any]], order: dict[str, Any], qty: str
+) -> dict[str, Any]:
+    """Draft an unlinked delivery note directly (manual lines move stock
+    without counting toward the order, so the stock guard — not the
+    order allocation guard — serializes the race)."""
+    return await create(
+        seller,
+        DELIVERY,
+        {
+            "customer": masters["customer"]["id"],
+            "sales_order": order["id"],
+            "posting_date": "2026-04-01",
+            "warehouse": masters["warehouse"]["id"],
+            "lines": [{"item": masters["item_a"]["id"], "qty": qty, "rate": "10"}],
+        },
+    )
+
+
 async def test_pilot_concurrent_deliveries_serialize(pilot: dict[str, Any]) -> None:
-    """Two drafts racing the last units: the second submit is refused."""
+    """Two drafts racing the last units: exactly one posting, one clean refusal."""
     tenant_id = pilot["tenant_id"]
     masters = pilot["masters"]
     seller = app_for_role(pilot["users"], "Sales User")
 
     quotation = await _accepted_quotation(seller, masters, qty="10", rate="10")
     order = await _submitted_order(seller, quotation)
-    line_id = order["lines"][0]["id"]
-    first = await api_request(
-        seller,
-        "POST",
-        MAKE_DELIVERY.format(id=order["id"]),
-        json={
-            "warehouse": masters["warehouse"]["id"],
-            "lines": [{"sales_order_line": line_id, "qty": "6"}],
-        },
-    )
-    assert first.status_code == 201, first.text
-    second = await api_request(
-        seller,
-        "POST",
-        MAKE_DELIVERY.format(id=order["id"]),
-        json={
-            "warehouse": masters["warehouse"]["id"],
-            "lines": [{"sales_order_line": line_id, "qty": "6"}],
-        },
-    )
-    assert second.status_code == 201, second.text
+    first = await _delivery_draft(seller, masters, order, qty="6")
+    second = await _delivery_draft(seller, masters, order, qty="6")
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        shipped = await transition(seller, DELIVERY, first.json()["id"], "submit", 1)
-        assert shipped.status_code == 200, shipped.text
+        rows_before = await ledger_rows(admin, tenant_id, masters["item_a"]["id"])
+        shipped = await transition(seller, DELIVERY, first["id"], "submit", first["version"])
+        refused = await transition(seller, DELIVERY, second["id"], "submit", second["version"])
+        # Exactly one posting and one clean refusal naming the quantity.
+        assert {shipped.status_code, refused.status_code} == {200, 400}, (
+            shipped.text,
+            refused.text,
+        )
+        assert "balance would go negative" in refused.text
+        # Never a negative bin, never two postings.
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
         ) == Decimal("4")
-        refused = await transition(seller, DELIVERY, second.json()["id"], "submit", 1)
-        assert refused.status_code == 400, refused.text
-        assert await bin_qty(
-            admin, tenant_id, masters["warehouse"]["id"], masters["item_a"]["id"]
-        ) == Decimal("4")
+        assert (
+            len(await ledger_rows(admin, tenant_id, masters["item_a"]["id"]))
+            == len(rows_before) + 1
+        )
     finally:
         await admin.close()
