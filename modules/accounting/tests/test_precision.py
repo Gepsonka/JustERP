@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, submit_entry, app_for
+from accounting_helpers import api_request, app_for, submit_entry
 from erp_accounting.api import _fmt
 
 pytestmark = pytest.mark.db
@@ -58,7 +58,7 @@ async def test_trial_balance_emits_plain_strings(
         },
     )
     assert entry.status_code == 201, entry.text
-    submit = await submit_entry(app, ENTRY, entry.json()['id'])
+    submit = await submit_entry(app, ENTRY, entry.json()["id"])
     assert submit.status_code == 200, submit.text
 
     trial = await api_request(app, "GET", "/api/v1/accounting/trial_balance")

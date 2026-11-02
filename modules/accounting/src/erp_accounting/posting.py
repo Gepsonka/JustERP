@@ -60,9 +60,16 @@ MAX_VOUCHER_LINES: Final = 1000
 MAX_AMOUNT: Final = Decimal("10000000000000000")
 
 #: Decimal places assumed when no currency resolves one (issue #59
-#: review): the currency's own places win whenever masterdata names
-#: them, otherwise base legs carry at most two.
+#: review): the transaction currency's own places win whenever
+#: masterdata names them, otherwise two.
 DEFAULT_PLACES: Final = 2
+
+#: The ledger's base scale (issue #59 review): debit/credit legs are
+#: base-currency amounts and always carry at most two decimals. There
+#: is no base-currency concept anywhere in the platform, so the fixed
+#: scale is documented, not derived. The database holds the outer bound
+#: (at most 4); the submit path holds this one.
+BASE_PLACES: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,21 +166,19 @@ async def _line_places(
     *,
     tenant_id: UUID,
     txn_currency: str | None,
-    account_currency: str | None,
     validate_currency: bool,
 ) -> int:
-    """Decimal places one voucher leg must fit (issue #59 review).
+    """Decimal places a transaction amount must fit (issue #59 review).
 
     The transaction currency's own places win when masterdata resolves
-    them, else the account currency's, else two. Without the masterdata
-    feature every code is unresolvable and the default holds.
+    them, else two. Base legs never consult this: they validate against
+    the fixed :data:`BASE_PLACES`. Without the masterdata feature every
+    code is unresolvable and the default holds.
     """
-    if validate_currency:
-        for code in (txn_currency, account_currency):
-            if code:
-                places = await _currency_places(connection, tenant_id=tenant_id, code=code)
-                if places is not None:
-                    return places
+    if validate_currency and txn_currency:
+        places = await _currency_places(connection, tenant_id=tenant_id, code=txn_currency)
+        if places is not None:
+            return places
     return DEFAULT_PLACES
 
 
@@ -352,25 +357,24 @@ async def validate_journal_lines(
             connection,
             tenant_id=tenant_id,
             txn_currency=txn_currency,
-            account_currency=account_currency,
             validate_currency=validate_currency,
         )
-        _check_scale(debit, places, where=where, field="debit")
-        _check_scale(credit, places, where=where, field="credit")
+        _check_scale(debit, BASE_PLACES, where=where, field="debit")
+        _check_scale(credit, BASE_PLACES, where=where, field="credit")
         _check_magnitude(debit, where=where, field="debit")
         _check_magnitude(credit, where=where, field="credit")
         if txn_amount is not None:
-            _check_scale(txn_amount, 6, where=where, field="transaction_amount")
+            _check_scale(txn_amount, places, where=where, field="transaction_amount")
             _check_magnitude(txn_amount, where=where, field="transaction_amount")
         if rate is not None:
             _check_scale(rate, 6, where=where, field="exchange_rate")
             _check_magnitude(rate, where=where, field="exchange_rate")
         if txn_currency is not None and txn_amount is not None and rate is not None:
             expected = (txn_amount * rate).quantize(
-                Decimal(1).scaleb(-places), rounding="ROUND_HALF_UP"
+                Decimal(1).scaleb(-BASE_PLACES), rounding="ROUND_HALF_UP"
             )
             base = debit if debit > 0 else credit
-            if round(abs(base - expected), places) != 0:
+            if round(abs(base - expected), BASE_PLACES) != 0:
                 raise errors.ValidationError(
                     f"Invalid {JOURNAL_ENTRY} document: {where} converts to"
                     f" {expected} at the posting rate, not {base}",
@@ -622,7 +626,29 @@ async def reverse_journal_entry(
     guard holds the same rule.
     """
     entry = await _entry_row(connection, tenant_id=tenant_id, entry_id=entry_id)
-    if not bool(entry.get("is_closing_entry")):
+    if bool(entry.get("is_closing_entry")):
+        # Closing is reversible only by the explicit reopen (issue #59
+        # review): cancelling the closing journal while its year stays
+        # closed would un-close income and expense behind a closed year.
+        shut_year = await connection.fetchval(
+            "SELECT 1 FROM accounting.journal_entry j"
+            " JOIN accounting.fiscal_year y ON y.id = j.fiscal_year"
+            " WHERE j.id = $1 AND j.tenant_id = $2 AND y.tenant_id = $2"
+            " AND y.deleted_at IS NULL AND y.is_closed LIMIT 1",
+            entry_id,
+            tenant_id,
+        )
+        if shut_year is not None:
+            raise errors.ValidationError(
+                f"{JOURNAL_ENTRY} {entry_id} is a closing journal of a closed year",
+                field_errors=[
+                    {
+                        "field": "docstatus",
+                        "message": "reopen the fiscal year before cancelling",
+                    }
+                ],
+            )
+    else:
         raw_posting = entry["posting_date"]
         posting_date = (
             raw_posting if isinstance(raw_posting, date) else date.fromisoformat(str(raw_posting))

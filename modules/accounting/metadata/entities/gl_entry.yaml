@@ -18,8 +18,9 @@
 # `source_id`): the deferred `gl_voucher_balanced` constraint trigger
 # checks sum(debit) = sum(credit) per voucher at commit, so an unbalanced
 # voucher — including a partially posted one — can never commit. Money is
-# `numeric`, never float; `debit`/`credit` are the base-currency amounts
-# (exactly one side non-zero, both non-negative: CHECK constraints), and
+# `numeric`, never float and never NaN/Infinity; `debit`/`credit` are the
+# base-currency amounts (originals positive and one-sided, reversals
+# negative and one-sided with `reversal_of` linking the original), and
 # the transaction currency travels in `transaction_currency` /
 # `transaction_amount` / `exchange_rate` when it differs from base.
 entity: GLEntry

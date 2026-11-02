@@ -78,9 +78,7 @@ async def test_period_state_changes_only_through_routes(
     )
     assert closed.status_code == 200, closed.text
     # The close route bumps the row version (#274): re-read before patching.
-    fresh = await api_request(
-        admin_app, "GET", f"/api/v1/resource/{PERIOD}/{first['id']}"
-    )
+    fresh = await api_request(admin_app, "GET", f"/api/v1/resource/{PERIOD}/{first['id']}")
     assert fresh.status_code == 200, fresh.text
     moved = await api_request(
         manager_app,

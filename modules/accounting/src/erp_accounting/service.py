@@ -24,6 +24,7 @@ from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
 
 from erp_accounting.posting import (
+    BASE_PLACES,
     FISCAL_PERIOD,
     FISCAL_YEAR,
     GL_ENTRY,
@@ -171,25 +172,52 @@ async def post_gl_voucher(
             connection,
             tenant_id=tenant_id,
             txn_currency=txn_currency,
-            account_currency=account_currency,
             validate_currency=True,
         )
-        _check_scale(line.debit, places, where=where, field="debit", voucher="GL voucher")
-        _check_scale(line.credit, places, where=where, field="credit", voucher="GL voucher")
+        _check_scale(line.debit, BASE_PLACES, where=where, field="debit", voucher="GL voucher")
+        _check_scale(line.credit, BASE_PLACES, where=where, field="credit", voucher="GL voucher")
         _check_magnitude(line.debit, where=where, field="debit", voucher="GL voucher")
         _check_magnitude(line.credit, where=where, field="credit", voucher="GL voucher")
+        if line.transaction_amount is not None:
+            _require_finite(line.transaction_amount, where=where, field="transaction_amount")
+            _check_scale(
+                line.transaction_amount,
+                places,
+                where=where,
+                field="transaction_amount",
+                voucher="GL voucher",
+            )
+            _check_magnitude(
+                line.transaction_amount,
+                where=where,
+                field="transaction_amount",
+                voucher="GL voucher",
+            )
+        if line.exchange_rate is not None:
+            _require_finite(line.exchange_rate, where=where, field="exchange_rate")
+            _check_scale(
+                line.exchange_rate,
+                6,
+                where=where,
+                field="exchange_rate",
+                voucher="GL voucher",
+            )
+            _check_magnitude(
+                line.exchange_rate,
+                where=where,
+                field="exchange_rate",
+                voucher="GL voucher",
+            )
         if (
             txn_currency is not None
             and line.transaction_amount is not None
             and line.exchange_rate is not None
         ):
-            _require_finite(line.transaction_amount, where=where, field="transaction_amount")
-            _require_finite(line.exchange_rate, where=where, field="exchange_rate")
             expected = (line.transaction_amount * line.exchange_rate).quantize(
-                Decimal(1).scaleb(-places), rounding="ROUND_HALF_UP"
+                Decimal(1).scaleb(-BASE_PLACES), rounding="ROUND_HALF_UP"
             )
             base = line.debit if line.debit > 0 else line.credit
-            if round(abs(base - expected), places) != 0:
+            if round(abs(base - expected), BASE_PLACES) != 0:
                 raise errors.ValidationError(
                     f"Invalid GL voucher: {where} converts to"
                     f" {expected} at the posting rate, not {base}",
@@ -339,8 +367,19 @@ async def trial_balance(
     clauses = ["e.tenant_id = $1", "e.deleted_at IS NULL"]
     params: list[Any] = [tenant_id]
     if fiscal_year_id is not None:
-        params.append(fiscal_year_id)
-        clauses.append(f"e.fiscal_year = ${len(params)}")
+        # By posting date, not the denormalised year link (issue #59
+        # review): pre-year entries belong to the year's books by date,
+        # exactly like the year-end closing sums them.
+        year = await connection.fetchrow(
+            "SELECT start_date, end_date FROM accounting.fiscal_year"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            fiscal_year_id,
+            tenant_id,
+        )
+        if year is None:
+            return []
+        params.extend([year["start_date"], year["end_date"]])
+        clauses.append(f"e.posting_date BETWEEN ${len(params) - 1} AND ${len(params)}")
     if as_of is not None:
         params.append(as_of)
         clauses.append(f"e.posting_date <= ${len(params)}")

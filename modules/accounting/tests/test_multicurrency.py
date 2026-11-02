@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, submit_entry, app_for
+from accounting_helpers import api_request, app_for, submit_entry
 
 pytestmark = pytest.mark.db
 

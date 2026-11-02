@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import type { JSX } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, CalendarX, LoaderCircle, LockOpen } from "lucide-react";
-import { useI18n, type SlotProps } from "@justerp/engine";
+import { resourceKeys, useI18n, type SlotProps } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@justerp/ui";
 import {
   closePeriod,
@@ -32,6 +33,7 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<string | null>(null);
   const [retained, setRetained] = useState("");
+  const queryClient = useQueryClient();
 
   interface AsyncAction {
     (): Promise<unknown>;
@@ -65,6 +67,15 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
     try {
       await action();
       await reload(yearId);
+      // The close/reopen routes raw-UPDATE the year and period rows
+      // (bumping their versions via #274): refresh the open form's
+      // document query so its next save does not 409 on stale state.
+      await queryClient.invalidateQueries({
+        queryKey: resourceKeys.detail("accounting.FiscalYear", yearId),
+      });
+      await queryClient.invalidateQueries({
+        queryKey: resourceKeys.lists("accounting.FiscalPeriod"),
+      });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Action failed.");
     } finally {

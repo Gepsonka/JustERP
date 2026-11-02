@@ -13,7 +13,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, submit_entry, app_for
+from accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
 
 pytestmark = pytest.mark.db
 

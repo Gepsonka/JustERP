@@ -482,6 +482,17 @@ async def reopen_year(
     )
     if locked is None:
         raise core_errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
+    # The year opens first and the closing journal unwinds after: the
+    # cancel refuses while its year is still closed (issue #59 review),
+    # so the reopen — audit-logged on the year row itself — must land
+    # before it.
+    await tx.connection.execute(
+        "UPDATE accounting.fiscal_year"
+        " SET is_closed = false, closed_by = NULL, closed_at = NULL"
+        " WHERE id = $1 AND tenant_id = $2",
+        year_id,
+        tenant_id,
+    )
     if cancel_closing_entry:
         row = await tx.connection.fetchrow(
             "SELECT id, version FROM accounting.journal_entry"
@@ -495,13 +506,6 @@ async def reopen_year(
             await cancel_document(
                 engine, JOURNAL_ENTRY, UUID(str(row["id"])), {"version": int(row["version"])}
             )
-    await tx.connection.execute(
-        "UPDATE accounting.fiscal_year"
-        " SET is_closed = false, closed_by = NULL, closed_at = NULL"
-        " WHERE id = $1 AND tenant_id = $2",
-        year_id,
-        tenant_id,
-    )
     return YearCloseResponse(fiscal_year=str(year_id), closing_entry=None, is_closed=False)
 
 
