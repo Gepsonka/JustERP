@@ -13,7 +13,7 @@
 -- child rows bump like parents, ledger entry tables stay exempt.
 -- Run with `supabase test db`.
 begin;
-select plan(13);
+select plan(15);
 
 -- The helper exists and stays out of client hands.
 select has_function('core', 'bump_version_on_change', '{}',
@@ -50,6 +50,24 @@ select is(
 -- An existing platform table carries the backfilled trigger.
 select has_trigger('core', 'company', 'bump_version',
   'backfilled trigger on core.company');
+-- Tables created by migrations are covered on a FRESH install too, where
+-- meta.entity is still empty while migrations run (0057): no entity table
+-- of the kernel schema is left without the trigger.
+select has_trigger('core', 'comment', 'bump_version',
+  'backfilled trigger on core.comment');
+select is(
+  (select count(*)::int
+     from pg_class c join pg_namespace n on n.oid = c.relnamespace
+    where n.nspname = 'core' and c.relkind = 'r'
+      and exists (select 1 from pg_trigger g
+                   where g.tgrelid = c.oid and g.tgname = 'audit_change' and not g.tgisinternal)
+      and exists (select 1 from pg_attribute a
+                   where a.attrelid = c.oid and a.attname = 'version' and not a.attisdropped)
+      and not exists (select 1 from pg_trigger g
+                       where g.tgrelid = c.oid and g.tgname in ('bump_version', 'ledger_immutable')
+                         and not g.tgisinternal)),
+  0,
+  'no kernel entity table is left without the bump_version trigger');
 
 insert into t42.doc (tenant_id, name, title, modified_at)
   values ('42424242-4242-4242-4242-424242424242', 'T42-00001', 'alpha',
