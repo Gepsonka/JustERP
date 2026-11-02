@@ -426,8 +426,12 @@ async def create_document(
         ),
         known={name for name, _ in levels},
     )
-    parent_values = {key: value for key, value in values.items() if key not in spec.child_targets}
-    child_raw = {key: value for key, value in values.items() if key in spec.child_targets}
+    parent_values = {
+        key: value for key, value in values.items() if key not in spec.writable_child_targets
+    }
+    child_raw = {
+        key: value for key, value in values.items() if key in spec.writable_child_targets
+    }
     validated = validate_write_values(entity_key, spec, parent_values)
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
@@ -629,11 +633,15 @@ async def patch_document(
         conflict.details["current_version"] = int(current["version"])
         raise conflict
 
-    parent_body = {key: value for key, value in body.items() if key not in spec.child_targets}
+    parent_body = {
+        key: value for key, value in body.items() if key not in spec.writable_child_targets
+    }
     validated = validate_write_values(
         entity_key, spec, parent_body, exclude={"version"}, partial=True
     )
-    child_raw = {key: value for key, value in body.items() if key in spec.child_targets}
+    child_raw = {
+        key: value for key, value in body.items() if key in spec.writable_child_targets
+    }
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=True
     )

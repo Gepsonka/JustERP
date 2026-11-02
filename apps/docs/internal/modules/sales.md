@@ -23,10 +23,10 @@ changes must keep.
   the engine's standard fields; ownership is the standard `owner_id`
   column. Totals (`subtotal`, `discount_total`, `tax_total`,
   `grand_total`) and line `amount` are intentionally **writable**
-  metadata: `read_only` columns are excluded from the engine's SELECTs
-  (child rows and lists alike), so hiding them would also hide them
-  from reads. The module recomputes them after every create and update
-  instead, overwriting anything the client supplied.
+  metadata: `read_only` fields stay readable (lists, gets, filters,
+  sorts), and these money fields must stay visible in reads, so the
+  module keeps them writable and recomputes them after every create
+  and update instead, overwriting anything the client supplied.
 - `metadata/views/` — list plus form for every entity; kanban for
   Sales Order by `status`. Element ids are stable: new fields only
   append new ids.

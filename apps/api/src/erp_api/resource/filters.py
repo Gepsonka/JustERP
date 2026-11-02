@@ -538,14 +538,48 @@ async def _compile_filter_leaf(
             value=node.get("value"),
             path=path,
         )
+    known_fields = _filter_fields(bundle.spec)
+    if field_name in known_fields:
+        # Unknown names fall through to the unknown-field 400 below; known
+        # but unreadable names fail like unreadable dot-path hops.
+        _require_flat_readable(engine, bundle, grants, field_name)
     predicate = compile_filter(
         {"field": field_name, "op": node.get("op"), "value": node.get("value")},
-        fields=_filter_fields(bundle.spec),
+        fields=known_fields,
         tenant_id=engine.tenant_id,
     )
     assert predicate is not None
     sql, bound = compile_to_sql(predicate)
     return sql, list(bound.values())
+
+
+def _require_flat_readable(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    field_name: str,
+) -> None:
+    """Reject flat filter/sort names above the caller's permlevel (issue #274).
+
+    Dotted paths already gate every hop through :func:`_resolve_dot_target`;
+    flat names never did, so a hidden field's values could be read back by
+    bisection through filters and ordering. Standard columns and child link
+    columns are readable to every read grant; ``custom.x`` gates on ``x``.
+    """
+    base = field_name[len("custom."):] if field_name.startswith("custom.") else field_name
+    if base in READABLE_STANDARD_FIELDS:
+        return
+    if bundle.spec.is_child and base in _CHILD_SORTABLE:
+        return
+    readable = _readable_names(
+        grants,
+        engine=engine,
+        entity_key=bundle.entity.key,
+        spec=bundle.spec,
+        compiled=bundle.entity,
+    )
+    if base not in readable:
+        raise _dot_not_readable(bundle.entity.key, field_name, base)
 
 
 async def _compile_tree_leaf(
@@ -719,6 +753,7 @@ async def _resolve_sort(
         name = raw[1:]
     if "." not in name or name.startswith("custom."):
         column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
+        _require_flat_readable(engine, bundle, grants, name)
         return _SortPlan(
             key=column,
             direction=resolved_direction,

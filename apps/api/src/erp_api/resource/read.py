@@ -47,6 +47,30 @@ from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 logger = logging.getLogger(__name__)
 
 
+def _known_field_names(spec: Any) -> dict[str, None]:
+    """Field names ``?fields`` accepts (issues #104, #274).
+
+    Writable fields plus every readable stored or virtual field: read-only
+    columns and custom payloads, child tables and attachments. ``computed``
+    names stay unknown — they have no storage and nothing serves them yet
+    — as do standard columns the API never returns (``custom`` blobs,
+    ``deleted_at``).
+    """
+    known = {
+        **dict.fromkeys(READABLE_STANDARD_FIELDS),
+        **dict.fromkeys(spec.writable),
+        **dict.fromkeys(spec.column_fields),
+        **dict.fromkeys(spec.custom_fields),
+        **dict.fromkeys(spec.child_targets),
+        **dict.fromkeys(spec.attachment_fields),
+    }
+    if spec.is_child:
+        known.update(dict.fromkeys(CHILD_LINK_COLUMNS))
+    known.pop("custom", None)
+    known.pop("deleted_at", None)
+    return known
+
+
 def _apply_get_field_selection(
     document: dict[str, Any], spec: Any, *, fields: str | None
 ) -> dict[str, Any]:
@@ -60,17 +84,7 @@ def _apply_get_field_selection(
     """
     if fields is None:
         return document
-    # Read-only stored fields (issue #274, e.g. Bin balances) select like
-    # writable ones: unknown is only what neither set names.
-    known = {
-        **dict.fromkeys(READABLE_STANDARD_FIELDS),
-        **dict.fromkeys(spec.writable),
-        **dict.fromkeys(spec.read_only),
-    }
-    if spec.is_child:
-        known.update(dict.fromkeys(CHILD_LINK_COLUMNS))
-    known.pop("custom", None)
-    known.pop("deleted_at", None)
+    known = _known_field_names(spec)
     wanted = [name.strip() for name in fields.split(",") if name.strip()]
     unknown = sorted(name for name in wanted if name not in known)
     if unknown:
@@ -345,15 +359,7 @@ async def list_documents(
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
 
-    readable = {
-        **dict.fromkeys(READABLE_STANDARD_FIELDS),
-        **dict.fromkeys(spec.writable),
-        **dict.fromkeys(spec.read_only),
-    }
-    if spec.is_child:
-        readable.update(dict.fromkeys(CHILD_LINK_COLUMNS))
-    readable.pop("custom", None)
-    readable.pop("deleted_at", None)
+    readable = _known_field_names(spec)
     if fields is not None:
         wanted = [name.strip() for name in fields.split(",") if name.strip()]
         unknown = sorted(name for name in wanted if name not in readable)

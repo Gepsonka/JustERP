@@ -143,8 +143,10 @@ class WriteSpec:
         self.custom_fields: list[str] = []
         self.allow_on_submit: set[str] = set()
         self.required: set[str] = set()
-        #: ``table`` field name -> child entity key. Table fields are
-        #: writable but live in the child table, never in a parent column.
+        #: ``table`` field name -> child entity key. Read-only tables stay
+        #: listed (reads, deletes, timeline and amend copy them) but the
+        #: write split routes them through ``validate_write_values`` via
+        #: :attr:`writable_child_targets`, so client rows are a 400.
         self.child_targets: dict[str, str] = {}
         #: ``attachment``/``image`` field name -> field type. Attachment fields
         #: are writable but virtual (§20): the ids live in ``core.attachment``
@@ -168,8 +170,6 @@ class WriteSpec:
             if item.type == "table":
                 if item.target:
                     self.child_targets[item.name] = item.target
-                if item.allow_on_submit:
-                    self.allow_on_submit.add(item.name)
                 if item.read_only:
                     # Read-only child tables still read (rows join from the
                     # child table) but never accept rows from the client.
@@ -183,8 +183,6 @@ class WriteSpec:
                 continue
             if item.type in ("attachment", "image"):
                 self.attachment_fields[item.name] = item.type
-                if item.allow_on_submit:
-                    self.allow_on_submit.add(item.name)
                 if item.read_only:
                     # Read-only files still read (claimed ids resolve
                     # through ``core.attachment``) but never accept claims.
@@ -202,8 +200,6 @@ class WriteSpec:
                 # storage like a writable field so reads select it; skip the
                 # write model so creates and patches keep rejecting it.
                 self.read_only.add(item.name)
-                if item.allow_on_submit:
-                    self.allow_on_submit.add(item.name)
                 if item.storage == "custom":
                     self.custom_fields.append(item.name)
                 else:
@@ -243,6 +239,16 @@ class WriteSpec:
             **partial_definitions,
         )
         self.writable: set[str] = set(definitions)
+        #: ``table`` field name -> child entity key for tables the client may
+        #: write. The create/patch split uses this view (not
+        #: :attr:`child_targets`): a read-only table key stays in the parent
+        #: payload so :func:`validate_write_values` rejects it as read-only
+        #: instead of reaching the child-row pipeline.
+        self.writable_child_targets: dict[str, str] = {
+            name: target
+            for name, target in self.child_targets.items()
+            if name not in self.read_only
+        }
         self.field_types: dict[str, str] = {
             item.name: item.type
             for item in entity.fields
