@@ -803,7 +803,7 @@ async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
                 },
             )
         ).json()
-        payload = f"Name,Rate date,Rate\n{rate['name']},2026-05-06,0.95\n".encode()
+        payload = b"Source,Rate date,Rate\nECB,2026-05-06,0.95\n"
         upload = await _request(
             app,
             "POST",
@@ -817,9 +817,9 @@ async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
             "POST",
             f"/api/v1/import_export/import/masterdata.CurrencyRate/{job_id}/run",
             json={
-                "column_mapping": {"Name": "name", "Rate date": "rate_date", "Rate": "rate"},
+                "column_mapping": {"Source": "source", "Rate date": "rate_date", "Rate": "rate"},
                 "mode": "update",
-                "key_field": "name",
+                "key_field": "source",
             },
         )
         assert run.status_code == 200, run.text
