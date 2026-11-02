@@ -16,7 +16,7 @@
 -- inventory): the guards live on them, and the file ends with a
 -- rollback, so nothing persists.
 begin;
-select plan(78);
+select plan(79);
 
 create schema t45;
 
@@ -443,6 +443,14 @@ select throws_ok(
   $$delete from accounting.fiscal_year
      where id = 'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0'$$,
   'P0001'::char(5), null::text, 'fiscal year with periods cannot be deleted');
+savepoint t45_frozen_year;
+update accounting.fiscal_year set is_closed = true
+  where id = 'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0';
+select throws_ok(
+  $$update accounting.fiscal_year set end_date = '2026-11-30'
+     where id = 'f0f0f0f0-f0f0-f0f0-f0f0-f0f0f0f0f0f0'$$,
+  'P0001'::char(5), null::text, 'closed fiscal year cannot change dates');
+rollback to savepoint t45_frozen_year;
 select throws_ok(
   $$insert into accounting.fiscal_year
      (tenant_id, name, year_name, start_date, end_date,

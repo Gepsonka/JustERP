@@ -691,7 +691,8 @@ revoke all on function accounting.enforce_period_guards()
   from public, anon, authenticated;
 
 -- Fiscal years with periods cannot be deleted (hard or soft): the
--- periods would orphan. Years without periods delete normally.
+-- periods would orphan. A closed year's dates are frozen as well:
+-- moving them would detach postings and periods from the close.
 create or replace function accounting.enforce_fiscal_year_delete_guard()
 returns trigger language plpgsql as $$
 begin
@@ -714,6 +715,30 @@ create trigger fiscal_year_delete_guard
   for each row execute function accounting.enforce_fiscal_year_delete_guard();
 
 revoke all on function accounting.enforce_fiscal_year_delete_guard()
+  from public, anon, authenticated;
+
+-- A closed year's dates are frozen: moving them would detach posted
+-- entries and periods from the close. Reopen first.
+create or replace function accounting.enforce_fiscal_year_frozen_dates()
+returns trigger language plpgsql as $$
+begin
+  if coalesce(old.is_closed, false)
+    and (new.start_date is distinct from old.start_date
+         or new.end_date is distinct from old.end_date) then
+    raise exception 'Fiscal year % cannot change dates: it is closed',
+      old.year_name
+      using errcode = 'P0001',
+            hint = 'Reopen the fiscal year instead of editing its dates';
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists fiscal_year_frozen_dates on accounting.fiscal_year;
+create trigger fiscal_year_frozen_dates
+  before update of start_date, end_date on accounting.fiscal_year
+  for each row execute function accounting.enforce_fiscal_year_frozen_dates();
+
+revoke all on function accounting.enforce_fiscal_year_frozen_dates()
   from public, anon, authenticated;
 
 -- Period date guard: monthly periods of one tenant never overlap and
