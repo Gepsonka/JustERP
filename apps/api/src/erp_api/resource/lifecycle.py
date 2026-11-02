@@ -43,7 +43,14 @@ from erp_api.resource.compiled import (
     _record_clause,
     reject_ledger_write,
 )
-from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+from erp_api.resource.errors import (
+    _column_types,
+    _unique_index_columns,
+    check_text_values,
+    coerce_column_values,
+    reraise_db_error,
+    validate_write_values,
+)
 from erp_api.resource.read import read_document
 from erp_api.resource.write import RequestHookContext
 
@@ -354,9 +361,16 @@ async def amend_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    column_types = await _column_types(engine.tx.connection, bundle.schema, bundle.table)
     stored_columns, stored_custom = spec.split_storage(
         {key: value for key, value in doc.items() if key in spec.writable}
     )
+    # Hook mutations bypass the write model: coerce them with the create
+    # semantics (issue #277), so garbage is a 400 naming the field.
+    stored_columns = coerce_column_values(
+        entity_key, spec, stored_columns, column_types=column_types
+    )
+    check_text_values(entity_key, stored_custom)
     insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
     insert_values: list[Any] = [
         engine.tenant_id,

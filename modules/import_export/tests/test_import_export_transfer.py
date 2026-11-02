@@ -758,3 +758,86 @@ async def test_upload_rejects_wrong_extension_content(seed: dict[str, Any]) -> N
     app = _app_for(seed["tenant_a"])
     forged = await _upload(app, b"Widget name\nAcme\n", "evil.xlsx")
     assert forged.status_code == 400
+
+
+async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
+    """Update-mode imports share the PATCH coercion (issue #277, item 2)."""
+    admin = await asyncpg.connect(ADMIN_DSN)
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    try:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " VALUES ($1, 'masterdata', 'enabled')",
+            tenant_id,
+        )
+        clear_module_enabled_cache()
+        invalidate_all_cached()
+        app = _app_for(seed["tenant_a"])
+        usd = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.Currency",
+                json={"code": "USD", "currency_name": "US Dollar"},
+            )
+        ).json()
+        eur = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.Currency",
+                json={"code": "EUR", "currency_name": "Euro"},
+            )
+        ).json()
+        rate = (
+            await _request(
+                app,
+                "POST",
+                "/api/v1/resource/masterdata.CurrencyRate",
+                json={
+                    "from_currency": usd["id"],
+                    "to_currency": eur["id"],
+                    "rate_date": "2026-03-01",
+                    "rate": "0.90",
+                    "source": "ECB",
+                },
+            )
+        ).json()
+        payload = f"Name,Rate date,Rate\n{rate['name']},2026-05-06,0.95\n".encode()
+        upload = await _request(
+            app,
+            "POST",
+            "/api/v1/import_export/import/masterdata.CurrencyRate",
+            files={"file": ("rates.csv", payload, "application/octet-stream")},
+        )
+        assert upload.status_code == 201, upload.text
+        job_id = upload.json()["job"]["id"]
+        run = await _request(
+            app,
+            "POST",
+            f"/api/v1/import_export/import/masterdata.CurrencyRate/{job_id}/run",
+            json={
+                "column_mapping": {"Name": "name", "Rate date": "rate_date", "Rate": "rate"},
+                "mode": "update",
+                "key_field": "name",
+            },
+        )
+        assert run.status_code == 200, run.text
+        assert run.json()["summary"]["updated"] == 1
+        reread = (
+            await _request(app, "GET", f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}")
+        ).json()
+        assert reread["rate_date"] == "2026-05-06"
+        assert reread["rate"] == "0.95"
+    finally:
+        try:
+            for table in ("masterdata.currency_rate", "masterdata.currency"):
+                await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
+            await admin.execute(
+                "DELETE FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'masterdata'",
+                tenant_id,
+            )
+        finally:
+            clear_module_enabled_cache()
+            invalidate_all_cached()
+            await admin.close()

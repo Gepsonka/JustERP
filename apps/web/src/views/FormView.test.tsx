@@ -353,32 +353,26 @@ describe("<FormView>", () => {
           .catch(() => undefined);
       }
     });
-    server.use(...fakeBackend(ENTITY, { meta, formView, records: customerRecords }));
+    // Fixed month (May 2026): the calendar opens on the stored value's
+    // month, so the test never depends on the real clock.
+    const records = customerRecords.map((record) =>
+      record["id"] === "rec-1" ? { ...record, since: "2026-05-01" } : record,
+    );
+    server.use(...fakeBackend(ENTITY, { meta, formView, records }));
     const user = userEvent.setup();
     renderForm("rec-1");
 
-    // The empty date widget is a trigger button named for the field; the
-    // calendar opens on the current month, so pick its 15th via the
-    // day-picker label (`PPPP`: "Sunday, November 15th, 2026").
-    await user.click(await screen.findByRole("button", { name: "Since" }));
-    const now = new Date();
-    const month = now.toLocaleDateString("en-US", { month: "long" });
-    const weekday = new Date(now.getFullYear(), now.getMonth(), 15).toLocaleDateString("en-US", {
-      weekday: "long",
-    });
-    const dayButton = await screen.findByRole("button", {
-      name: new RegExp(`${weekday}, ${month} 15th, ${now.getFullYear()}`),
-    });
-    await user.click(dayButton);
+    await user.click(await screen.findByLabelText("Since"));
+    // 2026-05-15 is a Friday; the day-picker labels days `PPPP`-style.
+    await user.click(await screen.findByRole("button", { name: "Friday, May 15th, 2026" }));
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     await waitFor(() => {
       expect(bodies).toHaveLength(1);
     });
-    const expected = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-15`;
     const body = bodies[0] as Record<string, unknown>;
-    expect(body["since"]).toBe(expected);
+    expect(body["since"]).toBe("2026-05-15");
     expect(body["version"]).toBe(2);
   });
 

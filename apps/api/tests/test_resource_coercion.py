@@ -4,14 +4,32 @@
 from the merged document (validated changes over the serialized current
 read), so unchanged ``date``/``datetime``/``time``/``decimal``/``uuid``
 columns reached asyncpg as ISO strings — ``DataError: 'str' object has
-no attribute 'toordinal'`` (500). The write path must coerce the merged
-values with the same Pydantic semantics create uses, and reject garbage
-with a 400 naming the field, never a 500.
+no attribute 'toordinal'`` (500). The write path coerces the merged
+values with the write model's own annotations, enforces the database
+limits Pydantic does not know (integer ranges, numeric precision,
+timestamp range, JSON containers, NUL bytes, lone surrogates), and
+rejects garbage with a 400 naming the field; the ``DataError`` safety
+net in ``reraise_db_error`` keeps any residual encoding failure a 400.
+
+Regression set (verified to fail without the fix — 500 or uncoerced
+write — and pass with it):
+
+- ``test_patch_unrelated_field_keeps_typed_columns``
+- ``test_patch_self_link_round_trip``
+- ``test_bulk_update_keeps_typed_columns``
+- ``test_patch_date_only_value_for_timestamp_matches_create``
+- ``test_range_and_encoding_limits_are_400_on_create`` (all cases)
+- ``test_range_and_encoding_limits_are_400_on_patch`` (all cases)
+- ``test_hook_mutation_on_create_is_400``
+- ``test_bulk_write_limits_are_400``
+
+The remaining tests pin the contract (create/PATCH parity, 400 shapes,
+unit-level coercion) and pass with or without the fix.
 
 The ``t99.Typed`` scratch entity carries one column per affected type
 (kernel suite stays module-free, like ``scratch.py``); the module suites
-cover ``masterdata.CurrencyRate``, ``crm.Opportunity`` and
-``inventory.StockEntry`` through the same path.
+cover ``masterdata.CurrencyRate``, ``crm.Opportunity``,
+``inventory.StockEntry`` and ``sales.Quotation`` through the same path.
 """
 
 from __future__ import annotations
@@ -20,7 +38,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -31,10 +49,13 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.models import WriteSpec
-from erp_api.resource.errors import coerce_column_values
+from erp_api.registries import EngineRegistries
+from erp_api.resource.errors import check_text_values, coerce_column_values
+from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import CompiledEntity, invalidate_all_cached
 from fastapi import FastAPI
 
@@ -60,6 +81,7 @@ _DEFINITION = json.dumps(
                 "default": "Open",
             },
             {"name": "qty", "type": "int"},
+            {"name": "big", "type": "int"},
             {"name": "amount", "type": "decimal"},
             {"name": "active", "type": "check"},
             {"name": "due_date", "type": "date"},
@@ -87,6 +109,7 @@ async def ensure_typed(admin: asyncpg.Connection) -> None:
         " ADD COLUMN notes text,"
         " ADD COLUMN status text NOT NULL DEFAULT 'Open',"
         " ADD COLUMN qty integer,"
+        " ADD COLUMN big bigint,"
         " ADD COLUMN amount numeric,"
         " ADD COLUMN active boolean,"
         " ADD COLUMN due_date date,"
@@ -115,6 +138,7 @@ async def ensure_typed(admin: asyncpg.Connection) -> None:
         " ($1, 'status', 't99', 'select', 'Status', 'column',"
         "  $2::jsonb, FALSE, $3::jsonb, TRUE, FALSE),"
         " ($1, 'qty', 't99', 'int', 'Qty', 'column', NULL, FALSE, NULL, FALSE, FALSE),"
+        " ($1, 'big', 't99', 'int', 'Big', 'column', NULL, FALSE, NULL, FALSE, FALSE),"
         " ($1, 'amount', 't99', 'decimal', 'Amount', 'column',"
         "  NULL, FALSE, NULL, FALSE, FALSE),"
         " ($1, 'active', 't99', 'check', 'Active', 'column',"
@@ -238,6 +262,21 @@ def _app_for(member: dict[str, UUID]) -> FastAPI:
         )
 
     app.dependency_overrides[get_request_context] = _override
+    return app
+
+
+def _app_with_hook(member: dict[str, UUID], event: str, hook: Any) -> FastAPI:
+    """App whose engine registries run one hook on ``t99.Typed``."""
+    hooks = HookRegistry()
+    hooks.register(ENTITY, event, hook)  # type: ignore[arg-type]
+    hooks.freeze(module_order=["t99"])
+    controllers = ControllerRegistry()
+    controllers.freeze(module_order=["t99"])
+    registries = EngineRegistries(
+        controllers=controllers, hooks=hooks, order=("t99",), dependencies={"t99": ()}
+    )
+    app = _app_for(member)
+    app.state.engine_registries = registries
     return app
 
 
@@ -466,6 +505,92 @@ async def test_create_malformed_values_are_400(
     assert any(error["field"] == field for error in response.json()["errors"]), response.text
 
 
+#: Range and encoding limits Pydantic does not know (issue #277, item 1).
+#: Every case is a 400 naming the field on create AND on PATCH — never a
+#: 500 from the codecs or the server.
+_ABUSE_CASES = [
+    ("qty", 3000000000),  # int32 column overflow
+    ("qty", -3000000000),
+    ("big", 2**70),  # bigint column overflow (JSON number)
+    ("big", "9" * 400),  # bigint column overflow (decimal string)
+    ("amount", "1e999999999"),  # numeric exponent too large
+    ("amount", "Infinity"),  # numeric rejects infinity
+    ("due_at", "0001-01-01T00:00:00+14:00"),  # instant before year 1
+    ("due_at", "9999-12-31T23:59:59-12:00"),  # instant after year 9999
+    ("payload", 3),  # JSON scalars are rejected: objects/arrays only
+    ("payload", True),
+    ("payload", "text"),
+    ("payload", {"nested": "a\x00b"}),  # NUL byte in nested JSON text
+    ("title", "a\x00b"),  # NUL byte in text
+    ("title", "\ud800"),  # lone surrogate
+    ("memo", "a\x00b"),  # NUL byte in a custom-storage field
+]
+
+
+@pytest.mark.parametrize("field,value", _ABUSE_CASES)
+async def test_range_and_encoding_limits_are_400_on_create(
+    seed: dict[str, Any], field: str, value: Any
+) -> None:
+    app = _app_for(seed["member"])
+    body = {**_FULL_BODY, field: value}
+    response = await _request(app, "POST", f"/api/v1/resource/{ENTITY}", json=body)
+    assert response.status_code == 400, response.text
+    assert any(error["field"] == field for error in response.json()["errors"]), response.text
+
+
+@pytest.mark.parametrize("field,value", _ABUSE_CASES)
+async def test_range_and_encoding_limits_are_400_on_patch(
+    seed: dict[str, Any], field: str, value: Any
+) -> None:
+    app = _app_for(seed["member"])
+    document = await _create_full(app)
+    response = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": document["version"], field: value},
+    )
+    assert response.status_code == 400, response.text
+    assert any(error["field"] == field for error in response.json()["errors"]), response.text
+
+
+async def test_bulk_write_limits_are_400(seed: dict[str, Any]) -> None:
+    """Bulk create/update surface the same field-named 400s (issue #277)."""
+    app = _app_for(seed["member"])
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}/bulk",
+        json={"mode": "create", "items": [{**_FULL_BODY, "qty": 3000000000}]},
+    )
+    assert created.status_code == 400, created.text
+
+    document = await _create_full(app)
+    updated = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}/bulk",
+        json={
+            "mode": "update",
+            "items": [{"id": document["id"], "version": document["version"], "qty": 2**70}],
+        },
+    )
+    assert updated.status_code == 400, updated.text
+
+
+async def test_hook_mutation_on_create_is_400(seed: dict[str, Any]) -> None:
+    """Hook-injected garbage on create is a 400 naming the field (issue #277)."""
+
+    async def _spoil(doc: Any, ctx: Any) -> None:
+        del ctx
+        doc["due_date"] = "not-a-date"
+
+    app = _app_with_hook(seed["member"], "before_insert", _spoil)
+    response = await _request(app, "POST", f"/api/v1/resource/{ENTITY}", json=_FULL_BODY)
+    assert response.status_code == 400, response.text
+    assert any(error["field"] == "due_date" for error in response.json()["errors"]), response.text
+
+
 def _typed_spec() -> WriteSpec:
     """In-memory write spec for the ``t99.Typed`` shape (no database)."""
     from erp_core.metadata.compiler import CompiledField
@@ -484,6 +609,7 @@ def _typed_spec() -> WriteSpec:
             ("notes", "text", "column"),
             ("status", "select", "column"),
             ("qty", "int", "column"),
+            ("big", "int", "column"),
             ("amount", "decimal", "column"),
             ("active", "check", "column"),
             ("due_date", "date", "column"),
@@ -508,30 +634,41 @@ def _typed_spec() -> WriteSpec:
 def test_coerce_column_values_parses_read_serializations() -> None:
     """Read-serialized strings coerce back to bindable values (issue #277)."""
     spec = _typed_spec()
+    column_types = {"qty": "integer", "big": "bigint"}
     coerced = coerce_column_values(
         ENTITY,
         spec,
         {
             "title": "x",
             "qty": 3,
+            "big": 2**40,
             "amount": "12.50",
             "active": True,
             "due_date": "2026-03-01",
-            "due_at": "2026-03-01T00:00:00+00:00",
+            "due_at": "2026-03-01T10:00:00+00:00",
             "due_time": "10:30:00",
             "friend": "01a1981b-b060-7850-ac6f-0d651f9011c4",
             "memo": "custom",
             "notes": None,
         },
+        column_types=column_types,
     )
     assert coerced["qty"] == 3
+    assert coerced["big"] == 2**40
     assert coerced["amount"] == Decimal("12.50")
     assert coerced["due_date"] == date(2026, 3, 1)
-    assert coerced["due_at"].isoformat() == "2026-03-01T00:00:00+00:00"
+    assert coerced["due_at"] == datetime(2026, 3, 1, 10, 0, tzinfo=UTC)
     assert coerced["due_time"].isoformat() == "10:30:00"
     assert coerced["friend"] == UUID("01a1981b-b060-7850-ac6f-0d651f9011c4")
     assert coerced["notes"] is None
     assert coerced["memo"] == "custom"
+
+
+def test_coerce_naive_datetimes_normalise_to_utc() -> None:
+    """Naive timestamps bind as UTC on every host (issue #277, item 5)."""
+    spec = _typed_spec()
+    coerced = coerce_column_values(ENTITY, spec, {"due_at": "2026-03-01"}, column_types={})
+    assert coerced["due_at"] == datetime(2026, 3, 1, 0, 0, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(
@@ -543,13 +680,34 @@ def test_coerce_column_values_parses_read_serializations() -> None:
         ("due_time", "not-a-time"),
         ("qty", "abc"),
         ("qty", "3.5"),
+        ("qty", 3000000000),
+        ("big", 2**70),
         ("amount", "abc"),
+        ("amount", "1e999999999"),
+        ("amount", "Infinity"),
+        ("due_at", "0001-01-01T00:00:00+14:00"),
+        ("due_at", "9999-12-31T23:59:59-12:00"),
+        ("payload", 3),
+        ("payload", "text"),
+        ("title", "a\x00b"),
+        ("title", "\ud800"),
         ("active", "maybe"),
         ("friend", "not-a-uuid"),
     ],
 )
-def test_coerce_column_values_rejects_garbage(field: str, value: str) -> None:
+def test_coerce_column_values_rejects_garbage(field: str, value: Any) -> None:
     """Unparseable values are a 400 naming the field, never a 500."""
     with pytest.raises(ValidationError) as exc_info:
-        coerce_column_values(ENTITY, _typed_spec(), {field: value})
+        coerce_column_values(ENTITY, _typed_spec(), {field: value}, column_types={"big": "bigint"})
     assert exc_info.value.field_errors[0]["field"] == field
+
+
+def test_check_text_values_rejects_nul_and_surrogates() -> None:
+    """Custom-JSON text is scanned too (issue #277, item 1)."""
+    check_text_values(ENTITY, {"memo": "fine", "payload": {"nested": ["fine"]}})
+    with pytest.raises(ValidationError) as exc_info:
+        check_text_values(ENTITY, {"memo": "a\x00b"})
+    assert exc_info.value.field_errors[0]["field"] == "memo"
+    with pytest.raises(ValidationError) as exc_info:
+        check_text_values(ENTITY, {"payload": ["\ud800"]})
+    assert exc_info.value.field_errors[0]["field"] == "payload"

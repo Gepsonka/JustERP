@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import logging
-from datetime import date, datetime, time
+import re
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from decimal import Decimal
-from typing import Any, NoReturn
-from uuid import UUID
+from typing import Any, Final, NoReturn
 
 import asyncpg
 from erp_core import errors
@@ -158,6 +160,11 @@ def reraise_db_error(
             asyncpg.NumericValueOutOfRangeError,
             asyncpg.ForeignKeyViolationError,
             asyncpg.RaiseError,
+            # Safety net (issue #277): any other data error — a value the
+            # codecs or the server reject — is a client-caused 400, never
+            # a 500. The coercion in :func:`coerce_column_values` names the
+            # field first; this catches whatever it cannot see.
+            asyncpg.DataError,
         ),
     ):
         logger.warning("Data violation on %s (%s): %s", entity_key, constraint, exc)
@@ -212,59 +219,206 @@ def validate_write_values(
     return dumped
 
 
-#: Physical column coercion per field type, shared by create and update.
-#: The generated write models coerce request bodies through these same
-#: Pydantic annotations, so PATCH reuses the identical semantics here for
-#: values the read path serialized (ISO strings for dates, UUIDs and
-#: decimals). Text-like types need no coercion and stay untouched.
-_COLUMN_COERCERS: dict[str, TypeAdapter[Any]] = {
-    "int": TypeAdapter(int),
-    "decimal": TypeAdapter(Decimal),
-    "currency": TypeAdapter(Decimal),
-    "percent": TypeAdapter(Decimal),
-    "quantity": TypeAdapter(Decimal),
-    "check": TypeAdapter(bool),
-    "date": TypeAdapter(date),
-    "datetime": TypeAdapter(datetime),
-    "time": TypeAdapter(time),
-    "link": TypeAdapter(UUID),
-    "dynamic_link": TypeAdapter(UUID),
+#: Physical integer ranges per Postgres column type (issue #277). The
+#: metadata ``int`` type maps onto ``integer`` columns, but module
+#: migrations may use ``smallint`` or ``bigint``; Pydantic accepts
+#: arbitrary precision, so the helper enforces the column's own range.
+_INT_RANGES: Final[dict[str, tuple[int, int]]] = {
+    "smallint": (-(2**15), 2**15 - 1),
+    "integer": (-(2**31), 2**31 - 1),
+    "bigint": (-(2**63), 2**63 - 1),
 }
+
+#: Postgres ``numeric`` limits: digits before and after the point (§6).
+_NUMERIC_INT_DIGITS_MAX: Final = 131072
+_NUMERIC_FRAC_DIGITS_MAX: Final = 16383
+
+#: Timestamps bind as instants; Python datetimes only span years 1..9999.
+_DATETIME_MIN_UTC: Final = datetime(1, 1, 1, tzinfo=UTC)
+_DATETIME_MAX_UTC: Final = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC)
+
+#: Lone surrogates never survive UTF-8/JSON encoding (paired surrogates
+#: cannot occur in a Python ``str``).
+_SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
+
+#: ``select`` values pass through unchecked: the write model enforces the
+#: choices on changed values, but a choice removed from the metadata must
+#: not break PATCHes of documents that still hold it (expand/contract).
+_NO_COERCE_TYPES: Final = frozenset({"select"})
+
+#: Per-annotation coercers, derived from the write model's own fields so
+#: create and update share one semantics source (no second type table).
+_coercer_cache: dict[Any, TypeAdapter[Any]] = {}
+
+
+async def _column_types(connection: Any, schema: str, table: str) -> dict[str, str]:
+    """Map one table's column name to its physical data type.
+
+    Read beside :func:`_unique_index_columns` before the write (after a
+    violation the transaction is aborted and no further SQL is possible).
+    The helper needs the physical type to enforce each integer column's
+    own range on the shared write path.
+    """
+    rows = await connection.fetch(
+        "SELECT column_name, data_type FROM information_schema.columns"
+        " WHERE table_schema = $1 AND table_name = $2",
+        schema,
+        table,
+    )
+    return {str(row["column_name"]): str(row["data_type"]) for row in rows}
+
+
+def _invalid_field(entity_key: str, field: str, message: str) -> errors.ValidationError:
+    """Build the 400 for one rejected value (never includes the value)."""
+    return errors.ValidationError(
+        f"Invalid {entity_key} document: field {field!r} is invalid: {message}",
+        field_errors=[{"field": field, "code": "invalid", "message": message}],
+        code="invalid",
+        params={"entity": entity_key},
+    )
+
+
+def _coercer_for(fieldtype: str | None, annotation: Any) -> TypeAdapter[Any] | None:
+    """Return the write model's own annotation coercer for one field."""
+    if fieldtype in _NO_COERCE_TYPES or annotation is None:
+        return None
+    adapter = _coercer_cache.get(annotation)
+    if adapter is None:
+        adapter = TypeAdapter(annotation)
+        _coercer_cache[annotation] = adapter
+    return adapter
+
+
+def _check_text_safe(entity_key: str, field: str, value: Any) -> None:
+    """Reject NUL bytes and lone surrogates in text (400 naming the field).
+
+    Postgres rejects both in ``text`` and ``jsonb``; without this check a
+    stored or hook-supplied string would escape as a 500. Containers are
+    scanned recursively, including mapping keys.
+    """
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise _invalid_field(entity_key, field, "must not contain NUL bytes")
+        if _SURROGATE_RE.search(value) is not None:
+            raise _invalid_field(entity_key, field, "must not contain lone surrogates")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            _check_text_safe(entity_key, field, key)
+            _check_text_safe(entity_key, field, item)
+    elif isinstance(value, list):
+        for item in value:
+            _check_text_safe(entity_key, field, item)
+
+
+def check_text_values(entity_key: str, values: Mapping[str, Any]) -> None:
+    """Reject NUL bytes and lone surrogates in one field mapping (400).
+
+    Applied to the custom-JSON payload the column coercion does not see:
+    custom text travels through ``json.dumps`` into the ``custom`` column,
+    where Postgres would reject it with a 500.
+    """
+    for field, value in values.items():
+        _check_text_safe(entity_key, field, value)
+
+
+def _check_decimal(entity_key: str, field: str, value: Decimal) -> None:
+    """Reject non-finite and out-of-range decimals (400 naming the field)."""
+    if not value.is_finite():
+        raise _invalid_field(entity_key, field, "must be a finite number")
+    digits = value.as_tuple()
+    exponent = digits.exponent
+    # ``is_finite`` excludes NaN/Infinity, whose exponent is a string;
+    # the guard below keeps the type checker honest about that invariant.
+    if not isinstance(exponent, int):
+        raise _invalid_field(entity_key, field, "must be a finite number")
+    if exponent >= 0:
+        int_digits = len(digits.digits) + exponent
+        frac_digits = 0
+    else:
+        int_digits = max(len(digits.digits) + exponent, 0)
+        frac_digits = -exponent
+    if int_digits > _NUMERIC_INT_DIGITS_MAX or frac_digits > _NUMERIC_FRAC_DIGITS_MAX:
+        raise _invalid_field(entity_key, field, "is out of range for a numeric column")
+
+
+def _normalize_datetime(entity_key: str, field: str, value: datetime) -> datetime:
+    """Interpret naive timestamps as UTC and reject out-of-range instants.
+
+    Naive datetimes bind in the session timezone, so the same date-only
+    value lands on different instants per host. Normalising to UTC keeps
+    create, update and every host identical; instants outside years
+    1..9999 cannot bind and are a 400 naming the field.
+    """
+    moment: datetime
+    try:
+        moment = (
+            value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+        )
+    except (OverflowError, ValueError) as exc:
+        # Shifting the instant out of years 1..9999 overflows (issue #277).
+        raise _invalid_field(entity_key, field, "is out of range for a timestamp column") from exc
+    if not _DATETIME_MIN_UTC <= moment <= _DATETIME_MAX_UTC:
+        raise _invalid_field(entity_key, field, "is out of range for a timestamp column")
+    return moment
 
 
 def coerce_column_values(
     entity_key: str,
     spec: WriteSpec,
     values: dict[str, Any],
+    *,
+    column_types: Mapping[str, str],
 ) -> dict[str, Any]:
     """Coerce merged writable values back to database-bindable objects.
 
     PATCH merges the validated changes over the serialized current document
     and rewrites every physical column, so unchanged typed columns arrive as
-    the strings reads produce (``"2026-03-01"`` for a date) — which asyncpg
-    rejects with ``DataError`` (500). Each value goes through the same
-    Pydantic annotation the write model uses on create (a date-only value
-    for a timestamp column lands on midnight, decimal strings parse, UUID
-    strings resolve); ``None`` passes through as SQL NULL. Anything
+    the strings reads produce (``"2026-03-01"`` for a date). Each value
+    goes through the write model's own annotation — the same semantics
+    create uses — and the database limits Pydantic does not know (integer
+    ranges per column type, numeric precision, timestamp range after UTC
+    normalisation, JSON containers, NUL bytes and lone surrogates) are a
+    400 naming the field. ``None`` passes through as SQL NULL. Anything
     unparseable — a corrupt read or a hook mutation — is a 400 naming the
-    field, never a 500. The input mapping is not mutated.
+    field; the ``DataError`` safety net in :func:`reraise_db_error` keeps
+    any residual encoding failure a 400 as well. The input mapping is not
+    mutated.
     """
     coerced = dict(values)
     for name, value in values.items():
         if value is None:
             continue
-        adapter = _COLUMN_COERCERS.get(spec.field_types.get(name, ""))
-        if adapter is None:
-            continue
+        fieldtype = spec.field_types.get(name)
+        model_field = spec.partial_model.model_fields.get(name)
+        annotation = model_field.annotation if model_field is not None else None
+        adapter = _coercer_for(fieldtype, annotation)
         try:
-            coerced[name] = adapter.validate_python(value)
+            new = adapter.validate_python(value) if adapter is not None else value
         except PydanticValidationError as exc:
             details = exc.errors(include_url=False)
             message = str(details[0].get("msg", "invalid value")) if details else "invalid value"
-            raise errors.ValidationError(
-                f"Invalid {entity_key} document: field {name!r} holds {value!r}",
-                field_errors=[{"field": name, "code": "invalid", "message": message}],
-                code="invalid",
-                params={"entity": entity_key},
-            ) from exc
+            raise _invalid_field(entity_key, name, message) from exc
+        if annotation is int:
+            low, high = _INT_RANGES.get(column_types.get(name, "integer"), _INT_RANGES["integer"])
+            if not low <= new <= high:
+                raise _invalid_field(entity_key, name, "is out of range for this column")
+        elif annotation is Decimal:
+            _check_decimal(entity_key, name, new)
+        elif annotation is datetime:
+            new = _normalize_datetime(entity_key, name, new)
+        elif annotation is str or fieldtype == "select":
+            _check_text_safe(entity_key, name, new)
+        elif fieldtype == "json":
+            if isinstance(new, str):
+                try:
+                    new = json.loads(new)
+                except json.JSONDecodeError as exc:
+                    raise _invalid_field(entity_key, name, "must be valid JSON") from exc
+            if not isinstance(new, dict | list):
+                raise _invalid_field(entity_key, name, "must be a JSON object or array")
+            _check_text_safe(entity_key, name, new)
+        elif fieldtype == "multi_select":
+            # Free-form string lists: only the encoding is enforced.
+            _check_text_safe(entity_key, name, new)
+        coerced[name] = new
     return coerced

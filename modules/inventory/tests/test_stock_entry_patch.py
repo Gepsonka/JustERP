@@ -104,3 +104,14 @@ async def test_amend_copies_date_field(inventory_tenants: dict[str, Any]) -> Non
     )
     assert redated.status_code == 200, redated.text
     assert redated.json()["posting_date"] == "2026-04-15"
+
+    # The amended draft carries typed columns: an unrelated PATCH must
+    # not trip over the copied ``posting_date`` (issue #277).
+    remarked = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTRY}/{amended['id']}",
+        json={"version": redated.json()["version"], "remarks": "amended"},
+    )
+    assert remarked.status_code == 200, remarked.text
+    assert remarked.json()["posting_date"] == "2026-04-15"
