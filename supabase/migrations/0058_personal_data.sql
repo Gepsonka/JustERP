@@ -1,4 +1,4 @@
--- 0057: `personal_data` field flag and the anonymization exception (issue #71).
+-- 0058: `personal_data` field flag and the anonymization exception (issue #71).
 --
 -- GDPR access/anonymization support (ARCHITECTURE.md §19) needs two small
 -- kernel additions; anonymization itself lives in an optional module, which the kernel never imports (§9.11):

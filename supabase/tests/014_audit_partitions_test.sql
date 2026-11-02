@@ -48,7 +48,7 @@ select is(
 select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_isolation policy kept');
 
 -- UPDATE serves the anonymization scrub of superseded personal values
--- (issue #71, platform migration 0057): the diff column only, gated by a
+-- (issue #71, platform migration 0058): the diff column only, gated by a
 -- trigger that additionally requires the anonymization setting. The grant
 -- is column-level on purpose, so the table-level pin lists only
 -- SELECT and INSERT while the column pin carries the UPDATE.
