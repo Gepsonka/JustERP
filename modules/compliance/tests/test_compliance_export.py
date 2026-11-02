@@ -928,6 +928,72 @@ async def test_delete_export_and_lists(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_delete_running_export_is_rejected(seed: dict[str, Any]) -> None:
+    """Deleting a running export 409s: its finish would revive the row.
+
+    A delete that slipped through would mark the job expired, then the
+    in-flight finish would flip it back to done with the file -- the
+    audit trail would lie. Cancel first, then delete the finished file.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        fake = FakeS3()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        await admin.execute(
+            "UPDATE compliance.export_job SET status = 'running' WHERE id = $1", UUID(job_id)
+        )
+        refused = await request(app, "DELETE", "/api/v1/compliance/exports/" + job_id)
+        assert refused.status_code == 409, refused.text
+        await admin.execute(
+            "UPDATE compliance.export_job SET status = 'done' WHERE id = $1", UUID(job_id)
+        )
+        deleted = await request(app, "DELETE", "/api/v1/compliance/exports/" + job_id)
+        assert deleted.status_code == 200, deleted.text
+        assert deleted.json()["status"] == "expired"
+    finally:
+        await admin.close()
+
+
+async def test_delete_reports_unreachable_storage_as_502(seed: dict[str, Any]) -> None:
+    """A failed S3 delete is a 502 with the message; the key stays.
+
+    The file is still there and the job must not pretend otherwise:
+    the key survives so the retention job retries the delete.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-502", "s502@example.com", "+31-6-940"
+        )
+
+        class _FailingDelete(FakeS3):
+            def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+                raise RuntimeError("boom: storage unreachable")
+
+        fake = _FailingDelete()
+        app = app_for(tenant_a, fake)
+        created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
+        assert created.status_code == 201, created.text
+        job_id = created.json()["id"]
+        ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+        key = ran.json()["manifest"]["file"]
+        assert key in fake.objects
+        failed = await request(app, "DELETE", "/api/v1/compliance/exports/" + job_id)
+        assert failed.status_code == 502, failed.text
+        assert "boom" in failed.text
+        assert key in fake.objects
+        status = await request(app, "GET", "/api/v1/compliance/exports/" + job_id)
+        assert status.json()["status"] == "done", status.text
+    finally:
+        await admin.close()
+
+
 async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
     """The second use of a one-time link 409s but the file stays.
 
