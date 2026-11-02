@@ -9,6 +9,7 @@
  * from the session store exactly like the notifications module client.
  */
 import { ApiError, useSessionStore } from "@justerp/engine";
+import type { LinkOption } from "@justerp/ui";
 
 /** Stable module mount (manifest `api_prefix`, issue #59). */
 const BASE = "/api/v1/accounting";
@@ -101,16 +102,43 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return (await res.json()) as T;
 }
 
-async function resourceRequest<T>(path: string): Promise<T> {
+async function resourceRequest<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { headers: authHeaders() });
+    res = await fetch(path, { ...init, headers: authHeaders(init?.headers) });
   } catch (error) {
     throw new ApiError(0, `Network error: ${String(error)}`);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
   return (await res.json()) as T;
+}
+
+/** Account options for the retained-earnings picker (generic link search). */
+export async function searchAccounts(query: string, signal: AbortSignal): Promise<LinkOption[]> {
+  const params = new URLSearchParams({ q: query, limit: "20" });
+  const result = await resourceRequest<{ items: AccountDocument[] }>(
+    `/api/v1/resource/accounting.Account/search?${params.toString()}`,
+    { signal },
+  );
+  return result.items.map((item) => ({
+    id: item.id,
+    label: item.account_name,
+    name: item.account_code,
+  }));
+}
+
+/** Display title of one account id for the picker trigger. */
+export async function loadAccountLabel(id: string, signal: AbortSignal): Promise<string | null> {
+  try {
+    const doc = await resourceRequest<AccountDocument>(
+      `/api/v1/resource/accounting.Account/${encodeURIComponent(id)}`,
+      { signal },
+    );
+    return `${doc.account_code} ${doc.account_name}`;
+  } catch {
+    return null;
+  }
 }
 
 /** List chart accounts (one page; the chart is small enough to page through). */

@@ -1,6 +1,15 @@
 import type { JSX } from "react";
 import { Scale } from "lucide-react";
 import { useI18n } from "@justerp/engine";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableFooter,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@justerp/ui";
 import { useTrialBalance } from "./accounts.js";
 
 /** Trial-balance table (issue #59): per-account legs with agreeing totals. */
@@ -20,45 +29,45 @@ export function TrialBalancePage(): JSX.Element {
       {trial.data.rows.length === 0 ? (
         <p role="status">{t("accounting.trial_balance.empty")}</p>
       ) : (
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-border text-left text-muted-foreground">
-              <th scope="col" className="py-2 pr-4 font-medium">
+        <Table>
+          <TableHeader>
+            <TableRow className="text-muted-foreground">
+              <TableHead scope="col" className="pe-4 font-medium">
                 {t("accounting.trial_balance.code")}
-              </th>
-              <th scope="col" className="py-2 pr-4 font-medium">
+              </TableHead>
+              <TableHead scope="col" className="pe-4 font-medium">
                 {t("accounting.trial_balance.account")}
-              </th>
-              <th scope="col" className="py-2 pr-4 text-right font-medium">
+              </TableHead>
+              <TableHead scope="col" className="pe-4 text-end font-medium">
                 {t("accounting.trial_balance.debit")}
-              </th>
-              <th scope="col" className="py-2 text-right font-medium">
+              </TableHead>
+              <TableHead scope="col" className="text-end font-medium">
                 {t("accounting.trial_balance.credit")}
-              </th>
-            </tr>
-          </thead>
-          <tbody>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {trial.data.rows.map((row) => (
-              <tr key={row.account} className="border-b border-border/60">
-                <td className="py-1.5 pr-4 font-mono text-xs text-muted-foreground">
+              <TableRow key={row.account}>
+                <TableCell className="pe-4 font-mono text-xs text-muted-foreground">
                   {row.account_code}
-                </td>
-                <td className="py-1.5 pr-4">{row.account_name}</td>
-                <td className="py-1.5 pr-4 text-right tabular-nums">{row.debit}</td>
-                <td className="py-1.5 text-right tabular-nums">{row.credit}</td>
-              </tr>
+                </TableCell>
+                <TableCell className="pe-4">{row.account_name}</TableCell>
+                <TableCell className="pe-4 text-end tabular-nums">{row.debit}</TableCell>
+                <TableCell className="text-end tabular-nums">{row.credit}</TableCell>
+              </TableRow>
             ))}
-          </tbody>
-          <tfoot>
-            <tr className="font-semibold">
-              <td className="py-2 pr-4" colSpan={2}>
+          </TableBody>
+          <TableFooter>
+            <TableRow className="font-semibold">
+              <TableCell className="pe-4" colSpan={2}>
                 {t("accounting.trial_balance.total")}
-              </td>
-              <td className="py-2 pr-4 text-right tabular-nums">{trial.data.total_debit}</td>
-              <td className="py-2 text-right tabular-nums">{trial.data.total_credit}</td>
-            </tr>
-          </tfoot>
-        </table>
+              </TableCell>
+              <TableCell className="pe-4 text-end tabular-nums">{trial.data.total_debit}</TableCell>
+              <TableCell className="text-end tabular-nums">{trial.data.total_credit}</TableCell>
+            </TableRow>
+          </TableFooter>
+        </Table>
       )}
     </section>
   );

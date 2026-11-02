@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { ChevronDown, ChevronRight, FolderTree, Landmark } from "lucide-react";
 import { useI18n } from "@justerp/engine";
+import { Badge, Button } from "@justerp/ui";
 import { useAccountTree, type AccountNode } from "./accounts.js";
 
 function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }): JSX.Element {
@@ -13,19 +14,20 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
     <li>
       <div className="flex items-center gap-1 rounded-md px-2 py-1 hover:bg-accent/40">
         {hasChildren ? (
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="icon"
             onClick={() => setOpen((value) => !value)}
             aria-expanded={open}
             aria-label={open ? t("accounting.tree.collapse") : t("accounting.tree.expand")}
-            className="rounded p-0.5 hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {open ? (
               <ChevronDown aria-hidden className="size-4" />
             ) : (
               <ChevronRight aria-hidden className="size-4" />
             )}
-          </button>
+          </Button>
         ) : (
           <span className="w-5" aria-hidden />
         )}
@@ -36,13 +38,11 @@ function AccountTreeNode({ node, depth }: { node: AccountNode; depth: number }):
         </span>
         <span className="shrink-0 text-xs text-muted-foreground">{node.account.root_type}</span>
         {node.account.disabled && (
-          <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
-            {t("accounting.account.disabled")}
-          </span>
+          <Badge variant="secondary">{t("accounting.account.disabled")}</Badge>
         )}
       </div>
       {hasChildren && open && (
-        <ul className="ml-5 border-l border-border pl-2">
+        <ul className="ms-5 border-s border-border ps-2">
           {node.children.map((child) => (
             <AccountTreeNode key={child.account.id} node={child} depth={depth + 1} />
           ))}

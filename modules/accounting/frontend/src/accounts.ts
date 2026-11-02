@@ -46,30 +46,36 @@ export function buildAccountTree(accounts: AccountDocument[]): AccountNode[] {
   return roots;
 }
 
+/** Every chart account, paged through the generic list. */
+async function fetchAllAccounts(): Promise<AccountDocument[]> {
+  const all: AccountDocument[] = [];
+  let cursor: string | null | undefined;
+  do {
+    const page = await listAccounts(cursor);
+    all.push(...page.items);
+    cursor = page.next_cursor;
+  } while (cursor !== null);
+  return all;
+}
+
 /** The whole chart, paged through the generic list. */
 export function useAccounts(): ReturnType<typeof useQuery<AccountDocument[]>> {
   return useQuery({
     queryKey: accountKeys.lists(),
-    queryFn: async () => {
-      const all: AccountDocument[] = [];
-      let cursor: string | null | undefined;
-      do {
-        const page = await listAccounts(cursor);
-        all.push(...page.items);
-        cursor = page.next_cursor;
-      } while (cursor !== null);
-      return all;
-    },
+    queryFn: fetchAllAccounts,
   });
 }
 
-/** The nested chart forest, ready to render. */
+/**
+ * The nested chart forest. One query on the same key as the list with
+ * a `select` transform — never a second query with a constant key that
+ * would go stale behind the list.
+ */
 export function useAccountTree(): ReturnType<typeof useQuery<AccountNode[]>> {
-  const accounts = useAccounts();
   return useQuery({
-    queryKey: [...accountKeys.lists(), "tree"] as const,
-    queryFn: async () => buildAccountTree(accounts.data ?? []),
-    enabled: accounts.data !== undefined,
+    queryKey: accountKeys.lists(),
+    queryFn: fetchAllAccounts,
+    select: (accounts) => buildAccountTree(accounts),
   });
 }
 

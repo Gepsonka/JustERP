@@ -93,11 +93,13 @@ async function installBackend(page: Page): Promise<void> {
     return json(route, 200, {});
   });
   await stubEmptyActivity(page);
+  // No navigation paths are stubbed here: the manifest (`module.yaml`
+  // `path:` entries, asserted in `definition.test.ts`) is what ships the
+  // chart and trial-balance links in production. The shell only needs
+  // the enabled modules to mount the frontend routes below.
   await page.route("**/api/v1/meta/navigation", async (route) =>
     json(route, 200, {
-      navigation: [
-        { section: "Accounting", label: "Chart of Accounts", path: "/app/accounting/chart" },
-      ],
+      navigation: [],
       enabled_modules: ["accounting"],
     }),
   );

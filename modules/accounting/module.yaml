@@ -23,7 +23,7 @@ api_prefix: /api/v1/accounting
 navigation:
   - label: Chart of Accounts
     icon: ListTree
-    entity: accounting.Account
+    path: /app/accounting/chart
     section: Accounting
   - label: Journal Entries
     icon: BookPlus
@@ -35,7 +35,7 @@ navigation:
     section: Accounting
   - label: Trial Balance
     icon: Scale
-    entity: accounting.AccountBalance
+    path: /app/accounting/trial-balance
     section: Accounting
   - label: Fiscal Years
     icon: CalendarDays

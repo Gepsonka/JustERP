@@ -3,26 +3,45 @@ import type { JSX } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { CalendarCheck, CalendarX, LoaderCircle, LockOpen } from "lucide-react";
 import { resourceKeys, useI18n, type SlotProps } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle, StatusBadge } from "@justerp/ui";
+import {
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  ConfirmDialog,
+  Label,
+  LinkWidget,
+  StatusBadge,
+  type LinkOption,
+} from "@justerp/ui";
 import {
   closePeriod,
   closeYear,
   fetchYearStatus,
   generatePeriods,
+  loadAccountLabel,
   reopenPeriod,
   reopenYear,
+  searchAccounts,
   type FiscalYearStatus,
 } from "./accountingApi.js";
+
+interface PendingAction {
+  kind: "close-period" | "reopen-period" | "close-year" | "reopen-year";
+  id: string;
+  label: string;
+}
 
 /**
  * Closing panel for the `accounting.FiscalYear.form.footer` slot
  * (issue #59). Shows the year's closing state with its monthly periods
  * (the generic reads omit read-only fields, so this panel is the
  * screens' source of closing state) and offers Generate periods,
- * per-period Close/Reopen, and year Close/Reopen. Every destructive
- * action asks inline first and surfaces the server's message on
- * failure. Renders nothing for other entities or unsaved documents, so
- * the generic form stays untouched.
+ * per-period Close/Reopen, and year Close/Reopen behind a confirmation
+ * dialog with the server's message on failure. Renders nothing for
+ * other entities or unsaved documents, so the generic form stays
+ * untouched.
  */
 export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   const { t } = useI18n();
@@ -31,20 +50,16 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   const [status, setStatus] = useState<FiscalYearStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<string | null>(null);
-  const [retained, setRetained] = useState("");
+  const [pending, setPending] = useState<PendingAction | null>(null);
+  const [retained, setRetained] = useState<string | null>(null);
   const queryClient = useQueryClient();
-
-  interface AsyncAction {
-    (): Promise<unknown>;
-  }
 
   const reload = useCallback(async (yearId: string) => {
     try {
       setStatus(await fetchYearStatus(yearId));
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Load failed.");
+      setError(caught instanceof Error ? caught.message : t("accounting.close.load_failed"));
     }
   }, []);
 
@@ -60,12 +75,30 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   }
   const yearId: string = documentId;
 
-  async function run(action: AsyncAction): Promise<void> {
+  async function runGenerate(): Promise<void> {
     setBusy(true);
     setError(null);
-    setConfirm(null);
     try {
-      await action();
+      await generatePeriods(yearId);
+      await reload(yearId);
+      await queryClient.invalidateQueries({
+        queryKey: resourceKeys.lists("accounting.FiscalPeriod"),
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : t("accounting.close.action_failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: PendingAction): Promise<void> {
+    setBusy(true);
+    setError(null);
+    try {
+      if (action.kind === "close-period") await closePeriod(action.id);
+      else if (action.kind === "reopen-period") await reopenPeriod(action.id);
+      else if (action.kind === "close-year" && retained !== null) await closeYear(yearId, retained);
+      else if (action.kind === "reopen-year") await reopenYear(yearId);
       await reload(yearId);
       // The close/reopen routes raw-UPDATE the year and period rows
       // (bumping their versions via #274): refresh the open form's
@@ -77,10 +110,15 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
         queryKey: resourceKeys.lists("accounting.FiscalPeriod"),
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Action failed.");
+      setError(caught instanceof Error ? caught.message : t("accounting.close.action_failed"));
     } finally {
       setBusy(false);
     }
+  }
+
+  function ask(action: PendingAction): void {
+    setError(null);
+    setPending(action);
   }
 
   return (
@@ -112,55 +150,56 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
               </span>
             </p>
             <ul className="space-y-1">
-              {status.periods.map((period) => (
-                <li key={period.id} className="flex items-center gap-2 text-sm">
-                  <span className="min-w-0 flex-1 truncate font-mono text-xs">
-                    {period.period_name}
-                  </span>
-                  <StatusBadge tone={period.is_closed ? "danger" : "info"}>
-                    {period.is_closed ? t("accounting.close.closed") : t("accounting.close.open")}
-                  </StatusBadge>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => {
-                      if (confirm === period.id) {
-                        void run(() =>
-                          period.is_closed ? reopenPeriod(period.id) : closePeriod(period.id),
-                        );
-                      } else {
-                        setConfirm(period.id);
-                      }
-                    }}
-                  >
-                    {period.is_closed ? (
-                      <LockOpen aria-hidden className="size-4" />
-                    ) : (
-                      <CalendarCheck aria-hidden className="size-4" />
-                    )}
-                    <span className="sr-only">
-                      {period.is_closed
-                        ? t("accounting.reopen.title")
-                        : t("accounting.close.title")}
+              {status.periods.map((period) => {
+                const action: PendingAction = period.is_closed
+                  ? {
+                      kind: "reopen-period",
+                      id: period.id,
+                      label: t("accounting.close.period_reopen", {
+                        period: period.period_name,
+                      }),
+                    }
+                  : {
+                      kind: "close-period",
+                      id: period.id,
+                      label: t("accounting.close.period_close", {
+                        period: period.period_name,
+                      }),
+                    };
+                return (
+                  <li key={period.id} className="flex items-center gap-2 text-sm">
+                    <span className="min-w-0 flex-1 truncate font-mono text-xs">
+                      {period.period_name}
                     </span>
-                  </Button>
-                </li>
-              ))}
+                    <StatusBadge tone={period.is_closed ? "danger" : "info"}>
+                      {period.is_closed ? t("accounting.close.closed") : t("accounting.close.open")}
+                    </StatusBadge>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => ask(action)}
+                      aria-label={action.label}
+                    >
+                      {period.is_closed ? (
+                        <LockOpen aria-hidden className="size-4" />
+                      ) : (
+                        <CalendarCheck aria-hidden className="size-4" />
+                      )}
+                      {action.label}
+                    </Button>
+                  </li>
+                );
+              })}
             </ul>
-            {confirm !== null && (
-              <p role="alert" className="text-sm text-muted-foreground">
-                {t("accounting.close.confirm")}
-              </p>
-            )}
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-end gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={busy}
-                onClick={() => void run(() => generatePeriods(yearId))}
+                onClick={() => void runGenerate()}
               >
                 {t("accounting.close.generate")}
               </Button>
@@ -170,49 +209,70 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
                   variant="outline"
                   size="sm"
                   disabled={busy}
-                  onClick={() => {
-                    if (confirm === yearId) {
-                      void run(() => reopenYear(yearId));
-                    } else {
-                      setConfirm(yearId);
-                    }
-                  }}
+                  onClick={() =>
+                    ask({ kind: "reopen-year", id: yearId, label: t("accounting.reopen.title") })
+                  }
                 >
                   <CalendarX aria-hidden className="size-4" />
                   {t("accounting.reopen.title")}
                 </Button>
               ) : (
-                <span className="flex flex-wrap items-center gap-2">
-                  <label className="text-xs text-muted-foreground" htmlFor="retained-account">
-                    {t("accounting.close.retained")}
-                  </label>
-                  <input
-                    id="retained-account"
-                    className="w-64 rounded-md border border-input bg-background px-2 py-1 text-xs"
-                    placeholder={t("accounting.close.retained_placeholder")}
-                    value={retained}
-                    disabled={busy}
-                    onChange={(event) => setRetained(event.target.value)}
-                  />
+                <>
+                  <div className="min-w-52 flex-1 space-y-1">
+                    <Label htmlFor="retained-account">{t("accounting.close.retained")}</Label>
+                    <LinkWidget
+                      def={{
+                        name: "retained_earnings_account",
+                        type: "link",
+                        label: t("accounting.close.retained"),
+                        target: "accounting.Account",
+                        options: {
+                          placeholder: t("accounting.close.retained_placeholder"),
+                        },
+                      }}
+                      value={retained}
+                      onChange={(value: unknown) =>
+                        setRetained(typeof value === "string" && value !== "" ? value : null)
+                      }
+                      disabled={busy}
+                      onSearch={(query: string, signal: AbortSignal): Promise<LinkOption[]> =>
+                        searchAccounts(query, signal)
+                      }
+                      loadLabel={(id: string, signal: AbortSignal): Promise<string | null> =>
+                        loadAccountLabel(id, signal)
+                      }
+                    />
+                  </div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy || retained.trim().length === 0}
-                    onClick={() => {
-                      if (confirm === `close-${yearId}`) {
-                        void run(() => closeYear(yearId, retained.trim()));
-                      } else {
-                        setConfirm(`close-${yearId}`);
-                      }
-                    }}
+                    disabled={busy || retained === null}
+                    onClick={() =>
+                      ask({ kind: "close-year", id: yearId, label: t("accounting.close.title") })
+                    }
                   >
                     <CalendarCheck aria-hidden className="size-4" />
                     {t("accounting.close.title")}
                   </Button>
-                </span>
+                </>
               )}
             </div>
+            <ConfirmDialog
+              open={pending !== null}
+              onOpenChange={(open) => {
+                if (!open) setPending(null);
+              }}
+              title={pending?.label ?? ""}
+              description={t("accounting.close.confirm")}
+              confirmLabel={t("accounting.close.confirm_action")}
+              cancelLabel={t("accounting.close.cancel_action")}
+              onConfirm={() => {
+                const action = pending;
+                setPending(null);
+                if (action !== null) void run(action);
+              }}
+            />
           </div>
         )}
       </CardContent>
