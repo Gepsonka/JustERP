@@ -296,6 +296,30 @@ async def test_patch_updates_with_version_and_hook_sees_new_value(
     assert current["id"] == reread["id"]
 
 
+async def test_patch_settings_int_limits_are_400(seed: dict[str, Any]) -> None:
+    """Settings PATCH shares the typed write path (issue #277, item 2)."""
+    app = _app_for(seed["tenant_a"], ("Tenant Admin",))
+    current = (await _settings(app)).json()
+
+    limited = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{SETTINGS}",
+        json={"version": current["version"], "max_open": 3000000000},
+    )
+    assert limited.status_code == 400, limited.text
+    assert any(error["field"] == "max_open" for error in limited.json()["errors"]), limited.text
+
+    widened = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{SETTINGS}",
+        json={"version": current["version"], "max_open": 9},
+    )
+    assert widened.status_code == 200, widened.text
+    assert widened.json()["max_open"] == 9
+
+
 async def test_hook_rejects_based_on_setting(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"], ("Tenant Admin",))
     patched = await _request(

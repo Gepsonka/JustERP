@@ -63,17 +63,9 @@ stored and persist line amounts plus header totals with the same
 connection. Raising rolls the write back, so a refused document leaves
 no trace.
 
-Related workarounds, both documented at the call site:
-
-- `coerce_dates_*` (`before_update`): PATCH merges the serialized read
-  (dates as ISO strings) and binds them raw, which asyncpg's date codec
-  rejects. The hook coerces the entity's date fields back before the
-  engine UPDATE. Engine fix is out of scope for this module.
-- Totals stay writable (above); server-managed fields keep their
-  integrity through guards instead: `status` (Sales Order) and
-  `stock_entry` (Delivery Note) reset on insert (so amendments start
-  clean) and refuse client edits on update, while the hooks move them
-  through raw SQL.
+Server-managed fields keep their integrity through guards instead: `status` (Sales Order) and
+`stock_entry` (Delivery Note) reset on insert (so amendments start clean)
+and refuse client edits on update, while the hooks move them through raw SQL.
 
 ## Pricing service (§10.7)
 

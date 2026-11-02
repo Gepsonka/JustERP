@@ -141,7 +141,10 @@ def _parse_json_object(raw: str, *, what: str) -> dict[str, Any]:
 async def _json_body(request: Request) -> dict[str, Any]:
     try:
         parsed = await request.json()
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+    except (ValueError, RecursionError) as exc:
+        # ``JSONDecodeError`` and ``UnicodeDecodeError`` are ``ValueError``
+        # subclasses; huge integer literals and hostile nesting raise plain
+        # ``ValueError``/``RecursionError`` from the same parse (issue #277).
         raise errors.ValidationError(
             "Request body must be a JSON object",
             field_errors=[{"field": "body", "message": "request body must be a JSON object"}],
