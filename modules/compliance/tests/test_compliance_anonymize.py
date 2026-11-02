@@ -822,7 +822,7 @@ async def _assert_pool_window_shut(
                     "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
                 )
                 assert leaked is None, "anonymization setting leaked into a pooled session"
-                with pytest.raises(asyncpg.RaiseException) as exc_info:
+                with pytest.raises(asyncpg.RaiseError) as exc_info:
                     await conn.execute(
                         "UPDATE t71.person SET email = 'leak@example.com' WHERE id = $1", doc_id
                     )
@@ -919,21 +919,21 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
                 tenant_a["tenant_id"],
             )
             assert row is not None
-            with pytest.raises(asyncpg.RaiseException) as no_setting:
+            with pytest.raises(asyncpg.RaiseError) as no_setting:
                 await admin.execute(
                     "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
                 )
             assert no_setting.value.sqlstate == "P0001"
             await admin.execute("SELECT set_config('app.anonymize_entity', 't71.Person', true)")
             other_action = "delete" if row["action"] != "delete" else "insert"
-            with pytest.raises(asyncpg.RaiseException) as actor_write:
+            with pytest.raises(asyncpg.RaiseError) as actor_write:
                 await admin.execute(
                     "UPDATE audit.change_log SET actor = $2 WHERE id = $1",
                     row["id"],
                     uuid.uuid4(),
                 )
             assert actor_write.value.sqlstate == "P0001"
-            with pytest.raises(asyncpg.RaiseException) as action_write:
+            with pytest.raises(asyncpg.RaiseError) as action_write:
                 await admin.execute(
                     "UPDATE audit.change_log SET action = $2 WHERE id = $1", row["id"], other_action
                 )
