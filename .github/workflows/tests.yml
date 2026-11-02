@@ -25,6 +25,14 @@ on:
       e2e:
         type: boolean
         default: false
+      pilot:
+        description: >
+          Run the Phase 2 pilot flows (issue #58): the pytest
+          quote-to-delivery, purchase-to-receipt and combined scenarios
+          plus the live-stack Playwright project against the CI
+          Supabase stack
+        type: boolean
+        default: false
       licenses:
         type: boolean
         default: false
@@ -378,6 +386,99 @@ jobs:
         if: failure()
         with:
           name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          retention-days: 7
+
+  pilot:
+    if: inputs.pilot
+    name: pilot (quote-to-delivery, purchase-to-receipt, live e2e)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      # v1.7.3
+      - uses: supabase/setup-cli@1dedf2c611547ede7232d26866dd3c56ab903bbb
+        with:
+          version: 2.98.2
+      # v10.3.0
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884
+        with:
+          enable-cache: true
+      # v4.4.0
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320
+      # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: uv sync --all-packages --all-groups
+      - run: pnpm install --frozen-lockfile
+      # Full local stack (not `db start`): the live Playwright specs sign
+      # in through Supabase Auth (GoTrue) behind kong on :54321, so the
+      # Auth gateway must run. Same exclusion set as the branch-stack
+      # helper keeps every service the flows need (db, gotrue, kong,
+      # postgrest, realtime) while skipping studio, storage, analytics,
+      # mail and edge functions.
+      - name: start Supabase stack and apply platform migrations
+        run: |
+          supabase start -x studio,storage-api,imgproxy,mailpit,postgres-meta,edge-runtime,logflare,vector,supavisor
+          supabase migration up --local
+      - name: export Supabase stack env (keys masked, never logged)
+        run: |
+          STATUS="$(supabase status -o env)"
+          ANON_KEY="$(printf '%s\n' "$STATUS" | sed -n 's/^ANON_KEY="\(.*\)"$/\1/p')"
+          SERVICE_KEY="$(printf '%s\n' "$STATUS" | sed -n 's/^SERVICE_ROLE_KEY="\(.*\)"$/\1/p')"
+          API_URL="$(printf '%s\n' "$STATUS" | sed -n 's/^API_URL="\(.*\)"$/\1/p')"
+          [ -n "$ANON_KEY" ] && [ -n "$SERVICE_KEY" ] && [ -n "$API_URL" ] || { echo "could not read supabase status"; exit 1; }
+          echo "::add-mask::$ANON_KEY"
+          echo "::add-mask::$SERVICE_KEY"
+          {
+            echo "SUPABASE_URL=$API_URL"
+            echo "SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "SUPABASE_SERVICE_ROLE_KEY=$SERVICE_KEY"
+            echo "VITE_SUPABASE_URL=$API_URL"
+            echo "VITE_SUPABASE_ANON_KEY=$ANON_KEY"
+            echo "DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres"
+            echo "ENGINE_DATABASE_URL=postgresql://erp_engine:postgres@127.0.0.1:54322/postgres"
+            echo "JWT_JWKS_URL=$API_URL/auth/v1/.well-known/jwks.json"
+            echo "JWT_ISS=$API_URL/auth/v1"
+            echo "JWT_AUD=authenticated"
+          } >> "$GITHUB_ENV"
+          PASSWORD="$(openssl rand -base64 24 | tr -d '/+=' | cut -c1-24)"
+          echo "::add-mask::$PASSWORD"
+          echo "PILOT_PASSWORD=$PASSWORD" >> "$GITHUB_ENV"
+      # Same install loop as the db/upgrade jobs (kept inline: no
+      # composite-step pattern exists in this file yet).
+      - name: install every module (core first)
+        run: |
+          uv run erp modules install core
+          for dir in modules/*/; do
+            name="$(basename "$dir")"
+            [ "$name" = core ] || uv run erp modules install "$name"
+          done
+      # Pytest pilot flows already run in the db job (all of
+      # apps/api/tests -m db); the pilot job owns only the live e2e.
+      - run: |
+          pnpm --filter @justerp/web exec playwright install \
+            --with-deps chromium
+      # Stack URLs, keys, JWT settings and the pilot password arrive via
+      # $GITHUB_ENV from the export step above (keys masked, never logged).
+      # Web/API ports come from playwright.live.config.ts defaults.
+      # The throwaway CI runner has no shared dev stack, so the pilot
+      # seed guard is explicitly allowed (it refuses :54321/:54322
+      # otherwise to protect a developer's shared database).
+      - name: pilot live Playwright (real API, database and UI, no mocks)
+        env:
+          CI: "true"
+          PILOT_ALLOW_SHARED_STACK: "1"
+        run: pnpm test:e2e:live
+      # v4.6.2
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: pilot-playwright-report
           path: |
             apps/web/playwright-report
             apps/web/test-results

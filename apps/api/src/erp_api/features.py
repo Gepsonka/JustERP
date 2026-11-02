@@ -18,7 +18,7 @@ from uuid import UUID
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.features import FeaturesView
 from fastapi import Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
@@ -95,7 +95,7 @@ async def read_features(
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
-) -> JSONResponse:
+) -> Response:
     """Return this tenant's feature verdicts for shell gating (§9.12)."""
     response = await build_features(tx, registries, tenant_id=UUID(ctx.tenant_id))
     # Tenant-scoped without leaking the tenant id into the header: the id
@@ -107,7 +107,7 @@ async def read_features(
     ).hexdigest()[:16]
     etag = f'"{fingerprint}"'
     if request.headers.get("if-none-match") == etag:
-        return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
+        return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(
         content=response.model_dump(mode="json", exclude_none=True), headers={"ETag": etag}
     )

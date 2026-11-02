@@ -23,8 +23,13 @@ uv run pytest -m db packages/erp-core/tests apps/api/tests apps/worker/tests too
 
 ```bash
 pnpm test:unit                                      # Vitest across workspaces
-pnpm e2e                                            # Playwright (Chromium)
+pnpm e2e                                            # Playwright (Chromium, hermetic)
+PILOT_PASSWORD='…' pnpm test:e2e:live                # live pilot flows (real API/DB/UI)
 ```
+
+The live pilot flows need a Supabase stack and a pilot password; see
+[Pilot tenant](pilot.md) for the stack bring-up, the required
+environment, and what each failure maps to.
 
 A full green run is: `supabase test db`, both pytest invocations, `pnpm
 test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment
