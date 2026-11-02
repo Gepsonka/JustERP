@@ -59,7 +59,7 @@ select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
 -- Pin the full set of updatable columns: UPDATE must be exactly
 -- {diff}, so a future `grant update (actor, action)` fails here.
 select is(
-  (select coalesce(array_agg(privs.column_name order by privs.column_name), '{}')
+  (select coalesce(array_agg(privs.column_name::text order by privs.column_name::text), '{}')
      from (select distinct column_name
              from information_schema.column_privileges
             where grantee = 'erp_engine' and table_schema = 'audit'
