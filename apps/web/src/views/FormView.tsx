@@ -388,7 +388,6 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       statusTone={statusTone}
       workflowState={settings ? null : workflowState}
       serverDoc={settings || documentId === null ? undefined : doc}
-      serverUpdatedAt={settings || documentId === null ? 0 : docQuery.dataUpdatedAt}
       reloadDocument={
         settings
           ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
@@ -427,13 +426,12 @@ interface FormBodyProps {
   workflowState?: string | null;
   /**
    * Fresh server copy of the document for the refresh effect below, or
-   * `undefined` on new forms and in settings mode. Compared by fetch
-   * stamp, not by version: related-document writes can move content
-   * without moving `version`.
+   * `undefined` on new forms and in settings mode. Compared by identity:
+   * the query keeps the reference on deep-equal refetches, so a new
+   * identity means related-document writes moved the content (possibly
+   * without moving `version`).
    */
   serverDoc?: Document;
-  /** `dataUpdatedAt` of the query that produced `serverDoc` (0 when none). */
-  serverUpdatedAt?: number;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -572,7 +570,6 @@ function FormBody({
   statusTone,
   workflowState = null,
   serverDoc,
-  serverUpdatedAt = 0,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
@@ -664,22 +661,6 @@ function FormBody({
     reset,
     formState: { isDirty, isSubmitting },
   } = form;
-  // Related-document writes can move this document's content without moving
-  // its `version` (a receipt completes its order through raw SQL), so the
-  // remount key above cannot see them. When a refetch lands fresher server
-  // data, a clean form adopts it; a dirty form raises the changed-on-server
-  // banner instead and keeps the user's edits (issue 274).
-  const lastServerSeen = useRef(serverUpdatedAt);
-  useEffect(() => {
-    if (settingsMode || serverDoc === undefined || serverUpdatedAt === lastServerSeen.current)
-      return;
-    lastServerSeen.current = serverUpdatedAt;
-    if (isDirty) {
-      setConflict(true);
-      return;
-    }
-    reset(documentValues(meta, serverDoc));
-  }, [settingsMode, serverDoc, serverUpdatedAt, isDirty, meta, reset]);
   // Attachment fields resolve stored ids to widget references (§20): the
   // read embeds `files: [ids]`, but the widget renders references with
   // download URLs. Hydration swaps raw ids in place without dirtying the
@@ -742,6 +723,26 @@ function FormBody({
       cancelled = true;
     };
   }, [entity, documentId, currentVersion, hydrateNonce, meta, settingsMode, form]);
+  // Related-document writes can move this document's content without moving
+  // its `version` (a receipt completes its order through raw SQL), so the
+  // remount key above cannot see them. The query keeps the document
+  // reference when a refetch returns deep-equal data (structural sharing),
+  // so a new identity means the content moved: a clean form adopts it and
+  // rehydrates attachments like a reload, while a dirty form raises the
+  // changed-on-server banner and keeps the user's edits (issue 274).
+  // Identity (not the fetch stamp) keys this: identical refetches from
+  // window focus or realtime hints must never raise the banner.
+  const lastServerDoc = useRef(serverDoc);
+  useEffect(() => {
+    if (settingsMode || serverDoc === undefined || serverDoc === lastServerDoc.current) return;
+    lastServerDoc.current = serverDoc;
+    if (isDirty) {
+      setConflict(true);
+      return;
+    }
+    reset(documentValues(meta, serverDoc));
+    setHydrateNonce((nonce) => nonce + 1);
+  }, [settingsMode, serverDoc, isDirty, meta, reset]);
 
   async function onSubmit(values: Record<string, unknown>): Promise<void> {
     setServerError(null);

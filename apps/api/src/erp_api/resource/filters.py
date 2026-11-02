@@ -41,6 +41,8 @@ from erp_api.resource.compiled import (
     _qualified,
     _readable_names,
     _record_clause,
+    level0_field_names,
+    shared_document_ids,
 )
 
 # ---------------------------------------------------------------------------
@@ -542,7 +544,7 @@ async def _compile_filter_leaf(
     if field_name in known_fields:
         # Unknown names fall through to the unknown-field 400 below; known
         # but unreadable names fail like unreadable dot-path hops.
-        _require_flat_readable(engine, bundle, grants, field_name)
+        await _require_flat_readable(engine, bundle, grants, field_name)
     predicate = compile_filter(
         {"field": field_name, "op": node.get("op"), "value": node.get("value")},
         fields=known_fields,
@@ -553,7 +555,7 @@ async def _compile_filter_leaf(
     return sql, list(bound.values())
 
 
-def _require_flat_readable(
+async def _require_flat_readable(
     engine: EngineHandle,
     bundle: CompiledRequest,
     grants: PermissionBundle,
@@ -578,6 +580,11 @@ def _require_flat_readable(
         spec=bundle.spec,
         compiled=bundle.entity,
     )
+    if await shared_document_ids(engine, entity_key=bundle.entity.key):
+        # A share opens its document's level-0 fields outside the
+        # recipient's roles (slice 1): lists and search already show them
+        # through the same union, so filters and sorts must accept them.
+        readable |= level0_field_names(bundle.entity)
     if base not in readable:
         raise _dot_not_readable(bundle.entity.key, field_name, base)
 
@@ -753,7 +760,7 @@ async def _resolve_sort(
         name = raw[1:]
     if "." not in name or name.startswith("custom."):
         column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
-        _require_flat_readable(engine, bundle, grants, name)
+        await _require_flat_readable(engine, bundle, grants, name)
         return _SortPlan(
             key=column,
             direction=resolved_direction,

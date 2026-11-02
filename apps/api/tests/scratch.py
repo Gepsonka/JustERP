@@ -297,18 +297,18 @@ _GAUGE_LINE_FIELD_ROWS = """INSERT INTO meta.field
 
 _GAUGE_PERMISSION_ROWS = """INSERT INTO meta.permission
   (entity_key, role, permlevel, module, can_read, can_write,
-   can_create, can_delete, can_submit, can_cancel)
+   can_create, can_delete, can_submit, can_cancel, can_share)
   VALUES
     ('t99.Gauge', 'Tenant Admin', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE),
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, TRUE),
     ('t99.Gauge', 'Tenant Admin', 1, 't99',
-     TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
+     TRUE, TRUE, FALSE, FALSE, FALSE, FALSE, FALSE),
     ('t99.Gauge', 'Sales User', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE),
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
     ('t99.GaugeLine', 'Tenant Admin', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE),
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
     ('t99.GaugeLine', 'Sales User', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE)"""
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE)"""
 
 
 async def ensure_gauge(admin: asyncpg.Connection) -> None:

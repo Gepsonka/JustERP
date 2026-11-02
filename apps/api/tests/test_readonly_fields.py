@@ -52,7 +52,11 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
         f"g274-{tag}-{tenant_id.hex[:12]}",
     )
     users: dict[str, Any] = {"tenant_id": tenant_id}
-    for user_tag, role in (("admin", "Tenant Admin"), ("low", "Sales User")):
+    for user_tag, role in (
+        ("admin", "Tenant Admin"),
+        ("low", "Sales User"),
+        ("visitor", "Visitor"),
+    ):
         user_id = uuid.uuid4()
         await admin.execute(
             "INSERT INTO auth.users (id, email, encrypted_password) VALUES ($1, $2, 'x')",
@@ -80,7 +84,7 @@ async def _make_tenant(admin: asyncpg.Connection, tag: str) -> dict[str, Any]:
 
 @pytest_asyncio.fixture
 async def gauge() -> AsyncIterator[dict[str, Any]]:
-    """Fresh scratch catalog plus one two-role tenant per test."""
+    """Fresh scratch catalog plus one three-role tenant per test."""
     admin = await asyncpg.connect(ADMIN_DSN)
     await ensure_gauge(admin)
     tenant = await _make_tenant(admin, uuid.uuid4().hex[:8])
@@ -103,7 +107,7 @@ async def gauge() -> AsyncIterator[dict[str, Any]]:
                 "DELETE FROM core.user_role WHERE tenant_id = $1", tenant["tenant_id"]
             )
             await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant["tenant_id"])
-            for key in ("admin", "low"):
+            for key in ("admin", "low", "visitor"):
                 await admin.execute('DELETE FROM core."user" WHERE id = $1', tenant[key]["user_id"])
                 await admin.execute("DELETE FROM auth.users WHERE id = $1", tenant[key]["user_id"])
             await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant["tenant_id"])
@@ -451,3 +455,93 @@ async def test_hidden_fields_hidden_in_aggregates_and_search(gauge: dict[str, An
     found = await _request(low, "GET", f"/api/v1/resource/{PARENT}/search", params={"q": "alpha"})
     assert found.status_code == 200, found.text
     assert "secret" not in json.dumps(found.json()), found.text
+
+
+async def test_submitted_table_patch_with_allow_on_submit(gauge: dict[str, Any]) -> None:
+    """A writable table flagged allow_on_submit stays writable when submitted."""
+    admin = gauge["admin"]
+    await admin.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", PARENT)
+    await admin.execute(
+        "UPDATE meta.field SET allow_on_submit = TRUE"
+        " WHERE entity_key = $1 AND fieldname = 'lines'",
+        PARENT,
+    )
+    invalidate_all_cached()
+    app = _app_for(gauge["tenant"]["admin"], "Tenant Admin")
+    try:
+        created = await _request(
+            app,
+            "POST",
+            f"/api/v1/resource/{PARENT}",
+            json={"title": "t", "lines": [{"label": "a"}]},
+        )
+        assert created.status_code == 201, created.text
+        document_id = created.json()["id"]
+        submitted = await _request(
+            app,
+            "POST",
+            f"/api/v1/resource/{PARENT}/{document_id}/actions/submit",
+            json={"version": 1},
+        )
+        assert submitted.status_code == 200, submitted.text
+        patched = await _request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/{PARENT}/{document_id}",
+            json={"version": 2, "lines": [{"label": "a"}, {"label": "b"}]},
+        )
+        assert patched.status_code == 200, patched.text
+        reread = await _request(app, "GET", f"/api/v1/resource/{PARENT}/{document_id}")
+        assert sorted(row["label"] for row in reread.json()["lines"]) == ["a", "b"]
+    finally:
+        await admin.execute("UPDATE meta.entity SET is_submittable = FALSE WHERE key = $1", PARENT)
+        await admin.execute(
+            "UPDATE meta.field SET allow_on_submit = FALSE"
+            " WHERE entity_key = $1 AND fieldname = 'lines'",
+            PARENT,
+        )
+        invalidate_all_cached()
+
+
+async def test_share_only_user_can_filter_and_sort_level0(gauge: dict[str, Any]) -> None:
+    """A share opens level-0 fields for filters/sorts outside any role grant."""
+    admin_app = _app_for(gauge["tenant"]["admin"], "Tenant Admin")
+    visitor_app = _app_for(gauge["tenant"]["visitor"], "Visitor")
+    created = await _request(
+        admin_app, "POST", f"/api/v1/resource/{PARENT}", json={"title": "shared"}
+    )
+    assert created.status_code == 201, created.text
+    document_id = created.json()["id"]
+    shared = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/shares",
+        json={
+            "entity_key": PARENT,
+            "document_id": document_id,
+            "shared_with_user_id": str(gauge["tenant"]["visitor"]["user_id"]),
+        },
+    )
+    assert shared.status_code == 201, shared.text
+
+    filtered = await _request(
+        visitor_app,
+        "GET",
+        f"/api/v1/resource/{PARENT}",
+        params={"filters": json.dumps({"field": "title", "op": "=", "value": "shared"})},
+    )
+    assert filtered.status_code == 200, filtered.text
+    assert [item["id"] for item in filtered.json()["items"]] == [document_id]
+
+    ordered = await _request(
+        visitor_app, "GET", f"/api/v1/resource/{PARENT}", params={"order_by": "title"}
+    )
+    assert ordered.status_code == 200, ordered.text
+
+    hidden = await _request(
+        visitor_app,
+        "GET",
+        f"/api/v1/resource/{PARENT}",
+        params={"filters": json.dumps({"field": "secret", "op": ">", "value": "1"})},
+    )
+    assert hidden.status_code == 400, hidden.text

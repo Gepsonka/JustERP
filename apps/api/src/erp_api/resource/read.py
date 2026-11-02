@@ -15,7 +15,7 @@ from erp_core import errors
 from erp_core.filters import FieldType, compile_to_sql, tree_member_select, tree_scope_for_table
 from erp_core.permissions import PermissionBundle
 
-from erp_api.models import READABLE_STANDARD_FIELDS
+from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec
 from erp_api.resource.attachments import attach_attachment_fields
 from erp_api.resource.children import _attach_child_tables
 from erp_api.resource.common import (
@@ -47,7 +47,7 @@ from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 logger = logging.getLogger(__name__)
 
 
-def _known_field_names(spec: Any) -> dict[str, None]:
+def _known_field_names(spec: WriteSpec) -> dict[str, None]:
     """Field names ``?fields`` accepts (issues #104, #274).
 
     Writable fields plus every readable stored or virtual field: read-only

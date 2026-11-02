@@ -175,6 +175,8 @@ class WriteSpec:
                     # child table) but never accept rows from the client.
                     self.read_only.add(item.name)
                     continue
+                if item.allow_on_submit:
+                    self.allow_on_submit.add(item.name)
                 if item.required:
                     self.required.add(item.name)
                 # Rows are validated and stored by the resource layer, so the
@@ -188,6 +190,8 @@ class WriteSpec:
                     # through ``core.attachment``) but never accept claims.
                     self.read_only.add(item.name)
                     continue
+                if item.allow_on_submit:
+                    self.allow_on_submit.add(item.name)
                 if item.required:
                     self.required.add(item.name)
                 # Claimed by the resource layer after the write; the parent

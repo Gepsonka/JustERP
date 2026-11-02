@@ -5,7 +5,13 @@ import { http, HttpResponse } from "msw";
 import { useState, type JSX, type ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
-import { frontendRegistry, I18nProvider, useSessionStore } from "@justerp/engine";
+import {
+  frontendRegistry,
+  I18nProvider,
+  useSessionStore,
+  type CompiledView,
+  type EntityMeta,
+} from "@justerp/engine";
 import { registerDefaultWidgets } from "@justerp/ui";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
@@ -66,6 +72,108 @@ function Toggle() {
 function statusField(): HTMLElement {
   return screen.getByRole("combobox", { name: /Status/ });
 }
+
+const FILE_ENTITY = "test.FileDoc";
+const FILE_ID = "0193d5a0-0000-7000-8000-000000000001";
+
+const fileMeta: EntityMeta = {
+  key: FILE_ENTITY,
+  module: "test",
+  table: "test.filedoc",
+  label: "File doc",
+  title_field: "title",
+  search_fields: ["title"],
+  metadata_version: 1,
+  fields: [
+    { name: "title", type: "data", label: "Title", required: true },
+    { name: "files", type: "attachment", label: "Files" },
+  ],
+  views: {},
+};
+
+const fileFormView: CompiledView = {
+  key: `${FILE_ENTITY}.form`,
+  view_type: "form",
+  layout: [
+    {
+      section: { id: "sec_main", label: "Main" },
+      children: [
+        { field: { id: "f_title", field: "title" } },
+        { field: { id: "f_files", field: "files" } },
+      ],
+    },
+  ],
+};
+
+function fileAttachment() {
+  return {
+    id: FILE_ID,
+    entity: FILE_ENTITY,
+    parent_id: "doc-1",
+    field_name: "files",
+    filename: "invoice.pdf",
+    content_type: "application/pdf",
+    size: 2048,
+    checksum_sha256: null,
+    status: "attached",
+    uploaded_by: null,
+    attached_at: "2026-10-26T10:00:00+00:00",
+    download_url: "https://files.test/invoice.pdf?sig=1",
+    expires_in: 900,
+  };
+}
+
+function FileToggle() {
+  const [show, setShow] = useState(true);
+  return (
+    <>
+      <button onClick={() => setShow((show) => !show)}>toggle</button>
+      {show ? <FormView entity={FILE_ENTITY} documentId="doc-1" /> : <p>away</p>}
+    </>
+  );
+}
+
+describe("<FormView> attachment rehydration on server refresh (issue 274)", () => {
+  it("shows download links again after a clean same-version move", async () => {
+    server.use(
+      ...fakeBackend(FILE_ENTITY, {
+        meta: fileMeta,
+        formView: fileFormView,
+        records: [{ id: "doc-1", title: "Printer", files: [FILE_ID], version: 1 }],
+      }),
+      http.get(`/api/v1/resource/${FILE_ENTITY}/doc-1/attachments`, () =>
+        HttpResponse.json({ items: [fileAttachment()] }),
+      ),
+    );
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
+    });
+    render(<FileToggle />, { wrapper: productionWrapper(queryClient) });
+
+    await screen.findByRole("link", { name: "Download invoice.pdf" });
+
+    // The server retitles the document without moving the version; the
+    // clean form adopts the refetch and must rehydrate the file ids.
+    server.use(
+      http.get(`/api/v1/resource/${FILE_ENTITY}/doc-1`, () =>
+        HttpResponse.json({
+          id: "doc-1",
+          title: "Printer v2",
+          files: [FILE_ID],
+          version: 1,
+        }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+    await screen.findByText("away");
+    await user.click(screen.getByRole("button", { name: "toggle" }));
+
+    await screen.findByLabelText(/Title/);
+    await waitFor(() => expect(screen.getByLabelText(/Title/)).toHaveValue("Printer v2"));
+    expect(await screen.findByRole("link", { name: "Download invoice.pdf" })).toBeInTheDocument();
+  });
+});
 
 function useStaleBackend(): void {
   server.use(
@@ -144,6 +252,47 @@ describe("<FormView> refresh on same-version server moves (issue 274)", () => {
       ).toBeInTheDocument(),
     );
     expect(statusField()).toHaveTextContent("Lead");
+    expect(name).toHaveValue("Acme (edited)");
+  });
+
+  it("leaves a dirty form alone on an unchanged refetch", async () => {
+    useStaleBackend();
+    const user = userEvent.setup();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
+    });
+    render(<FormView entity={ENTITY} documentId="rec-1" />, {
+      wrapper: productionWrapper(queryClient),
+    });
+
+    const name = await screen.findByLabelText(/Customer name/);
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    await user.type(name, " (edited)");
+    await waitFor(() => expect(name).toHaveValue("Acme (edited)"));
+
+    // A focus refetch that returns identical data must not raise the banner:
+    // structural sharing keeps the document reference, so there is nothing
+    // to adopt. The counter proves the refetch happened.
+    let hits = 0;
+    server.use(
+      http.get("/api/v1/resource/test.Customer/rec-1", () => {
+        hits += 1;
+        return HttpResponse.json({
+          id: "rec-1",
+          name: "CUST-00001",
+          customer_name: "Acme",
+          email: "acme@example.com",
+          status: "Lead",
+          version: 2,
+        });
+      }),
+    );
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(hits).toBeGreaterThan(0));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(
+      screen.queryByRole("alertdialog", { name: /changed by someone else/i }),
+    ).not.toBeInTheDocument();
     expect(name).toHaveValue("Acme (edited)");
   });
 });
