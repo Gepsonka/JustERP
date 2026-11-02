@@ -817,9 +817,7 @@ async def _assert_pool_window_shut(
     try:
         for conn in conns:
             async with conn.transaction():
-                await conn.execute(
-                    "SELECT set_config('app.tenant_id', $1, true)", str(tenant_id)
-                )
+                await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
                 leaked = await conn.fetchval(
                     "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
                 )
@@ -848,11 +846,19 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
     try:
         tenant_a = seed["tenant_a"]
         ok_id = await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-NL1", "nl1@example.com", "+31-6-910",
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-NL1",
+            "nl1@example.com",
+            "+31-6-910",
             submitted=True,
         )
         fail_id = await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-NL2", "nl2@example.com", "+31-6-911",
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-NL2",
+            "nl2@example.com",
+            "+31-6-911",
             submitted=True,
         )
         app = app_for(tenant_a, FakeS3())
@@ -932,9 +938,7 @@ async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) ->
                     "UPDATE audit.change_log SET action = $2 WHERE id = $1", row["id"], other_action
                 )
             assert action_write.value.sqlstate == "P0001"
-            await admin.execute(
-                "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
-            )
+            await admin.execute("UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"])
     finally:
         await admin.close()
 
