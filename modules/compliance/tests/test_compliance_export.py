@@ -571,7 +571,12 @@ async def test_export_with_config_as_code_embeds_config(seed: dict[str, Any]) ->
 
 
 async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> None:
-    """Rows the caller may not read are left out, not failed."""
+    """Rows the caller may not read are left out, not failed.
+
+    Subject exports run through the caller's own read path, so a linked
+    record the requester cannot read is skipped (never failed, never
+    leaked). Proven here with an admin whose Note grant is revoked.
+    """
     admin = await _admin()
     try:
         tenant_a = seed["tenant_a"]
@@ -579,11 +584,12 @@ async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> No
             admin, tenant_a["tenant_id"], "PRS-SU", "su@example.com", "+31-6-878"
         )
         note_id = await _insert_note(admin, tenant_a["tenant_id"], person_id, "linked note")
-        sales = await _add_user(admin, tenant_a["tenant_id"], "a-seller", "Sales User")
+        # meta.permission is module-scoped; the fixture re-seeds it per
+        # test, so revoking here cannot leak into other tests.
         await admin.execute(
-            "DELETE FROM meta.permission WHERE entity_key = 't71.Note' AND role = 'Sales User'"
+            "DELETE FROM meta.permission WHERE entity_key = 't71.Note' AND role = 'Tenant Admin'"
         )
-        app = app_for(dict(sales, tenant_id=tenant_a["tenant_id"]), FakeS3(), roles=("Sales User",))
+        app = app_for(tenant_a, FakeS3())
         created = await request(
             app,
             "POST",
