@@ -12,6 +12,7 @@ refused.
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -709,3 +710,37 @@ async def test_completed_order_etag_moves_with_status(purchasing_tenants: dict[s
         headers={"If-None-Match": stale.headers["etag"]},
     )
     assert fresh.status_code == 304, fresh.text
+
+
+async def test_concurrent_approve_single_winner(purchasing_tenants: dict[str, Any]) -> None:
+    """Six simultaneous Approves: exactly one 200, five 409s, hooks once.
+
+    The row lock serializes the transitions and the locked version check
+    rejects the losers: without it all six succeed and the hooks run six
+    times (issue #274, round 6). Looped to prove it is not flaky.
+    """
+    users = purchasing_tenants["users"]
+    buyer = app_for(users["buyer"], ("Purchase User", "Stock User"))
+    manager = app_for(users["manager"], ("Purchase Manager", "Purchase User", "Stock Manager"))
+    masters = await _seed_masters(manager, tag="RACE")
+    for _ in range(10):
+        order = await _seed_order(buyer, masters)
+        pending = await _transition(manager, ORDER, order["id"], "Submit for Approval", order["version"])
+        assert pending.status_code == 200, pending.text
+        pending_version = pending.json()["version"]
+        results = await asyncio.gather(
+            *(
+                _transition(manager, ORDER, order["id"], "Approve", pending_version)
+                for _ in range(6)
+            )
+        )
+        codes = sorted(response.status_code for response in results)
+        assert codes == [200, 409, 409, 409, 409, 409], codes
+        final = await api_request(manager, "GET", f"/api/v1/resource/{ORDER}/{order['id']}")
+        assert final.json()["docstatus"] == 1, final.text
+        assert final.json()["status"] == "To Receive", final.text
+        # One hook bump plus one transition bump: every loser rolled back.
+        assert final.json()["version"] == pending_version + 2, final.text
+        for response in results:
+            if response.status_code == 409:
+                assert response.json()["details"]["current_version"] == final.json()["version"]

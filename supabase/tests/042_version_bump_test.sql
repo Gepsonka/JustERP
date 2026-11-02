@@ -27,6 +27,7 @@ select ok(
 create schema t42;
 select core.create_entity_table('t42', 'doc', false);
 alter table t42.doc add column title text;
+select core.create_entity_table('t42', 'entry', false);
 select core.create_entity_table('t42', 'line', true);
 alter table t42.line add column label text;
 
@@ -36,9 +37,12 @@ select has_trigger('t42', 'line', 'bump_version',
   'child table carries the bump_version trigger');
 
 -- Ledger entry tables are exempt: append-only rows never legally update.
+-- A scratch table wired through `core.apply_ledger_standards` keeps only
+-- the immutability guard (a platform file must not depend on module tables).
+select core.apply_ledger_standards('t42', 'entry');
 select is(
   (select count(*)::int from pg_trigger
-    where tgrelid = 'inventory.stock_ledger_entry'::regclass
+    where tgrelid = 't42.entry'::regclass
       and tgname = 'bump_version' and not tgisinternal),
   0,
   'ledger entry table carries no bump_version trigger');

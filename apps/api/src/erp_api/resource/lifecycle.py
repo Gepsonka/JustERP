@@ -145,6 +145,40 @@ async def _load_for_action(
     return bundle, _row_to_document(row)
 
 
+async def _lock_version_for_action(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    entity_key: str,
+    document_id: UUID,
+    *,
+    expected: int,
+) -> None:
+    """Lock the row and enforce the caller's optimistic lock (issue #274).
+
+    The entry check in the caller reads without a lock, so a concurrent
+    commit between that read and this lock would otherwise slip through:
+    the row lock serializes writers, and the locked version is compared
+    against ``expected`` BEFORE any hook runs, raising the same 409 shape
+    (with ``current_version``) as the entry check. Hook side-effects then
+    move the version freely; the write guards on the post-hook re-read.
+    """
+    row = await engine.tx.connection.fetchrow(
+        f"SELECT version, name FROM {_qualified(bundle)}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        document_id,
+        engine.tenant_id,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    if int(row["version"]) != expected:
+        conflict = errors.ConflictError(
+            f"{entity_key} {row['name']} was modified concurrently"
+            f" (current version: {row['version']})"
+        )
+        conflict.details["current_version"] = int(row["version"])
+        raise conflict
+
+
 async def _transition_docstatus(
     engine: EngineHandle,
     bundle: CompiledRequest,
@@ -170,16 +204,11 @@ async def _transition_docstatus(
     )
     # Lock the row before hooks run: hook side-effects move the version
     # through raw SQL (see the post-hook guard below), so concurrent writers
-    # must queue behind this transaction instead of slipping a commit into
-    # the hook window, where it would read as our own side effect.
-    locked = await engine.tx.connection.fetchrow(
-        f"SELECT 1 FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        document_id,
-        engine.tenant_id,
+    # must queue behind this transaction, and a commit between the entry
+    # check and this lock still 409s instead of reading as our own effect.
+    await _lock_version_for_action(
+        engine, bundle, entity_key, document_id, expected=expected
     )
-    if locked is None:
-        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
@@ -705,14 +734,9 @@ async def run_workflow_transition(
     # Lock the row before hooks run (see _transition_docstatus): hook
     # side-effects move the version through raw SQL, so the write below
     # guards on the post-hook version and concurrent writers queue here.
-    locked = await engine.tx.connection.fetchrow(
-        f"SELECT 1 FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        document_id,
-        engine.tenant_id,
+    await _lock_version_for_action(
+        engine, bundle, entity_key, document_id, expected=expected
     )
-    if locked is None:
-        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     hooks = engine.registries.hooks
     if hook_events is not None:
         await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
