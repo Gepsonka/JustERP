@@ -25,6 +25,8 @@ import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, LedgerReversal, post_entries, reverse_entries
 
+from erp_accounting import rules
+
 __all__ = [
     "ACCOUNT",
     "FISCAL_PERIOD",
@@ -46,30 +48,6 @@ FISCAL_PERIOD: Final = "accounting.FiscalPeriod"
 JOURNAL_ENTRY: Final = "accounting.JournalEntry"
 JOURNAL_ENTRY_LINE: Final = "accounting.JournalEntryLine"
 GL_ENTRY: Final = "accounting.GLEntry"
-
-#: Most legs one voucher may carry (issue #59 review): the deferred
-#: balance trigger re-aggregates the voucher per inserted row, so an
-#: unbounded voucher degrades toward O(n^2) at commit. A thousand
-#: balanced legs commit in a fraction of a second; anything larger is
-#: refused with a clear error instead of a slow commit.
-MAX_VOUCHER_LINES: Final = 1000
-
-#: Outer sane bound on every amount (numeric(20,4)-style, issue #59
-#: review): below 1e16 in absolute value, mirrored by CHECK constraints
-#: so the database holds the bound whatever code posts the rows.
-MAX_AMOUNT: Final = Decimal("10000000000000000")
-
-#: Decimal places assumed when no currency resolves one (issue #59
-#: review): the transaction currency's own places win whenever
-#: masterdata names them, otherwise two.
-DEFAULT_PLACES: Final = 2
-
-#: The ledger's base scale (issue #59 review): debit/credit legs are
-#: base-currency amounts and always carry at most two decimals. There
-#: is no base-currency concept anywhere in the platform, so the fixed
-#: scale is documented, not derived. The database holds the outer bound
-#: (at most 4); the submit path holds this one.
-BASE_PLACES: Final = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,106 +97,6 @@ async def _line_rows(
     return [dict(row) for row in rows]
 
 
-def _coerce_decimal(value: Any, *, where: str, field: str) -> Decimal:
-    """Coerce a line amount to Decimal (400 with the row field)."""
-    if isinstance(value, bool):
-        raise errors.ValidationError(
-            f"Invalid {JOURNAL_ENTRY} document: {where}.{field} must be numeric",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be numeric"}],
-        )
-    try:
-        result = Decimal(str(value))
-    except Exception as exc:
-        raise errors.ValidationError(
-            f"Invalid {JOURNAL_ENTRY} document: {where}.{field} must be numeric",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be numeric"}],
-        ) from exc
-    if not result.is_finite():
-        raise errors.ValidationError(
-            f"Invalid {JOURNAL_ENTRY} document: {where}.{field} must be finite",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be finite"}],
-        )
-    return result
-
-
-async def _currency_places(
-    connection: asyncpg.Connection, *, tenant_id: UUID, code: str
-) -> int | None:
-    """Decimal places of an ISO currency code, or ``None`` when unknown.
-
-    A missing masterdata table reads as unknown (the module left
-    mid-request), never as a failure (§9.12).
-    """
-    try:
-        places = await connection.fetchval(
-            "SELECT decimal_places FROM masterdata.currency"
-            " WHERE tenant_id = $1 AND code = $2 AND active AND deleted_at IS NULL",
-            tenant_id,
-            code,
-        )
-    except asyncpg.UndefinedTableError:
-        return None
-    return int(places) if places is not None else None
-
-
-async def _line_places(
-    connection: asyncpg.Connection,
-    *,
-    tenant_id: UUID,
-    txn_currency: str | None,
-    validate_currency: bool,
-) -> int:
-    """Decimal places a transaction amount must fit (issue #59 review).
-
-    The transaction currency's own places win when masterdata resolves
-    them, else two. Base legs never consult this: they validate against
-    the fixed :data:`BASE_PLACES`. Without the masterdata feature every
-    code is unresolvable and the default holds.
-    """
-    if validate_currency and txn_currency:
-        places = await _currency_places(connection, tenant_id=tenant_id, code=txn_currency)
-        if places is not None:
-            return places
-    return DEFAULT_PLACES
-
-
-def _check_scale(
-    value: Decimal, places: int, *, where: str, field: str, voucher: str | None = None
-) -> None:
-    """Refuse an amount with more decimals than its currency carries."""
-    label = voucher if voucher is not None else f"{JOURNAL_ENTRY} document"
-    exp = value.as_tuple().exponent
-    if not isinstance(exp, int) or -exp > places:
-        raise errors.ValidationError(
-            f"Invalid {label}: {where}.{field} carries more than {places} decimal places",
-            field_errors=[
-                {
-                    "field": f"{where}.{field}",
-                    "message": f"at most {places} decimal places",
-                }
-            ],
-        )
-
-
-def _check_magnitude(value: Decimal, *, where: str, field: str, voucher: str | None = None) -> None:
-    """Refuse an amount outside the sane ledger range (below 1e16)."""
-    label = voucher if voucher is not None else f"{JOURNAL_ENTRY} document"
-    if abs(value) >= MAX_AMOUNT:
-        raise errors.ValidationError(
-            f"Invalid {label}: {where}.{field} is too large",
-            field_errors=[{"field": f"{where}.{field}", "message": "amount is too large"}],
-        )
-
-
-def _require_finite(value: Decimal, *, where: str, field: str) -> None:
-    """Refuse NaN and infinities on service-built voucher legs."""
-    if isinstance(value, bool) or not isinstance(value, Decimal) or not value.is_finite():
-        raise errors.ValidationError(
-            f"Invalid GL voucher: {where}.{field} must be a finite decimal",
-            field_errors=[{"field": f"{where}.{field}", "message": "must be finite"}],
-        )
-
-
 async def validate_journal_lines(
     connection: asyncpg.Connection,
     *,
@@ -251,11 +129,14 @@ async def validate_journal_lines(
             f"{JOURNAL_ENTRY} needs at least one line to post",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
-    if len(raw_lines) > MAX_VOUCHER_LINES:
+    if len(raw_lines) > rules.MAX_VOUCHER_LINES:
         raise errors.ValidationError(
-            f"{JOURNAL_ENTRY} holds at most {MAX_VOUCHER_LINES} lines",
-            field_errors=[{"field": "lines", "message": f"at most {MAX_VOUCHER_LINES} lines"}],
+            f"{JOURNAL_ENTRY} holds at most {rules.MAX_VOUCHER_LINES} lines",
+            field_errors=[
+                {"field": "lines", "message": f"at most {rules.MAX_VOUCHER_LINES} lines"}
+            ],
         )
+    voucher = f"{JOURNAL_ENTRY} document"
     lines: list[JournalLine] = []
     for index, raw in enumerate(raw_lines):
         where = f"lines[{index}]"
@@ -263,55 +144,29 @@ async def validate_journal_lines(
             account_id = UUID(str(raw["account"]))
         except (ValueError, TypeError) as exc:
             raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where}.account is not a valid id",
+                f"Invalid {voucher}: {where}.account is not a valid id",
                 field_errors=[{"field": f"{where}.account", "message": "not a valid id"}],
             ) from exc
-        account = await connection.fetchrow(
-            "SELECT id, is_group, disabled, currency FROM accounting.account"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            account_id,
-            tenant_id,
+        account_currency = await rules.check_postable_account(
+            connection,
+            tenant_id=tenant_id,
+            account_id=account_id,
+            where=where,
+            voucher=voucher,
         )
-        if account is None:
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where}.account is unknown",
-                field_errors=[
-                    {"field": f"{where}.account", "message": "account is unknown or deleted"}
-                ],
-            )
-        if bool(account["is_group"]):
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where}.account is a group",
-                field_errors=[{"field": f"{where}.account", "message": "groups hold no postings"}],
-            )
-        if bool(account["disabled"]):
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where}.account is disabled",
-                field_errors=[{"field": f"{where}.account", "message": "account is disabled"}],
-            )
-        debit = _coerce_decimal(raw["debit"], where=where, field="debit")
-        credit = _coerce_decimal(raw["credit"], where=where, field="credit")
-        if debit < 0 or credit < 0:
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where} amounts must be non-negative",
-                field_errors=[{"field": where, "message": "amounts must be non-negative"}],
-            )
-        if not ((debit > 0 and credit == 0) or (credit > 0 and debit == 0)):
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where} needs exactly one side non-zero",
-                field_errors=[
-                    {"field": where, "message": "exactly one of debit/credit must be non-zero"}
-                ],
-            )
+        debit = rules.coerce_decimal(raw["debit"], where=where, field="debit", voucher=voucher)
+        credit = rules.coerce_decimal(raw["credit"], where=where, field="credit", voucher=voucher)
         txn_amount = None
         if raw["transaction_amount"] is not None:
-            txn_amount = _coerce_decimal(
-                raw["transaction_amount"], where=where, field="transaction_amount"
+            txn_amount = rules.coerce_decimal(
+                raw["transaction_amount"],
+                where=where,
+                field="transaction_amount",
+                voucher=voucher,
             )
             if txn_amount < 0:
                 raise errors.ValidationError(
-                    f"Invalid {JOURNAL_ENTRY} document:"
-                    f" {where}.transaction_amount must be non-negative",
+                    f"Invalid {voucher}: {where}.transaction_amount must be non-negative",
                     field_errors=[
                         {
                             "field": f"{where}.transaction_amount",
@@ -321,10 +176,12 @@ async def validate_journal_lines(
                 )
         rate = None
         if raw["exchange_rate"] is not None:
-            rate = _coerce_decimal(raw["exchange_rate"], where=where, field="exchange_rate")
+            rate = rules.coerce_decimal(
+                raw["exchange_rate"], where=where, field="exchange_rate", voucher=voucher
+            )
             if rate <= 0:
                 raise errors.ValidationError(
-                    f"Invalid {JOURNAL_ENTRY} document: {where}.exchange_rate must be positive",
+                    f"Invalid {voucher}: {where}.exchange_rate must be positive",
                     field_errors=[
                         {"field": f"{where}.exchange_rate", "message": "must be positive"}
                     ],
@@ -336,55 +193,23 @@ async def validate_journal_lines(
         )
         if txn_currency == "":
             txn_currency = None
-        account_currency = str(account["currency"]).strip().upper() if account["currency"] else None
-        if (
-            txn_currency is not None
-            and account_currency is not None
-            and txn_currency != account_currency
-        ):
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: {where}.transaction_currency"
-                f" {txn_currency!r} does not match the account currency"
-                f" {account_currency!r}",
-                field_errors=[
-                    {
-                        "field": f"{where}.transaction_currency",
-                        "message": "must match the account currency",
-                    }
-                ],
-            )
-        places = await _line_places(
+        places = await rules.txn_places(
             connection,
             tenant_id=tenant_id,
             txn_currency=txn_currency,
             validate_currency=validate_currency,
         )
-        _check_scale(debit, BASE_PLACES, where=where, field="debit")
-        _check_scale(credit, BASE_PLACES, where=where, field="credit")
-        _check_magnitude(debit, where=where, field="debit")
-        _check_magnitude(credit, where=where, field="credit")
-        if txn_amount is not None:
-            _check_scale(txn_amount, places, where=where, field="transaction_amount")
-            _check_magnitude(txn_amount, where=where, field="transaction_amount")
-        if rate is not None:
-            _check_scale(rate, 6, where=where, field="exchange_rate")
-            _check_magnitude(rate, where=where, field="exchange_rate")
-        if txn_currency is not None and txn_amount is not None and rate is not None:
-            expected = (txn_amount * rate).quantize(
-                Decimal(1).scaleb(-BASE_PLACES), rounding="ROUND_HALF_UP"
-            )
-            base = debit if debit > 0 else credit
-            if round(abs(base - expected), BASE_PLACES) != 0:
-                raise errors.ValidationError(
-                    f"Invalid {JOURNAL_ENTRY} document: {where} converts to"
-                    f" {expected} at the posting rate, not {base}",
-                    field_errors=[
-                        {
-                            "field": where,
-                            "message": "transaction legs must convert to the base leg",
-                        }
-                    ],
-                )
+        rules.check_line_amounts(
+            debit=debit,
+            credit=credit,
+            txn_currency=txn_currency,
+            txn_amount=txn_amount,
+            rate=rate,
+            account_currency=account_currency,
+            places=places,
+            where=where,
+            voucher=voucher,
+        )
         lines.append(
             JournalLine(
                 account_id=account_id,
@@ -444,25 +269,26 @@ async def _validate_currency_codes(
     — codes stay plain ISO text without the module (§9.12).
     """
     for line in lines:
-        for code in (line.transaction_currency,):
-            if not code:
-                continue
-            try:
+        code = line.transaction_currency
+        if not code:
+            continue
+        try:
+            async with connection.transaction():
                 found = await connection.fetchval(
                     "SELECT 1 FROM masterdata.currency"
                     " WHERE tenant_id = $1 AND code = $2 AND active AND deleted_at IS NULL",
                     tenant_id,
                     code,
                 )
-            except asyncpg.UndefinedTableError:
-                return
-            if found is None:
-                raise errors.ValidationError(
-                    f"Invalid {JOURNAL_ENTRY} document: currency {code!r} is not active",
-                    field_errors=[
-                        {"field": "transaction_currency", "message": f"{code!r} is not active"}
-                    ],
-                )
+        except asyncpg.UndefinedTableError:
+            return
+        if found is None:
+            raise errors.ValidationError(
+                f"Invalid {JOURNAL_ENTRY} document: currency {code!r} is not active",
+                field_errors=[
+                    {"field": "transaction_currency", "message": f"{code!r} is not active"}
+                ],
+            )
 
 
 def build_ledger_entries(
@@ -529,8 +355,8 @@ async def post_journal_entry(
             source_id=entry_id,
             entries=entries,
         )
-    except asyncpg.RaiseError as exc:
-        raise _guard_error(exc) from exc
+    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+        raise rules.map_db_error(exc, voucher=f"{JOURNAL_ENTRY} document") from exc
 
 
 async def _resolve_fiscal_year(
@@ -596,22 +422,6 @@ async def _resolve_fiscal_year(
             field_errors=[{"field": "posting_date", "message": "falls in no fiscal year"}],
         )
     return None
-
-
-def _guard_error(exc: asyncpg.RaiseError) -> errors.ValidationError:
-    """Map a module guard failure to a 400 (issue #59 review).
-
-    The submit/cancel pipeline does not translate database errors from
-    hook writes, so a guard refusal (closed period, disabled account,
-    unbalanced voucher) would surface as a raw 500. Every ``P0001`` the
-    accounting guards raise carries a readable message, so re-raising it
-    as a validation error keeps the backstop exact without changing its
-    words.
-    """
-    return errors.ValidationError(
-        str(exc).split("\n")[0],
-        field_errors=[{"field": "lines", "message": str(exc).split("\n")[0]}],
-    )
 
 
 async def reverse_journal_entry(
@@ -682,5 +492,5 @@ async def reverse_journal_entry(
         return await reverse_entries(
             connection, tenant_id=tenant_id, source_entity=JOURNAL_ENTRY, source_id=entry_id
         )
-    except asyncpg.RaiseError as exc:
-        raise _guard_error(exc) from exc
+    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+        raise rules.map_db_error(exc, voucher=f"{JOURNAL_ENTRY} document") from exc

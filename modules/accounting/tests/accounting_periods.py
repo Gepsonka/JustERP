@@ -79,7 +79,7 @@ async def test_periods_close_in_order_and_block_postings(
         manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
     )
     assert again.status_code == 200, again.text
-    assert again.json() == generated.json()
+    assert again.json() == []
 
     periods = await api_request(
         admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"

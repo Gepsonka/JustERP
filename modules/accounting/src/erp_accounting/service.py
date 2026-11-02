@@ -13,39 +13,36 @@ module is enabled, half-up to 2 places otherwise.
 from __future__ import annotations
 
 import calendar
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Union
 from uuid import UUID
 
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, post_entries
 
-from erp_accounting.posting import (
-    BASE_PLACES,
-    FISCAL_PERIOD,
-    FISCAL_YEAR,
-    GL_ENTRY,
-    MAX_VOUCHER_LINES,
-    _check_magnitude,
-    _check_scale,
-    _guard_error,
-    _line_places,
-    _require_finite,
-)
+from erp_accounting import rules
+from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, FISCAL_YEAR, GL_ENTRY
 
 __all__ = [
     "POSTING_SERVICE",
+    "ClosingLeg",
     "GLVoucherLine",
     "PostingService",
+    "TrialBalanceRow",
+    "VoucherLine",
+    "YearCloseResult",
     "account_subtree_balance",
+    "close_fiscal_year",
     "close_period",
     "closing_lines_for_year",
     "generate_periods",
     "get_balance",
     "post_gl_voucher",
+    "reopen_fiscal_year",
     "reopen_period",
     "trial_balance",
 ]
@@ -58,12 +55,17 @@ POSTING_SERVICE: Final = "accounting.posting"
 class GLVoucherLine:
     """One balanced leg of a general-ledger voucher (base currency).
 
-    Exactly one of ``debit`` / ``credit`` is non-zero; both are
-    non-negative. The transaction currency travels alongside when it
+    Exactly one of ``debit`` / ``credit`` is non-zero; both are finite
+    and non-negative. The transaction currency travels alongside when it
     differs from base (``transaction_currency`` / ``transaction_amount``
     / ``exchange_rate``); ``party_type`` / ``party`` name the counterparty
     (a Customer, Supplier, …) without linking to it — invoices own their
     masters, the ledger only records them.
+
+    Convenience only: :func:`post_gl_voucher` accepts plain mappings
+    with the same keys (``account`` or ``account_id``, ``debit``,
+    ``credit``, …) so callers in modules where ``erp_accounting`` is
+    absent degrade without importing it — see the posting guide.
     """
 
     account_id: UUID
@@ -77,6 +79,97 @@ class GLVoucherLine:
     remarks: str | None = None
 
 
+#: One voucher leg for :func:`post_gl_voucher`: a :class:`GLVoucherLine`
+#: or a plain mapping with the same keys (``account`` or ``account_id``
+#: plus ``debit``/``credit`` as Decimal, str or int — never float — and
+#: the optional ``transaction_currency``/``transaction_amount``/
+#: ``exchange_rate``/``party_type``/``party``/``remarks``). Mappings keep
+#: the contract import-free for modules without the accounting feature.
+VoucherLine = Union["GLVoucherLine", Mapping[str, Any]]
+
+
+@dataclass(frozen=True, slots=True)
+class TrialBalanceRow:
+    """One account's debit/credit sums over posted entries (issue #59)."""
+
+    account: UUID
+    account_code: str
+    account_name: str
+    root_type: str
+    account_type: str
+    debit: Decimal
+    credit: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class ClosingLeg:
+    """One zeroing leg of a year-end closing journal (issue #59)."""
+
+    account: UUID
+    debit: Decimal
+    credit: Decimal
+
+
+def _parse_voucher_line(raw: VoucherLine, *, index: int) -> GLVoucherLine:
+    """Normalize one caller-supplied leg to :class:`GLVoucherLine` (400)."""
+    where = f"lines[{index}]"
+    if isinstance(raw, GLVoucherLine):
+        for side in ("debit", "credit"):
+            rules.require_finite(getattr(raw, side), where=where, field=side, voucher="GL voucher")
+        if raw.transaction_amount is not None:
+            rules.require_finite(
+                raw.transaction_amount,
+                where=where,
+                field="transaction_amount",
+                voucher="GL voucher",
+            )
+        if raw.exchange_rate is not None:
+            rules.require_finite(
+                raw.exchange_rate, where=where, field="exchange_rate", voucher="GL voucher"
+            )
+        return raw
+    if not isinstance(raw, Mapping):
+        raise errors.ValidationError(
+            f"Invalid GL voucher: {where} must be a mapping or GLVoucherLine",
+            field_errors=[{"field": where, "message": "must be a voucher leg"}],
+        )
+    try:
+        account_id = UUID(str(raw.get("account", raw.get("account_id"))))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise errors.ValidationError(
+            f"Invalid GL voucher: {where}.account is not a valid id",
+            field_errors=[{"field": f"{where}.account", "message": "not a valid id"}],
+        ) from exc
+
+    def _amount(field: str, default: Decimal = Decimal(0)) -> Decimal:
+        value = raw.get(field, default)
+        if value is None:
+            return default
+        return rules.coerce_decimal(value, where=where, field=field, voucher="GL voucher")
+
+    def _text(field: str) -> str | None:
+        value = raw.get(field)
+        if value is None:
+            return None
+        text = str(value).strip()
+        return text or None
+
+    txn_currency = _text("transaction_currency")
+    return GLVoucherLine(
+        account_id=account_id,
+        debit=_amount("debit"),
+        credit=_amount("credit"),
+        transaction_currency=txn_currency.upper() if txn_currency else None,
+        transaction_amount=(
+            _amount("transaction_amount") if raw.get("transaction_amount") is not None else None
+        ),
+        exchange_rate=(_amount("exchange_rate") if raw.get("exchange_rate") is not None else None),
+        party_type=_text("party_type"),
+        party=_text("party"),
+        remarks=_text("remarks"),
+    )
+
+
 async def post_gl_voucher(
     connection: asyncpg.Connection,
     *,
@@ -84,7 +177,7 @@ async def post_gl_voucher(
     voucher_type: str,
     voucher_id: UUID,
     posting_date: date,
-    lines: list[GLVoucherLine],
+    lines: Sequence[VoucherLine],
     fiscal_year_id: UUID | None = None,
 ) -> list[UUID]:
     """Post a balanced voucher to the general ledger (same transaction).
@@ -102,132 +195,47 @@ async def post_gl_voucher(
             "GL voucher needs at least one line",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
-    if len(lines) > MAX_VOUCHER_LINES:
+    if len(lines) > rules.MAX_VOUCHER_LINES:
         raise errors.ValidationError(
-            f"GL voucher holds at most {MAX_VOUCHER_LINES} lines",
-            field_errors=[{"field": "lines", "message": f"at most {MAX_VOUCHER_LINES} lines"}],
+            f"GL voucher holds at most {rules.MAX_VOUCHER_LINES} lines",
+            field_errors=[
+                {"field": "lines", "message": f"at most {rules.MAX_VOUCHER_LINES} lines"}
+            ],
         )
+    parsed = [_parse_voucher_line(raw, index=index) for index, raw in enumerate(lines)]
     total_debit = Decimal(0)
     total_credit = Decimal(0)
-    for index, line in enumerate(lines):
+    for index, line in enumerate(parsed):
         where = f"lines[{index}]"
-        for side in ("debit", "credit"):
-            _require_finite(getattr(line, side), where=where, field=side)
-        account = await connection.fetchrow(
-            "SELECT id, is_group, disabled, currency FROM accounting.account"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            line.account_id,
-            tenant_id,
+        account_currency = await rules.check_postable_account(
+            connection,
+            tenant_id=tenant_id,
+            account_id=line.account_id,
+            where=where,
+            voucher="GL voucher",
         )
-        if account is None:
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where}.account is unknown",
-                field_errors=[
-                    {"field": f"{where}.account", "message": "account is unknown or deleted"}
-                ],
-            )
-        if bool(account["is_group"]):
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where}.account is a group",
-                field_errors=[{"field": f"{where}.account", "message": "groups hold no postings"}],
-            )
-        if bool(account["disabled"]):
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where}.account is disabled",
-                field_errors=[{"field": f"{where}.account", "message": "account is disabled"}],
-            )
-        if line.debit < 0 or line.credit < 0:
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where} amounts must be non-negative",
-                field_errors=[{"field": where, "message": "amounts must be non-negative"}],
-            )
-        if not ((line.debit > 0 and line.credit == 0) or (line.credit > 0 and line.debit == 0)):
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where} needs exactly one side non-zero",
-                field_errors=[
-                    {"field": where, "message": "exactly one of debit/credit must be non-zero"}
-                ],
-            )
-        account_currency = str(account["currency"]).strip().upper() if account["currency"] else None
         txn_currency = (
             str(line.transaction_currency).strip().upper() if line.transaction_currency else None
         )
-        if (
-            txn_currency is not None
-            and account_currency is not None
-            and txn_currency != account_currency
-        ):
-            raise errors.ValidationError(
-                f"Invalid GL voucher: {where}.transaction_currency"
-                f" {txn_currency!r} does not match the account currency"
-                f" {account_currency!r}",
-                field_errors=[
-                    {
-                        "field": f"{where}.transaction_currency",
-                        "message": "must match the account currency",
-                    }
-                ],
-            )
-        places = await _line_places(
+        if txn_currency == "":
+            txn_currency = None
+        places = await rules.txn_places(
             connection,
             tenant_id=tenant_id,
             txn_currency=txn_currency,
             validate_currency=True,
         )
-        _check_scale(line.debit, BASE_PLACES, where=where, field="debit", voucher="GL voucher")
-        _check_scale(line.credit, BASE_PLACES, where=where, field="credit", voucher="GL voucher")
-        _check_magnitude(line.debit, where=where, field="debit", voucher="GL voucher")
-        _check_magnitude(line.credit, where=where, field="credit", voucher="GL voucher")
-        if line.transaction_amount is not None:
-            _require_finite(line.transaction_amount, where=where, field="transaction_amount")
-            _check_scale(
-                line.transaction_amount,
-                places,
-                where=where,
-                field="transaction_amount",
-                voucher="GL voucher",
-            )
-            _check_magnitude(
-                line.transaction_amount,
-                where=where,
-                field="transaction_amount",
-                voucher="GL voucher",
-            )
-        if line.exchange_rate is not None:
-            _require_finite(line.exchange_rate, where=where, field="exchange_rate")
-            _check_scale(
-                line.exchange_rate,
-                6,
-                where=where,
-                field="exchange_rate",
-                voucher="GL voucher",
-            )
-            _check_magnitude(
-                line.exchange_rate,
-                where=where,
-                field="exchange_rate",
-                voucher="GL voucher",
-            )
-        if (
-            txn_currency is not None
-            and line.transaction_amount is not None
-            and line.exchange_rate is not None
-        ):
-            expected = (line.transaction_amount * line.exchange_rate).quantize(
-                Decimal(1).scaleb(-BASE_PLACES), rounding="ROUND_HALF_UP"
-            )
-            base = line.debit if line.debit > 0 else line.credit
-            if round(abs(base - expected), BASE_PLACES) != 0:
-                raise errors.ValidationError(
-                    f"Invalid GL voucher: {where} converts to"
-                    f" {expected} at the posting rate, not {base}",
-                    field_errors=[
-                        {
-                            "field": where,
-                            "message": "transaction legs must convert to the base leg",
-                        }
-                    ],
-                )
+        rules.check_line_amounts(
+            debit=line.debit,
+            credit=line.credit,
+            txn_currency=txn_currency,
+            txn_amount=line.transaction_amount,
+            rate=line.exchange_rate,
+            account_currency=account_currency,
+            places=places,
+            where=where,
+            voucher="GL voucher",
+        )
         total_debit += line.debit
         total_credit += line.credit
     if total_debit != total_credit:
@@ -235,18 +243,9 @@ async def post_gl_voucher(
             f"Invalid GL voucher: debits ({total_debit}) must equal credits ({total_credit})",
             field_errors=[{"field": "lines", "message": "debits must equal credits"}],
         )
-    closed = await connection.fetchval(
-        "SELECT 1 FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-        " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-        tenant_id,
-        posting_date,
+    await rules.check_open_period(
+        connection, tenant_id=tenant_id, posting_date=posting_date, voucher="GL voucher"
     )
-    if closed is not None:
-        raise errors.ValidationError(
-            f"Invalid GL voucher: posting date {posting_date} falls in a closed period",
-            field_errors=[{"field": "posting_date", "message": "falls in a closed period"}],
-        )
     if fiscal_year_id is None:
         fiscal_year_id = await connection.fetchval(
             "SELECT id FROM accounting.fiscal_year"
@@ -289,11 +288,11 @@ async def post_gl_voucher(
                         "fiscal_year": fiscal_year_id,
                     },
                 )
-                for line in lines
+                for line in parsed
             ],
         )
-    except asyncpg.RaiseError as exc:
-        raise _guard_error(exc) from exc
+    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+        raise rules.map_db_error(exc, voucher="GL voucher") from exc
 
 
 async def get_balance(
@@ -352,11 +351,11 @@ async def trial_balance(
     tenant_id: UUID,
     as_of: date | None = None,
     fiscal_year_id: UUID | None = None,
-) -> list[dict[str, Any]]:
+) -> list[TrialBalanceRow]:
     """Trial-balance rows: per-account debit/credit sums over posted entries.
 
     Reads the entries (not the cache) so one period or an as-of date
-    filters exactly: ``fiscal_year_id`` scopes to that year's entries,
+    filters exactly: ``fiscal_year_id`` scopes to that year's dates,
     ``as_of`` caps the posting date, both together intersect. Every row
     carries the account, its root/type labels, and the summed legs as
     :class:`Decimal` — callers render debit minus credit and check the
@@ -396,15 +395,15 @@ async def trial_balance(
         *params,
     )
     return [
-        {
-            "account": UUID(str(row["account_id"])),
-            "account_code": str(row["account_code"]),
-            "account_name": str(row["account_name"]),
-            "root_type": str(row["root_type"]),
-            "account_type": str(row["account_type"]),
-            "debit": Decimal(str(row["debit"])),
-            "credit": Decimal(str(row["credit"])),
-        }
+        TrialBalanceRow(
+            account=UUID(str(row["account_id"])),
+            account_code=str(row["account_code"]),
+            account_name=str(row["account_name"]),
+            root_type=str(row["root_type"]),
+            account_type=str(row["account_type"]),
+            debit=Decimal(str(row["debit"])),
+            credit=Decimal(str(row["credit"])),
+        )
         for row in rows
     ]
 
@@ -417,7 +416,8 @@ async def generate_periods(
     Existing months (matched by year and name) are left alone, so
     re-running after a tenant edits a period never clobbers it. Years
     that end mid-month still get twelve rows: the last period is clipped
-    to the year's end date. Returns the period ids in calendar order.
+    to the year's end date. Returns the newly created period ids in
+    calendar order (empty when everything already existed).
     """
     year = await connection.fetchrow(
         "SELECT id, start_date, end_date FROM accounting.fiscal_year"
@@ -429,11 +429,11 @@ async def generate_periods(
         raise errors.NotFound(f"Unknown {FISCAL_YEAR} {fiscal_year_id} in this tenant")
     start: date = year["start_date"]
     end: date = year["end_date"]
-    ids: list[UUID] = []
+    created: list[UUID] = []
     cursor = date(start.year, start.month, 1)
     while cursor <= end:
-        _days = calendar.monthrange(cursor.year, cursor.month)[1]
-        month_end = date(cursor.year, cursor.month, _days)
+        month_days = calendar.monthrange(cursor.year, cursor.month)[1]
+        month_end = date(cursor.year, cursor.month, month_days)
         period_start = max(cursor, start)
         period_end = min(month_end, end)
         period_name = f"{cursor.year}-{cursor.month:02d}"
@@ -460,14 +460,12 @@ async def generate_periods(
                 None,
             )
             assert row is not None
-            ids.append(UUID(str(row["id"])))
-        else:
-            ids.append(UUID(str(existing)))
+            created.append(UUID(str(row["id"])))
         if cursor.month == 12:
             cursor = date(cursor.year + 1, 1, 1)
         else:
             cursor = date(cursor.year, cursor.month + 1, 1)
-    return ids
+    return created
 
 
 async def close_period(connection: asyncpg.Connection, *, tenant_id: UUID, period_id: UUID) -> None:
@@ -521,14 +519,8 @@ async def reopen_period(
     the year itself stays closed until :func:`close_year` runs again, so
     a reopened December never silently uncloses the year.
     """
-    locked = await connection.fetchval(
-        "SELECT id FROM accounting.fiscal_period"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        period_id,
-        tenant_id,
-    )
-    if locked is None:
-        raise errors.NotFound(f"Unknown {FISCAL_PERIOD} {period_id} in this tenant")
+    # Locked first: the row cannot vanish between the lock and the
+    # update, so one statement both re-checks and flips.
     updated = await connection.fetchval(
         "UPDATE accounting.fiscal_period SET is_closed = false"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL AND is_closed"
@@ -537,19 +529,20 @@ async def reopen_period(
         tenant_id,
     )
     if updated is None:
-        still = await connection.fetchval(
+        exists = await connection.fetchval(
             "SELECT 1 FROM accounting.fiscal_period"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             period_id,
             tenant_id,
         )
-        if still is None:
+        if exists is None:
             raise errors.NotFound(f"Unknown {FISCAL_PERIOD} {period_id} in this tenant")
+        # Already open: reopening is idempotent, nothing to do.
 
 
 async def closing_lines_for_year(
     connection: asyncpg.Connection, *, tenant_id: UUID, fiscal_year_id: UUID
-) -> list[dict[str, Any]]:
+) -> list[ClosingLeg]:
     """Net income/expense balances to close into retained earnings.
 
     Sums posted entries of the year's Income and Expense accounts (the
@@ -583,20 +576,214 @@ async def closing_lines_for_year(
         year["start_date"],
         year["end_date"],
     )
-    legs: list[dict[str, Any]] = []
+    legs: list[ClosingLeg] = []
     for row in rows:
         net = Decimal(str(row["debit"])) - Decimal(str(row["credit"]))
         if net == 0:
             continue
         if net > 0:
             legs.append(
-                {"account": UUID(str(row["account_id"])), "debit": Decimal(0), "credit": net}
+                ClosingLeg(account=UUID(str(row["account_id"])), debit=Decimal(0), credit=net)
             )
         else:
             legs.append(
-                {"account": UUID(str(row["account_id"])), "debit": -net, "credit": Decimal(0)}
+                ClosingLeg(account=UUID(str(row["account_id"])), debit=-net, credit=Decimal(0))
             )
     return legs
+
+
+@dataclass(frozen=True, slots=True)
+class YearCloseResult:
+    """Outcome of closing or reopening a fiscal year (issue #59)."""
+
+    fiscal_year: UUID
+    closing_entry: UUID | None
+
+
+async def close_fiscal_year(
+    engine: Any,
+    year_id: UUID,
+    retained_earnings_account: UUID,
+    user_id: UUID,
+) -> YearCloseResult:
+    """Close a fiscal year: every period closed, then a closing journal.
+
+    Locks the year row and re-checks inside the transaction, so two
+    concurrent closes serialize and the loser returns without posting a
+    second journal. Computes the year's Income/Expense nets, submits one
+    closing Journal Entry (each balance to zero, offset against retained
+    earnings), and marks the year closed with the closer and timestamp.
+    A year with no income/expense postings closes with no journal. The
+    retained account must be an enabled Equity leaf, validated early.
+    """
+    from erp_api.resource.lifecycle import submit_document
+    from erp_api.resource.read import read_document
+    from erp_api.resource.write import create_document
+
+    from erp_accounting.posting import JOURNAL_ENTRY as _JE
+
+    tenant_id = UUID(str(engine.tenant_id))
+    connection = engine.tx.connection
+    year = await read_document(engine, FISCAL_YEAR, year_id)
+    locked = await connection.fetchrow(
+        "SELECT is_closed FROM accounting.fiscal_year"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        year_id,
+        tenant_id,
+    )
+    if locked is None:
+        raise errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
+    if bool(locked["is_closed"]):
+        return YearCloseResult(fiscal_year=year_id, closing_entry=None)
+    period_count = await connection.fetchval(
+        "SELECT count(*) FROM accounting.fiscal_period"
+        " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL",
+        tenant_id,
+        year_id,
+    )
+    if int(period_count) == 0:
+        raise errors.ValidationError(
+            "The year cannot close before its periods exist",
+            field_errors=[{"field": "is_closed", "message": "generate the periods first"}],
+        )
+    open_period = await connection.fetchval(
+        "SELECT 1 FROM accounting.fiscal_period"
+        " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL"
+        " AND NOT is_closed LIMIT 1",
+        tenant_id,
+        year_id,
+    )
+    if open_period is not None:
+        raise errors.ValidationError(
+            "The year cannot close while a period is still open",
+            field_errors=[{"field": "is_closed", "message": "close every period first"}],
+        )
+    retained = await read_document(engine, ACCOUNT, retained_earnings_account)
+    if (
+        str(retained.get("root_type")) != "Equity"
+        or bool(retained.get("is_group"))
+        or bool(retained.get("disabled"))
+    ):
+        raise errors.ValidationError(
+            "The retained-earnings account must be an enabled Equity leaf",
+            field_errors=[
+                {
+                    "field": "retained_earnings_account",
+                    "message": "must be an enabled Equity leaf",
+                }
+            ],
+        )
+    legs = await closing_lines_for_year(connection, tenant_id=tenant_id, fiscal_year_id=year_id)
+    closing_id: UUID | None = None
+    if legs:
+        offset = sum((leg.credit - leg.debit for leg in legs), Decimal(0))
+        lines: list[dict[str, object]] = [
+            {
+                "account": str(leg.account),
+                "debit": format(leg.debit, "f"),
+                "credit": format(leg.credit, "f"),
+            }
+            for leg in legs
+        ]
+        if offset > 0:
+            lines.append(
+                {
+                    "account": str(retained_earnings_account),
+                    "debit": format(offset, "f"),
+                    "credit": "0",
+                }
+            )
+        elif offset < 0:
+            lines.append(
+                {
+                    "account": str(retained_earnings_account),
+                    "debit": "0",
+                    "credit": format(-offset, "f"),
+                }
+            )
+        created = await create_document(
+            engine,
+            _JE,
+            {
+                "posting_date": str(year["end_date"]),
+                "fiscal_year": str(year_id),
+                "remarks": f"Year-end closing {year.get('year_name', year_id)}",
+                "lines": lines,
+            },
+        )
+        draft_id = UUID(str(created["id"]))
+        # The flag is read-only in metadata (tenants can never set it),
+        # so the close path stamps it directly — and re-reads the
+        # version, because the platform version-bump trigger (#274)
+        # moves it on every content-changing UPDATE.
+        marked_version = await connection.fetchval(
+            "UPDATE accounting.journal_entry SET is_closing_entry = true"
+            " WHERE id = $1 AND tenant_id = $2 RETURNING version",
+            draft_id,
+            tenant_id,
+        )
+        submitted = await submit_document(engine, _JE, draft_id, {"version": int(marked_version)})
+        closing_id = UUID(str(submitted["id"]))
+    await connection.execute(
+        "UPDATE accounting.fiscal_year"
+        " SET is_closed = true, closed_by = $3, closed_at = now()"
+        " WHERE id = $1 AND tenant_id = $2",
+        year_id,
+        tenant_id,
+        str(user_id),
+    )
+    return YearCloseResult(fiscal_year=year_id, closing_entry=closing_id)
+
+
+async def reopen_fiscal_year(
+    engine: Any, year_id: UUID, *, cancel_closing_entry: bool = False
+) -> YearCloseResult:
+    """Reopen a closed fiscal year, explicitly (issue #59).
+
+    Locks the year row like the close path so a reopen racing a close
+    sees the final state. The year opens first and the closing journal
+    unwinds after: the cancel refuses while its year is still closed,
+    so the audit-logged reopen must land before it. The closing journal
+    stays posted unless ``cancel_closing_entry`` is set, in which case
+    it is cancelled (appending reversals, never edits).
+    """
+    from erp_api.resource.lifecycle import cancel_document
+    from erp_api.resource.read import read_document
+
+    from erp_accounting.posting import JOURNAL_ENTRY as _JE
+
+    tenant_id = UUID(str(engine.tenant_id))
+    connection = engine.tx.connection
+    await read_document(engine, FISCAL_YEAR, year_id)
+    locked = await connection.fetchrow(
+        "SELECT is_closed FROM accounting.fiscal_year"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        year_id,
+        tenant_id,
+    )
+    if locked is None:
+        raise errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
+    await connection.execute(
+        "UPDATE accounting.fiscal_year"
+        " SET is_closed = false, closed_by = NULL, closed_at = NULL"
+        " WHERE id = $1 AND tenant_id = $2",
+        year_id,
+        tenant_id,
+    )
+    if cancel_closing_entry:
+        row = await connection.fetchrow(
+            "SELECT id, version FROM accounting.journal_entry"
+            " WHERE tenant_id = $1 AND fiscal_year = $2 AND is_closing_entry"
+            " AND docstatus = 1 AND deleted_at IS NULL"
+            " ORDER BY created_at DESC LIMIT 1",
+            tenant_id,
+            year_id,
+        )
+        if row is not None:
+            await cancel_document(
+                engine, _JE, UUID(str(row["id"])), {"version": int(row["version"])}
+            )
+    return YearCloseResult(fiscal_year=year_id, closing_entry=None)
 
 
 class PostingService:
@@ -616,7 +803,7 @@ class PostingService:
         voucher_type: str,
         voucher_id: UUID,
         posting_date: date,
-        lines: list[GLVoucherLine],
+        lines: Sequence[VoucherLine],
         fiscal_year_id: UUID | None = None,
     ) -> list[UUID]:
         """Post a balanced voucher (the #60/#61 contract)."""
@@ -649,7 +836,7 @@ class PostingService:
         tenant_id: UUID,
         as_of: date | None = None,
         fiscal_year_id: UUID | None = None,
-    ) -> list[dict[str, Any]]:
+    ) -> list[TrialBalanceRow]:
         """Trial-balance rows, optionally as of a date or for one year."""
         return await trial_balance(
             connection, tenant_id=tenant_id, as_of=as_of, fiscal_year_id=fiscal_year_id

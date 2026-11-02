@@ -13,23 +13,39 @@ will arrive on this contract next.)
 
 ## The contract
 
+Resolve the service through the registry and degrade when the module
+is absent (`ARCHITECTURE.md` §9.12) — never `import erp_accounting`,
+which fails wherever the optional module is not installed. Lines are
+plain mappings, so the call site stays import-free:
+
 ```python
 from decimal import Decimal
-from erp_accounting.service import GLVoucherLine
 
-lines = [
-    GLVoucherLine(account_id=receivable_id, debit=Decimal("100"), credit=Decimal(0)),
-    GLVoucherLine(account_id=sales_id, debit=Decimal(0), credit=Decimal("100")),
-]
+service = ctx.services.optional("accounting.posting")
+if service is None:
+    # Accounting is not enabled for this tenant: skip posting and
+    # leave the document unposted instead of failing it.
+    return
 await service.post_voucher(
     connection,
     tenant_id=tenant_id,
     voucher_type="sales.SalesInvoice",  # your entity key
     voucher_id=invoice_id,  # your document id
     posting_date=invoice_date,
-    lines=lines,
+    lines=[
+        {"account": str(receivable_id), "debit": "100", "credit": "0"},
+        {"account": str(sales_id), "debit": "0", "credit": "100"},
+    ],
 )
 ```
+
+Line keys mirror the `GLVoucherLine` dataclass (`account` or
+`account_id`, `debit`/`credit` as Decimal, str or int — never float —
+plus the optional `transaction_currency`/`transaction_amount`/
+`exchange_rate`/`party_type`/`party`/`remarks`); amounts arrive
+coerced and validated exactly like dataclass legs. Reads return frozen
+dataclasses (`TrialBalanceRow` with `account`, codes, names and Decimal
+legs; `get_balance`/`get_subtree_balance` return Decimal nets).
 
 Rules, enforced in the service and re-checked by the database at
 commit:

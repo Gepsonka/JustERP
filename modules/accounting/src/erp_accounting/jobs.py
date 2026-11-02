@@ -36,9 +36,13 @@ PERIOD_EVENT: Final[str] = "accounting.period.closing_soon"
 #: Five-field cron (pg_cron style): shortly after the nightly rebuild.
 SCHEDULE_CRON: Final[str] = "0 5 * * *"
 
+#: Days ahead a period ending warns (`accounting.period.closing_soon`).
+PERIOD_WARNING_DAYS: Final[int] = 7
+
 __all__ = [
     "PERIOD_EVENT",
     "PERIOD_JOB",
+    "PERIOD_WARNING_DAYS",
     "SCHEDULE_CRON",
     "jobs",
     "period_check",
@@ -75,25 +79,16 @@ async def period_check(ctx: Any) -> dict[str, Any]:
     )
     topped = 0
     for row in years:
-        before = await connection.fetchval(
-            "SELECT count(*) FROM accounting.fiscal_period"
-            " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL",
-            tenant_id,
-            UUID(str(row["id"])),
+        created = await generate_periods(
+            connection, tenant_id=tenant_id, fiscal_year_id=UUID(str(row["id"]))
         )
-        await generate_periods(connection, tenant_id=tenant_id, fiscal_year_id=UUID(str(row["id"])))
-        after = await connection.fetchval(
-            "SELECT count(*) FROM accounting.fiscal_period"
-            " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL",
-            tenant_id,
-            UUID(str(row["id"])),
-        )
-        topped += int(after) - int(before)
+        topped += len(created)
     closing = await connection.fetch(
         "SELECT id, period_name, end_date FROM accounting.fiscal_period"
         " WHERE tenant_id = $1 AND deleted_at IS NULL AND NOT is_closed"
-        " AND end_date - CURRENT_DATE BETWEEN 0 AND 7",
+        " AND end_date - CURRENT_DATE BETWEEN 0 AND $2",
         tenant_id,
+        PERIOD_WARNING_DAYS,
     )
     warned = 0
     for row in closing:

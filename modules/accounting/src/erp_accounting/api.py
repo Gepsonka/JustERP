@@ -22,16 +22,14 @@ from uuid import UUID
 
 from erp_api.registries import EngineRegistries, get_engine_registries
 from erp_api.resource.compiled import EngineHandle
-from erp_api.resource.lifecycle import cancel_document, submit_document
 from erp_api.resource.read import read_document
-from erp_api.resource.write import create_document
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.permissions import require_permission
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, Field
 
 from erp_accounting import service as gl_service
-from erp_accounting.posting import ACCOUNT, FISCAL_YEAR, JOURNAL_ENTRY
+from erp_accounting.posting import ACCOUNT, FISCAL_YEAR
 from erp_accounting.service import POSTING_SERVICE, PostingService
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
@@ -140,8 +138,9 @@ async def _service(registries: EngineRegistries) -> PostingService:
     provided = registries.services.optional(POSTING_SERVICE)
     if provided is None:  # pragma: no cover - wiring is verified at startup
         return PostingService()
-    assert isinstance(provided, PostingService)
-    return provided
+    # No isinstance check: tenant overlays may substitute a compatible
+    # service behind the same name, and the route must keep working.
+    return provided  # type: ignore[no-any-return]
 
 
 @router.get(
@@ -169,18 +168,18 @@ async def trial_balance(
     rows = await svc.get_trial_balance(
         tx.connection, tenant_id=UUID(ctx.tenant_id), as_of=as_of, fiscal_year_id=fiscal_year
     )
-    total_debit = sum((Decimal(str(row["debit"])) for row in rows), Decimal(0))
-    total_credit = sum((Decimal(str(row["credit"])) for row in rows), Decimal(0))
+    total_debit = sum((row.debit for row in rows), Decimal(0))
+    total_credit = sum((row.credit for row in rows), Decimal(0))
     return TrialBalanceResponse(
         rows=[
             TrialBalanceRow(
-                account=str(row["account"]),
-                account_code=row["account_code"],
-                account_name=row["account_name"],
-                root_type=row["root_type"],
-                account_type=row["account_type"],
-                debit=_fmt(row["debit"]),
-                credit=_fmt(row["credit"]),
+                account=str(row.account),
+                account_code=row.account_code,
+                account_name=row.account_name,
+                root_type=row.root_type,
+                account_type=row.account_type,
+                debit=_fmt(row.debit),
+                credit=_fmt(row.credit),
             )
             for row in rows
         ],
@@ -318,128 +317,19 @@ async def close_year(
     income/expense postings closes with no journal. Reopening is
     explicit (``POST /years/{id}/reopen``), permissioned and audit-logged.
     """
-    from erp_core import errors as core_errors
-
     engine = _engine(ctx, tx, registries)
-    tenant_id = UUID(ctx.tenant_id)
-    year = await read_document(engine, FISCAL_YEAR, year_id)
-    # Lock the year and re-check inside the transaction (issue #59
-    # review): two concurrent closes serialize here, and the loser sees
-    # the closed flag and returns without posting a second journal.
-    locked = await tx.connection.fetchrow(
-        "SELECT is_closed FROM accounting.fiscal_year"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+    result = await gl_service.close_fiscal_year(
+        engine,
         year_id,
-        tenant_id,
+        retained_earnings_account,
+        UUID(ctx.user_id),
     )
-    if locked is None:
-        raise core_errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
-    if bool(locked["is_closed"]):
-        return YearCloseResponse(fiscal_year=str(year_id), closing_entry=None, is_closed=True)
-    period_count = await tx.connection.fetchval(
-        "SELECT count(*) FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL",
-        tenant_id,
-        year_id,
+    # The year itself was just closed: it is closed.
+    return YearCloseResponse(
+        fiscal_year=str(result.fiscal_year),
+        closing_entry=str(result.closing_entry) if result.closing_entry else None,
+        is_closed=True,
     )
-    if int(period_count) == 0:
-        raise core_errors.ValidationError(
-            "The year cannot close before its periods exist",
-            field_errors=[{"field": "is_closed", "message": "generate the periods first"}],
-        )
-    open_period = await tx.connection.fetchval(
-        "SELECT 1 FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND fiscal_year = $2 AND deleted_at IS NULL"
-        " AND NOT is_closed LIMIT 1",
-        tenant_id,
-        year_id,
-    )
-    if open_period is not None:
-        raise core_errors.ValidationError(
-            "The year cannot close while a period is still open",
-            field_errors=[{"field": "is_closed", "message": "close every period first"}],
-        )
-    retained = await read_document(engine, ACCOUNT, retained_earnings_account)
-    if (
-        str(retained.get("root_type")) != "Equity"
-        or bool(retained.get("is_group"))
-        or bool(retained.get("disabled"))
-    ):
-        raise core_errors.ValidationError(
-            "The retained-earnings account must be an enabled Equity leaf",
-            field_errors=[
-                {
-                    "field": "retained_earnings_account",
-                    "message": "must be an enabled Equity leaf",
-                }
-            ],
-        )
-    legs = await gl_service.closing_lines_for_year(
-        tx.connection, tenant_id=tenant_id, fiscal_year_id=year_id
-    )
-    closing_id: str | None = None
-    if legs:
-        offset = sum(
-            (Decimal(str(leg["credit"])) - Decimal(str(leg["debit"])) for leg in legs), Decimal(0)
-        )
-        lines: list[dict[str, object]] = [
-            {
-                "account": str(leg["account"]),
-                "debit": _fmt(leg["debit"]),
-                "credit": _fmt(leg["credit"]),
-            }
-            for leg in legs
-        ]
-        if offset > 0:
-            lines.append(
-                {
-                    "account": str(retained_earnings_account),
-                    "debit": _fmt(offset),
-                    "credit": "0",
-                }
-            )
-        elif offset < 0:
-            lines.append(
-                {
-                    "account": str(retained_earnings_account),
-                    "debit": "0",
-                    "credit": _fmt(-offset),
-                }
-            )
-        created = await create_document(
-            engine,
-            JOURNAL_ENTRY,
-            {
-                "posting_date": str(year["end_date"]),
-                "fiscal_year": str(year_id),
-                "remarks": f"Year-end closing {year.get('year_name', year_id)}",
-                "lines": lines,
-            },
-        )
-        draft_id = UUID(str(created["id"]))
-        # The flag is read-only in metadata (tenants can never set it),
-        # so the close path stamps it directly — and re-reads the
-        # version, because the platform version-bump trigger (#274)
-        # moves it on every content-changing UPDATE.
-        marked_version = await tx.connection.fetchval(
-            "UPDATE accounting.journal_entry SET is_closing_entry = true"
-            " WHERE id = $1 AND tenant_id = $2 RETURNING version",
-            draft_id,
-            tenant_id,
-        )
-        submitted = await submit_document(
-            engine, JOURNAL_ENTRY, draft_id, {"version": int(marked_version)}
-        )
-        closing_id = str(submitted["id"])
-    await tx.connection.execute(
-        "UPDATE accounting.fiscal_year"
-        " SET is_closed = true, closed_by = $3, closed_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
-        year_id,
-        tenant_id,
-        str(ctx.user_id),
-    )
-    return YearCloseResponse(fiscal_year=str(year_id), closing_entry=closing_id, is_closed=True)
 
 
 @router.post(
@@ -467,46 +357,13 @@ async def reopen_year(
     set, in which case it is cancelled (appending reversals, never
     edits) — reopening never deletes the audit trail.
     """
-    from erp_core import errors as core_errors
-
     engine = _engine(ctx, tx, registries)
-    tenant_id = UUID(ctx.tenant_id)
-    await read_document(engine, FISCAL_YEAR, year_id)
-    # Lock and re-check like the close path: concurrent reopens
-    # serialize, and a reopen racing a close sees the final state.
-    locked = await tx.connection.fetchrow(
-        "SELECT is_closed FROM accounting.fiscal_year"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        year_id,
-        tenant_id,
+    result = await gl_service.reopen_fiscal_year(
+        engine, year_id, cancel_closing_entry=cancel_closing_entry
     )
-    if locked is None:
-        raise core_errors.NotFound(f"Unknown {FISCAL_YEAR} {year_id} in this tenant")
-    # The year opens first and the closing journal unwinds after: the
-    # cancel refuses while its year is still closed (issue #59 review),
-    # so the reopen — audit-logged on the year row itself — must land
-    # before it.
-    await tx.connection.execute(
-        "UPDATE accounting.fiscal_year"
-        " SET is_closed = false, closed_by = NULL, closed_at = NULL"
-        " WHERE id = $1 AND tenant_id = $2",
-        year_id,
-        tenant_id,
+    return YearCloseResponse(
+        fiscal_year=str(result.fiscal_year), closing_entry=None, is_closed=False
     )
-    if cancel_closing_entry:
-        row = await tx.connection.fetchrow(
-            "SELECT id, version FROM accounting.journal_entry"
-            " WHERE tenant_id = $1 AND fiscal_year = $2 AND is_closing_entry"
-            " AND docstatus = 1 AND deleted_at IS NULL"
-            " ORDER BY created_at DESC LIMIT 1",
-            tenant_id,
-            year_id,
-        )
-        if row is not None:
-            await cancel_document(
-                engine, JOURNAL_ENTRY, UUID(str(row["id"])), {"version": int(row["version"])}
-            )
-    return YearCloseResponse(fiscal_year=str(year_id), closing_entry=None, is_closed=False)
 
 
 class FiscalPeriodStatus(BaseModel):
