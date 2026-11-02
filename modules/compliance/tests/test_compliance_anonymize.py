@@ -736,7 +736,13 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
 
         anonymize_module._update_personal_row = _fail_on_second  # type: ignore[assignment]
         try:
-            executed = await _execute(app, run["id"], run["confirmation"])
+            executed = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/anonymizations/execute",
+                json={"run_id": run["id"], "confirmation": run["confirmation"]},
+                expect_server_error=True,
+            )
         finally:
             anonymize_module._update_personal_row = real_update  # type: ignore[assignment]
         assert executed.status_code == 500, executed.text

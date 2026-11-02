@@ -422,8 +422,14 @@ def app_for(
 
 
 async def request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.Response:
-    """One ASGI request against the test app."""
-    transport = httpx.ASGITransport(app=app)
+    """One ASGI request against the test app.
+
+    App exceptions propagate (like the repo's other suites) so handler
+    bugs fail loudly; pass ``expect_server_error=True`` for the rare
+    test that asserts the production 500 response itself.
+    """
+    raise_app = not kwargs.pop("expect_server_error", False)
+    transport = httpx.ASGITransport(app=app, raise_app_exceptions=raise_app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
         return await client.request(method, path, **kwargs)
 
