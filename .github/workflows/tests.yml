@@ -460,14 +460,19 @@ jobs:
           done
       # Pytest pilot flows already run in the db job (all of
       # apps/api/tests -m db); the pilot job owns only the live e2e.
-      - run: pnpm --filter @justerp/web exec playwright install \
-          --with-deps chromium
+      - run: |
+          pnpm --filter @justerp/web exec playwright install \
+            --with-deps chromium
       # Stack URLs, keys, JWT settings and the pilot password arrive via
       # $GITHUB_ENV from the export step above (keys masked, never logged).
       # Web/API ports come from playwright.live.config.ts defaults.
+      # The throwaway CI runner has no shared dev stack, so the pilot
+      # seed guard is explicitly allowed (it refuses :54321/:54322
+      # otherwise to protect a developer's shared database).
       - name: pilot live Playwright (real API, database and UI, no mocks)
         env:
           CI: "true"
+          PILOT_ALLOW_SHARED_STACK: "1"
         run: pnpm test:e2e:live
       # v4.6.2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
