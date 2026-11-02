@@ -995,6 +995,9 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
             anonymize_module._update_personal_row = real_update  # type: ignore[assignment]
         assert executed.status_code == 500, executed.text
         assert (await _person(admin, person_id))["email"] == "fail@example.com"
+        # The child row was rewritten first, then rolled back with the rest.
+        line_ssn = await admin.fetchval("SELECT ssn FROM t71.line WHERE parent_id = $1", person_id)
+        assert line_ssn == "555-66-7777"
         assert (
             await admin.fetchval(
                 "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1",
