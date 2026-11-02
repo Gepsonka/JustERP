@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(48);
+select plan(49);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
