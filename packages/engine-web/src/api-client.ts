@@ -111,6 +111,19 @@ export interface RequestOptions {
   signal?: AbortSignal;
 }
 
+/**
+ * One idempotency key per user-confirmed action (issue #272): the
+ * caller keeps the same key across retries of one attempt so a replay
+ * after a network failure replays instead of double-submitting.
+ */
+export function newIdempotencyKey(): string {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `action-${Date.now()}-${Math.floor(Math.random() * 1_000_000_000)}`;
+  }
+}
+
 /** Query string for the member directory (search, filters, paging). */
 function userListQuery(options?: UserListOptions): string {
   const params = new URLSearchParams();
@@ -503,7 +516,13 @@ export function createApiClient(opts: ApiClientOptions) {
           : errorMessage(body, `Request failed: ${res.status}`);
       throw new ApiError(400, message, { fieldErrors });
     }
-    if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+    if (!res.ok) {
+      // 422, 5xx and friends: surface the server title so the form can
+      // show it (issue #272); only a real network failure (no response)
+      // gets the retry treatment.
+      const body = await parseBody(res);
+      throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
+    }
     return (await parseBody(res)) as T;
   }
 
@@ -961,18 +980,25 @@ export function createApiClient(opts: ApiClientOptions) {
     /**
      * Run a lifecycle or workflow action (`POST .../actions/{action}`,
      * issues #23 and #44). Carries the optimistic-lock `version` and,
-     * for transitions with `require_comment`, a `comment`.
+     * for transitions with `require_comment`, a `comment`. The optional
+     * `idempotencyKey` goes out as `Idempotency-Key` so a network retry
+     * replays instead of double-submitting (issue #272); callers keep
+     * the same key across retries of one user-confirmed action.
      */
     runTransition: <T = Document>(
       entity: string,
       id: string,
       action: string,
       payload: { version: number; comment?: string },
+      options?: { idempotencyKey?: string },
     ): Promise<T> => {
       const encodedAction = encodeURIComponent(action);
       return request<T>(`/api/v1/resource/${entity}/${id}/actions/${encodedAction}`, {
         method: "POST",
         body: JSON.stringify(payload),
+        ...(options?.idempotencyKey !== undefined
+          ? { headers: { "Idempotency-Key": options.idempotencyKey } }
+          : {}),
       });
     },
 

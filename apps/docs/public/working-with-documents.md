@@ -112,12 +112,38 @@ panel toggle; your choice is remembered):
 
 ## Draft, submit, cancel, amend
 
-Some document types in an ERP move through a lifecycle (draft → submitted
-→ cancelled, with amendments creating a corrected copy). None of the record
-types shipped in this build use that lifecycle yet — Customers and
-Companies are saved directly and stay editable. Lifecycle actions will be
-documented here when the first submittable document type ships; see
-[What is not available yet](not-available-yet.md).
+Some document types move through a lifecycle: a **Draft** is editable,
+**Submit** posts it (it becomes read-only except for fields the document
+type explicitly leaves editable), **Cancel** reverses a submitted
+document, and **Amend** creates a corrected draft copy of a cancelled
+document. Customers and Companies save directly and stay editable; order,
+delivery and receipt style documents use the lifecycle.
+
+- **State badge.** The form header shows the document state — _Draft_,
+  _Submitted_ or _Cancelled_ — next to any approval-flow stage. The
+  badge refreshes with every action, so it never goes stale. (An
+  "amended from" link back to the cancelled original is planned.)
+- **Submit.** The primary action on a saved draft, shown only when the
+  document's metadata grants you the submit right. A confirmation dialog
+  states what submitting will post; unsaved changes are saved first as
+  one explicit step. While the form has validation errors, Submit stays
+  disabled with the reason.
+- **Cancel.** Offered on submitted documents with the cancel right,
+  behind a destructive confirmation. A reason is optional and is stored
+  as a comment with the record.
+- **Amend.** Offered on cancelled documents with the create right; it
+  creates the amended draft and opens it. The cancelled original stays
+  read-only.
+- **Read-only presentation.** Submitted and cancelled documents render
+  read-only except the fields the document type allows to change after
+  submit. The server re-checks every action, so anything the metadata
+  cannot promise (record rules, shares) is refused with a message when
+  clicked instead of showing.
+- **Conflicts.** If someone else changed the record first, the action
+  changes nothing and the banner **This record was changed by someone
+  else.** appears — reload, then try again. A failed network request
+  keeps your edits and offers **Retry** with the same action, so it
+  replays instead of duplicating.
 
 ## Approval workflows
 

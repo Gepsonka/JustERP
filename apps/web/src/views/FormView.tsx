@@ -1,28 +1,20 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ComponentType, JSX } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { Link, useSearchParams } from "react-router-dom";
+import { Controller, FormProvider, useFormContext, type UseFormReturn } from "react-hook-form";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
-  ApiError,
-  availableTransitions,
-  buildZodSchema,
-  canEditInState,
   fieldLabel,
-  lockedFieldsForState,
   recordTitle,
   shouldShowField,
   Slot,
   stateStyleTone,
-  useSessionStore,
-  useUiStore,
+  useI18n,
   useWidget,
   type AttachmentItem,
   type Document,
   type EntityMeta,
   type FieldDef,
-  type FieldValidationError,
   type LayoutNode,
   type WidgetProps,
   type WorkflowTransition,
@@ -65,7 +57,6 @@ import {
   Textarea,
   type StatusTone,
 } from "@justerp/ui";
-import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "../app/api.js";
 import {
   useDocument,
@@ -76,6 +67,13 @@ import {
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
+import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
+import {
+  docStatusOf,
+  documentValues,
+  useDocumentActions,
+  type DocLifecycleStatus,
+} from "./useDocumentActions.js";
 import { reportError } from "../app/reportError.js";
 import { ShareDialog } from "../access/ShareDialog.js";
 import { useShareRight } from "../access/useAccess.js";
@@ -207,48 +205,6 @@ function blankValues(meta: EntityMeta): Record<string, unknown> {
   return values;
 }
 
-/** Form values from a saved document (missing fields become `null`). */
-function documentValues(meta: EntityMeta, doc: Document): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  for (const field of meta.fields) {
-    if (!isEditable(field)) continue;
-    const value: unknown = doc[field.name];
-    values[field.name] = value === undefined ? (field.default ?? null) : value;
-  }
-  return values;
-}
-
-/**
- * Only editable fields travel over the wire; unknown keys never do.
- * Unset fields are omitted, not sent as `null`: the resource API rejects
- * explicit `null` for plain columns on create (400), while PATCH already
- * strips `null`s server-side — so omission behaves identically there.
- *
- * Attachment widgets hold stored references (`AttachmentRef`), but the API
- * speaks id lists: `attachment` fields submit `string[]`, `image` fields
- * one id (or nothing when cleared).
- */
-function submitPayload(meta: EntityMeta, values: Record<string, unknown>): Record<string, unknown> {
-  const payload: Record<string, unknown> = {};
-  for (const field of meta.fields) {
-    if (!isEditable(field)) continue;
-    const value: unknown = values[field.name];
-    if (value === null || value === undefined) continue;
-    if (field.type === "attachment") {
-      const ids = storedIds(value);
-      if (ids.length > 0) payload[field.name] = ids;
-      continue;
-    }
-    if (field.type === "image") {
-      const ids = storedIds(value);
-      if (ids.length > 0) payload[field.name] = ids[0];
-      continue;
-    }
-    payload[field.name] = value;
-  }
-  return payload;
-}
-
 /**
  * Metadata-driven form: the compiled form layout tree (or a synthesized
  * one-section layout) renders through the widget registry, validated by a
@@ -371,14 +327,22 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
     workflowState !== null && meta.workflow !== undefined && meta.workflow !== null
       ? stateStyleTone(workflowStyle)
       : toneForStatus(statusValue ?? "");
+  // Document lifecycle (issue 272): engine-managed `docstatus` and the
+  // submittable flag from metadata. New documents and settings forms
+  // carry no lifecycle state. The key pins the document, not the
+  // version: the document hook adopts moved versions without remounting,
+  // so announcements and retries survive refetches.
+  const docstatus = settings ? null : docStatusOf(doc);
+  const isSubmittable = settings ? false : meta.is_submittable === true;
 
   return (
     <FormBody
-      key={`${entity}:${settings ? "settings" : (documentId ?? "new")}:${version ?? 0}`}
+      key={`${entity}:${settings ? "settings" : (documentId ?? "new")}`}
       entity={entity}
       meta={meta}
       layout={layout}
       initial={initial}
+      doc={doc}
       title={title}
       docName={docName}
       version={version}
@@ -387,6 +351,8 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       statusValue={workflowState ?? statusValue}
       statusTone={statusTone}
       workflowState={settings ? null : workflowState}
+      docstatus={docstatus}
+      isSubmittable={isSubmittable}
       reloadDocument={
         settings
           ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
@@ -401,6 +367,8 @@ interface FormBodyProps {
   meta: EntityMeta;
   layout: LayoutNode[];
   initial: Record<string, unknown>;
+  /** Fresh document for version sync (adopted when the cache moves). */
+  doc: Document | undefined;
   /** Record title for an existing document, null for a new one. */
   title: string | null;
   /**
@@ -423,6 +391,10 @@ interface FormBodyProps {
   statusTone?: StatusTone;
   /** Current workflow state for transitions and locks, null when none. */
   workflowState?: string | null;
+  /** Engine-managed lifecycle state (§11), null for new/settings docs. */
+  docstatus?: DocLifecycleStatus | null;
+  /** True when the entity moves through Draft → Submitted → Cancelled. */
+  isSubmittable?: boolean;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -527,31 +499,12 @@ function TransitionBar({
   );
 }
 
-/**
- * Map server field errors onto the form. Returns messages for fields that do
- * not exist in the metadata so the caller can surface them as a form error.
- */
-function applyFieldErrors(
-  meta: EntityMeta,
-  fieldErrors: FieldValidationError[],
-  setError: (field: string, error: { type: "server"; message: string }) => void,
-): string[] {
-  const stray: string[] = [];
-  for (const item of fieldErrors) {
-    if (meta.fields.some((field) => field.name === item.field)) {
-      setError(item.field, { type: "server", message: item.message });
-    } else {
-      stray.push(`${item.field}: ${item.message}`);
-    }
-  }
-  return stray;
-}
-
 function FormBody({
   entity,
   meta,
   layout,
   initial,
+  doc,
   title,
   docName,
   version,
@@ -560,97 +513,68 @@ function FormBody({
   statusValue,
   statusTone,
   workflowState = null,
+  docstatus = null,
+  isSubmittable = false,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
-  const navigate = useNavigate();
-  const pushToast = useUiStore((state) => state.pushToast);
-  const [serverError, setServerError] = useState<string | null>(null);
-  const [conflict, setConflict] = useState(false);
-  const [currentVersion, setCurrentVersion] = useState<number | null>(version);
-  const [transitioning, setTransitioning] = useState(false);
+  const { t } = useI18n();
+  const actions = useDocumentActions({
+    entity,
+    meta,
+    initial,
+    doc,
+    docName,
+    version,
+    documentId,
+    settingsMode,
+    workflowState,
+    docstatus,
+    isSubmittable,
+    reloadDocument,
+  });
+  const {
+    form,
+    handleSubmit,
+    reset,
+    isDirty,
+    isSubmitting,
+    errors,
+    serverError,
+    conflict,
+    currentVersion,
+    transitioning,
+    lifecycleStatus,
+    announcement,
+    retryAction,
+    userId,
+    transitions,
+    lock,
+    stateEditable,
+    canSubmit,
+    canCancel,
+    canAmend,
+    onTransition,
+    onLifecycleAction,
+    onSubmit,
+    onReload,
+  } = actions;
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
   // fall back to open so the page keeps working without localStorage.
-  const userId = useSessionStore((state) => state.userId);
-  const roles = useSessionStore((state) => state.roles ?? []);
+  // This state lives beside the document hook (not in it): the hook
+  // owns action state, this owns panel chrome.
   const [activityOpen, setActivityOpen] = useState(() => readActivityOpen(userId));
   const showActivity = documentId !== null;
-  // Workflow framing (§16): transitions the caller may take now plus the
-  // field locks of the current state. The server re-checks everything —
-  // this only decides which buttons and locks the form shows.
-  const workflow = settingsMode ? null : (meta.workflow ?? null);
-  const docForConditions = useMemo(
-    () => ({ ...initial, workflow_state: workflowState }),
-    [initial, workflowState],
-  );
-  const transitions = useMemo(
-    () =>
-      workflow === null || documentId === null
-        ? []
-        : availableTransitions(workflow, workflowState ?? undefined, docForConditions, roles),
-    [workflow, documentId, workflowState, docForConditions, roles],
-  );
-  const lock = useMemo<WorkflowLock>(() => {
-    if (workflow === null || documentId === null)
-      return { lockedFields: new Set(), lockReason: null };
-    const locked = new Set(lockedFieldsForState(workflow, workflowState ?? undefined));
-    return {
-      lockedFields: locked,
-      lockReason:
-        locked.size > 0 && workflowState !== null ? `Read-only in ${workflowState}.` : null,
-    };
-  }, [workflow, documentId, workflowState]);
-  const stateEditable = useMemo(
-    () =>
-      workflow === null ||
-      documentId === null ||
-      canEditInState(workflow, workflowState ?? undefined, roles),
-    [workflow, documentId, workflowState, roles],
-  );
-
-  async function onTransition(action: string, comment?: string): Promise<void> {
-    if (documentId === null || currentVersion === null) return;
-    setTransitioning(true);
-    setServerError(null);
-    try {
-      const saved = await getApi().runTransition(entity, documentId, action, {
-        version: currentVersion,
-        ...(comment !== undefined ? { comment } : {}),
-      });
-      const nextVersion: unknown = saved["version"];
-      setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
-      reset(documentValues(meta, saved));
-      clearLinkLabelCache();
-      pushToast({ title: `${action} done`, variant: "success" });
-      await reloadDocument();
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 409) {
-        setConflict(true);
-        return;
-      }
-      setServerError(caught instanceof Error ? caught.message : "Transition failed.");
-    } finally {
-      setTransitioning(false);
-    }
-  }
-
+  const showLifecycle =
+    isSubmittable &&
+    documentId !== null &&
+    lifecycleStatus !== null &&
+    (lifecycleStatus === 0 ? canSubmit : lifecycleStatus === 1 ? canCancel : canAmend);
   function toggleActivity(): void {
     const next = !activityOpen;
     setActivityOpen(next);
     writeActivityOpen(userId, next);
   }
-  const schema = useMemo(() => buildZodSchema(meta), [meta]);
-
-  const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(schema),
-    defaultValues: initial,
-  });
-  const {
-    handleSubmit,
-    setError,
-    reset,
-    formState: { isDirty, isSubmitting },
-  } = form;
   // Attachment fields resolve stored ids to widget references (§20): the
   // read embeds `files: [ids]`, but the widget renders references with
   // download URLs. Hydration swaps raw ids in place without dirtying the
@@ -714,84 +638,17 @@ function FormBody({
     };
   }, [entity, documentId, currentVersion, hydrateNonce, meta, settingsMode, form]);
 
-  async function onSubmit(values: Record<string, unknown>): Promise<void> {
-    setServerError(null);
-    setConflict(false);
-    const payload = submitPayload(meta, values);
-    try {
-      if (!settingsMode && documentId === null) {
-        const created = await getApi().createDocument(entity, payload);
-        pushToast({ title: "Saved", variant: "success" });
-        const id: unknown = created["id"];
-        if (typeof id === "string" && id !== "") {
-          navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
-        }
-        return;
-      }
-      if (currentVersion === null) {
-        setServerError("This record has no version — reload and try again.");
-        return;
-      }
-      const saved = settingsMode
-        ? await getApi().patchSettings(entity, { ...payload, version: currentVersion })
-        : await getApi().updateDocument(entity, documentId as string, {
-            ...payload,
-            version: currentVersion,
-          });
-      const nextVersion: unknown = saved["version"];
-      setCurrentVersion(typeof nextVersion === "number" ? nextVersion : currentVersion);
-      reset(values);
-      // This record's title may have changed: drop cached link labels so
-      // triggers pointing at it refetch instead of showing the old name.
-      clearLinkLabelCache();
-      pushToast({ title: "Saved", variant: "success" });
-    } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 400) {
-        const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-        if (stray.length > 0 || caught.fieldErrors.length === 0) {
-          setServerError([caught.message, ...stray].join(" "));
-        }
-        return;
-      }
-      if (caught instanceof ApiError && caught.status === 409) {
-        // A duplicate carries field errors (details.field); only a version
-        // conflict shows the "changed by someone else" banner.
-        if (caught.fieldErrors.length > 0) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
-          return;
-        }
-        setConflict(true);
-        return;
-      }
-      setServerError(caught instanceof Error ? caught.message : "Save failed.");
-    }
-  }
-
-  async function onReload(): Promise<void> {
-    setConflict(false);
-    setServerError(null);
-    // Refetch may resolve with a reference-equal cache snapshot, which would
-    // not retrigger the reset effect — reset explicitly from fresh data.
-    const { data } = await reloadDocument();
-    if (data !== undefined) {
-      reset(documentValues(meta, data));
-      const nextVersion: unknown = data["version"];
-      setCurrentVersion(typeof nextVersion === "number" ? nextVersion : null);
-      // A reload resets attachment fields to raw ids; rehydrate them.
-      setHydrateNonce((nonce) => nonce + 1);
-    }
-  }
-
   return (
     <section aria-label={meta.label} className="mx-auto w-full max-w-7xl">
       {/* No fixed height anywhere here: the title row wraps onto multiple
           lines and the actions row wraps underneath when space runs short,
           so a long title can never overlap the first card (320–1920px). */}
       <div className="mb-1 flex flex-col gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div
+          id="form-document-status"
+          tabIndex={-1}
+          className="flex min-w-0 flex-wrap items-center gap-2 focus:outline-none"
+        >
           {settingsMode ? null : (
             <Link
               to={`/app/${entity}`}
@@ -813,6 +670,9 @@ function FormBody({
               {docName ?? documentId}
             </code>
           )}
+          {/* Document lifecycle (§11): the engine-managed state badge.
+              The workflow state keeps its own badge next to it. */}
+          {isSubmittable && lifecycleStatus !== null && <DocStatusBadge status={lifecycleStatus} />}
           {statusValue !== null && (
             <StatusBadge
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
@@ -843,12 +703,27 @@ function FormBody({
             </Button>
             <Button
               type="button"
-              disabled={isSubmitting || !stateEditable}
+              disabled={isSubmitting || !stateEditable || transitioning}
               title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
-              onClick={() => void handleSubmit((values) => onSubmit(values))()}
+              onClick={() => void handleSubmit(onSubmit)()}
             >
               {isSubmitting ? "Saving…" : "Save"}
             </Button>
+            {/* Document lifecycle (§11): Submit / Cancel / Amend for
+                saved drafts of submittable entities, gated on the
+                caller rights from entity metadata. Workflow transitions
+                render next to them with the same error handling. */}
+            {showLifecycle && lifecycleStatus !== null && documentId !== null && (
+              <LifecycleButtons
+                docName={docName}
+                documentId={documentId}
+                docstatus={lifecycleStatus}
+                isDirty={isDirty}
+                hasValidationErrors={Object.keys(errors).length > 0}
+                busy={transitioning || isSubmitting}
+                onAction={(action, options) => void onLifecycleAction(action, options)}
+              />
+            )}
             {transitions.length > 0 && (
               <TransitionBar
                 transitions={transitions}
@@ -897,7 +772,7 @@ function FormBody({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => void onReload()}
+            onClick={() => void onReload().then(() => setHydrateNonce((nonce) => nonce + 1))}
             className="mt-2"
           >
             Reload
@@ -905,10 +780,22 @@ function FormBody({
         </div>
       )}
       {serverError !== null && (
-        <p role="alert" className="mb-3 text-sm text-destructive">
-          {serverError}
-        </p>
+        <div
+          role="alert"
+          className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive"
+        >
+          <p className="min-w-0 flex-1 basis-48">{serverError}</p>
+          {retryAction !== null && (
+            <Button type="button" variant="outline" size="sm" onClick={() => void retryAction()}>
+              {t("form.lifecycle.retry")}
+            </Button>
+          )}
+        </div>
       )}
+      {/* Action results are announced to assistive tech (issue 272). */}
+      <p aria-live="polite" role="status" data-testid="lifecycle-announcement" className="sr-only">
+        {announcement}
+      </p>
       {/* Single mount: stacks below the form on narrow screens, sits beside
           it on wide ones. A duplicate mount would double the landmarks for
           assistive tech, so the layout switches with flex direction. */}
@@ -916,7 +803,7 @@ function FormBody({
         <div className="min-w-0 flex-1">
           <FormProvider {...form}>
             <form
-              onSubmit={(event) => void handleSubmit((values) => onSubmit(values))(event)}
+              onSubmit={(event) => void handleSubmit(onSubmit)(event)}
               className="flex flex-col gap-4"
               noValidate
             >
@@ -991,7 +878,7 @@ function FormBody({
   );
 }
 
-type FormHandle = ReturnType<typeof useForm<Record<string, unknown>>>;
+type FormHandle = UseFormReturn<Record<string, unknown>>;
 
 interface FormNodesProps {
   entity: string;

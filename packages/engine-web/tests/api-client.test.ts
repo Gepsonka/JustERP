@@ -486,3 +486,59 @@ describe("user management endpoints (issue 215)", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 });
+
+describe("lifecycle actions (issue #272)", () => {
+  it("sends the version with an Idempotency-Key header", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ id: "1", version: 3, docstatus: 1 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const saved = await api.runTransition(
+      "sales.SalesOrder",
+      "1",
+      "submit",
+      { version: 2 },
+      { idempotencyKey: "op-1" },
+    );
+
+    expect(saved).toMatchObject({ version: 3 });
+    const [path, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(path).toBe("/api/v1/resource/sales.SalesOrder/1/actions/submit");
+    expect(init.body).toBe(JSON.stringify({ version: 2 }));
+    expect((init.headers as Record<string, string>)["Idempotency-Key"]).toBe("op-1");
+  });
+
+  it("omits the Idempotency-Key header when the caller passes none", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ id: "1", version: 3, docstatus: 1 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await api.runTransition("sales.SalesOrder", "1", "submit", { version: 2 });
+
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.headers as Record<string, string>).not.toHaveProperty("Idempotency-Key");
+  });
+
+  it("mints a unique key per call", async () => {
+    const { newIdempotencyKey } = await import("../src/api-client.js");
+    const seen = new Set([newIdempotencyKey(), newIdempotencyKey(), newIdempotencyKey()]);
+    expect(seen.size).toBe(3);
+    for (const key of seen) expect(key.length).toBeGreaterThan(0);
+  });
+});
+
+describe("server error messages (issue #272)", () => {
+  it("surfaces the server title for unexpected statuses", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ title: "hook exploded" }, { status: 500 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api.runTransition("sales.SalesOrder", "1", "submit", { version: 2 }).then(
+      () => null,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(500);
+    expect((error as ApiError).message).toBe("hook exploded");
+  });
+});
