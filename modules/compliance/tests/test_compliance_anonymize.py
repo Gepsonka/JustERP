@@ -378,6 +378,41 @@ async def test_scrub_clears_history_of_previously_cleared_rows(seed: dict[str, A
         await admin.close()
 
 
+async def test_tenant_b_document_executes_in_isolation(seed: dict[str, Any]) -> None:
+    """Tenant B's real document anonymizes without touching tenant A.
+
+    The pgTAP tenant-B check pins the trigger window; this pins the
+    whole path with real tenant ids: B previews and executes B's own
+    row while A's identical row keeps its values and its history.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        tenant_b = seed["tenant_b"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-TA", "same@example.com", "+31-6-930"
+        )
+        b_id = await _insert_person(
+            admin, tenant_b["tenant_id"], "PRS-TB", "same@example.com", "+31-6-931"
+        )
+        app_b = app_for(tenant_b, FakeS3())
+        _, run = await _preview(
+            app_b, {"kind": "document", "entity": "t71.Person", "document_id": str(b_id)}
+        )
+        executed = await _execute(app_b, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        after_b = await _person(admin, b_id)
+        assert after_b["email"] is None and after_b["phone"] is None
+        for text in await _audit_texts(admin, b_id):
+            assert "same@example.com" not in text
+        kept = await admin.fetchrow(
+            "SELECT email, phone FROM t71.person WHERE tenant_id = $1", tenant_a["tenant_id"]
+        )
+        assert dict(kept) == {"email": "same@example.com", "phone": "+31-6-930"}
+    finally:
+        await admin.close()
+
+
 async def test_entity_scope_counts_and_non_personal_stays(seed: dict[str, Any]) -> None:
     """A filtered set of one entity: counts match, ledger-like columns stay."""
     admin = await _admin()
@@ -760,6 +795,146 @@ async def test_required_unique_fields_get_random_markers(seed: dict[str, Any]) -
         assert all(marker and marker != "[redacted]" for marker in markers)
         assert len(set(markers)) == 2
         assert first is not None and second is not None
+    finally:
+        await admin.close()
+
+
+async def _assert_pool_window_shut(
+    admin: asyncpg.Connection, tenant_id: UUID, doc_id: UUID
+) -> None:
+    """Every engine-pool connection sees an empty anonymization window.
+
+    Drains the pool so the check hits the very connections the API
+    requests just used (a session-level leak would poison one of them):
+    the setting reads empty everywhere, and a plain UPDATE of a
+    submitted personal column is rejected -- which only holds when the
+    window is really shut.
+    """
+    from erp_core.db import get_pool
+
+    pool = await get_pool()
+    conns = [await pool.acquire() for _ in range(pool.get_max_size())]
+    try:
+        for conn in conns:
+            async with conn.transaction():
+                await conn.execute(
+                    "SELECT set_config('app.tenant_id', $1, true)", str(tenant_id)
+                )
+                leaked = await conn.fetchval(
+                    "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
+                )
+                assert leaked is None, "anonymization setting leaked into a pooled session"
+                with pytest.raises(asyncpg.RaiseException) as exc_info:
+                    await conn.execute(
+                        "UPDATE t71.person SET email = 'leak@example.com' WHERE id = $1", doc_id
+                    )
+                assert exc_info.value.sqlstate == "P0001"
+    finally:
+        for conn in conns:
+            await pool.release(conn)
+
+
+async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, Any]) -> None:
+    """The GUC window never escapes the request, success or failure.
+
+    After a successful execute and after a failed one, the pooled
+    connections the API used read an empty setting and reject a plain
+    UPDATE: a session-level leak (or a reset skipped on an aborted
+    transaction) would let the UPDATE through on the poisoned session.
+    """
+    import erp_compliance.anonymize as anonymize_module
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        ok_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-NL1", "nl1@example.com", "+31-6-910",
+            submitted=True,
+        )
+        fail_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-NL2", "nl2@example.com", "+31-6-911",
+            submitted=True,
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(ok_id)}
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        await _assert_pool_window_shut(admin, tenant_a["tenant_id"], ok_id)
+        real_update = anonymize_module._update_personal_row
+
+        async def _boom(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("injected leak-probe failure")
+
+        anonymize_module._update_personal_row = _boom  # type: ignore[assignment]
+        try:
+            _, run2 = await _preview(
+                app,
+                {"kind": "document", "entity": "t71.Person", "document_id": str(fail_id)},
+            )
+            failed = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/anonymizations/execute",
+                json={"run_id": run2["id"], "confirmation": run2["confirmation"]},
+                expect_server_error=True,
+            )
+            assert failed.status_code == 500, failed.text
+        finally:
+            anonymize_module._update_personal_row = real_update  # type: ignore[assignment]
+        await _assert_pool_window_shut(admin, tenant_a["tenant_id"], fail_id)
+    finally:
+        await admin.close()
+
+
+async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) -> None:
+    """The diff grant's second gate, exercised as the engine role.
+
+    Without the anonymization setting every ``change_log`` UPDATE is
+    rejected; with it, touching anything but ``diff`` is rejected while
+    a ``diff`` rewrite succeeds. Neutering the guard (or either of its
+    checks) lets a forbidden write through and fails this test.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-GR", "guard@example.com", "+31-6-912"
+        )
+        async with admin.transaction():
+            # Everything below rolls back: the fixture stays pristine.
+            await admin.execute("SET ROLE erp_engine")
+            await admin.execute(
+                "SELECT set_config('app.tenant_id', $1, true)", str(tenant_a["tenant_id"])
+            )
+            row = await admin.fetchrow(
+                "SELECT id, action FROM audit.change_log WHERE tenant_id = $1 LIMIT 1",
+                tenant_a["tenant_id"],
+            )
+            assert row is not None
+            with pytest.raises(asyncpg.RaiseException) as no_setting:
+                await admin.execute(
+                    "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
+                )
+            assert no_setting.value.sqlstate == "P0001"
+            await admin.execute("SELECT set_config('app.anonymize_entity', 't71.Person', true)")
+            other_action = "delete" if row["action"] != "delete" else "insert"
+            with pytest.raises(asyncpg.RaiseException) as actor_write:
+                await admin.execute(
+                    "UPDATE audit.change_log SET actor = $2 WHERE id = $1",
+                    row["id"],
+                    uuid.uuid4(),
+                )
+            assert actor_write.value.sqlstate == "P0001"
+            with pytest.raises(asyncpg.RaiseException) as action_write:
+                await admin.execute(
+                    "UPDATE audit.change_log SET action = $2 WHERE id = $1", row["id"], other_action
+                )
+            assert action_write.value.sqlstate == "P0001"
+            await admin.execute(
+                "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
+            )
     finally:
         await admin.close()
 

@@ -15,7 +15,7 @@
 -- same exception for child rows of submitted parents.
 -- Run with `supabase test db`.
 begin;
-select plan(29);
+select plan(28);
 
 -- Catalog: the flag the trigger, the sync and the compiler read.
 select has_column('meta', 'field', 'personal_data',
@@ -168,12 +168,19 @@ select throws_ok(
   $$update t44.ledgerentry set amount = 0 where name = 'LED-1'$$,
   'P0001', null, 'anonymization: ledger entries stay append-only under the setting');
 
--- The other tenant's rows are untouched by this tenant's setting (RLS).
--- (Read back under tenant B: tenant A's session cannot see the row at all.)
+-- The other tenant's rows are untouched by this tenant's setting, and
+-- tenant B's own window updates tenant B's row (a read-only check would
+-- pass even with the tenant isolation policy dropped).
 select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000045', true);
 select is(
   (select email from t44.doc where name = 'DOC-44-B'), 'bob@example.com',
   'anonymization: other tenant rows are untouched');
+select set_config('app.anonymize_entity', 't44.Doc', true);
+update t44.doc set email = '[redacted-b]' where name = 'DOC-44-B';
+select is(
+  (select email from t44.doc where name = 'DOC-44-B'), '[redacted-b]',
+  'anonymization: tenant B row updates under its own window');
+select set_config('app.anonymize_entity', '', true);
 select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
 
 -- A setting naming another entity, or a lifecycle transition alongside the
@@ -224,18 +231,8 @@ reset role;
 -- reset discipline (every set pairs with a reset; a fresh window rejects).
 select set_config('app.anonymize_entity', '', true);
 
--- The setting never leaks into the next transaction: a fresh session sees
--- it empty, and a plain write is rejected again.
-select is(
-  nullif(current_setting('app.anonymize_entity', true), ''),
-  null,
-  'anonymization setting does not leak across transactions');
-set local role erp_engine;
-select set_config('app.tenant_id', '00000000-0000-0000-0000-000000000044', true);
-select throws_ok(
-  $$update t44.doc set phone = '[redacted-2]' where name = 'DOC-44-1'$$,
-  'P0001', null, 'leaked window stays shut: plain write rejected in a new transaction');
-reset role;
-
+-- Cross-transaction leak freedom is proven in pytest (a single pgTAP
+-- file is one transaction: clearing the setting here and reading it
+-- back empty would prove nothing).
 select * from finish();
 rollback;

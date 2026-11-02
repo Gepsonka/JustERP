@@ -11,6 +11,7 @@ and ``t71`` are enabled per tenant (strict enablement reads
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -395,6 +396,13 @@ async def _close_engine_pool() -> AsyncIterator[None]:
     from erp_compliance.common import close_side_pool
 
     await close_side_pool()
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _test_deadline() -> AsyncIterator[None]:
+    """Bound every test: a lock-wait regression fails instead of hanging."""
+    async with asyncio.timeout(300):
+        yield
 
 
 def _ctx_for(member: dict[str, Any], roles: tuple[str, ...] = ("Tenant Admin",)) -> RequestContext:

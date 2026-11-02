@@ -389,15 +389,24 @@ async def test_module_less_tenant_export_works(seed: dict[str, Any]) -> None:
 
 
 async def test_requester_isolation(seed: dict[str, Any]) -> None:
-    """One admin cannot see a colleague's exports or runs."""
+    """One admin cannot see a colleague's exports or runs.
+
+    The job below is already finished: a colleague's download must read
+    as missing (404) without touching the file or the download counter,
+    so deleting the ``requested_by`` check fails this test.
+    """
     admin = await _admin()
     try:
         tenant_a = seed["tenant_a"]
         await _insert_person(admin, tenant_a["tenant_id"], "PRS-RI", "ri@example.com", "+31-6-873")
-        app_a = app_for(tenant_a, FakeS3())
+        fake_a = FakeS3()
+        app_a = app_for(tenant_a, fake_a)
         created = await request(app_a, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
         assert created.status_code == 201, created.text
         job_id = created.json()["id"]
+        ran = await request(app_a, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
+        assert ran.status_code == 200, ran.text
+        key = ran.json()["manifest"]["file"]
         _, run = await _preview(app_a, {"kind": "entity", "entity": "t71.Person"})
         run_id = run["id"]
         other = await _add_user(admin, tenant_a["tenant_id"], "a-second-admin", "Tenant Admin")
@@ -407,7 +416,6 @@ async def test_requester_isolation(seed: dict[str, Any]) -> None:
             ("GET", "/api/v1/compliance/exports/" + job_id),
             ("POST", "/api/v1/compliance/exports/" + job_id + "/run"),
             ("POST", "/api/v1/compliance/exports/" + job_id + "/cancel"),
-            ("GET", "/api/v1/compliance/exports/" + job_id + "/download"),
             ("DELETE", "/api/v1/compliance/exports/" + job_id),
             ("GET", "/api/v1/compliance/anonymizations/" + run_id),
             ("POST", "/api/v1/compliance/anonymizations/" + run_id + "/cancel"),
@@ -415,6 +423,14 @@ async def test_requester_isolation(seed: dict[str, Any]) -> None:
             response = await request(app_b, method, path)
             assert response.status_code == 404, (method, path, response.text)
         assert (await request(app_b, "GET", "/api/v1/compliance/anonymizations")).json() == []
+        # The finished job is the sharp case: the colleague's download
+        # 404s before the claim, so the file and the counter are intact.
+        denied = await request(app_b, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+        assert denied.status_code == 404, denied.text
+        assert key in fake_a.objects, "a colleague's probe must not consume the file"
+        status = await request(app_a, "GET", "/api/v1/compliance/exports/" + job_id)
+        assert status.json()["status"] == "done", status.text
+        assert status.json()["download_count"] == 0, status.text
     finally:
         await admin.close()
 
