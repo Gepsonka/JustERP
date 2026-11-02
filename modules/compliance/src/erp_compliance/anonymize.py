@@ -42,7 +42,6 @@ import re
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
-from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
@@ -599,7 +598,6 @@ async def execute_run(
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
-    user_id = engine.user_id
     try:
         run = await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
     except compliance_tables.RunNotFound as exc:
@@ -655,6 +653,36 @@ async def execute_run(
 
     result_entities: dict[str, Any] = {}
     affected: dict[str, list[UUID]] = {}
+    total_rows = 0
+    try:
+        total_rows = await _execute_resolved(
+            engine, run_id, resolved, scope, result_entities, affected
+        )
+    except (AnonymizationCancelled, errors.DomainError):
+        raise
+    except Exception as exc:
+        # Terminal failure state only (no audit rows): the main
+        # transaction rolls back, so the log never claims erasures that
+        # did not happen; the side-channel status lets operators see it.
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
+        raise
+    return await _finish_run(
+        engine, run_id, scope, result_entities, total_rows, affected, s3=s3, s3_settings=s3_settings
+    )
+
+
+async def _execute_resolved(
+    engine: Any,
+    run_id: UUID,
+    resolved: dict[str, list[UUID]],
+    scope: dict[str, Any],
+    result_entities: dict[str, Any],
+    affected: dict[str, list[UUID]],
+) -> int:
+    """Replace every personal value in the resolved id sets (one savepoint each)."""
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
+    user_id = engine.user_id
     total_rows = 0
     for entity_key in sorted(resolved):
         if await common.cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
@@ -734,6 +762,23 @@ async def execute_run(
             "audit_rows_scrubbed": scrubbed,
         }
         total_rows += rows_done
+    return total_rows
+
+
+async def _finish_run(
+    engine: Any,
+    run_id: UUID,
+    scope: dict[str, Any],
+    result_entities: dict[str, Any],
+    total_rows: int,
+    affected: dict[str, list[UUID]],
+    *,
+    s3: Any,
+    s3_settings: Any,
+) -> dict[str, Any]:
+    """Attachments, result row and final fetch (main transaction)."""
+    connection = engine.tx.connection
+    tenant_id = engine.tenant_id
     attachments_deleted: list[str] = []
     attachments_failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
@@ -857,8 +902,6 @@ async def _update_personal_row(
 
 def _to_db(value: Any) -> Any:
     """Render a placeholder for asyncpg (dates pass through natively)."""
-    if isinstance(value, Decimal):
-        return float(value)
     return value
 
 
@@ -868,8 +911,6 @@ def _to_json(value: Any) -> common.JsonValue:
         return value
     if isinstance(value, (date, datetime, time)):
         return value.isoformat()
-    if isinstance(value, Decimal):
-        return float(value)
     return str(value)
 
 

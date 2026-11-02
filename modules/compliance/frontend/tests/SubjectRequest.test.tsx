@@ -56,7 +56,9 @@ describe("SubjectRequest", () => {
       target: { value: "doc-1" },
     });
     fireEvent.click(await screen.findByRole("button", { name: "Export subject data" }));
-    await waitFor(() => expect(screen.getByText("Subject export ready: job-9")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(screen.getByText("Subject export ready: job-9")).toBeInTheDocument(),
+    );
     expect(calls).toContain("POST /api/v1/m/compliance/exports");
     expect(calls).toContain("POST /api/v1/m/compliance/exports/job-9/run");
   });

@@ -68,7 +68,11 @@ export function AnonymizationWizard(): JSX.Element {
     setError(null);
     setResult(null);
     try {
-      const scope: AnonymizationScope = { kind, entity: entity.trim(), include_attachments: includeAttachments };
+      const scope: AnonymizationScope = {
+        kind,
+        entity: entity.trim(),
+        include_attachments: includeAttachments,
+      };
       if (documentId.trim().length > 0) scope.document_id = documentId.trim();
       if (filters.trim().length > 0) scope.filters = filters.trim();
       const created = await createComplianceClient().previewAnonymization(scope);
@@ -249,10 +253,11 @@ export function AnonymizationWizard(): JSX.Element {
           </div>
         ) : null}
         {result !== null ? (
-          <div className="mt-4 rounded border p-3 text-sm" aria-label={t("compliance.anonymization.result")}>
-            <p>
-              {t("compliance.anonymization.result_status", { status: result.status })}
-            </p>
+          <div
+            className="mt-4 rounded border p-3 text-sm"
+            aria-label={t("compliance.anonymization.result")}
+          >
+            <p>{t("compliance.anonymization.result_status", { status: result.status })}</p>
             <ul className="mt-1 list-disc ps-5">
               {Object.entries(
                 (result.result as { entities?: Record<string, { rows: number }> }).entities ?? {},

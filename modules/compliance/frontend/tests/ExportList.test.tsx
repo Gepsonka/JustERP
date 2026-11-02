@@ -99,9 +99,7 @@ describe("ExportList", () => {
     renderList(<ExportList />);
     expect(await screen.findByText("No exports yet.")).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "New full export" }));
-    await waitFor(() =>
-      expect(calls).toContain("POST /api/v1/m/compliance/exports/job-1/run"),
-    );
+    await waitFor(() => expect(calls).toContain("POST /api/v1/m/compliance/exports/job-1/run"));
     fireEvent.click(await screen.findByRole("button", { name: "Delete file" }));
     await waitFor(() => expect(calls).toContain("DELETE /api/v1/m/compliance/exports/job-1"));
   });
