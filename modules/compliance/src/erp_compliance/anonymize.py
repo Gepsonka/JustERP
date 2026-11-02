@@ -651,6 +651,17 @@ async def execute_run(
         "max_created": max_created,
     }
     if _preview_hash(scope, counts, identity) != run["preview_hash"]:
+        # The claim already committed through the side channel, so a bare
+        # raise would strand the run in 'running': mark it failed (the
+        # preview can never succeed) and fail closed. Unlike the losers'
+        # 409 below -- their claim found no row, so the row is untouched --
+        # this request owns the claim.
+        await common.write_job(
+            tenant_id,
+            "fail_run",
+            run_id=run_id,
+            error="Dataset changed since the preview: review and confirm a new preview",
+        )
         raise errors.ConflictError(
             "Dataset changed since the preview: review and confirm a new preview"
         )
@@ -671,7 +682,14 @@ async def execute_run(
         await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
         raise
     return await _finish_run(
-        engine, run_id, scope, result_entities, total_rows, affected, s3=s3, s3_settings=s3_settings
+        engine,
+        run_id,
+        scope,
+        result_entities,
+        total_rows,
+        resolved,
+        s3=s3,
+        s3_settings=s3_settings,
     )
 
 
@@ -778,7 +796,7 @@ async def _finish_run(
     scope: dict[str, Any],
     result_entities: dict[str, Any],
     total_rows: int,
-    affected: dict[str, dict[UUID, dict[str, Any]]],
+    resolved: dict[str, list[UUID]],
     *,
     s3: Any,
     s3_settings: Any,
@@ -789,8 +807,10 @@ async def _finish_run(
     attachments_deleted: list[str] = []
     attachments_failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
+        # Driven by the scope's id set, not by rewritten rows: a repeat
+        # execute whose values are already NULL still owns the documents.
         attachments_deleted, attachments_failed = await _delete_scope_attachments(
-            engine, affected, s3=s3, s3_settings=s3_settings
+            engine, resolved, s3=s3, s3_settings=s3_settings
         )
     result = {
         "entities": result_entities,
@@ -1030,7 +1050,7 @@ def _scrub_one(
 
 async def _delete_scope_attachments(
     engine: Any,
-    affected: dict[str, dict[UUID, dict[str, Any]]],
+    resolved: dict[str, list[UUID]],
     *,
     s3: Any = None,
     s3_settings: Any = None,
@@ -1046,8 +1066,8 @@ async def _delete_scope_attachments(
     from erp_core.storage import get_s3_client, s3_settings_from_env
 
     doc_ids: list[UUID] = []
-    for ids in affected.values():
-        doc_ids.extend(ids.keys())
+    for ids in resolved.values():
+        doc_ids.extend(ids)
     if not doc_ids:
         return [], []
     if s3_settings is None:

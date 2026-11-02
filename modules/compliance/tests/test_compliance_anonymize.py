@@ -748,8 +748,12 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
             )
             == 0
         )
+        # Terminal failure state: the claim committed through the side
+        # channel (so no silent 'preview' reset), the data rolled back,
+        # no audit rows were written, and the error is recorded.
         status = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
-        assert status.json()["status"] == "preview"
+        assert status.json()["status"] == "failed"
+        assert "injected failure" in status.json()["error"]
     finally:
         await admin.close()
 
