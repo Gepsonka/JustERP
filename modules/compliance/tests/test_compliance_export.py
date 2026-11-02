@@ -450,10 +450,10 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         )
         codes = sorted([first.status_code, second.status_code])
         assert codes == [200, 409], [first.text, second.text]
-        # The loser's 409 already consumed and expired the link (file
-        # deleted), so the next replay reads as gone.
+        # A losing replay only fails closed: the file stays until
+        # retention, so the next replay 409s again instead of 404ing.
         replay = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
-        assert replay.status_code == 404, replay.text
+        assert replay.status_code == 409, replay.text
 
         # Row level: three racing claims admit exactly one winner.
         job2 = await admin.fetchrow(
@@ -866,7 +866,13 @@ async def test_delete_export_and_lists(seed: dict[str, Any]) -> None:
 
 
 async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
-    """The second use of a one-time link is gone, and the file is deleted."""
+    """The second use of a one-time link 409s but the file stays.
+
+    Only retention (or an explicit delete) removes the winner's file:
+    a sequential double-click must not kill the minted URL, so the
+    object is still there, the bytes are intact, the job stays done
+    with a single counted download, and replays keep 409ing.
+    """
     admin = await _admin()
     try:
         tenant_a = seed["tenant_a"]
@@ -888,9 +894,13 @@ async def test_one_time_download_refuses_replays(seed: dict[str, Any]) -> None:
         assert "fake-s3.test" in first.json()["url"]
         second = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
         assert second.status_code == 409, second.text
-        assert key not in fake.objects
+        assert key in fake.objects, "a losing replay must not delete the winner's file"
+        assert fake.objects[key].startswith(b"PK"), "the minted URL still serves the ZIP"
         status = await request(app, "GET", "/api/v1/compliance/exports/" + job_id)
-        assert status.json()["status"] == "expired"
+        assert status.json()["status"] == "done", status.text
+        assert status.json()["download_count"] == 1, status.text
+        third = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+        assert third.status_code == 409, third.text
     finally:
         await admin.close()
 

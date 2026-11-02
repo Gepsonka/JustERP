@@ -19,7 +19,7 @@ calls as well (preview, then execute with the typed confirmation).
 
 from __future__ import annotations
 
-import asyncio
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -65,9 +65,12 @@ _TENANT_ADMIN_ROLE: Final = "Tenant Admin"
 
 #: Per-process cap on heavy compliance requests (export run, download,
 #: anonymization execute). Beyond it the route answers 503 + Retry-After
-#: instead of queueing behind the engine pool, so one tenant's burst
-#: cannot stall the API for the others.
-_HEAVY_REQUESTS = asyncio.Semaphore(limits.MAX_CONCURRENT_REQUESTS)
+#: immediately instead of queueing behind the engine pool, so one
+#: tenant's burst cannot stall the API for the others. A threading
+#: semaphore on purpose: ``asyncio`` primitives bind to the creating
+#: event loop (and pytest gives every test a fresh one), while this
+#: try-acquire never blocks and is loop-free.
+_HEAVY_REQUESTS = threading.Semaphore(limits.MAX_CONCURRENT_REQUESTS)
 
 #: How long a 503 asks the client to wait before retrying (seconds).
 _RETRY_AFTER_SECONDS: Final = 5
@@ -94,9 +97,7 @@ async def _heavy_slot() -> AsyncIterator[JSONResponse | None]:
     Yields ``None`` while holding a slot (released afterwards), else the
     overload response to return directly.
     """
-    try:
-        await asyncio.wait_for(_HEAVY_REQUESTS.acquire(), timeout=_RETRY_AFTER_SECONDS)
-    except TimeoutError:
+    if not _HEAVY_REQUESTS.acquire(blocking=False):
         yield _overloaded()
         return
     try:
