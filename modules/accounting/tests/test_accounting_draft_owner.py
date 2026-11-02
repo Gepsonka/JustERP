@@ -16,7 +16,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for
 from erp_accounting.hooks import guard_journal_entry_draft_owner
 from erp_core import errors
 

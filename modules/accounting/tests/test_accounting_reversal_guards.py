@@ -15,13 +15,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, cancel_entry, submit_entry
 
 pytestmark = pytest.mark.db
 
 ACCOUNT = "accounting.Account"
 ENTRY = "accounting.JournalEntry"
 YEAR = "accounting.FiscalYear"
+PERIOD = "accounting.FiscalPeriod"
 
 
 async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, Any]:
@@ -103,6 +104,82 @@ async def test_cancel_into_closed_period_is_refused(
     cancel2 = await cancel_entry(manager_app, ENTRY, submit.json())
     assert cancel2.status_code == 200, cancel2.text
     assert await _net(tenant_id, cash["id"]) == Decimal(0)
+
+
+async def test_cancel_closing_journal_needs_reopen_first(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    cash = await _create(
+        admin_app, ACCOUNT, {"account_code": "W-1000", "account_name": "Cash", "root_type": "Asset"}
+    )
+    income = await _create(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "W-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    retained = await _create(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "W-3200", "account_name": "Retained", "root_type": "Equity"},
+    )
+    entry = await _create(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-02-01",
+            "lines": [
+                {"account": cash["id"], "debit": "50", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "50"},
+            ],
+        },
+    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
+    assert submit.status_code == 200, submit.text
+    year = await _create(
+        admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    periods = await api_request(
+        admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    for row in sorted(periods.json()["items"], key=lambda item: item["start_date"]):
+        done = await api_request(
+            manager_app, "POST", f"/api/v1/accounting/periods/{row['id']}/close"
+        )
+        assert done.status_code == 200, done.text
+    shut = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/accounting/years/{year['id']}/close?retained_earnings_account={retained['id']}",
+    )
+    assert shut.status_code == 200, shut.text
+    closing_id = shut.json()["closing_entry"]
+    assert closing_id is not None
+
+    closing = await api_request(admin_app, "GET", f"/api/v1/resource/{ENTRY}/{closing_id}")
+    assert closing.status_code == 200, closing.text
+    cancel = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}/{closing_id}/actions/cancel",
+        json={"version": closing.json()["version"]},
+    )
+    assert cancel.status_code == 400, cancel.text
+    assert "reopen" in cancel.text.lower()
+
+    reopened = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/accounting/years/{year['id']}/reopen?cancel_closing_entry=true",
+    )
+    assert reopened.status_code == 200, reopened.text
+    closing = await api_request(admin_app, "GET", f"/api/v1/resource/{ENTRY}/{closing_id}")
+    assert closing.status_code == 200, closing.text
+    assert closing.json()["docstatus"] == 2
 
 
 async def test_cancel_after_disabling_an_account_still_reverses(

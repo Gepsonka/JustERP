@@ -12,7 +12,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for, submit_entry
+from test_accounting_helpers import api_request, app_for, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -127,9 +127,14 @@ async def test_nobody_can_write_the_ledger(
 ) -> None:
     admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
     chart = await _seed_chart(admin_app)
+    # Live, the ledger write guard answers exactly 403 (a 400 here
+    # would also pass for a merely malformed body, hiding a wrongly
+    # granted write).
     for user, roles in (
         ("admin", ("Tenant Admin",)),
         ("manager", ("Accounts Manager",)),
+        ("accounts_user", ("Accounts User",)),
+        ("visitor", ("Visitor",)),
     ):
         app = app_for(accounting_tenants["users"][user], roles)
         denied = await api_request(
@@ -143,11 +148,44 @@ async def test_nobody_can_write_the_ledger(
                 "credit": "0",
             },
         )
-        assert denied.status_code in (400, 403), denied.text
+        assert denied.status_code == 403, denied.text
+    for user, roles in (("admin", ("Tenant Admin",)), ("manager", ("Accounts Manager",))):
+        app = app_for(accounting_tenants["users"][user], roles)
         listed = await api_request(app, "GET", f"/api/v1/resource/{LEDGER}?limit=5")
         assert listed.status_code == 200, listed.text
         balances = await api_request(app, "GET", f"/api/v1/resource/{BALANCE}?limit=5")
         assert balances.status_code == 200, balances.text
+
+    # Balances are never edited either: every write on the cache is
+    # refused for clerks and visitors alike.
+    for user, roles in (("accounts_user", ("Accounts User",)), ("visitor", ("Visitor",))):
+        app = app_for(accounting_tenants["users"][user], roles)
+        for method, path, body in (
+            ("POST", f"/api/v1/resource/{LEDGER}", {"account": chart["cash"]["id"]}),
+            (
+                "PATCH",
+                f"/api/v1/resource/{LEDGER}/00000000-0000-0000-0000-000000000000",
+                {"version": 1},
+            ),
+            (
+                "DELETE",
+                f"/api/v1/resource/{LEDGER}/00000000-0000-0000-0000-000000000000",
+                {"version": 1},
+            ),
+            ("POST", f"/api/v1/resource/{BALANCE}", {"account": chart["cash"]["id"]}),
+            (
+                "PATCH",
+                f"/api/v1/resource/{BALANCE}/00000000-0000-0000-0000-000000000000",
+                {"version": 1},
+            ),
+            (
+                "DELETE",
+                f"/api/v1/resource/{BALANCE}/00000000-0000-0000-0000-000000000000",
+                {"version": 1},
+            ),
+        ):
+            refused = await api_request(app, method, path, json=body)
+            assert refused.status_code in (403, 404), refused.text
 
 
 async def test_accounts_user_cannot_close_but_manager_can(

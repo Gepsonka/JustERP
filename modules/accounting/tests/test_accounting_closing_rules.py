@@ -14,7 +14,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from accounting_helpers import api_request, app_for, patch_doc, submit_entry
+from test_accounting_helpers import api_request, app_for, patch_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -226,6 +226,36 @@ async def test_closing_flag_cannot_be_set_after_posting(
     assert submit.status_code == 200, submit.text
     flagged = await patch_doc(admin_app, ENTRY, submit.json(), {"is_closing_entry": True})
     assert flagged.status_code == 400, flagged.text
+
+
+async def test_create_with_closing_flag_is_refused(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    # The live exposure is create-with-flag (a forged flag would bypass
+    # the closed-period guard): read-only fields never survive a create.
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    cash = await _create(
+        admin_app, ACCOUNT, {"account_code": "F-1000", "account_name": "Cash", "root_type": "Asset"}
+    )
+    income = await _create(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "F-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    forged = await api_request(
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{ENTRY}",
+        json={
+            "posting_date": "2026-02-01",
+            "is_closing_entry": True,
+            "lines": [
+                {"account": cash["id"], "debit": "10", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "10"},
+            ],
+        },
+    )
+    assert forged.status_code == 400, forged.text
 
 
 async def test_year_status_route_exposes_closing_state(

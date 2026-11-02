@@ -16,7 +16,7 @@ from typing import Any
 
 import asyncpg
 import pytest
-from accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -41,8 +41,7 @@ async def _wait_for_lock(admin: asyncpg.Connection, pid: int, timeout: float = 1
     deadline = timeout
     while deadline > 0:
         waiting = await admin.fetchval(
-            "SELECT count(*) FROM pg_stat_activity"
-            " WHERE pid = $1 AND wait_event_type = 'Lock'",
+            "SELECT count(*) FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock'",
             pid,
         )
         if int(waiting) > 0:
@@ -170,8 +169,7 @@ async def test_concurrent_year_close_posts_once(
         return await api_request(
             app,
             "POST",
-            f"/api/v1/accounting/years/{year_id}/close"
-            f"?retained_earnings_account={retained_id}",
+            f"/api/v1/accounting/years/{year_id}/close?retained_earnings_account={retained_id}",
         )
 
     first, second = await asyncio.gather(close_once(), close_once())
@@ -209,8 +207,7 @@ async def test_concurrent_year_reopen_cancels_once(
     closed = await api_request(
         manager_app,
         "POST",
-        f"/api/v1/accounting/years/{year_id}/close"
-        f"?retained_earnings_account={retained_id}",
+        f"/api/v1/accounting/years/{year_id}/close?retained_earnings_account={retained_id}",
     )
     assert closed.status_code == 200, closed.text
     closing_id = closed.json()["closing_entry"]

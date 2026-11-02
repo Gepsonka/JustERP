@@ -166,12 +166,11 @@ async def delete_doc(app: FastAPI, entity: str, doc: dict[str, Any]) -> httpx.Re
 async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: list[UUID]) -> None:
     """Delete everything a test seeded for one tenant.
 
-    Ledger rows (``gl_entry``) stay: the ``ledger_immutable`` trigger
-    rejects DELETE for every role, by design (§20). Submitted and
-    cancelled Journal Entries (and their lines) stay too: the lifecycle
-    guards freeze them, so only drafts delete. Everything left behind is
-    tenant-scoped and the tenant itself is deleted, so nothing leaks
-    across tests; the private stack is dropped with the ticket anyway.
+    Runs as superuser with row triggers disabled (transaction-local):
+    ledger rows are append-only and posted accounts, closed periods and
+    submitted documents guard their deletes by design (§20), so scratch
+    tenants are removed wholesale instead of row by row. The tenant
+    itself is deleted last, so nothing leaks across tests.
     """
     # Test cleanup runs as superuser with row triggers disabled
     # (transaction-local): ledger rows are append-only and posted
