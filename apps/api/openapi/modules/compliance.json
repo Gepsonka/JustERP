@@ -264,11 +264,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Execute Anonymization Api V1 Compliance Anonymizations Execute Post",
-                  "type": "object"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -291,6 +287,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
           }
         },
         "security": [
@@ -592,7 +591,7 @@
     },
     "/api/v1/compliance/exports/{job_id}": {
       "delete": {
-        "description": "Delete the stored file now (the job row stays as the audit trail).\n\nThe storage key clears only when the object is really gone (or was\nalready missing); a failed delete keeps the key and fails the request\nso the retention job can retry.",
+        "description": "Delete the stored file now (the job row stays as the audit trail).\n\nThe storage key clears only when the object is really gone (or was\nalready missing); a failed delete keeps the key and fails the request\nso the retention job can retry. Deleting a running export is refused:\nits finish would flip the row back to done with the file.",
         "operationId": "delete_export_api_v1_compliance_exports__job_id__delete",
         "parameters": [
           {
@@ -610,11 +609,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Delete Export Api V1 Compliance Exports  Job Id  Delete",
-                  "type": "object"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -625,6 +620,9 @@
           "404": {
             "description": "Unknown export (or another tenant's or colleague's)."
           },
+          "409": {
+            "description": "The export is still running: cancel it first."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -634,6 +632,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "502": {
+            "description": "Export storage is unreachable; nothing was forgotten."
           }
         },
         "security": [
@@ -761,7 +762,7 @@
     },
     "/api/v1/compliance/exports/{job_id}/download": {
       "get": {
-        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links claim a single download atomically: concurrent first\nuses serialize on the job row and every replay fails closed with 409.\n(The minted presigned URL itself stays valid until its own short\nexpiry; only the API link is single-use.)",
+        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links claim a single download atomically: concurrent first\nuses serialize on the job row and every replay fails closed with 409.\nA losing replay only fails closed -- the winner's file and the minted\nURL stay usable until retention deletes them. (The minted presigned\nURL itself stays valid until its own short expiry; only the API link\nis single-use.)",
         "operationId": "download_export_api_v1_compliance_exports__job_id__download_get",
         "parameters": [
           {
@@ -779,9 +780,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "title": "Response Download Export Api V1 Compliance Exports  Job Id  Download Get"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -804,6 +803,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
           }
         },
         "security": [
@@ -837,11 +839,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": true,
-                  "title": "Response Run Export Api V1 Compliance Exports  Job Id  Run Post",
-                  "type": "object"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -864,6 +862,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
           }
         },
         "security": [
