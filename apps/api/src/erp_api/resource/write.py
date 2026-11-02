@@ -315,7 +315,7 @@ async def ensure_settings_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
-    column_types = await _column_types(engine.tx.connection, schema, table)
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
@@ -504,7 +504,7 @@ async def create_document(
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
 
-    column_types = await _column_types(engine.tx.connection, schema, table)
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
@@ -746,7 +746,7 @@ async def patch_document(
     # uses (issue #277). Unparseable values are a 400 naming the field;
     # the ``DataError`` net in :func:`reraise_db_error` keeps any residual
     # encoding failure a 400 as well.
-    column_types = await _column_types(engine.tx.connection, schema, table)
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )

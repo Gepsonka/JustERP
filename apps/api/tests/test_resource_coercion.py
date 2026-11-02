@@ -20,6 +20,10 @@ write — and pass with it):
 - ``test_patch_date_only_value_for_timestamp_matches_create``
 - ``test_range_and_encoding_limits_are_400_on_create`` (all cases)
 - ``test_range_and_encoding_limits_are_400_on_patch`` (all cases)
+- ``test_lone_surrogate_raw_json_is_400``
+- ``test_deeply_nested_json_is_400``
+- ``test_json_numbers_survive_unrelated_patch``
+- ``test_stored_scalar_and_null_json_survive_unrelated_patch``
 - ``test_hook_mutation_on_create_is_400``
 - ``test_bulk_write_limits_are_400``
 
@@ -520,9 +524,9 @@ _ABUSE_CASES = [
     ("payload", 3),  # JSON scalars are rejected: objects/arrays only
     ("payload", True),
     ("payload", "text"),
+    ("payload", "[" + "9" * 5000 + "]"),  # 5000-digit integer: int parsing fails
     ("payload", {"nested": "a\x00b"}),  # NUL byte in nested JSON text
     ("title", "a\x00b"),  # NUL byte in text
-    ("title", "\ud800"),  # lone surrogate
     ("memo", "a\x00b"),  # NUL byte in a custom-storage field
 ]
 
@@ -576,6 +580,132 @@ async def test_bulk_write_limits_are_400(seed: dict[str, Any]) -> None:
         },
     )
     assert updated.status_code == 400, updated.text
+
+
+async def test_lone_surrogate_raw_json_is_400(seed: dict[str, Any]) -> None:
+    """Lone surrogates travel as raw JSON escapes (httpx cannot encode them)."""
+    app = _app_for(seed["member"])
+    headers = {"content-type": "application/json"}
+    raw = json.dumps({**_FULL_BODY, "title": "\ud800"}, ensure_ascii=True).encode("ascii")
+    created = await _request(
+        app, "POST", f"/api/v1/resource/{ENTITY}", content=raw, headers=headers
+    )
+    assert created.status_code == 400, created.text
+    assert any(error["field"] == "title" for error in created.json()["errors"]), created.text
+
+    document = await _create_full(app)
+    raw_patch = json.dumps(
+        {"version": document["version"], "title": "\ud800"}, ensure_ascii=True
+    ).encode("ascii")
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        content=raw_patch,
+        headers=headers,
+    )
+    assert patched.status_code == 400, patched.text
+    assert any(error["field"] == "title" for error in patched.json()["errors"]), patched.text
+
+
+async def test_deeply_nested_json_is_400(seed: dict[str, Any]) -> None:
+    """100k-deep JSON nesting is a 400, not a ``RecursionError`` 500."""
+    app = _app_for(seed["member"])
+    headers = {"content-type": "application/json"}
+    nested = b"[" * 100000 + b"]" * 100000
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}",
+        content=b'{"title": "Deep", "payload": ' + nested + b"}",
+        headers=headers,
+    )
+    assert created.status_code == 400, created.text
+
+    document = await _create_full(app)
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        content=b'{"version": '
+        + str(document["version"]).encode()
+        + b', "payload": '
+        + nested
+        + b"}",
+        headers=headers,
+    )
+    assert patched.status_code == 400, patched.text
+
+
+async def test_json_numbers_survive_unrelated_patch(seed: dict[str, Any]) -> None:
+    """Stored JSON text binds back unchanged: no ``float`` rewriting."""
+    app = _app_for(seed["member"])
+    raw = (
+        b'{"title": "Json one", "payload": {"n": 12.50, "i": 1180591620717411303424,'
+        b' "big": 123456789012345678901234567890.5}}'
+    )
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}",
+        content=raw,
+        headers={"content-type": "application/json"},
+    )
+    assert created.status_code == 201, created.text
+    document = created.json()
+    before = document["payload"]
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": document["version"], "title": "Json two"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["payload"] == before
+
+
+async def test_stored_scalar_and_null_json_survive_unrelated_patch(
+    seed: dict[str, Any],
+) -> None:
+    """Legacy scalar/``null`` JSON survives an unrelated PATCH (issue #277)."""
+    app = _app_for(seed["member"])
+    document = await _create_full(app)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "UPDATE t99.typed SET payload = '3'::jsonb WHERE id = $1", UUID(document["id"])
+        )
+    finally:
+        await admin.close()
+    reread = await _request(app, "GET", f"/api/v1/resource/{ENTITY}/{document['id']}")
+    assert reread.status_code == 200, reread.text
+    assert reread.json()["payload"] == "3"
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": reread.json()["version"], "title": "Scalar kept"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["payload"] == "3"
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "UPDATE t99.typed SET payload = 'null'::jsonb WHERE id = $1", UUID(document["id"])
+        )
+    finally:
+        await admin.close()
+    nulled = await _request(app, "GET", f"/api/v1/resource/{ENTITY}/{document['id']}")
+    assert nulled.status_code == 200, nulled.text
+    renamed = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": nulled.json()["version"], "title": "Null kept"},
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["payload"] == nulled.json()["payload"]
 
 
 async def test_hook_mutation_on_create_is_400(seed: dict[str, Any]) -> None:
@@ -698,8 +828,23 @@ def test_coerce_naive_datetimes_normalise_to_utc() -> None:
 def test_coerce_column_values_rejects_garbage(field: str, value: Any) -> None:
     """Unparseable values are a 400 naming the field, never a 500."""
     with pytest.raises(ValidationError) as exc_info:
-        coerce_column_values(ENTITY, _typed_spec(), {field: value}, column_types={"big": "bigint"})
+        coerce_column_values(
+            ENTITY, _typed_spec(), {field: value}, column_types={"qty": "integer", "big": "bigint"}
+        )
     assert exc_info.value.field_errors[0]["field"] == field
+
+
+def test_int_range_fallbacks() -> None:
+    """Unknown physical types skip the range; ``numeric`` uses numeric limits."""
+    spec = _typed_spec()
+    assert (
+        coerce_column_values(ENTITY, spec, {"qty": 3000000000}, column_types={})["qty"]
+        == 3000000000
+    )
+    assert (
+        coerce_column_values(ENTITY, spec, {"qty": 2**70}, column_types={"qty": "numeric"})["qty"]
+        == 2**70
+    )
 
 
 def test_check_text_values_rejects_nul_and_surrogates() -> None:

@@ -291,7 +291,9 @@ async def _insert_child_rows(
     spec = bundle.spec
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
-    column_types = await _column_types(engine.tx.connection, bundle.schema, bundle.table)
+    column_types = await _column_types(
+        engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
+    )
     try:
         for offset, (_, values) in enumerate(rows):
             columns, custom = spec.split_storage(values)
@@ -387,7 +389,7 @@ async def _save_child_diff(
         engine.tx.connection, child_bundle.schema, child_bundle.table
     )
     child_column_types = await _column_types(
-        engine.tx.connection, child_bundle.schema, child_bundle.table
+        engine.tx.connection, child_bundle.schema, child_bundle.table, etag=child_bundle.etag
     )
     try:
         seen: set[UUID] = set()

@@ -361,7 +361,9 @@ async def amend_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
-    column_types = await _column_types(engine.tx.connection, bundle.schema, bundle.table)
+    column_types = await _column_types(
+        engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
+    )
     stored_columns, stored_custom = spec.split_storage(
         {key: value for key, value in doc.items() if key in spec.writable}
     )

@@ -250,22 +250,43 @@ _NO_COERCE_TYPES: Final = frozenset({"select"})
 #: create and update share one semantics source (no second type table).
 _coercer_cache: dict[Any, TypeAdapter[Any]] = {}
 
+#: Physical column types per table, keyed ``(schema, table, etag)``: the
+#: metadata ETag moves on every migration, so a structural change always
+#: refetches while steady state costs no query (issue #277, item 5).
+_column_type_cache: dict[tuple[str, str, str], dict[str, str]] = {}
+_COLUMN_TYPE_CACHE_MAX_SIZE: Final = 256
 
-async def _column_types(connection: Any, schema: str, table: str) -> dict[str, str]:
+
+async def _column_types(connection: Any, schema: str, table: str, *, etag: str) -> dict[str, str]:
     """Map one table's column name to its physical data type.
 
     Read beside :func:`_unique_index_columns` before the write (after a
     violation the transaction is aborted and no further SQL is possible).
     The helper needs the physical type to enforce each integer column's
-    own range on the shared write path.
+    own range on the shared write path. ``pg_catalog`` (like the unique
+    index lookup) instead of ``information_schema``; cached per table and
+    metadata ETag, so migrations invalidate it.
     """
+    key = (schema, table, etag)
+    cached = _column_type_cache.get(key)
+    if cached is not None:
+        return cached
     rows = await connection.fetch(
-        "SELECT column_name, data_type FROM information_schema.columns"
-        " WHERE table_schema = $1 AND table_name = $2",
+        "SELECT a.attname AS column_name,"
+        " format_type(a.atttypid, a.atttypmod) AS data_type"
+        " FROM pg_attribute a"
+        " JOIN pg_class t ON t.oid = a.attrelid"
+        " JOIN pg_namespace n ON n.oid = t.relnamespace"
+        " WHERE n.nspname = $1 AND t.relname = $2"
+        " AND a.attnum > 0 AND NOT a.attisdropped",
         schema,
         table,
     )
-    return {str(row["column_name"]): str(row["data_type"]) for row in rows}
+    types = {str(row["column_name"]): str(row["data_type"]) for row in rows}
+    _column_type_cache[key] = types
+    while len(_column_type_cache) > _COLUMN_TYPE_CACHE_MAX_SIZE:
+        _column_type_cache.pop(next(iter(_column_type_cache)))
+    return types
 
 
 def _invalid_field(entity_key: str, field: str, message: str) -> errors.ValidationError:
@@ -294,20 +315,22 @@ def _check_text_safe(entity_key: str, field: str, value: Any) -> None:
 
     Postgres rejects both in ``text`` and ``jsonb``; without this check a
     stored or hook-supplied string would escape as a 500. Containers are
-    scanned recursively, including mapping keys.
+    scanned iteratively (an explicit stack, so hostile nesting cannot
+    exhaust the interpreter stack), including mapping keys.
     """
-    if isinstance(value, str):
-        if "\x00" in value:
-            raise _invalid_field(entity_key, field, "must not contain NUL bytes")
-        if _SURROGATE_RE.search(value) is not None:
-            raise _invalid_field(entity_key, field, "must not contain lone surrogates")
-    elif isinstance(value, dict):
-        for key, item in value.items():
-            _check_text_safe(entity_key, field, key)
-            _check_text_safe(entity_key, field, item)
-    elif isinstance(value, list):
-        for item in value:
-            _check_text_safe(entity_key, field, item)
+    stack: list[Any] = [value]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, str):
+            if "\x00" in item:
+                raise _invalid_field(entity_key, field, "must not contain NUL bytes")
+            if _SURROGATE_RE.search(item) is not None:
+                raise _invalid_field(entity_key, field, "must not contain lone surrogates")
+        elif isinstance(item, dict):
+            stack.extend(item.keys())
+            stack.extend(item.values())
+        elif isinstance(item, list):
+            stack.extend(item)
 
 
 def check_text_values(entity_key: str, values: Mapping[str, Any]) -> None:
@@ -351,9 +374,7 @@ def _normalize_datetime(entity_key: str, field: str, value: datetime) -> datetim
     """
     moment: datetime
     try:
-        moment = (
-            value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-        )
+        moment = value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
     except (OverflowError, ValueError) as exc:
         # Shifting the instant out of years 1..9999 overflows (issue #277).
         raise _invalid_field(entity_key, field, "is out of range for a timestamp column") from exc
@@ -399,9 +420,17 @@ def coerce_column_values(
             message = str(details[0].get("msg", "invalid value")) if details else "invalid value"
             raise _invalid_field(entity_key, name, message) from exc
         if annotation is int:
-            low, high = _INT_RANGES.get(column_types.get(name, "integer"), _INT_RANGES["integer"])
-            if not low <= new <= high:
-                raise _invalid_field(entity_key, name, "is out of range for this column")
+            # Unknown physical types get no range check (the database and
+            # the ``DataError`` net decide); an ``int`` field on a
+            # ``numeric`` column follows the numeric limits instead of the
+            # int4 range, so legitimate larger values keep working.
+            column_type = column_types.get(name)
+            if column_type in _INT_RANGES:
+                low, high = _INT_RANGES[column_type]
+                if not low <= new <= high:
+                    raise _invalid_field(entity_key, name, "is out of range for this column")
+            elif column_type is not None and column_type.startswith("numeric"):
+                _check_decimal(entity_key, name, Decimal(new))
         elif annotation is Decimal:
             _check_decimal(entity_key, name, new)
         elif annotation is datetime:
@@ -410,13 +439,22 @@ def coerce_column_values(
             _check_text_safe(entity_key, name, new)
         elif fieldtype == "json":
             if isinstance(new, str):
+                # Stored JSON arrives as text: validate it, but bind the
+                # original string back. Parsing and re-serialising would
+                # rewrite numbers through ``float`` (``12.50`` -> ``12.5``),
+                # and stored scalars/``null`` must survive an unrelated
+                # PATCH exactly as the read produced them (issue #277).
                 try:
-                    new = json.loads(new)
-                except json.JSONDecodeError as exc:
+                    parsed = json.loads(new)
+                except (ValueError, RecursionError) as exc:
                     raise _invalid_field(entity_key, name, "must be valid JSON") from exc
-            if not isinstance(new, dict | list):
-                raise _invalid_field(entity_key, name, "must be a JSON object or array")
-            _check_text_safe(entity_key, name, new)
+                _check_text_safe(entity_key, name, parsed)
+            else:
+                # Values from the request must be containers; scalars are
+                # a 400 naming the field (issue #277).
+                if not isinstance(new, dict | list):
+                    raise _invalid_field(entity_key, name, "must be a JSON object or array")
+                _check_text_safe(entity_key, name, new)
         elif fieldtype == "multi_select":
             # Free-form string lists: only the encoding is enforced.
             _check_text_safe(entity_key, name, new)

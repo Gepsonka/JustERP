@@ -115,3 +115,14 @@ async def test_amend_copies_date_field(inventory_tenants: dict[str, Any]) -> Non
     )
     assert remarked.status_code == 200, remarked.text
     assert remarked.json()["posting_date"] == "2026-04-15"
+
+    # Encoding limits apply on amended drafts too: NUL bytes are a 400
+    # naming the field on every baseline (issue #277, round 3).
+    nulled = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTRY}/{amended['id']}",
+        json={"version": remarked.json()["version"], "remarks": "a\x00b"},
+    )
+    assert nulled.status_code == 400, nulled.text
+    assert any(error["field"] == "remarks" for error in nulled.json()["errors"]), nulled.text

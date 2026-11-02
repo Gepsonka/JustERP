@@ -761,7 +761,12 @@ async def test_upload_rejects_wrong_extension_content(seed: dict[str, Any]) -> N
 
 
 async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
-    """Update-mode imports share the PATCH coercion (issue #277, item 2)."""
+    """Update-mode imports share the PATCH coercion (issue #277, item 2).
+
+    Updating only ``rate`` leaves the stored ``rate_date`` string in the
+    merged document: without the shared coercion the write fails, and an
+    out-of-range value is a field-named 400 instead of a 500.
+    """
     admin = await asyncpg.connect(ADMIN_DSN)
     tenant_id = seed["tenant_a"]["tenant_id"]
     try:
@@ -803,7 +808,7 @@ async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
                 },
             )
         ).json()
-        payload = b"Source,Rate date,Rate\nECB,2026-05-06,0.95\n"
+        payload = b"Source,Rate\nECB,0.95\n"
         upload = await _request(
             app,
             "POST",
@@ -817,7 +822,7 @@ async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
             "POST",
             f"/api/v1/import_export/import/masterdata.CurrencyRate/{job_id}/run",
             json={
-                "column_mapping": {"Source": "source", "Rate date": "rate_date", "Rate": "rate"},
+                "column_mapping": {"Source": "source", "Rate": "rate"},
                 "mode": "update",
                 "key_field": "source",
             },
@@ -827,8 +832,35 @@ async def test_update_mode_coerces_typed_columns(seed: dict[str, Any]) -> None:
         reread = (
             await _request(app, "GET", f"/api/v1/resource/masterdata.CurrencyRate/{rate['id']}")
         ).json()
-        assert reread["rate_date"] == "2026-05-06"
         assert reread["rate"] == "0.95"
+        assert reread["rate_date"] == "2026-03-01"
+
+        bad = b"Source,Rate\nECB,1e999999999\n"
+        bad_upload = await _request(
+            app,
+            "POST",
+            "/api/v1/import_export/import/masterdata.CurrencyRate",
+            files={"file": ("bad.csv", bad, "application/octet-stream")},
+        )
+        assert bad_upload.status_code == 201, bad_upload.text
+        bad_id = bad_upload.json()["job"]["id"]
+        bad_run = await _request(
+            app,
+            "POST",
+            f"/api/v1/import_export/import/masterdata.CurrencyRate/{bad_id}/run",
+            json={
+                "column_mapping": {"Source": "source", "Rate": "rate"},
+                "mode": "update",
+                "key_field": "source",
+            },
+        )
+        assert bad_run.status_code == 200, bad_run.text
+        assert bad_run.json()["summary"]["failed"] == 1
+        report = await _request(
+            app, "GET", f"/api/v1/import_export/import/masterdata.CurrencyRate/{bad_id}/errors"
+        )
+        assert report.status_code == 200, report.text
+        assert "rate" in report.text, report.text
     finally:
         try:
             for table in ("masterdata.currency_rate", "masterdata.currency"):
