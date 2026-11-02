@@ -13,7 +13,7 @@ consumers can never disagree about a balance.
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, cast
 from uuid import UUID
 
 from erp_api.registries import EngineRegistries, get_engine_registries
@@ -87,7 +87,7 @@ async def _service(registries: EngineRegistries) -> StockService:
     provided = registries.services.optional(STOCK_SERVICE)
     if provided is None:  # pragma: no cover - wiring is verified at startup
         return StockService()
-    return provided
+    return cast(StockService, provided)
 
 
 @router.get(

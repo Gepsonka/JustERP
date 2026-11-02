@@ -11,7 +11,6 @@
   "modules/import_export/frontend/src/ImportDialog.tsx",
   "modules/notifications/frontend/src/NotificationsBell.tsx",
   "modules/notifications/frontend/src/NotificationsPage.tsx",
-  "modules/printing/frontend/src/PrintBatchButton.tsx",
   "modules/printing/frontend/src/PrintFormatEditor.tsx",
   "modules/printing/frontend/src/PrintFormatList.tsx",
   "modules/printing/frontend/src/PrintLogList.tsx",
