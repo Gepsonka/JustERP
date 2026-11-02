@@ -309,9 +309,12 @@ async def download_export(
         raise errors.NotFound("Unknown export " + str(job_id))
     max_downloads = row["max_downloads"]
     if max_downloads is not None:
-        claimed = await compliance_tables.claim_download(
-            tx.connection, tenant_id=tenant_id, job_id=job_id
-        )
+        # The claim commits through the side channel so the request
+        # transaction never holds this row's lock: claiming here and
+        # expiring below in the same request used to deadlock, with the
+        # request awaiting the side channel while it waited on the
+        # request's own uncommitted claim.
+        claimed = await common.write_job(tenant_id, "claim_download", job_id=job_id)
         if not claimed:
             s3, s3_settings = store
             if row["storage_key"] and s3 is not None:

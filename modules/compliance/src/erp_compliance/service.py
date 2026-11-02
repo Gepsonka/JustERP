@@ -27,7 +27,7 @@ import json
 import tempfile
 import zipfile
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, BinaryIO
 from uuid import UUID
 
 from erp_core import errors
@@ -246,7 +246,7 @@ def _excluded_entries() -> list[dict[str, str]]:
     ]
 
 
-async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
+async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple[bool, Any, str]:
     """Tenant customizations in config-as-code format, or the skip reason.
 
     Returns ``(included, payload, reason)``: the payload when the
@@ -259,12 +259,17 @@ async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
     try:
         from dataclasses import asdict, is_dataclass
 
-        from erp_config_as_code.engine import export_tenant
+        from erp_config_as_code.engine import export_tenant  # type: ignore[import-untyped]
 
-        payload_config = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
+        payload_config: Any = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
     except Exception as exc:
         return False, None, "config export failed and was skipped: " + str(exc)
-    payload = asdict(payload_config) if is_dataclass(payload_config) else dict(payload_config)
+    # is_dataclass narrows to ``DataclassInstance | type[DataclassInstance]``;
+    # exclude the class itself so asdict sees only an instance.
+    if is_dataclass(payload_config) and not isinstance(payload_config, type):
+        payload = asdict(payload_config)
+    else:
+        payload = dict(payload_config)
     return True, payload, "exported with the tenant's enabled config kinds"
 
 
@@ -523,7 +528,7 @@ async def _write_attachments(
     }
 
 
-def _temp_size(tmp: Any) -> int:
+def _temp_size(tmp: BinaryIO) -> int:
     """Size of a seekable temp file without loading it."""
     tmp.seek(0, io.SEEK_END)
     size = tmp.tell()

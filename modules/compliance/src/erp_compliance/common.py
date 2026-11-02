@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from importlib import metadata as importlib_metadata
-from typing import Any, Final, Protocol
+from typing import IO, Any, Final, Protocol
 from uuid import UUID
 
 from erp_api.resource.compiled import EngineHandle
@@ -99,25 +99,29 @@ def qi(identifier: str) -> str:
 
 def sanitize_segment(value: str) -> str:
     """Make one ZIP path segment safe: no traversal, no separators, non-empty."""
-    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", value).strip("._")
+    # Defang hostile content in place (separators become underscores, leading
+    # dots are stripped) so a hostile attachment name can neither escape the
+    # archive nor fail the whole export; the id prefix keeps names unique.
+    cleaned = re.sub(r"[/\\\\]+", "_", value)
+    cleaned = re.sub(r"[^A-Za-z0-9_.-]", "_", cleaned).lstrip(".")
     return cleaned or "unnamed"
 
 
 def zip_name(*parts: str) -> str:
     """Join sanitized segments into a ZIP arcname that cannot escape.
 
-    Hostile input is rejected up front (explicit check, never ``assert``);
-    the remainder is sanitized, so entity and attachment names can never
-    write outside the archive no matter what the metadata holds.
+    Data-derived segments are defanged into safe names (explicit checks,
+    never ``assert``): empty or non-string segments are rejected as
+    programmer errors, while hostile content such as directory traversal
+    collapses to a harmless basename. A final backstop check rejects
+    anything still unsafe, which is unreachable by construction.
     """
-    for part in parts:
-        if not isinstance(part, str) or not part.strip(" ._"):
-            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
-        if ".." in part.replace("\\", "/").split("/"):
-            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
-        if part.startswith(("/", "\\")):
-            raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
-    return "/".join(sanitize_segment(part) for part in parts)
+    if not parts or any(not isinstance(part, str) or not part.strip() for part in parts):
+        raise errors.ValidationError(f"Invalid archive path {list(parts)!r}")
+    name = "/".join(sanitize_segment(part) for part in parts)
+    if ".." in name.split("/") or name.startswith("/"):
+        raise errors.ValidationError(f"Invalid archive path {name!r}")
+    return name
 
 
 def _jsonable_loose(value: Any) -> JsonValue:
@@ -232,7 +236,7 @@ def export_storage_key(tenant_id: UUID, job_id: UUID) -> str:
 class HashWriter:
     """File-like tee: everything written also feeds a SHA-256 digest."""
 
-    def __init__(self, dest: Any) -> None:
+    def __init__(self, dest: IO[bytes]) -> None:
         self._dest = dest
         self._hash = hashlib.sha256()
 

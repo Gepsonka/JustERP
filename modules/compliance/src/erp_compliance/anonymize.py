@@ -446,24 +446,22 @@ async def _personals(engine: Any, entity_key: str) -> EntityPersonals:
     for fld in compiled.fields:
         if not fld.personal_data:
             continue
-        nullable = not fld.required
-        salt = secrets.token_hex(4)
-        value, skip = placeholder_for(
-            fld.type,
-            nullable=nullable,
-            unique=fld.name in unique,
-            options=dict(fld.options or {}),
-            salt=salt,
-        )
-        if skip:
-            skipped.append(fld.name)
-            continue
         if fld.storage == "custom":
-            custom.append(PersonalCustom(name=fld.name, placeholder=value))
-        elif fld.type not in ("table", "computed", "attachment", "image"):
-            columns.append(PersonalColumn(name=fld.name, placeholder=value))
-        else:
+            custom.append(PersonalCustom(name=fld.name, nullable=not fld.required))
+        elif fld.type in ("table", "computed", "attachment", "image", "link", "dynamic_link"):
+            # Relations must keep pointing somewhere and virtual fields
+            # have no stored value: report instead of breaking integrity.
             skipped.append(fld.name)
+        else:
+            columns.append(
+                PersonalColumn(
+                    name=fld.name,
+                    field_type=fld.type,
+                    nullable=not fld.required,
+                    unique=fld.name in unique,
+                    options=dict(fld.options or {}),
+                )
+            )
     return EntityPersonals(
         schema=schema,
         table=table,
@@ -624,9 +622,13 @@ async def execute_run(
     if await common.cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
         await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
         raise AnonymizationCancelled(str(run_id))
-    # Atomic claim: exactly one executor leaves preview (concurrent
-    # executes serialize on the row lock; losers see no row and get 409).
-    claimed = await compliance_tables.claim_run(connection, tenant_id=tenant_id, run_id=run_id)
+    # Atomic claim through the side channel: exactly one executor leaves
+    # preview (concurrent executes serialize on the row lock; losers see
+    # no row and get 409). The claim must commit at once because the
+    # failure path below writes this row through the side channel too;
+    # claiming in the request transaction deadlocked the request against
+    # its own uncommitted claim.
+    claimed = await common.write_job(tenant_id, "claim_run", run_id=run_id)
     if claimed is None:
         raise errors.ConflictError(
             "Anonymization run " + str(run_id) + " is already claimed: fetch it for the result"
@@ -851,13 +853,17 @@ def _replacements(
     column_sets: list[tuple[str, Any]] = []
     used: dict[str, Any] = {}
     for col in personals.columns:
-        value, _ = placeholder_for(
+        value, skip = placeholder_for(
             col.field_type,
             nullable=col.nullable,
             unique=col.unique,
             options=dict(col.options),
             row_key=row_key,
         )
+        if skip:
+            # A type the placeholder cannot replace safely (non-nullable
+            # relation, virtual field): never write NULL into it here.
+            continue
         if old_values.get(col.name) is None and value is None:
             continue
         column_sets.append((col.name, value))

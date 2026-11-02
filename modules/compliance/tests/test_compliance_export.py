@@ -444,7 +444,10 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         async def _download() -> object:
             return await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
 
-        first, second = await _asyncio.gather(_download(), _download())
+        # Bounded: a claim/lock regression must fail, never hang the suite.
+        first, second = await _asyncio.wait_for(
+            _asyncio.gather(_download(), _download()), timeout=120
+        )
         codes = sorted([first.status_code, second.status_code])
         assert codes == [200, 409], [first.text, second.text]
         replay = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
@@ -462,13 +465,16 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         try:
             from erp_compliance import tables as compliance_tables
 
-            results = await _asyncio.gather(
-                *(
-                    compliance_tables.claim_download(
-                        conn, tenant_id=tenant_a["tenant_id"], job_id=job2["id"]
+            results = await _asyncio.wait_for(
+                _asyncio.gather(
+                    *(
+                        compliance_tables.claim_download(
+                            conn, tenant_id=tenant_a["tenant_id"], job_id=job2["id"]
+                        )
+                        for conn in conns
                     )
-                    for conn in conns
-                )
+                ),
+                timeout=120,
             )
         finally:
             for conn in conns:

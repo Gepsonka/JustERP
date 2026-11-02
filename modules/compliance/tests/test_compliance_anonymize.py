@@ -273,6 +273,55 @@ async def test_execute_replaces_and_scrubs_irreversibly(seed: dict[str, Any]) ->
         await admin.close()
 
 
+async def test_personals_builder_covers_columns_and_custom(seed: dict[str, Any]) -> None:
+    """The personals builder maps personal columns AND custom keys.
+
+    Regression: the builder once called the placeholder with a wrong
+    keyword and built the spec objects with wrong fields, which raised
+    TypeError on any preview touching personal data. The end-to-end run
+    below executes the builder for both a personal column (email) and a
+    personal custom key (nickname).
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await admin.execute(
+            "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label,"
+            " storage, options, required, personal_data, in_list_view, in_filter)"
+            " VALUES ('t71.Person', 'nickname', 't71', 'data', 'Nickname',"
+            " 'custom', NULL, FALSE, TRUE, FALSE, FALSE)"
+        )
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-C1", "custom@example.com", "+31-6-111"
+        )
+        await admin.execute(
+            "UPDATE t71.person SET custom = $2::jsonb WHERE id = $1",
+            person_id,
+            json.dumps({"nickname": "Bobby", "other": "keep"}),
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        entity_preview = run["preview"]["entities"]["t71.Person"]
+        assert "email" in entity_preview["personal_fields"]
+        assert "nickname" in entity_preview["personal_fields"]
+        stored = await admin.fetchrow(
+            "SELECT scope, preview FROM compliance.anonymization_run WHERE id = $1",
+            UUID(run["id"]),
+        )
+        assert "Bobby" not in json.dumps(dict(stored))
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        after = await _person(admin, person_id)
+        assert after["email"] is None
+        custom = after["custom"]
+        if isinstance(custom, str):
+            custom = json.loads(custom)
+        assert custom["nickname"] is None
+        assert custom["other"] == "keep"
+    finally:
+        await admin.close()
+
+
 async def test_entity_scope_counts_and_non_personal_stays(seed: dict[str, Any]) -> None:
     """A filtered set of one entity: counts match, ledger-like columns stay."""
     admin = await _admin()
@@ -756,10 +805,14 @@ async def test_concurrent_executes_single_winner(seed: dict[str, Any]) -> None:
         )
         app = app_for(tenant_a, FakeS3())
         _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
-        results = await _asyncio.gather(
-            _execute(app, run["id"], run["confirmation"]),
-            _execute(app, run["id"], run["confirmation"]),
-            _execute(app, run["id"], run["confirmation"]),
+        # Bounded: a claim/lock regression must fail, never hang the suite.
+        results = await _asyncio.wait_for(
+            _asyncio.gather(
+                _execute(app, run["id"], run["confirmation"]),
+                _execute(app, run["id"], run["confirmation"]),
+                _execute(app, run["id"], run["confirmation"]),
+            ),
+            timeout=180,
         )
         codes = sorted(response.status_code for response in results)
         assert codes == [200, 409, 409], [response.text for response in results]
