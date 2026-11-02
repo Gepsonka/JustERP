@@ -305,6 +305,32 @@ async def _export_entities(
         await progress.advanced(row_counts)
 
 
+async def _iter_audit_rows(connection: Any, tenant_id: UUID) -> Any:
+    """Yield tenant audit pages, skipping deliberately excluded tables.
+
+    ``audit.change_log.entity`` carries ``schema.table`` (see the audit
+    trigger), so the same exclusion list that keeps secrets out of the
+    entity files keeps them out of the history too.
+    """
+    excluded = [schema + "." + table for schema, table, _ in EXCLUDED_TABLES]
+    last: UUID | None = None
+    while True:
+        rows = await connection.fetch(
+            "SELECT * FROM audit.change_log"
+            " WHERE tenant_id = $1 AND entity <> ALL($2::text[])"
+            " AND ($3::uuid IS NULL OR id > $3::uuid)"
+            " ORDER BY id LIMIT $4",
+            tenant_id,
+            excluded,
+            last,
+            limits.EXPORT_CHUNK_ROWS,
+        )
+        if not rows:
+            return
+        yield rows
+        last = rows[-1]["id"]
+
+
 async def _export_audit(
     zf: zipfile.ZipFile,
     engine: Any,
@@ -312,7 +338,11 @@ async def _export_audit(
     row_counts: dict[str, Any],
     progress: Any,
 ) -> None:
-    """Append the tenant's audit trail (section 19: every entry included)."""
+    """Append the tenant's audit trail (section 19).
+
+    Every entry is included except rows for deliberately excluded tables
+    (the same secrets-bearing tables the entity loop skips).
+    """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
     if await progress.cancelled():
@@ -322,7 +352,7 @@ async def _export_audit(
     stats = await _write_ndjson_file(
         zf,
         "audit/change_log.ndjson",
-        _iter_entity_rows(connection, "audit", "change_log", tenant_id),
+        _iter_audit_rows(connection, tenant_id),
         types,
     )
     stats["table"] = "audit.change_log"
