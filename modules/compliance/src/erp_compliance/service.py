@@ -259,11 +259,9 @@ async def _config_as_code_payload(engine: Any, tenant_id: UUID) -> tuple:
     try:
         from dataclasses import asdict, is_dataclass
 
-        config = await engine.tx.connection.fetchval("SELECT 1")
-        _ = config
-        from erp_config_as_code.engine import export_tenant as _export
+        from erp_config_as_code.engine import export_tenant
 
-        payload_config = await _export(engine.tx.connection, tenant_id=tenant_id)
+        payload_config = await export_tenant(engine.tx.connection, tenant_id=tenant_id)
     except Exception as exc:
         return False, None, "config export failed and was skipped: " + str(exc)
     payload = asdict(payload_config) if is_dataclass(payload_config) else dict(payload_config)
