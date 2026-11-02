@@ -982,9 +982,7 @@ def _scrub_markers(
         for name, value in used.items()
         if name in column_names and name not in custom_names
     }
-    custom_ph = {
-        name: _to_json(value) for name, value in used.items() if name in custom_names
-    }
+    custom_ph = {name: _to_json(value) for name, value in used.items() if name in custom_names}
     for col in personals.columns:
         if col.name in column_ph or col.name in custom_ph:
             continue

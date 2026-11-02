@@ -351,9 +351,7 @@ async def test_scrub_clears_history_of_previously_cleared_rows(seed: dict[str, A
     try:
         tenant_a = seed["tenant_a"]
         email, phone = "cy@example.com", "+363333"
-        cleared_id = await _insert_person(
-            admin, tenant_a["tenant_id"], "PRS-CLEARED", email, phone
-        )
+        cleared_id = await _insert_person(admin, tenant_a["tenant_id"], "PRS-CLEARED", email, phone)
         await admin.execute(
             "UPDATE t71.person SET email = NULL, phone = NULL WHERE id = $1", cleared_id
         )
