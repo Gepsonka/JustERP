@@ -54,7 +54,14 @@ from erp_api.resource.compiled import (
     share_field_union,
     user_permission_link_defaults,
 )
-from erp_api.resource.errors import _unique_index_columns, reraise_db_error, validate_write_values
+from erp_api.resource.errors import (
+    _column_types,
+    _unique_index_columns,
+    check_text_values,
+    coerce_column_values,
+    reraise_db_error,
+    validate_write_values,
+)
 from erp_api.resource.links import _child_link_existing, _validate_link_values
 from erp_api.resource.read import read_document
 
@@ -308,9 +315,16 @@ async def ensure_settings_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
+    # Hook mutations bypass the write model: coerce them with the create
+    # semantics (issue #277), so garbage is a 400 naming the field.
+    stored_columns = coerce_column_values(
+        entity_key, spec, stored_columns, column_types=column_types
+    )
+    check_text_values(entity_key, stored_custom)
     insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
     insert_values: list[Any] = [
         engine.tenant_id,
@@ -492,9 +506,16 @@ async def create_document(
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
 
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
+    # Hook mutations bypass the write model: coerce them with the create
+    # semantics (issue #277), so garbage is a 400 naming the field.
+    stored_columns = coerce_column_values(
+        entity_key, spec, stored_columns, column_types=column_types
+    )
+    check_text_values(entity_key, stored_custom)
     insert_columns = ["tenant_id", "name", "owner_id", "created_by", "modified_by"]
     insert_values: list[Any] = [
         engine.tenant_id,
@@ -724,6 +745,16 @@ async def patch_document(
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
     )
+    # The merged document carries read-serialized strings for unchanged
+    # columns; coerce them back with the same Pydantic semantics create
+    # uses (issue #277). Unparseable values are a 400 naming the field;
+    # the ``DataError`` net in :func:`reraise_db_error` keeps any residual
+    # encoding failure a 400 as well.
+    column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
+    stored_columns = coerce_column_values(
+        entity_key, spec, stored_columns, column_types=column_types
+    )
+    check_text_values(entity_key, stored_custom)
     assignments: list[str] = []
     params: list[Any] = []
     for name in spec.column_fields:
