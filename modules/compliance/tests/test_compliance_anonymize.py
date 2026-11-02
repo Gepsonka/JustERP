@@ -852,18 +852,26 @@ async def test_concurrent_executes_fail_fast_under_load(seed: dict[str, Any]) ->
     try:
         tenant_a = seed["tenant_a"]
         app = app_for(tenant_a, FakeS3())
-        runs: list[dict[str, Any]] = []
+        person_ids: list[str] = []
         for index in range(10):
-            person_id = await _insert_person(
-                admin,
-                tenant_a["tenant_id"],
-                "PRS-LOAD" + str(index),
-                "load" + str(index) + "@example.com",
-                "+31-6-95" + str(index),
+            person_ids.append(
+                str(
+                    await _insert_person(
+                        admin,
+                        tenant_a["tenant_id"],
+                        "PRS-LOAD" + str(index),
+                        "load" + str(index) + "@example.com",
+                        "+31-6-95" + str(index),
+                    )
+                )
             )
+        # All previews after all inserts: the preview hash binds the
+        # dataset, so an insert between preview and execute must 409.
+        runs: list[dict[str, Any]] = []
+        for person_id in person_ids:
             _, run = await _preview(
                 app,
-                {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)},
+                {"kind": "document", "entity": "t71.Person", "document_id": person_id},
             )
             runs.append(run)
         started = _time.monotonic()
