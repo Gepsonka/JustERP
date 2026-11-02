@@ -2,7 +2,6 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState } from 
 import type { ComponentType, JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, FormProvider, useForm, useFormContext } from "react-hook-form";
-import { useQueryClient } from "@tanstack/react-query";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowLeft, MoreHorizontal, PanelRight } from "lucide-react";
 import {
@@ -13,7 +12,6 @@ import {
   fieldLabel,
   lockedFieldsForState,
   recordTitle,
-  resourceKeys,
   shouldShowField,
   Slot,
   stateStyleTone,
@@ -389,6 +387,8 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       statusValue={workflowState ?? statusValue}
       statusTone={statusTone}
       workflowState={settings ? null : workflowState}
+      serverDoc={settings || documentId === null ? undefined : doc}
+      serverUpdatedAt={settings || documentId === null ? 0 : docQuery.dataUpdatedAt}
       reloadDocument={
         settings
           ? () => settingsQuery.refetch().then((result) => ({ data: result.data }))
@@ -425,6 +425,15 @@ interface FormBodyProps {
   statusTone?: StatusTone;
   /** Current workflow state for transitions and locks, null when none. */
   workflowState?: string | null;
+  /**
+   * Fresh server copy of the document for the refresh effect below, or
+   * `undefined` on new forms and in settings mode. Compared by fetch
+   * stamp, not by version: related-document writes can move content
+   * without moving `version`.
+   */
+  serverDoc?: Document;
+  /** `dataUpdatedAt` of the query that produced `serverDoc` (0 when none). */
+  serverUpdatedAt?: number;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -562,10 +571,11 @@ function FormBody({
   statusValue,
   statusTone,
   workflowState = null,
+  serverDoc,
+  serverUpdatedAt = 0,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
   const [serverError, setServerError] = useState<string | null>(null);
   const [conflict, setConflict] = useState(false);
@@ -625,10 +635,6 @@ function FormBody({
       reset(documentValues(meta, saved));
       clearLinkLabelCache();
       pushToast({ title: `${action} done`, variant: "success" });
-      // A lifecycle action may change sibling rows (a receipt completing its
-      // order, issue 274): invalidate by entity key so lists sharing this
-      // entity refetch, with the realtime hint covering already-open views.
-      void queryClient.invalidateQueries({ queryKey: resourceKeys.entity(entity) });
       await reloadDocument();
     } catch (caught) {
       if (caught instanceof ApiError && caught.status === 409) {
@@ -658,6 +664,22 @@ function FormBody({
     reset,
     formState: { isDirty, isSubmitting },
   } = form;
+  // Related-document writes can move this document's content without moving
+  // its `version` (a receipt completes its order through raw SQL), so the
+  // remount key above cannot see them. When a refetch lands fresher server
+  // data, a clean form adopts it; a dirty form raises the changed-on-server
+  // banner instead and keeps the user's edits (issue 274).
+  const lastServerSeen = useRef(serverUpdatedAt);
+  useEffect(() => {
+    if (settingsMode || serverDoc === undefined || serverUpdatedAt === lastServerSeen.current)
+      return;
+    lastServerSeen.current = serverUpdatedAt;
+    if (isDirty) {
+      setConflict(true);
+      return;
+    }
+    reset(documentValues(meta, serverDoc));
+  }, [settingsMode, serverDoc, serverUpdatedAt, isDirty, meta, reset]);
   // Attachment fields resolve stored ids to widget references (§20): the
   // read embeds `files: [ids]`, but the widget renders references with
   // download URLs. Hydration swaps raw ids in place without dirtying the

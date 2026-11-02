@@ -34,6 +34,18 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   });
 }
 
+const ORDER_META = {
+  ...customerMeta,
+  fields: customerMeta.fields.map((field) =>
+    field.name === "status"
+      ? {
+          ...field,
+          options: { choices: ["Draft", "To Receive", "Completed", "Cancelled"] },
+        }
+      : field,
+  ),
+};
+
 /**
  * Hermetic backend for the stale-status case (issue #274): auth, navigation,
  * compiled metadata and a mutable in-memory resource API. Mutating
@@ -66,7 +78,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }
     const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
     const viewType = match?.[2] ?? null;
-    if (viewType === null) return json(route, 200, customerMeta);
+    if (viewType === null) return json(route, 200, ORDER_META);
     if (viewType === "form") return json(route, 200, customerFormView);
     return json(route, 200, customerListView);
   });
@@ -128,10 +140,10 @@ test.describe("stale order status after a receipt (issue #274)", () => {
     await expect(page.getByText("To Receive", { exact: true }).first()).toBeVisible();
 
     // A receipt completes the order through the API while the client holds
-    // cached copies of the list and the form.
+    // cached copies of the list and the form. Like the real receipt hooks
+    // (raw SQL), the version stays put: only the status moves.
     const stored = state.records[0] as Record<string, unknown>;
     stored["status"] = "Completed";
-    stored["version"] = 3;
 
     // Back to the list, then to the same URL again: both views must refetch
     // instead of showing the stale "To Receive".
@@ -139,8 +151,15 @@ test.describe("stale order status after a receipt (issue #274)", () => {
     await expect(page.getByRole("table")).toContainText("Completed");
 
     await page.getByRole("row", { name: /Acme/ }).click();
+    // Both the badge and the status field carry the moved value: the badge
+    // reads the document, the field only follows when the clean form adopts
+    // the refetch (a dirty form raises the banner instead). The remaining
+    // "To Receive" string in the DOM is Radix's aria-hidden native-select
+    // mirror, invisible to users and assistive tech, so only visible text
+    // is asserted here.
     await expect(page.getByText("Completed", { exact: true }).first()).toBeVisible();
-    await expect(page.getByText("To Receive", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: /Status/ })).toBeVisible();
+    await expect(page.getByRole("combobox", { name: /Status/ })).toContainText("Completed");
 
     expect(errors).toEqual([]);
   });

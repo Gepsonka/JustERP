@@ -27,77 +27,62 @@ function wrapperFor(queryClient: QueryClient) {
   };
 }
 
-function countDetailRequests(): { count: number } {
-  const state = { count: 0 };
-  server.events.on("request:start", ({ request }) => {
-    const url = new URL(request.url);
-    if (request.method === "GET" && url.pathname === `/api/v1/resource/${ENTITY}/${DOC_ID}`) {
-      state.count += 1;
-    }
+function productionClient(): QueryClient {
+  // Production shell keeps queries fresh for 30s (`apps/web/src/main.tsx`):
+  // a remount inside that window must still refetch the document.
+  return new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
   });
-  return state;
 }
 
-describe("document refresh on revisit (issue #274)", () => {
+function staleRecord() {
+  return customerRecords.map((record) =>
+    record["id"] === DOC_ID ? { ...record, status: "To Receive" } : { ...record },
+  );
+}
+
+describe("document refresh on revisit (issue 274)", () => {
   it("refetches the document on remount after a related change", async () => {
-    server.use(
-      ...fakeBackend(ENTITY, {
-        meta: customerMeta,
-        records: customerRecords.map((record) =>
-          record["id"] === DOC_ID ? { ...record, status: "To Receive" } : { ...record },
-        ),
-      }),
-    );
+    server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: staleRecord() }));
     signedIn();
-    // Production shell keeps queries fresh for 30s (`apps/web/src/main.tsx`):
-    // a remount inside that window must still refetch the document.
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
-    });
+    const queryClient = productionClient();
     const wrapper = wrapperFor(queryClient);
-    const requests = countDetailRequests();
+    const detailHits: string[] = [];
 
     const first = renderHook(() => useDocument(ENTITY, DOC_ID), { wrapper });
     await waitFor(() => expect(first.result.current.data?.["status"]).toBe("To Receive"));
-    expect(requests.count).toBe(1);
     first.unmount();
 
     // A receipt completes the order through the API: the stored status moves
-    // while the cached copy still says "To Receive".
+    // while the version stays put (raw SQL, no version bump). The override
+    // counts its own hits, so no global request listener can leak.
     server.use(
-      http.get(`/api/v1/resource/${ENTITY}/${DOC_ID}`, () =>
-        HttpResponse.json({
+      http.get(`/api/v1/resource/${ENTITY}/${DOC_ID}`, () => {
+        detailHits.push("hit");
+        return HttpResponse.json({
           id: DOC_ID,
           name: "CUST-00001",
           customer_name: "Acme",
           status: "Completed",
-          version: 3,
-        }),
-      ),
+          version: 2,
+        });
+      }),
     );
 
     // Navigating to the same URL again remounts with the same cache: the view
     // must refetch instead of showing the stale "To Receive".
     const second = renderHook(() => useDocument(ENTITY, DOC_ID), { wrapper });
     await waitFor(() => expect(second.result.current.data?.["status"]).toBe("Completed"));
-    expect(requests.count).toBe(2);
+    expect(detailHits).toHaveLength(1);
     second.unmount();
   });
 
   it("refetches the list on remount after a related change", async () => {
-    server.use(
-      ...fakeBackend(ENTITY, {
-        meta: customerMeta,
-        records: customerRecords.map((record) =>
-          record["id"] === DOC_ID ? { ...record, status: "To Receive" } : { ...record },
-        ),
-      }),
-    );
+    server.use(...fakeBackend(ENTITY, { meta: customerMeta, records: staleRecord() }));
     signedIn();
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
-    });
+    const queryClient = productionClient();
     const wrapper = wrapperFor(queryClient);
+    const listHits: string[] = [];
 
     const first = renderHook(() => useDocumentList(ENTITY, {}), { wrapper });
     await waitFor(() => {
@@ -107,20 +92,21 @@ describe("document refresh on revisit (issue #274)", () => {
     first.unmount();
 
     server.use(
-      http.get(`/api/v1/resource/${ENTITY}`, () =>
-        HttpResponse.json({
+      http.get(`/api/v1/resource/${ENTITY}`, () => {
+        listHits.push("hit");
+        return HttpResponse.json({
           items: [
             {
               id: DOC_ID,
               name: "CUST-00001",
               customer_name: "Acme",
               status: "Completed",
-              version: 3,
+              version: 2,
             },
           ],
           next_cursor: null,
-        }),
-      ),
+        });
+      }),
     );
 
     const second = renderHook(() => useDocumentList(ENTITY, {}), { wrapper });
@@ -128,6 +114,7 @@ describe("document refresh on revisit (issue #274)", () => {
       const items = second.result.current.data?.items ?? [];
       expect(items.find((item) => item["id"] === DOC_ID)?.["status"]).toBe("Completed");
     });
+    expect(listHits).toHaveLength(1);
     second.unmount();
   });
 });
