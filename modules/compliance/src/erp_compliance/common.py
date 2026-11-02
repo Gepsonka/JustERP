@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from importlib import metadata as importlib_metadata
-from typing import Any, Final, Literal, Protocol
+from typing import Any, Final, Protocol
 from uuid import UUID
 
 from erp_api.resource.compiled import EngineHandle
@@ -34,13 +34,11 @@ from erp_compliance import tables as compliance_tables
 __all__ = [
     "ANONYMIZE_SETTING",
     "EngineHandle",
-    "ExportKind",
     "HashWriter",
     "JsonValue",
     "LinkTarget",
     "Placeholder",
     "S3Client",
-    "ScopeKind",
     "cancel_requested",
     "column_types",
     "delete_key",
@@ -64,8 +62,6 @@ __all__ = [
 #: migration 0056). Neutral on purpose: the kernel never names the module.
 ANONYMIZE_SETTING: Final = "app.anonymize_entity"
 
-ExportKind = Literal["full", "subject"]
-ScopeKind = Literal["document", "entity", "subject"]
 
 #: JSON values the export and the placeholders traffic in.
 JsonValue = str | int | float | bool | list["JsonValue"] | dict[str, "JsonValue"] | None
@@ -249,6 +245,7 @@ async def side_connection(tenant_id: UUID) -> Any:
     apply). Yields a connection inside an explicit transaction with the
     tenant GUC set transaction-locally, so pooled connections stay clean.
     """
+
     from erp_core.db import get_pool
 
     pool = await get_pool()
@@ -287,7 +284,8 @@ async def write_job(tenant_id: UUID, op: str, **kwargs: Any) -> Any:
     if not callable(helper):
         raise errors.IntegrationError(f"Unknown compliance job operation {op!r}")
     async with side_connection(tenant_id) as conn:
-        return await helper(conn, tenant_id=tenant_id, **kwargs)
+        result = await helper(conn, tenant_id=tenant_id, **kwargs)
+        return result
 
 
 async def paged_list(

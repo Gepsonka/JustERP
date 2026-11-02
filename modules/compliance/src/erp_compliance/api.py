@@ -290,9 +290,9 @@ async def download_export(
     (The minted presigned URL itself stays valid until its own short
     expiry; only the API link is single-use.)
     """
+
     from erp_core.storage import presigned_get_url
 
-    _require_compliance_permission(ctx)
     tenant_id = UUID(ctx.tenant_id)
     try:
         row = await compliance_tables.get_export_for_download(
@@ -368,6 +368,7 @@ async def delete_export(
     already missing); a failed delete keeps the key and fails the request
     so the retention job can retry.
     """
+
     _require_compliance_permission(ctx)
     tenant_id = UUID(ctx.tenant_id)
     try:

@@ -40,7 +40,6 @@ __all__ = [
     "mark_run_preview",
     "record_download",
     "report_export_progress",
-    "report_run_progress",
     "request_export_cancel",
     "request_run_cancel",
     "start_export",
@@ -495,16 +494,6 @@ async def fail_run(connection: Any, *, tenant_id: UUID, run_id: UUID, error: str
         run_id,
         tenant_id,
         error[:2000],
-    )
-
-
-async def report_run_progress(connection: Any, *, tenant_id: UUID, run_id: UUID) -> None:
-    """Heartbeat a running anonymization (visible to pollers via the side channel)."""
-    await connection.execute(
-        "UPDATE compliance.anonymization_run SET updated_at = now()"
-        " WHERE id = $1 AND tenant_id = $2",
-        run_id,
-        tenant_id,
     )
 
 

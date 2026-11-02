@@ -419,7 +419,12 @@ async def test_requester_isolation(seed: dict[str, Any]) -> None:
 
 
 async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
-    """Concurrent first uses: exactly one download, the rest conflict."""
+    """Concurrent first uses: exactly one download, the rest conflict.
+
+    The claim is a single atomic UPDATE ... WHERE download_count <
+    max_downloads RETURNING, so concurrent first uses serialize on the
+    job row: one wins, every replay fails closed with 409.
+    """
     import asyncio as _asyncio
 
     admin = await _admin()
@@ -435,13 +440,41 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         job_id = created.json()["id"]
         ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
         assert ran.status_code == 200, ran.text
-        results = await _asyncio.gather(
-            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
-            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
-            request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download"),
+
+        async def _download() -> object:
+            return await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+
+        first, second = await _asyncio.gather(_download(), _download())
+        codes = sorted([first.status_code, second.status_code])
+        assert codes == [200, 409], [first.text, second.text]
+        replay = await request(app, "GET", "/api/v1/compliance/exports/" + job_id + "/download")
+        assert replay.status_code == 409, replay.text
+
+        # Row level: three racing claims admit exactly one winner.
+        job2 = await admin.fetchrow(
+            "INSERT INTO compliance.export_job"
+            " (tenant_id, kind, status, requested_by, expires_at, max_downloads)"
+            " VALUES ($1, 'full', 'done', $2, now() + interval '1 hour', 1) RETURNING id",
+            tenant_a["tenant_id"],
+            tenant_a["user_id"],
         )
-        codes = sorted(response.status_code for response in results)
-        assert codes == [200, 409, 409], [response.text for response in results]
+        conns = [await asyncpg.connect(ADMIN_DSN) for _ in range(3)]
+        try:
+            from erp_compliance import tables as compliance_tables
+
+            results = await _asyncio.gather(
+                *(
+                    compliance_tables.claim_download(
+                        conn, tenant_id=tenant_a["tenant_id"], job_id=job2["id"]
+                    )
+                    for conn in conns
+                )
+            )
+        finally:
+            for conn in conns:
+                await conn.close()
+        assert sorted(results) == [False, False, True]
+        await admin.execute("DELETE FROM compliance.export_job WHERE id = $1", job2["id"])
     finally:
         await admin.close()
 
@@ -460,16 +493,17 @@ async def test_export_failed_on_missing_storage(seed: dict[str, Any]) -> None:
         def _override_store() -> tuple[None, S3Settings]:
             return None, empty
 
-        from erp_api.main import create_app as _create_app  # noqa: F401
         from erp_compliance.api import compliance_store
 
         app.dependency_overrides[compliance_store] = _override_store
         created = await request(app, "POST", "/api/v1/compliance/exports", json={"kind": "full"})
         assert created.status_code == 201, created.text
-        ran = await request(
-            app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
-        )
-        assert ran.status_code in (200, 500), ran.text
+        # Unhandled server errors re-raise through the test transport:
+        # the run still records its failure on the job row first.
+        with pytest.raises(Exception, match=r"[Ss]torage"):
+            await request(
+                app, "POST", "/api/v1/compliance/exports/" + created.json()["id"] + "/run"
+            )
         job = await request(app, "GET", "/api/v1/compliance/exports/" + created.json()["id"])
         assert job.json()["status"] == "failed", job.text
         assert "storage" in (job.json()["error"] or "").lower()

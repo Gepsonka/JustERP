@@ -275,7 +275,7 @@ async def _add_user(
         tenant_id,
     )
     await admin.execute(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3)",
+        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
         uuid.uuid4(),
         tenant_id,
         role,
@@ -283,6 +283,7 @@ async def _add_user(
     role_id = await admin.fetchval(
         "SELECT id FROM core.role WHERE tenant_id = $1 AND name = $2", tenant_id, role
     )
+    assert role_id is not None
     await admin.execute(
         "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
         tenant_id,

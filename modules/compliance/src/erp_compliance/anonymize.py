@@ -43,7 +43,7 @@ import secrets
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
-from typing import Any, Final, Literal
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -62,8 +62,6 @@ __all__ = [
 
 #: Fixed marker for text-like personal values (never a hash of the original).
 REDACTED_TEXT: Final = "[redacted]"
-
-AnonymizeKind = Literal["document", "entity", "subject"]
 
 
 class AnonymizationCancelled(RuntimeError):
@@ -223,32 +221,19 @@ def _confirmation_phrase(total_rows: int) -> str:
 
 
 def _canonical_preview(
-    scope: dict[str, Any], counts: dict[str, Any], ids: dict[str, list[str]]
+    scope: dict[str, Any], counts: dict[str, Any], identity: dict[str, Any]
 ) -> str:
     """Canonical preview rendering the execute hash binds to."""
     return json.dumps(
-        {"scope": scope, "counts": counts, "ids": ids},
+        {"scope": scope, "counts": counts, "identity": identity},
         sort_keys=True,
         separators=(",", ":"),
     )
 
 
-def _preview_hash(scope: dict[str, Any], counts: dict[str, Any], ids: dict[str, list[str]]) -> str:
+def _preview_hash(scope: dict[str, Any], counts: dict[str, Any], identity: dict[str, Any]) -> str:
     """Content hash tying the execute confirmation to one exact preview."""
-    return hashlib.sha256(_canonical_preview(scope, counts, ids).encode("utf-8")).hexdigest()
-
-
-async def _enabled_entity_keys(connection: EngineConnection, tenant_id: UUID) -> set[str]:
-    """Entity keys in scope (kernel plus enabled modules)."""
-    rows = await connection.fetch(
-        "SELECT e.key FROM meta.entity AS e"
-        " WHERE e.is_active"
-        " AND (e.module = 'core' OR e.module IN ("
-        "   SELECT module FROM meta.tenant_module"
-        "   WHERE tenant_id = $1 AND state = 'enabled'))",
-        tenant_id,
-    )
-    return {str(row["key"]) for row in rows}
+    return hashlib.sha256(_canonical_preview(scope, counts, identity).encode("utf-8")).hexdigest()
 
 
 async def _unique_columns(connection: EngineConnection, schema: str, table: str) -> set[str]:
@@ -526,8 +511,11 @@ async def _count_preview(
         ids_by_entity[entity_key] = sorted(str(item) for item in ids)
         personals = await _personals(engine, entity_key)
         table_max = await connection.fetchval(
-            "SELECT max(created_at) FROM " + common.qi(personals.schema) + "."
-            + common.qi(personals.table) + " WHERE tenant_id = $1",
+            "SELECT max(created_at) FROM "
+            + common.qi(personals.schema)
+            + "."
+            + common.qi(personals.table)
+            + " WHERE tenant_id = $1",
             engine.tenant_id,
         )
         if table_max is not None:
@@ -652,9 +640,7 @@ async def execute_run(
         entity: [UUID(item) for item in ids] for entity, ids in stored_ids.items()
     }
     if not resolved:
-        raise errors.ConflictError(
-            "Preview has no stored id set: review and confirm a new preview"
-        )
+        raise errors.ConflictError("Preview has no stored id set: review and confirm a new preview")
     counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
     counts["skipped_entities"] = stored.get("skipped_entities", [])
     identity = {
