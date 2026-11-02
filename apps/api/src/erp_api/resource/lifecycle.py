@@ -206,9 +206,7 @@ async def _transition_docstatus(
     # through raw SQL (see the post-hook guard below), so concurrent writers
     # must queue behind this transaction, and a commit between the entry
     # check and this lock still 409s instead of reading as our own effect.
-    await _lock_version_for_action(
-        engine, bundle, entity_key, document_id, expected=expected
-    )
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
@@ -734,9 +732,7 @@ async def run_workflow_transition(
     # Lock the row before hooks run (see _transition_docstatus): hook
     # side-effects move the version through raw SQL, so the write below
     # guards on the post-hook version and concurrent writers queue here.
-    await _lock_version_for_action(
-        engine, bundle, entity_key, document_id, expected=expected
-    )
+    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     hooks = engine.registries.hooks
     if hook_events is not None:
         await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)

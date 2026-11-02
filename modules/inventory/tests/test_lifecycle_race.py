@@ -12,10 +12,9 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
+import erp_api.resource.lifecycle as lifecycle
 import pytest
 from inventory_helpers import ADMIN_DSN, api_request, app_for
-
-import erp_api.resource.lifecycle as lifecycle
 
 pytestmark = pytest.mark.db
 
@@ -86,7 +85,10 @@ async def test_stale_submit_after_concurrent_commit(
     """A writer committing between load and lock still loses with a 409."""
     admin_app = app_for(inventory_tenants["users"]["admin"], ("Tenant Admin",))
     item_response = await api_request(
-        admin_app, "POST", f"/api/v1/resource/{ITEM}", json={"item_code": "RACE-S", "item_name": "s"}
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{ITEM}",
+        json={"item_code": "RACE-S", "item_name": "s"},
     )
     warehouse_response = await api_request(
         admin_app, "POST", f"/api/v1/resource/{WAREHOUSE}", json={"warehouse_name": "race s store"}

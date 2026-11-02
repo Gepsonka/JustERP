@@ -725,7 +725,9 @@ async def test_concurrent_approve_single_winner(purchasing_tenants: dict[str, An
     masters = await _seed_masters(manager, tag="RACE")
     for _ in range(10):
         order = await _seed_order(buyer, masters)
-        pending = await _transition(manager, ORDER, order["id"], "Submit for Approval", order["version"])
+        pending = await _transition(
+            manager, ORDER, order["id"], "Submit for Approval", order["version"]
+        )
         assert pending.status_code == 200, pending.text
         pending_version = pending.json()["version"]
         results = await asyncio.gather(
