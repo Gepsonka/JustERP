@@ -225,22 +225,15 @@ async def validate_journal_lines(
             )
         )
     # The year-end closing journal posts into its (closed) year by
-    # design; the database guard exempts it the same way (migration
-    # 0003), so the submit-time check skips it too.
-    if not bool(entry.get("is_closing_entry")):
-        closed = await connection.fetchval(
-            "SELECT 1 FROM accounting.fiscal_period"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-            " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-            tenant_id,
-            posting_date,
-        )
-        if closed is not None:
-            raise errors.ValidationError(
-                f"Invalid {JOURNAL_ENTRY} document: posting date {posting_date} falls"
-                " in a closed period",
-                field_errors=[{"field": "posting_date", "message": "falls in a closed period"}],
-            )
+    # design; the database guard exempts it the same way, so the
+    # submit-time check skips it too.
+    await rules.check_open_period(
+        connection,
+        tenant_id=tenant_id,
+        posting_date=posting_date,
+        voucher=voucher,
+        is_closing=bool(entry.get("is_closing_entry")),
+    )
     total_debit = sum((line.debit for line in lines), Decimal(0))
     total_credit = sum((line.credit for line in lines), Decimal(0))
     if total_debit != total_credit:
@@ -463,22 +456,14 @@ async def reverse_journal_entry(
         posting_date = (
             raw_posting if isinstance(raw_posting, date) else date.fromisoformat(str(raw_posting))
         )
-        shut = await connection.fetchval(
-            "SELECT 1 FROM accounting.fiscal_period"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-            " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-            tenant_id,
-            posting_date,
-        )
-        if shut is None:
-            shut = await connection.fetchval(
-                "SELECT 1 FROM accounting.fiscal_year"
-                " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-                " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-                tenant_id,
-                posting_date,
+        try:
+            await rules.check_open_period(
+                connection,
+                tenant_id=tenant_id,
+                posting_date=posting_date,
+                voucher=f"{JOURNAL_ENTRY} {entry_id}",
             )
-        if shut is not None:
+        except errors.ValidationError as exc:
             raise errors.ValidationError(
                 f"{JOURNAL_ENTRY} {entry_id} cannot be cancelled: its period is closed",
                 field_errors=[
@@ -487,7 +472,7 @@ async def reverse_journal_entry(
                         "message": "reopen the period before cancelling",
                     }
                 ],
-            )
+            ) from exc
     try:
         return await reverse_entries(
             connection, tenant_id=tenant_id, source_entity=JOURNAL_ENTRY, source_id=entry_id

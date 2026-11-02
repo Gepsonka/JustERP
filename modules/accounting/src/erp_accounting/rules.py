@@ -280,12 +280,17 @@ async def check_open_period(
     posting_date: date,
     voucher: str,
     field: str = "posting_date",
+    is_closing: bool = False,
 ) -> None:
     """Refuse a posting date in a closed period or closed fiscal year.
 
-    One helper for the Journal Entry submit path and the posting
-    service: the database guard holds the same rule for direct writes.
+    One helper for the Journal Entry submit path, the cancel path and
+    the posting service: the database guard holds the same rule for
+    direct writes. Closing journals skip it (they post into their
+    closed year by design, exempted narrowly in the database too).
     """
+    if is_closing:
+        return
     shut = await connection.fetchval(
         "SELECT 1 FROM accounting.fiscal_period"
         " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
