@@ -3,24 +3,36 @@
  *
  * Pilot tenant seeded by the global setup (strict modules, masters via
  * the API). The quotation is created in the real form (login, lists,
- * line items). Status changes (`Sent`/`Accepted`), `submit`,
- * `make-order` and `make-delivery` go through the real HTTP API with
- * explicitly fetched versions — the generic form has no Submit/Cancel
- * buttons and no module contributes the conversion panels yet
- * (follow-up #272/#273) — and every step is verified back in the UI.
- * Stock assertions are relative (`after == before - 3`) so a CI retry
- * against already consumed stock still passes. Skipped cleanly when
- * the stack environment is absent.
+ * line items with the seeded item id — table link cells are plain text
+ * inputs, so the id is typed directly). Status changes (`Sent` /
+ * `Accepted`), `submit`, `make-order` and `make-delivery` go through
+ * the real HTTP API with explicitly fetched versions: the generic form
+ * has no Submit/Cancel buttons and no module contributes the
+ * conversion panels yet (follow-up #272/#273). Every step is verified
+ * back in the UI. Stock assertions are relative (`after == before - 3`)
+ * so a CI retry against already consumed stock still passes. Skipped
+ * cleanly when the stack environment is absent.
  */
 import { expect, test } from "@playwright/test";
 import { apiCall, authToken, pilotEmail, pilotPassword, readPilot, signIn } from "./helpers.js";
+
+/** Record id from the current form URL (`/app/{entity}/{id}`). */
+function recordIdFromUrl(url: string): string {
+  const id = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+  expect(id).not.toBe("");
+  expect(id).not.toBe("new");
+  return id;
+}
 
 test("pilot quote to delivery", async ({ page, request }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live Supabase stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
+  if (pilot.item_a_id === undefined || pilot.warehouse_id === undefined) {
+    throw new Error("pilot masters missing");
+  }
 
-  const password = pilotPassword(pilot);
+  const password = pilotPassword();
   const salesEmail = pilotEmail(pilot, "Sales User");
   const token = await authToken(request, salesEmail, password);
 
@@ -28,8 +40,8 @@ test("pilot quote to delivery", async ({ page, request }) => {
   await signIn(page, salesEmail, password);
 
   // Create the quotation in the form: customer via the link search,
-  // dates and currency as plain fields, one line with the seeded item.
-  // Prefill the required date via the new-form query param (no date-picker clicks).
+  // date prefilled via the new-form query param, one line with the
+  // seeded item.
   await page.goto("/app/sales.Quotation/new?valid_until=2027-06-30");
   const customerBox = page.getByRole("combobox", { name: "Customer", exact: true });
   await expect(customerBox).toBeVisible();
@@ -40,15 +52,14 @@ test("pilot quote to delivery", async ({ page, request }) => {
     .first()
     .click();
   await page.getByRole("button", { name: "Add row" }).click();
-  await page.getByLabel("Item row 1").fill(pilot.item_a_id ?? "");
+  await page.getByLabel("Item row 1").fill(pilot.item_a_id);
   await page.getByLabel("Quantity row 1").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   // The rate defaulted from the price list; header totals are exact
   // (the UI trims trailing zeros, the API keeps them: see below).
   await expect(page.getByLabel("Grand total")).toHaveValue("127.5");
-  const quoteUrl = page.url();
-  const quoteId = quoteUrl.split("/").pop() ?? "";
-  expect(quoteId).not.toBe("");
+  await page.waitForURL(/\/app\/sales\.Quotation\/[^/]+$/);
+  const quoteId = recordIdFromUrl(page.url());
 
   // Accept the quote (Draft -> Sent -> Accepted) through the API with
   // explicitly fetched versions, then verify back in the UI.
@@ -74,7 +85,9 @@ test("pilot quote to delivery", async ({ page, request }) => {
     expect(patched.status, patched.text).toBe(200);
   }
   await page.reload();
-  await expect(page.getByText("Accepted").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
+    "Accepted",
+  );
 
   // Convert, submit, deliver and submit the delivery through the API:
   // no conversion or submit buttons exist in the UI yet (follow-up).
@@ -128,9 +141,11 @@ test("pilot quote to delivery", async ({ page, request }) => {
   // balance list loads (exact bins asserted via the API below: the
   // list renders link titles, not raw quantities, in this build).
   await page.goto(`/app/sales.SalesOrder/${order.id}`);
-  await expect(page.getByText("Completed").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
+    "Completed",
+  );
   await page.goto("/app/inventory.Bin");
-  await expect(page.getByRole("table")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
   const after = await apiCall(
     request,
     token,

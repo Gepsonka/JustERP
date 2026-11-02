@@ -14,12 +14,34 @@
 import { expect, test } from "@playwright/test";
 import { apiCall, authToken, pilotEmail, pilotPassword, readPilot, signIn } from "./helpers.js";
 
+/** Sign the browser out by dropping the session, then sign in as another user. */
+async function signInAs(page: Parameters<typeof signIn>[0], email: string, password: string) {
+  // The login page redirects while signed in, so clear the buyer
+  // session first (no sign-out UI is exercised here).
+  await page.context().clearCookies();
+  await page.goto("/login");
+  await page.evaluate(() => localStorage.clear());
+  await page.goto("/login");
+  await signIn(page, email, password);
+}
+
+/** Record id from the current form URL (`/app/{entity}/{id}`). */
+function recordIdFromUrl(url: string): string {
+  const id = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+  expect(id).not.toBe("");
+  expect(id).not.toBe("new");
+  return id;
+}
+
 test("pilot purchase to receipt", async ({ page, request }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live Supabase stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
+  if (pilot.item_b_id === undefined || pilot.warehouse_id === undefined) {
+    throw new Error("pilot masters missing");
+  }
 
-  const password = pilotPassword(pilot);
+  const password = pilotPassword();
   const buyerEmail = pilotEmail(pilot, "Purchase User");
   const managerEmail = pilotEmail(pilot, "Purchase Manager");
   const managerToken = await authToken(request, managerEmail, password);
@@ -37,37 +59,35 @@ test("pilot purchase to receipt", async ({ page, request }) => {
     .first()
     .click();
   await page.getByRole("button", { name: "Add row" }).click();
-  await page.getByLabel("Item row 1").fill(pilot.item_b_id ?? "");
+  await page.getByLabel("Item row 1").fill(pilot.item_b_id);
   await page.getByLabel("Quantity row 1").fill("10");
   await page.getByLabel("Rate row 1").fill("100");
   await page.getByRole("button", { name: "Save" }).click();
   // Totals are server-side (the UI trims trailing zeros).
   await expect(page.getByLabel("Grand total")).toHaveValue("1,000");
-  const orderUrl = page.url();
-  const orderId = orderUrl.split("/").pop() ?? "";
-  expect(orderId).not.toBe("");
+  await page.waitForURL(/\/app\/purchasing\.PurchaseOrder\/[^/]+$/);
+  const orderId = recordIdFromUrl(page.url());
 
   // Submit for approval as the buyer: the workflow button is in the UI.
   const submitButton = page.getByRole("button", { name: "Submit for Approval" });
   await expect(submitButton).toBeVisible();
   await submitButton.click();
-  await expect(page.getByText("Pending Approval").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
+    "Pending Approval",
+  );
 
-  // Approve as the second user (Purchase Manager) through the UI:
-  // clear the buyer session (the login page redirects while signed in).
-  await page.context().clearCookies();
-  await page.goto("/login");
-  await page.evaluate(() => localStorage.clear());
-  await page.goto("/login");
-  await signIn(page, managerEmail, password);
+  // Approve as the second user (Purchase Manager) through the UI.
+  await signInAs(page, managerEmail, password);
   await page.goto(`/app/purchasing.PurchaseOrder/${orderId}`);
   const approveButton = page.getByRole("button", { name: "Approve", exact: true });
   await expect(approveButton).toBeVisible();
   await approveButton.click();
-  await expect(page.getByText("Approved").first()).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
+    "Approved",
+  );
 
-  // Receive through the API (no make-receipt UI yet) with explicitly
-  // fetched versions, and verify in the UI.
+  // Receive through the API (no make-receipt UI yet) with an explicitly
+  // fetched version, and verify in the UI.
   const made = await apiCall(
     request,
     managerToken,
@@ -115,7 +135,7 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   expect(reread.status, reread.text).toBe(200);
   expect((reread.json as { status: string }).status).toBe("Completed");
   await page.goto("/app/inventory.Bin");
-  await expect(page.getByRole("table")).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
   const after = await apiCall(
     request,
     managerToken,

@@ -4,10 +4,9 @@ import { jwtEnv, loadStackFile, stackEnv } from "./e2e-live/stack-env.js";
 /**
  * Live-stack Playwright project (issue #58, Phase 2 exit criterion).
  *
- * Fixed ports per the harness rule (web `5200 + N % 700`, API
- * `8100 + N % 700` with N = 58): 5258 for the web dev server, 8158 for
- * the API. Neither collides with the default dev ports (5173/8000) nor
- * with another ticket's pair. The API and web servers start only when
+ * Fixed pilot ports: 5258 for the web dev server, 8158 for the API.
+ * Neither collides with the default dev ports (5173/8000) nor with
+ * another ticket's pair. The API and web servers start only when
  * the ticket's stack env is present (`DATABASE_URL` and `SUPABASE_URL`
  * non-empty); otherwise no server starts and the specs skip via the
  * `skipped` flag from the global setup (a missing stack under `CI` is
@@ -52,10 +51,9 @@ export default defineConfig({
             SUPABASE_SERVICE_ROLE_KEY: stackEnv("SUPABASE_SERVICE_ROLE_KEY"),
             VITE_SUPABASE_URL: viteSupabaseUrl,
             VITE_SUPABASE_ANON_KEY: viteAnonKey,
-            JWT_JWKS_URL:
-              stackEnv("JWT_JWKS_URL") !== "" ? stackEnv("JWT_JWKS_URL") : jwt.JWT_JWKS_URL,
-            JWT_ISS: stackEnv("JWT_ISS") !== "" ? stackEnv("JWT_ISS") : jwt.JWT_ISS,
-            JWT_AUD: stackEnv("JWT_AUD") !== "" ? stackEnv("JWT_AUD") : jwt.JWT_AUD,
+            JWT_JWKS_URL: jwt.JWT_JWKS_URL,
+            JWT_ISS: jwt.JWT_ISS,
+            JWT_AUD: jwt.JWT_AUD,
           },
         },
         {

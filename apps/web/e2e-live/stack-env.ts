@@ -5,7 +5,7 @@
  * `process.env` first and then the ticket's stack files, so the
  * documented one-liner works from a clean shell. Values are never
  * printed or logged. Empty strings count as missing (an exported but
- * empty `DATABASE_URL` must not become an empty DSN for the API).
+ * empty variable must not shadow the stack file).
  */
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -23,9 +23,9 @@ const ALIASES: Record<string, string[]> = {
 let cache: Record<string, string> | null = null;
 
 /**
- * Parsed stack file contents (empty when no stack file exists). Merges
- * `.stack.env` first and `.stack-demo.env` second so both contribute
- * (the demo file only adds demo credentials, never overrides endpoints).
+ * Parsed stack file contents (empty when no stack file exists). Both
+ * files contribute: `.stack.env` first, `.stack-demo.env` merged over
+ * it (the demo file only adds demo credentials, never endpoints).
  */
 export function loadStackFile(): Record<string, string> {
   if (cache !== null) return cache;
@@ -76,7 +76,11 @@ export function stackEnv(name: string): string {
   return "";
 }
 
-/** JWT settings for the API, derived from the Supabase URL when unset. */
+/**
+ * JWT settings for the API: explicit environment (or stack file) first,
+ * otherwise derived from the Supabase URL the same way the branch-stack
+ * helper and `.env.example` derive them.
+ */
 export function jwtEnv(supabaseUrl: string): {
   JWT_JWKS_URL: string;
   JWT_ISS: string;
@@ -84,8 +88,11 @@ export function jwtEnv(supabaseUrl: string): {
 } {
   const base = supabaseUrl.replace(/\/$/, "");
   return {
-    JWT_JWKS_URL: nonEmpty(process.env["JWT_JWKS_URL"]) ?? `${base}/auth/v1/.well-known/jwks.json`,
-    JWT_ISS: nonEmpty(process.env["JWT_ISS"]) ?? `${base}/auth/v1`,
-    JWT_AUD: nonEmpty(process.env["JWT_AUD"]) ?? "authenticated",
+    JWT_JWKS_URL:
+      stackEnv("JWT_JWKS_URL") !== ""
+        ? stackEnv("JWT_JWKS_URL")
+        : `${base}/auth/v1/.well-known/jwks.json`,
+    JWT_ISS: stackEnv("JWT_ISS") !== "" ? stackEnv("JWT_ISS") : `${base}/auth/v1`,
+    JWT_AUD: stackEnv("JWT_AUD") !== "" ? stackEnv("JWT_AUD") : "authenticated",
   };
 }

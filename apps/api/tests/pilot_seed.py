@@ -167,6 +167,12 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
                 role,
             )
         admin_user_id: UUID | None = None
+        role_rows = await conn.fetch(
+            "SELECT id, name FROM core.role WHERE tenant_id = $1 AND name = ANY($2)",
+            tenant_id,
+            list(PILOT_ROLES),
+        )
+        role_ids = {str(r["name"]): r["id"] for r in role_rows}
         for role in PILOT_ROLES:
             role_slug = role.replace(" ", "-").lower()
             email = f"{slug}-{role_slug}@pilot-e2e.example"
@@ -181,16 +187,11 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
                 tenant_id,
             )
             for granted in PILOT_ROLE_GRANTS[role]:
-                role_id = await conn.fetchval(
-                    "SELECT id FROM core.role WHERE tenant_id = $1 AND name = $2",
-                    tenant_id,
-                    granted,
-                )
                 await conn.execute(
                     "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
                     tenant_id,
                     user_id,
-                    role_id,
+                    role_ids[granted],
                 )
             users[role] = email
         assert admin_user_id is not None
@@ -220,6 +221,10 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
         tenant_id = None
         return summary
     except BaseException:
+        # Admin API first (the SQL cleanup below removes the same
+        # auth.users rows, which would turn these into 404 warnings).
+        for auth_id in created_auth_ids:
+            _delete_auth_user(supabase_url, service_key, auth_id)
         if tenant_id is not None:
             try:
                 user_rows = await conn.fetch(
@@ -228,35 +233,28 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
                 await cleanup_pilot_tenant(conn, tenant_id, [r["id"] for r in user_rows])
             except Exception as exc:
                 print(f"warning: rollback failed for {slug!r}: {exc}", file=sys.stderr)
-        for auth_id in created_auth_ids:
-            _delete_auth_user(supabase_url, service_key, auth_id)
         raise
     finally:
         await conn.close()
 
 
 async def _cleanup(slug: str) -> None:
+    if not slug.startswith("pilot-"):
+        raise SystemExit(f"refusing to clean non-pilot slug {slug!r}")
     database_url = _env("DATABASE_URL")
     _check_database_url(database_url)
-    supabase_url = _env("SUPABASE_URL").rstrip("/")
-    service_key = _env("SUPABASE_SERVICE_ROLE_KEY")
     conn = await asyncpg.connect(database_url)
     try:
         tenant_id = await conn.fetchval("SELECT id FROM core.tenant WHERE slug = $1", slug)
         if tenant_id is None:
             print(f"tenant {slug!r} not found; nothing to clean")
             return
-        auth_rows = await conn.fetch(
-            "SELECT au.id, au.email FROM auth.users au"
-            ' JOIN core."user" u ON u.id = au.id WHERE u.active_tenant_id = $1',
-            tenant_id,
-        )
         user_rows = await conn.fetch(
             'SELECT id FROM core."user" WHERE active_tenant_id = $1', tenant_id
         )
+        # cleanup_pilot_tenant already deletes the auth.users rows in
+        # SQL, so no Admin-API deletes are needed here.
         await cleanup_pilot_tenant(conn, UUID(str(tenant_id)), [r["id"] for r in user_rows])
-        for row in auth_rows:
-            _delete_auth_user(supabase_url, service_key, str(row["id"]))
         print(f"pilot tenant {slug!r} cleaned")
     finally:
         await conn.close()

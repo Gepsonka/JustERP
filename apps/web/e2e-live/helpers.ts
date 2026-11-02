@@ -27,7 +27,6 @@ export interface PilotSummary {
   item_a_id?: string;
   item_b_id?: string;
   warehouse_id?: string;
-  password?: string;
 }
 
 export function readPilot(): PilotSummary {
@@ -44,11 +43,11 @@ export function pilotEmail(pilot: PilotSummary, role: string): string {
   return email;
 }
 
-export function pilotPassword(pilot: PilotSummary): string {
+/** Live password: `process.env` only (global setup inherits it to workers); never on disk. */
+export function pilotPassword(): string {
   if (process.env["PILOT_PASSWORD"] !== undefined && process.env["PILOT_PASSWORD"] !== "") {
     return process.env["PILOT_PASSWORD"];
   }
-  if (pilot.password !== undefined && pilot.password !== "") return pilot.password;
   throw new Error("pilot password missing (set PILOT_PASSWORD)");
 }
 
