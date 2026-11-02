@@ -48,9 +48,11 @@ def test_leaf_change_runs_only_that_scope() -> None:
         "e2e",
         "db",
         "openapi-contract",
+        "pilot",
     }
-    # Worker changes also run the db job (it runs pytest -m db for the worker).
-    assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db"}
+    # Worker changes also run the db job (it runs pytest -m db for the worker),
+    # which pulls the pilot flows (issue #58).
+    assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db", "pilot"}
 
 
 def test_core_change_retests_dependents() -> None:
@@ -61,8 +63,8 @@ def test_core_change_retests_dependents() -> None:
 
 
 def test_frontend_package_change_retests_web_and_e2e() -> None:
-    assert run("packages/ui/src/theme/css.ts") == {"ui", "web", "e2e"}
-    assert run("packages/engine-web/src/schema.ts") == {"engine", "web", "e2e"}
+    assert run("packages/ui/src/theme/css.ts") == {"ui", "web", "e2e", "pilot"}
+    assert run("packages/engine-web/src/schema.ts") == {"engine", "web", "e2e", "pilot"}
 
 
 def test_lockfiles_run_their_kind_and_licenses() -> None:
@@ -75,8 +77,9 @@ def test_lockfiles_run_their_kind_and_licenses() -> None:
 
 
 def test_migrations_and_modules_run_db() -> None:
-    # Platform migrations also reselect the upgrade suite (issue #42).
-    assert run("supabase/migrations/0004_x.sql") == {"db", "upgrade"}
+    # Platform migrations also reselect the upgrade suite (issue #42)
+    # and the pilot flows (issue #58, via the db scope).
+    assert run("supabase/migrations/0004_x.sql") == {"db", "pilot", "upgrade"}
     selected = run("modules/crm/migrations/0003_x.sql")
     assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
@@ -92,7 +95,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     assert run("apps/docs/internal/contributing/index.md") == {"docs"}
     assert run("skills/REACT.md") == {"docs"}
     # The lockfile feeds every frontend build, the docs build and the license check.
-    assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "ui", "web"}
+    assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "pilot", "ui", "web"}
     # Docs plus code: both run (bench, api-reference and openapi-contract
     # follow the API change).
     assert run("apps/docs/internal/runbooks/migrations.md", "apps/api/src/erp_api/main.py") == {
@@ -103,6 +106,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "db",
         "docs",
         "openapi-contract",
+        "pilot",
     }
 
 
@@ -137,6 +141,16 @@ def test_openapi_contract_scope_selection() -> None:
     assert "openapi-contract" in run("apps/api/src/erp_api/main.py")
     # A pure business-module change never triggers the contract gate.
     assert "openapi-contract" not in run("modules/crm/backend/src/erp_crm/service.py")
+
+
+def test_pilot_scope_selection() -> None:
+    # The pilot fixture, its flows and the live project run the pilot
+    # job (issue #58) alongside the scopes that own the touched files.
+    assert "pilot" in run("apps/api/tests/pilot_fixture.py")
+    assert "pilot" in run("apps/api/tests/test_pilot_quote_to_delivery.py")
+    assert "pilot" in run("apps/api/tests/pilot_seed.py")
+    assert "pilot" in run("apps/web/e2e-live/quote-to-delivery.spec.ts")
+    assert "pilot" in run("apps/web/playwright.live.config.ts")
 
 
 def test_module_dependencies_from_manifest(tmp_path: Path) -> None:
@@ -210,8 +224,12 @@ def test_business_module_change_skips_platform_scopes() -> None:
     # its migrations, never the platform test scopes. Issue #42 adds the
     # upgrade suite: module metadata/migrations feed it.
     selected = run("modules/crm/backend/src/erp_crm/service.py")
-    assert {"module-crm", "db", "upgrade"} <= selected
-    assert {scope for scope in selected if not scope.startswith("module-")} == {"db", "upgrade"}
+    assert {"module-crm", "db", "pilot", "upgrade"} <= selected
+    assert {scope for scope in selected if not scope.startswith("module-")} == {
+        "db",
+        "pilot",
+        "upgrade",
+    }
     for platform in ("api", "erp-core", "worker", "erp-cli", "minimal", "standard", "mcp"):
         assert platform not in selected
 

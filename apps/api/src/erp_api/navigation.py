@@ -46,7 +46,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.permissions import PermissionBundle, PermissionStore
 from fastapi import Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
 
@@ -370,7 +370,7 @@ async def _metadata_version(tx: TransactionContext) -> int:
 )
 async def read_navigation(
     request: Request, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Return the caller's menu: visible entities grouped by module section (§12)."""
     response = await build_navigation(
         tx, tenant_id=UUID(ctx.tenant_id), roles=tuple(ctx.roles), user_id=UUID(ctx.user_id)
@@ -381,7 +381,7 @@ async def read_navigation(
     ).hexdigest()[:16]
     etag = f'"{version}:{fingerprint}"'
     if request.headers.get("if-none-match") == etag:
-        return JSONResponse(status_code=304, content=None, headers={"ETag": etag})
+        return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(
         content=response.model_dump(mode="json", exclude_none=True), headers={"ETag": etag}
     )

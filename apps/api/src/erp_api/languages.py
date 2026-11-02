@@ -23,7 +23,7 @@ from erp_core.i18n.registry import (
     parse_accept_language,
 )
 from fastapi import Depends, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
@@ -142,7 +142,7 @@ async def read_strings(
     ctx: CurrentContext,
     tx: TransactionContext,
     language: str | None = None,
-) -> JSONResponse:
+) -> Response:
     """Return the tenant's winning override per string for a language."""
     tenant_id = UUID(ctx.tenant_id)
     try:
@@ -163,5 +163,5 @@ async def read_strings(
     ).hexdigest()[:16]
     quoted = f'"{resolved}:{etag}"'
     if request.headers.get("if-none-match") == quoted:
-        return JSONResponse(status_code=304, content=None, headers={"ETag": quoted})
+        return Response(status_code=304, headers={"ETag": quoted})
     return JSONResponse(content=body, headers={"ETag": quoted, "Content-Language": resolved})
