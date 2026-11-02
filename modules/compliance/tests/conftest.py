@@ -326,7 +326,6 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
     finally:
         try:
             tenants = (tenant_a, tenant_b, tenant_c)
-            members = (tenant_a, tenant_b, tenant_c, visitor_a)
             # Scratch tables first: TRUNCATE bypasses the lifecycle delete
             # guard (non-draft scratch rows cannot be hard-deleted); they
             # exist only for these tests, and tenants here are per-test.
