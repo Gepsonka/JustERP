@@ -27,6 +27,21 @@ write — and pass with it):
 - ``test_hook_mutation_on_create_is_400``
 - ``test_bulk_write_limits_are_400``
 
+Follow-ups (issue #285, verified to fail without the fix and pass with
+it, except ``test_json_numbers_survive_unrelated_patch`` which needs
+the SQL-written exact numbers to bite a parse-and-reserialise
+regression, and ``test_json_nesting_15000_is_400`` which is a 400 at
+the request parser either way):
+
+- ``test_json_nesting_depth_cap_create`` (900 ok; 1001/5000 400 ``payload``)
+- ``test_json_nesting_depth_cap_patch`` (same cap on PATCH)
+- ``test_json_nesting_15000_is_400`` (400, never a 500)
+- ``test_check_text_safe_depth_cap`` (900 ok; 1001/5000/15000 400)
+- ``test_jsonable_handles_deep_nesting_without_recursion``
+- ``test_int_accepts_decimal_integral_strings`` (``"3.0E+9"`` et al.)
+- ``test_int_on_numeric_survives_unrelated_patch``
+- ``test_column_type_cache_invalidates_on_pure_ddl``
+
 The remaining tests pin the contract (create/PATCH parity, 400 shapes,
 unit-level coercion) and pass with or without the fix.
 
@@ -637,28 +652,145 @@ async def test_deeply_nested_json_is_400(seed: dict[str, Any]) -> None:
     assert patched.status_code == 400, patched.text
 
 
-async def test_json_numbers_survive_unrelated_patch(seed: dict[str, Any]) -> None:
-    """Stored JSON text binds back unchanged: no ``float`` rewriting."""
+def _nested_payload(depth: int) -> bytes:
+    """One nested-array JSON value ``depth`` levels deep."""
+    return b"[" * depth + b"]" * depth
+
+
+@pytest.mark.parametrize("depth,ok", [(900, True), (1001, False), (5000, False)])
+async def test_json_nesting_depth_cap_create(seed: dict[str, Any], depth: int, ok: bool) -> None:
+    """Nesting around the 1000-level cap: 900 succeeds, deeper is a 400.
+
+    Without the cap (issue #285) 1001 and 5000 levels reach the recursive
+    ``_jsonable`` after the INSERT and roll back as a 500; with it they
+    are a 400 naming ``payload`` before the write.
+    """
     app = _app_for(seed["member"])
-    raw = (
-        b'{"title": "Json one", "payload": {"n": 12.50, "i": 1180591620717411303424,'
-        b' "big": 123456789012345678901234567890.5}}'
-    )
+    headers = {"content-type": "application/json"}
     created = await _request(
         app,
         "POST",
         f"/api/v1/resource/{ENTITY}",
-        content=raw,
-        headers={"content-type": "application/json"},
+        content=b'{"title": "Deep", "payload": ' + _nested_payload(depth) + b"}",
+        headers=headers,
     )
-    assert created.status_code == 201, created.text
-    document = created.json()
-    before = document["payload"]
+    if ok:
+        assert created.status_code == 201, created.text
+    else:
+        assert created.status_code == 400, created.text
+        assert any(error["field"] == "payload" for error in created.json()["errors"]), created.text
+
+
+async def test_json_nesting_15000_is_400(seed: dict[str, Any]) -> None:
+    """15000-deep nesting is a 400, never a 500 (issue #285).
+
+    The request JSON parser itself rejects this depth (400 naming the
+    body); shallower hostile depths reach the field-named depth cap
+    above. Either way the client sees a 400, not a ``RecursionError``
+    500 that rolls the transaction back.
+    """
+    app = _app_for(seed["member"])
+    headers = {"content-type": "application/json"}
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}",
+        content=b'{"title": "Deep", "payload": ' + _nested_payload(15000) + b"}",
+        headers=headers,
+    )
+    assert created.status_code == 400, created.text
+
+
+@pytest.mark.parametrize("depth,ok", [(900, True), (1001, False), (5000, False)])
+async def test_json_nesting_depth_cap_patch(seed: dict[str, Any], depth: int, ok: bool) -> None:
+    """PATCH honours the same depth cap as create (issue #285)."""
+    app = _app_for(seed["member"])
+    document = await _create_full(app)
+    headers = {"content-type": "application/json"}
     patched = await _request(
         app,
         "PATCH",
         f"/api/v1/resource/{ENTITY}/{document['id']}",
-        json={"version": document["version"], "title": "Json two"},
+        content=b'{"version": '
+        + str(document["version"]).encode()
+        + b', "payload": '
+        + _nested_payload(depth)
+        + b"}",
+        headers=headers,
+    )
+    if ok:
+        assert patched.status_code == 200, patched.text
+    else:
+        assert patched.status_code == 400, patched.text
+        assert any(error["field"] == "payload" for error in patched.json()["errors"]), patched.text
+
+
+@pytest.mark.parametrize(
+    "depth,ok",
+    [(900, True), (1001, False), (5000, False), (15000, False)],
+)
+def test_check_text_safe_depth_cap(depth: int, ok: bool) -> None:
+    """Unit-level depth cap: iterative scan rejects without recursion."""
+    from erp_api.resource.errors import _check_text_safe
+
+    nested: Any = []
+    current = nested
+    for _ in range(depth - 1):
+        child: list[Any] = []
+        current.append(child)
+        current = child
+    if ok:
+        _check_text_safe(ENTITY, "payload", nested)
+    else:
+        with pytest.raises(ValidationError) as exc_info:
+            _check_text_safe(ENTITY, "payload", nested)
+        assert exc_info.value.field_errors[0]["field"] == "payload"
+
+
+def test_jsonable_handles_deep_nesting_without_recursion() -> None:
+    """The iterative ``_jsonable`` never raises ``RecursionError``."""
+    from erp_api.resource.common import _jsonable
+
+    for depth in (900, 1001, 5000, 15000):
+        nested: Any = []
+        current = nested
+        for _ in range(depth - 1):
+            child = []
+            current.append(child)
+            current = child
+        _jsonable(nested)
+
+
+async def test_json_numbers_survive_unrelated_patch(seed: dict[str, Any]) -> None:
+    """Stored JSON text binds back unchanged: no ``float`` rewriting.
+
+    The exact numbers are written through SQL (issue #285): storing them
+    through the API would already normalise ``12.50`` to ``12.5`` via the
+    request's ``float`` parse, so the test would pass even with a
+    parse-and-reserialise bug. ``jsonb`` preserves the scale, so a
+    rewrite would change the text and fail the equality below.
+    """
+    app = _app_for(seed["member"])
+    document = await _create_full(app, title="Json one")
+    exact = '{"n": 12.50, "i": 1180591620717411303424, "big": 123456789012345678901234567890.5}'
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "UPDATE t99.typed SET payload = $1::jsonb WHERE id = $2",
+            exact,
+            UUID(document["id"]),
+        )
+    finally:
+        await admin.close()
+    reread = await _request(app, "GET", f"/api/v1/resource/{ENTITY}/{document['id']}")
+    assert reread.status_code == 200, reread.text
+    before = reread.json()["payload"]
+    assert "12.50" in before, before
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": reread.json()["version"], "title": "Json two"},
     )
     assert patched.status_code == 200, patched.text
     assert patched.json()["payload"] == before
@@ -845,6 +977,85 @@ def test_int_range_fallbacks() -> None:
         coerce_column_values(ENTITY, spec, {"qty": 2**70}, column_types={"qty": "numeric"})["qty"]
         == 2**70
     )
+
+
+@pytest.mark.parametrize("value", ["3.0E+9", "3E+9", "3000000000", " 3.0E+9 "])
+def test_int_accepts_decimal_integral_strings(value: str) -> None:
+    """``int`` on ``numeric`` accepts asyncpg's exponent strings (#285).
+
+    ``numeric`` trailing-zero values decode as ``Decimal('3.0E+9')`` and
+    read back as the string ``"3.0E+9``; ``TypeAdapter(int)`` rejects
+    that, so any unrelated PATCH 400d. Decimal-parsable integral
+    strings coerce to the same integer.
+    """
+    spec = _typed_spec()
+    assert (
+        coerce_column_values(ENTITY, spec, {"qty": value}, column_types={"qty": "numeric"})["qty"]
+        == 3000000000
+    )
+
+
+@pytest.mark.parametrize("value", ["3.5", "3.5E+0", "Infinity", "NaN", "abc", ""])
+def test_int_rejects_non_integral_strings(value: str) -> None:
+    """Fractional, non-finite and garbage strings stay a 400."""
+    with pytest.raises(ValidationError) as exc_info:
+        coerce_column_values(ENTITY, _typed_spec(), {"qty": value}, column_types={"qty": "numeric"})
+    assert exc_info.value.field_errors[0]["field"] == "qty"
+
+
+async def test_int_on_numeric_survives_unrelated_patch(seed: dict[str, Any]) -> None:
+    """An ``int`` field on a ``numeric`` column never breaks PATCHes."""
+    app = _app_for(seed["member"])
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        # Pure-DDL widening (no catalog sync, so the metadata etag is
+        # unchanged): with the stale etag-keyed cache this kept rejecting
+        # valid values until restart (issue #285, item 3).
+        await admin.execute("ALTER TABLE t99.typed ALTER COLUMN qty TYPE numeric")
+        document = await _create_full(app, title="Numeric int", qty=3000000000)
+    finally:
+        await admin.close()
+    reread = await _request(app, "GET", f"/api/v1/resource/{ENTITY}/{document['id']}")
+    assert reread.status_code == 200, reread.text
+    assert reread.json()["qty"] == "3.0E+9", reread.text
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{document['id']}",
+        json={"version": reread.json()["version"], "title": "Numeric intact"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["qty"] == "3.0E+9", patched.text
+
+
+async def test_column_type_cache_invalidates_on_pure_ddl(seed: dict[str, Any]) -> None:
+    """A pure-DDL ``ALTER COLUMN TYPE`` is visible without a restart."""
+    from erp_api.resource.errors import _column_types
+
+    app = _app_for(seed["member"])
+    primed = await _create_full(app, title="Cache prime", qty=100)
+    assert primed["qty"] == 100
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute("ALTER TABLE t99.typed ALTER COLUMN qty TYPE bigint")
+    finally:
+        await admin.close()
+    # ``qty`` at 3B overflows ``integer`` but fits ``bigint``: the stale
+    # cache fails closed (400), the fingerprint refetch lets it through.
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{primed['id']}",
+        json={"version": primed["version"], "qty": 3000000000},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["qty"] == 3000000000
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        fingerprint_types = await _column_types(admin, "t99", "typed", etag="stale")
+    finally:
+        await admin.close()
+    assert fingerprint_types.get("qty") == "bigint"
 
 
 def test_check_text_values_rejects_nul_and_surrogates() -> None:
