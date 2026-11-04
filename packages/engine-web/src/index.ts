@@ -89,6 +89,18 @@ export {
   parseExpression,
   toTagged,
 } from "./expressions/index.js";
+export {
+  formatCurrencyDecimal,
+  formatDecimalString,
+  formatPercentScaled,
+  decimalStringFromValue,
+  getDecimalSeparators,
+  groupIntString,
+  isValidDecimalText,
+  parseDecimalInput,
+  roundDecimalString,
+  scalePercentString,
+} from "./decimal.js";
 export { defineFrontendModule } from "./define-module.js";
 export type { Language } from "./i18n/index.js";
 export {
