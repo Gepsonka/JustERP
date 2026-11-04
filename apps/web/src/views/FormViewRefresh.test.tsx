@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   frontendRegistry,
   I18nProvider,
+  resourceKeys,
   useSessionStore,
   type CompiledView,
   type EntityMeta,
@@ -315,6 +316,138 @@ describe("<FormView> refresh on same-version server moves (issue 274)", () => {
     // Edit again, then let a refetch bring back exactly what the save
     // wrote (new version, identical content): the content baseline Adopted
     // at save time matches, so no banner may appear.
+    await user.type(name, " (more)");
+    await waitFor(() => expect(name).toHaveValue("Acme (saved) (more)"));
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(
+      screen.queryByRole("alertdialog", { name: /changed by someone else/i }),
+    ).not.toBeInTheDocument();
+    expect(name).toHaveValue("Acme (saved) (more)");
+  });
+});
+
+describe("<FormView> version moves on dirty forms (issue 287)", () => {
+  function renderDirtyForm(queryClient: QueryClient) {
+    render(<FormView entity={ENTITY} documentId="rec-1" />, {
+      wrapper: productionWrapper(queryClient),
+    });
+    return screen.findByLabelText(/Customer name/);
+  }
+
+  function freshQueryClient(): QueryClient {
+    return new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: Infinity, staleTime: 30_000 } },
+    });
+  }
+
+  /** Someone else saves while the form is open: version and content move. */
+  function moveVersionServerSide(version: number): void {
+    server.use(
+      http.get("/api/v1/resource/test.Customer/rec-1", () =>
+        HttpResponse.json({
+          id: "rec-1",
+          name: "CUST-00001",
+          customer_name: "Acme",
+          email: "acme@example.com",
+          status: "Active",
+          version,
+        }),
+      ),
+    );
+  }
+
+  it("shows the banner and keeps the edits when someone else moves the version", async () => {
+    useStaleBackend();
+    const user = userEvent.setup();
+    const queryClient = freshQueryClient();
+    const name = await renderDirtyForm(queryClient);
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    await user.type(name, " (edited)");
+    await waitFor(() => expect(name).toHaveValue("Acme (edited)"));
+
+    // A realtime hint for the open document invalidates its detail query;
+    // the refetch lands the moved version under the dirty form.
+    moveVersionServerSide(3);
+    await queryClient.invalidateQueries({
+      queryKey: resourceKeys.detail(ENTITY, "rec-1"),
+    });
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("alertdialog", { name: /changed by someone else/i }),
+      ).toBeInTheDocument(),
+    );
+    // Nothing is reset silently: the user's edits and the server's status
+    // both stay where they were.
+    expect(name).toHaveValue("Acme (edited)");
+    expect(statusField()).toHaveTextContent("Lead");
+  });
+
+  it("reloads the moved version on demand and clears the banner", async () => {
+    useStaleBackend();
+    const user = userEvent.setup();
+    const queryClient = freshQueryClient();
+    const name = await renderDirtyForm(queryClient);
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    await user.type(name, " (edited)");
+    await waitFor(() => expect(name).toHaveValue("Acme (edited)"));
+    moveVersionServerSide(3);
+    await queryClient.invalidateQueries();
+    await screen.findByRole("alertdialog", { name: /changed by someone else/i });
+
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Active"));
+    expect(
+      screen.queryByRole("alertdialog", { name: /changed by someone else/i }),
+    ).not.toBeInTheDocument();
+    expect(name).toHaveValue("Acme");
+  });
+
+  it("adopts a foreign version move silently when the form is clean", async () => {
+    useStaleBackend();
+    const queryClient = freshQueryClient();
+    await renderDirtyForm(queryClient);
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    moveVersionServerSide(3);
+    await queryClient.invalidateQueries();
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Active"));
+    expect(
+      screen.queryByRole("alertdialog", { name: /changed by someone else/i }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("raises no banner for the echo of the user's own save at a new version", async () => {
+    useStaleBackend();
+    const user = userEvent.setup();
+    const queryClient = freshQueryClient();
+    const name = await renderDirtyForm(queryClient);
+
+    await waitFor(() => expect(statusField()).toHaveTextContent("Lead"));
+    await user.type(name, " (saved)");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    // The save adopts cleanly: the form is clean again.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled());
+
+    // A server write that bumps the version without touching editable
+    // fields echoes the adopted baseline: no banner may appear.
+    server.use(
+      http.get("/api/v1/resource/test.Customer/rec-1", () =>
+        HttpResponse.json({
+          id: "rec-1",
+          name: "CUST-00001",
+          customer_name: "Acme (saved)",
+          email: "acme@example.com",
+          status: "Lead",
+          version: 4,
+        }),
+      ),
+    );
     await user.type(name, " (more)");
     await waitFor(() => expect(name).toHaveValue("Acme (saved) (more)"));
     await queryClient.invalidateQueries();
