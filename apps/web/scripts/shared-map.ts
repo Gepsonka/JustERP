@@ -9,8 +9,7 @@
  * versions) so `vite.config.ts` and the freshness test can import it.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Plugin } from "esbuild";
@@ -52,45 +51,47 @@ export function sharedFileSlug(specifier: string): string {
   return specifier.replace(/^@/, "").replace(/[^A-Za-z0-9]+/g, "-");
 }
 
+/** Package name for a specifier: `react-dom/client` -> `react-dom`. */
+export function packageRoot(specifier: string): string {
+  return specifier.startsWith("@")
+    ? specifier.split("/").slice(0, 2).join("/")
+    : (specifier.split("/")[0] as string);
+}
+
 /**
- * Read the installed version of `specifier`, trying the web app's tree
- * first and then every directory in `extraBases` (transitive packages
- * such as `react-router`, which pnpm only exposes to its parent
- * `react-router-dom`, resolve from their parent's directory).
+ * Transitive shared roots pnpm only exposes to their parent, never to
+ * the web app itself. They resolve from the parent's installed
+ * directory (e.g. `react-router` from `react-router-dom`), never
+ * through Node's `NODE_PATH` / `.pnpm` virtual hoist, which picks an
+ * unrelated copy (docs' `react-router@5`) non-deterministically.
  */
-export function installedVersion(specifier: string, extraBases: readonly string[] = []): string {
-  const root =
-    specifier.split("/").length > 1 && specifier.startsWith("@")
-      ? specifier.split("/").slice(0, 2).join("/")
-      : (specifier.split("/")[0] as string);
-  const bases = [WEB_DIR, ...extraBases];
-  const failures: string[] = [];
-  for (const base of bases) {
-    const require = createRequire(join(base, "package.json"));
-    try {
-      return readVersion(require.resolve(`${root}/package.json`), specifier);
-    } catch (error) {
-      failures.push((error as Error).message);
-    }
-    try {
-      // Workspace packages export only `.`: resolve the entry and walk up.
-      const entry = require.resolve(root);
-      let dir = dirname(entry);
-      while (!existsSync(join(dir, "package.json"))) {
-        const parent = dirname(dir);
-        if (parent === dir) break;
-        dir = parent;
-      }
-      if (existsSync(join(dir, "package.json"))) {
-        return readVersion(join(dir, "package.json"), specifier);
-      }
-    } catch (error) {
-      failures.push((error as Error).message);
-    }
+const TRANSITIVE_PARENTS: Record<string, string> = {
+  "react-router": "react-router-dom",
+};
+
+/** Installed directory for a direct web dependency (symlink-resolved). */
+function directPackageDir(root: string): string {
+  const link = join(WEB_DIR, "node_modules", root);
+  if (!existsSync(join(link, "package.json"))) {
+    throw new Error(
+      `Cannot locate installed package ${root} under apps/web/node_modules: ` +
+        `is it still a dependency of @justerp/web?`,
+    );
   }
-  throw new Error(
-    `Cannot read an installed version for shared dependency ${specifier}: ${failures.join(" / ")}`,
-  );
+  try {
+    return realpathSync(link);
+  } catch {
+    return link;
+  }
+}
+
+/**
+ * Read the installed version of `specifier` from the web app's own
+ * `node_modules` (transitives from their parent's directory), never
+ * through the virtual hoist, so incremental and frozen installs agree.
+ */
+export function installedVersion(specifier: string): string {
+  return readVersion(join(packageDir(specifier), "package.json"), specifier);
 }
 
 function readVersion(packagePath: string, specifier: string): string {
@@ -107,34 +108,36 @@ function readVersion(packagePath: string, specifier: string): string {
 
 /** Every shared dependency with its installed version and served file. */
 export function sharedEntries(): SharedEntry[] {
-  const bases: string[] = [];
   return SHARED_SPECIFIERS.map((specifier) => {
-    const version = installedVersion(specifier, bases);
-    // Later specifiers resolve from earlier packages too (transitives).
-    bases.push(packageDir(specifier));
+    const version = installedVersion(specifier);
     return { specifier, version, file: `${sharedFileSlug(specifier)}-${version}.js` };
   });
 }
 
-/** Directory holding `specifier`'s `package.json` (for transitive resolution). */
+/**
+ * Directory holding `specifier`'s `package.json`, resolved from the web
+ * app's own `node_modules` (transitives from their parent). Never uses
+ * Node resolution, so `NODE_PATH` / `.pnpm/node_modules` hoists cannot
+ * leak an unrelated copy (e.g. docs' `react-router@5`) into the shell.
+ */
 export function packageDir(specifier: string): string {
-  const require = createRequire(join(WEB_DIR, "package.json"));
-  const root =
-    specifier.split("/").length > 1 && specifier.startsWith("@")
-      ? specifier.split("/").slice(0, 2).join("/")
-      : (specifier.split("/")[0] as string);
-  try {
-    return dirname(require.resolve(`${root}/package.json`));
-  } catch {
-    const entry = require.resolve(root);
-    let dir = dirname(entry);
-    while (!existsSync(join(dir, "package.json"))) {
-      const parent = dirname(dir);
-      if (parent === dir) throw new Error(`Cannot locate package.json for ${specifier}.`);
-      dir = parent;
+  const root = packageRoot(specifier);
+  const parent = TRANSITIVE_PARENTS[root];
+  if (parent !== undefined) {
+    const parentReal = directPackageDir(parent);
+    const sibling = join(dirname(parentReal), root);
+    if (!existsSync(join(sibling, "package.json"))) {
+      throw new Error(
+        `Cannot locate transitive shared dependency ${specifier} next to its parent ${parent}.`,
+      );
     }
-    return dir;
+    try {
+      return realpathSync(sibling);
+    } catch {
+      return sibling;
+    }
   }
+  return directPackageDir(root);
 }
 
 /** Absolute URL path serving one shared file. */
@@ -163,7 +166,7 @@ export function renderVersionsModule(entries: readonly SharedEntry[]): string {
   });
   return [
     "// GENERATED by apps/web/scripts/build-shared.ts — do not edit.",
-    "// Regenerate with `pnpm --filter @justerp/web build:shared`.",
+    "// Regenerate with `pnpm --filter @justerp/web build:shared -- --write`.",
     "",
     "/** Shared-dependency versions the shell serves (import map URLs). */",
     "export const SHARED_VERSIONS: Record<string, string> = {",

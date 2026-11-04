@@ -4,11 +4,18 @@
  * Bundles each bare specifier in `shared-map.ts` to
  * `apps/web/public/shared/<slug>-<version>.js` (ESM, minified) with every
  * *other* shared specifier external, so the files stay singletons behind
- * the import map. Then splices the generated import map into
- * `index.html` (before any module script) and writes
- * `src/shared/versions.ts` for the loader's range check.
+ * the import map.
  *
- *   pnpm --filter @justerp/web build:shared   build the shared files
+ *   pnpm --filter @justerp/web build:shared -- --write   rebuild files and
+ *     splice the generated import map into `index.html` (before any
+ *     module script) plus `src/shared/versions.ts` for the loader's
+ *     range check
+ *
+ * Without `--write` the tracked files (`index.html`, `versions.ts`) are
+ * never touched: when they are out of date the script fails and tells
+ * you to re-run with `--write`, so the dev server and e2e runs leave
+ * the tree clean. When only the built files are missing they are
+ * rebuilt without touching the tracked files.
  *
  * The script is incremental: when the versions, the map and the files
  * are all current it exits without running esbuild, so `pnpm dev` (which
@@ -44,17 +51,13 @@ const VERSIONS_TS = join(WEB_DIR, "src", "shared", "versions.ts");
  * Whether the package behind `specifier` ships real ESM (`"type"` is
  * `"module"`): only then does `export *` produce static bindings.
  * CJS roots (`react`, `react-dom`, …) need an explicit re-export entry
- * generated from their runtime keys (see `cjsEntrySource`).
+ * generated from their runtime keys (see `cjsEntrySource`). Reads the
+ * deterministic `packageDir`, never Node resolution (see `shared-map`).
  */
 function isEsmSpecifier(specifier: string): boolean {
-  const require = createRequire(WEB_DIR);
-  const root =
-    specifier.split("/").length > 1 && specifier.startsWith("@")
-      ? specifier.split("/").slice(0, 2).join("/")
-      : (specifier.split("/")[0] as string);
   try {
     const packageJson = JSON.parse(
-      readFileSync(require.resolve(`${root}/package.json`), "utf8"),
+      readFileSync(join(packageDir(specifier), "package.json"), "utf8"),
     ) as { type?: unknown };
     return packageJson.type === "module";
   } catch {
@@ -70,7 +73,10 @@ function isEsmSpecifier(specifier: string): boolean {
  * list is read from the installed package, so it tracks upgrades.
  */
 function cjsEntrySource(specifier: string): string {
-  const require = createRequire(WEB_DIR);
+  // Resolve from the specifier's deterministic directory (transitives
+  // from their parent): `require.resolve` from `WEB_DIR` would fall
+  // through to the `.pnpm` hoist for transitives (react-router@5).
+  const require = createRequire(join(resolveDirFor(specifier), "package.json"));
   const namespace = require(require.resolve(specifier)) as Record<string, unknown>;
   const keys = new Set([...Object.keys(namespace)]);
   const fallback = (namespace as { default?: unknown }).default;
@@ -142,6 +148,11 @@ function readIndexHtml(): string {
 
 /** Incremental fast path: map, versions module and files all current. */
 function everythingCurrent(entries: SharedEntry[]): boolean {
+  return trackedFilesCurrent(entries) && sharedFilesExist(SHARED_DIR, entries);
+}
+
+/** True when the committed tracked files already match a fresh resolution. */
+function trackedFilesCurrent(entries: SharedEntry[]): boolean {
   if (!importMapIsCurrent(readIndexHtml(), entries)) return false;
   let versions = "";
   try {
@@ -149,16 +160,10 @@ function everythingCurrent(entries: SharedEntry[]): boolean {
   } catch {
     return false;
   }
-  if (versions !== renderVersionsModule(entries)) return false;
-  return sharedFilesExist(SHARED_DIR, entries);
+  return versions === renderVersionsModule(entries);
 }
 
-async function main(): Promise<void> {
-  const entries = sharedEntries();
-  if (everythingCurrent(entries)) {
-    console.log("shared dependencies are up to date");
-    return;
-  }
+async function buildAll(entries: SharedEntry[]): Promise<void> {
   mkdirSync(SHARED_DIR, { recursive: true });
   mkdirSync(dirname(VERSIONS_TS), { recursive: true });
   const specifiers = entries.map((entry) => entry.specifier);
@@ -166,8 +171,6 @@ async function main(): Promise<void> {
     const externals = specifiers.filter((specifier) => specifier !== entry.specifier);
     await buildEntry(entry, externals);
   }
-  writeFileSync(INDEX_HTML, spliceImportMap(readIndexHtml(), entries));
-  writeFileSync(VERSIONS_TS, renderVersionsModule(entries));
   // Browsers have no `require`: importing here (Node ESM, through the
   // same specifier map) proves the files carry no dynamic requires
   // before the shell serves them.
@@ -176,6 +179,33 @@ async function main(): Promise<void> {
     entries.map((entry) => join(SHARED_DIR, entry.file)),
     (specifier) => join(SHARED_DIR, bySpecifier.get(specifier) as string),
   );
+}
+
+async function main(): Promise<void> {
+  const write = process.argv.includes("--write");
+  const entries = sharedEntries();
+  if (everythingCurrent(entries)) {
+    console.log("shared dependencies are up to date");
+    return;
+  }
+  if (!trackedFilesCurrent(entries)) {
+    if (!write) {
+      throw new Error(
+        "Shared import map or versions module is out of date (fresh resolution differs " +
+          "from the committed index.html / src/shared/versions.ts). " +
+          "Regenerate with `pnpm --filter @justerp/web build:shared -- --write`.",
+      );
+    }
+    await buildAll(entries);
+    writeFileSync(INDEX_HTML, spliceImportMap(readIndexHtml(), entries));
+    writeFileSync(VERSIONS_TS, renderVersionsModule(entries));
+    console.log(`built ${entries.length} shared modules into public/shared/`);
+    return;
+  }
+  // Tracked files are current; only the (untracked) built files are
+  // missing: rebuild them without touching the tracked files so `dev`
+  // and e2e runs leave the tree clean.
+  await buildAll(entries);
   console.log(`built ${entries.length} shared modules into public/shared/`);
 }
 
