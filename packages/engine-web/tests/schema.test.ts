@@ -54,14 +54,93 @@ describe("buildZodSchema", () => {
       age: 3,
       active: true,
       status: "Open",
-      total: 1.5,
+      total: "1.5",
       due: "2026-01-01",
       tags: ["a"],
       owner: "00000000-0000-0000-0000-000000000000",
     });
     expect(good.success).toBe(true);
+    // Exact strings survive unchanged (the API wire form for `numeric`).
+    if (good.success) expect(good.data["total"]).toBe("1.5");
+    // Numbers still parse for older fixtures, normalizing to strings.
+    const coerced = schema.safeParse({
+      age: 3,
+      active: true,
+      status: "Open",
+      total: 1.5,
+    });
+    expect(coerced.success).toBe(true);
+    if (coerced.success) expect(coerced.data["total"]).toBe("1.5");
     expect(schema.safeParse({ age: 1.5, active: true, status: "Open" }).success).toBe(false);
     expect(schema.safeParse({ age: 1, active: "yes", status: "Open" }).success).toBe(false);
+  });
+
+  it("accepts API string decimals and rejects malformed input", () => {
+    const schema = buildZodSchema(
+      metaWith([
+        { name: "subtotal", type: "decimal" },
+        { name: "grand_total", type: "currency", required: true },
+        { name: "tax_rate", type: "percent" },
+        { name: "qty", type: "quantity", required: true },
+      ]),
+    );
+    // The live wire form: `"42.98"` parses and round-trips unchanged.
+    const good = schema.safeParse({
+      subtotal: "39.98",
+      grand_total: "42.98",
+      tax_rate: "7.5",
+      qty: "2",
+    });
+    expect(good.success).toBe(true);
+    if (good.success) {
+      expect(good.data["subtotal"]).toBe("39.98");
+      expect(good.data["grand_total"]).toBe("42.98");
+    }
+    // Large values beyond float64 stay exact.
+    const big = schema.safeParse({
+      grand_total: "12345678901234567890.12",
+      qty: "1",
+    });
+    expect(big.success).toBe(true);
+    if (big.success) expect(big.data["grand_total"]).toBe("12345678901234567890.12");
+    // Malformed strings fail; cleared optional decimals read as null.
+    expect(schema.safeParse({ grand_total: "abc", qty: "1" }).success).toBe(false);
+    expect(schema.safeParse({ grand_total: "42.98", qty: "1", subtotal: null }).success).toBe(true);
+    // Missing required decimals fail with the required message.
+    const missing = schema.safeParse({ qty: "1" });
+    expect(missing.success).toBe(false);
+  });
+
+  it("validates decimal columns in child-table rows", () => {
+    const schema = buildZodSchema(
+      metaWith([
+        {
+          name: "lines",
+          type: "table",
+          options: {
+            fields: [
+              { name: "item", type: "link", required: true },
+              { name: "qty", type: "quantity", required: true },
+              { name: "rate", type: "decimal" },
+              { name: "amount", type: "decimal" },
+            ],
+          },
+        },
+      ]),
+    );
+    const good = schema.safeParse({
+      lines: [{ item: "00000000-0000-0000-0000-000000000000", qty: "2", rate: "19.99" }],
+    });
+    expect(good.success).toBe(true);
+    expect(
+      schema.safeParse({ lines: [{ item: "00000000-0000-0000-0000-000000000000", qty: "two" }] })
+        .success,
+    ).toBe(false);
+    expect(
+      schema.safeParse({
+        lines: [{ item: "00000000-0000-0000-0000-000000000000", qty: "2", rate: null }],
+      }).success,
+    ).toBe(true);
   });
 
   it("lets optional fields accept null from cleared widgets", () => {

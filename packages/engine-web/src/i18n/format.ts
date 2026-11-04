@@ -13,6 +13,13 @@
  */
 
 import { IntlMessageFormat } from "intl-messageformat";
+import {
+  decimalStringFromValue,
+  formatCurrencyDecimal,
+  formatDecimalString,
+  formatPercentScaled,
+  roundDecimalString,
+} from "../decimal.js";
 
 export type FormatArgs = Record<string, unknown>;
 
@@ -158,23 +165,56 @@ function toDate(value: Date | string): Date {
   return parsed;
 }
 
-/** Group-aware decimal, `Intl.NumberFormat(locale)` defaults. */
-export function formatNumber(value: number, locale: string): string {
+/**
+ * Group-aware decimal. Strings (the API wire form for `numeric`) format
+ * exactly without float64; numbers keep the historical `Intl` path.
+ */
+export function formatNumber(value: number | string, locale: string): string {
+  if (typeof value === "string") return formatDecimalString(value, locale);
   return new Intl.NumberFormat(locale).format(value);
 }
 
-/** Grouped integer (`{n, number, integer}`). */
-export function formatInteger(value: number, locale: string): string {
+/**
+ * Grouped integer (`{n, number, integer}`). Decimal strings round exactly.
+ */
+export function formatInteger(value: number | string, locale: string): string {
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    if (trimmed === "") return "";
+    try {
+      return formatDecimalString(roundDecimalString(trimmed, 0), locale, {
+        maximumFractionDigits: 0,
+      });
+    } catch {
+      return trimmed;
+    }
+  }
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
 }
 
-/** Money amount (`Intl.NumberFormat(locale, { style: "currency" })`). */
-export function formatCurrency(value: number, currency: string, locale: string): string {
+/**
+ * Money amount. Strings format exactly (no float64); numbers keep the
+ * historical `Intl` path.
+ */
+export function formatCurrency(value: number | string, currency: string, locale: string): string {
+  if (typeof value === "string") return formatCurrencyDecimal(value, currency, locale);
+  const asString = decimalStringFromValue(value);
+  if (asString !== null) {
+    try {
+      return formatCurrencyDecimal(asString, currency, locale);
+    } catch {
+      // Fall through to Intl for unexpected inputs.
+    }
+  }
   return new Intl.NumberFormat(locale, { style: "currency", currency }).format(value);
 }
 
-/** Percent (`Intl.NumberFormat(locale, { style: "percent" })`). */
-export function formatPercent(value: number, locale: string): string {
+/**
+ * Percent (scales by 100, like `Intl` `style: "percent"`). Strings scale
+ * exactly without float64.
+ */
+export function formatPercent(value: number | string, locale: string): string {
+  if (typeof value === "string") return formatPercentScaled(value, locale);
   return new Intl.NumberFormat(locale, { style: "percent" }).format(value);
 }
 

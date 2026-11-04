@@ -219,47 +219,81 @@ export function useDocumentActions({
     formState: { isDirty, isSubmitting, errors },
   } = form;
 
-  // Adopt a moved cache version (refetch after an action, realtime hint):
-  // the form follows the fresh document like the old version-keyed
-  // remount did, but action state (announcement, retry) survives.
+  // Server-state adoption (issues 274, 287): refetches land here through
+  // the query cache — after our own actions, realtime-hint invalidations
+  // and window-focus refetches alike. One decision point for version moves
+  // and same-version content moves (related-document writes can move
+  // content without moving `version`, e.g. a receipt completing its order
+  // through raw SQL). A dirty form is never reset silently: foreign server
+  // state raises the changed-on-server banner and keeps the user's edits,
+  // with Reload (via `onReload`/`adoptSaved`) as the way back. Echoes of
+  // our own saves, transitions and Reloads (content matches the baseline
+  // `adoptSaved` recorded) only sync the version tracking and leave the
+  // form alone. Only a clean form adopts foreign state silently, like the
+  // old version-keyed remount did — while action state (announcement,
+  // retry) survives. The query keeps the document reference on deep-equal
+  // refetches (structural sharing), so identity (not the fetch stamp) keys
+  // this: identical refetches never raise the banner.
   useEffect(() => {
-    if (version === syncedVersion.current) return;
-    syncedVersion.current = version;
+    if (version === syncedVersion.current && doc === lastServerDoc.current) return;
+    const versionMoved = version !== syncedVersion.current;
     lastServerDoc.current = doc;
-    setCurrentVersion(version);
-    setRetryAction(null);
-    if (doc !== undefined) {
-      reset(documentValues(meta, doc));
-      serverBaseline.current = JSON.stringify(documentValues(meta, doc));
+    if (doc === undefined) {
+      syncedVersion.current = version;
+      setCurrentVersion(version);
+      setRetryAction(null);
+      return;
+    }
+    if (!versionMoved && (settingsMode || documentId === null)) {
+      // Settings and new-document forms only follow version moves (every
+      // settings write bumps the version); same-version refetches carry
+      // nothing new for them.
+      return;
+    }
+    if (
+      versionMoved &&
+      version !== null &&
+      syncedVersion.current !== null &&
+      version < syncedVersion.current
+    ) {
+      // The cache lags behind an adopt we just performed (own save,
+      // transition or Reload): the props still carry the pre-adopt
+      // document at an older version. Leave the form alone — the fresh
+      // refetch echoes the baseline when it lands.
+      return;
+    }
+    const content = JSON.stringify(documentValues(meta, doc));
+    if (content === serverBaseline.current) {
+      // Echo of an adopted save, transition or Reload (possibly at a newer
+      // version after a write that touched no editable field): sync the
+      // tracking silently, keep the form (dirty edits stay untouched).
+      syncedVersion.current = version;
+      setCurrentVersion(version);
+      setRetryAction(null);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
+      return;
     }
-  }, [version, doc, meta, reset]);
-
-  // Same-version server moves (issue 274): related-document writes can move
-  // content without moving `version` (a receipt completes its order through
-  // raw SQL), which the version adoption above cannot see. The query keeps
-  // the document reference on deep-equal refetches (structural sharing), so
-  // a new identity means the content moved: a clean form adopts it, a dirty
-  // form raises the changed-on-server banner and keeps the user's edits.
-  // Identity (not the fetch stamp) keys this, so identical refetches from
-  // window focus or realtime hints never raise the banner.
-  useEffect(() => {
-    if (settingsMode || documentId === null || doc === undefined) return;
-    if (doc === lastServerDoc.current) return;
-    lastServerDoc.current = doc;
-    const content = JSON.stringify(documentValues(meta, doc));
-    if (content === serverBaseline.current) return;
     if (isDirty) {
+      // Someone else moved the server state under a dirty form: banner,
+      // keep the edits. The move is marked seen, but `currentVersion`
+      // stays stale so the next save 409s instead of silently overwriting
+      // their changes.
+      syncedVersion.current = version;
       setConflict(true);
       return;
     }
+    syncedVersion.current = version;
+    setCurrentVersion(version);
+    setRetryAction(null);
     reset(documentValues(meta, doc));
     serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
-    setRefreshNonce((nonce) => nonce + 1);
-  }, [settingsMode, documentId, doc, isDirty, meta, reset]);
+    // Same-version adopts leave `currentVersion` unchanged, so bump the
+    // nonce so attachment widgets rehydrate the adopted raw ids.
+    if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
+  }, [version, doc, settingsMode, documentId, isDirty, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
