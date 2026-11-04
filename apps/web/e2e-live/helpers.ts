@@ -4,10 +4,10 @@
  * The specs drive the flows through the real UI (metadata-driven lists
  * and forms, stable `getByRole`/label selectors, no fixed sleeps) and
  * use the real HTTP API only for the steps that have no UI yet
- * (`submit`, `make-order`, `make-delivery`, `make-receipt`): the generic
- * form has no Submit/Cancel buttons and no module contributes the
- * conversion panels yet (reported as a follow-up). Auth tokens for the
- * API leg come from the Supabase Auth API, never from logs.
+ * (`make-order`, `make-delivery`, `make-receipt`): no module contributes
+ * the conversion panels. Document submits go through the generic form's
+ * own Submit button. Auth tokens for the API leg come from the Supabase
+ * Auth API, never from logs.
  */
 import { expect, type APIRequestContext, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -58,6 +58,22 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).not.toHaveURL(/\/login/);
+}
+
+/** Record id from the current form URL (`/app/{entity}/{id}`). */
+export function recordIdFromUrl(url: string): string {
+  const id = new URL(url).pathname.split("/").filter(Boolean).pop() ?? "";
+  expect(id).not.toBe("");
+  expect(id).not.toBe("new");
+  return id;
+}
+
+/** Submit the open document through the generic form's Submit button. */
+export async function submitThroughUi(page: Page): Promise<void> {
+  await page.getByRole("button", { name: "Submit", exact: true }).first().click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Submit", exact: true }).click();
+  await expect(page.getByTitle("Document state: Submitted")).toBeVisible();
 }
 
 /** Supabase Auth token for one pilot user (API leg only, never logged). */

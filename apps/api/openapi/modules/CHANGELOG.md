@@ -9,6 +9,18 @@ under that module's section, or the `openapi-contract` CI scope fails.
 The kernel contract (`kernel.v1.json`, `../CHANGELOG.md`) never moves
 for a module change.
 
+## purchasing (`0.2.0`)
+
+Stable prefix `/api/v1/purchasing` (plus the `/api/v1/m/purchasing`
+mount).
+
+- `make-receipt` version (issue #290): the `MadeRef` pointers in
+  `POST /orders/{id}/make-receipt` now carry the document `version` for
+  the next write, so callers submit the drafted receipt without a
+  re-read. Breaking by the classifier (a newly required property):
+  clients that validate the response shape strictly must accept the new
+  field.
+
 ## compliance (`0.1.0`)
 
 Stable prefix `/api/v1/compliance` (plus the `/api/v1/m/compliance`

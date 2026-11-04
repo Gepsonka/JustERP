@@ -3,7 +3,7 @@
 # approval workflow, and purchase receipts that post stock.
 name: purchasing
 title: Purchasing
-version: 0.1.0
+version: 0.2.0
 python_package: erp_purchasing
 depends:
   - inventory >=0.1
