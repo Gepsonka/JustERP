@@ -23,15 +23,27 @@ describe("locale formatting", () => {
     expect(formatInteger(1234.4, "de")).toBe("1.234");
   });
 
+  it("formats decimal strings exactly without float64", () => {
+    expect(formatNumber("1234.5", "en")).toBe("1,234.5");
+    expect(formatNumber("1234.5", "de")).toBe("1.234,5");
+    expect(formatNumber("12345678901234567890.12", "en")).toBe("12,345,678,901,234,567,890.12");
+    expect(formatInteger("1234.5", "de")).toBe("1.235");
+  });
+
   it("formats currency per locale", () => {
     expect(formatCurrency(1234.56, "EUR", "de")).toContain("1.234,56");
     expect(formatCurrency(1234.56, "EUR", "de")).toContain("€");
     expect(formatCurrency(1234.56, "USD", "en")).toContain("$1,234.56");
+    expect(formatCurrency("1234.56", "USD", "en")).toContain("$1,234.56");
+    expect(formatCurrency("12345678901234567890.12", "USD", "en")).toContain(
+      "12,345,678,901,234,567,890.12",
+    );
   });
 
   it("formats percent per locale", () => {
     expect(formatPercent(0.25, "en")).toBe("25%");
     expect(formatPercent(0.25, "de")).toContain("25");
+    expect(formatPercent("0.25", "en")).toContain("25");
   });
 
   it("formats stable English dates and German time", () => {

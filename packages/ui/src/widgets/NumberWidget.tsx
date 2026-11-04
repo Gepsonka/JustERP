@@ -1,6 +1,12 @@
 import type { JSX } from "react";
 import { useState } from "react";
-import type { WidgetProps } from "@justerp/engine";
+import {
+  decimalStringFromValue,
+  formatCurrencyDecimal,
+  formatDecimalString,
+  parseDecimalInput,
+  type WidgetProps,
+} from "@justerp/engine";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import { Input } from "../components/ui/input.js";
 
@@ -16,52 +22,62 @@ function currencyOf(def: WidgetProps["def"]): string | undefined {
   return typeof raw === "string" && raw.length > 0 ? raw : undefined;
 }
 
-/** Locale-aware display formatting with tabular figures. */
+/**
+ * Locale-aware display formatting with tabular figures, without float64.
+ * Values are exact decimal strings (the API wire form for `numeric`, §20);
+ * numbers still format for backwards compatibility with older fixtures.
+ */
 export function formatNumber(
-  value: number,
+  value: number | string,
   kind: NumberKind,
   def: WidgetProps["def"],
   locale?: string,
 ): string {
   const precision = precisionOf(def);
+  const raw = typeof value === "number" ? decimalStringFromValue(value) : value;
+  if (raw === null || raw.trim() === "") return "";
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {
-      return new Intl.NumberFormat(locale, {
-        style: "currency",
-        currency,
-        minimumFractionDigits: precision ?? 2,
-        maximumFractionDigits: precision ?? 2,
-      }).format(value);
+      return formatCurrencyDecimal(raw, currency, locale, precision ?? 2);
     }
   }
   if (kind === "percent") {
-    const formatted = new Intl.NumberFormat(locale, {
+    const formatted = formatDecimalString(raw, locale, {
       minimumFractionDigits: precision ?? 2,
       maximumFractionDigits: precision ?? 2,
-    }).format(value);
+    });
     return `${formatted} %`;
   }
-  return new Intl.NumberFormat(locale, {
-    minimumFractionDigits: precision,
-    maximumFractionDigits: precision,
-  }).format(value);
+  return formatDecimalString(
+    raw,
+    locale,
+    precision === undefined
+      ? undefined
+      : { minimumFractionDigits: precision, maximumFractionDigits: precision },
+  );
 }
 
-export function toFiniteNumber(value: unknown): number | null {
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  if (typeof value === "string" && value.trim().length > 0) {
-    const parsed = Number(value.replace(/[\s,]/g, ""));
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
+/**
+ * Exact decimal string for a widget value, or `null` when empty.
+ * Strings pass through trimmed (preserving `"19.00"`); finite numbers
+ * convert exactly for backwards compatibility. Never returns a float.
+ *
+ * @deprecated Prefer `decimalStringFromValue` from `@justerp/engine`.
+ */
+export function toFiniteNumber(value: unknown): string | null {
+  return decimalStringFromValue(value);
 }
 
 /**
  * Shared editor for `decimal`, `currency`, `percent` and `quantity`: grouped
- * locale display when blurred, raw value while editing. Currency uses the
- * ISO code from `options.currency`; percent appends a suffix without scaling
- * (values are stored as entered, e.g. `19` means 19%).
+ * locale display when blurred, raw value while editing. Values are exact
+ * decimal strings (the API wire form for `numeric`, §20 — never JS
+ * floats): the blurred display groups per locale, editing shows the raw
+ * string, and blur parses locale-aware back to an exact string (or `null`
+ * when cleared). Currency uses the ISO code from `options.currency`;
+ * percent appends a suffix without scaling (values are stored as entered,
+ * e.g. `19` means 19%).
  */
 export function NumberWidget(
   props: WidgetProps & { kind?: NumberKind; locale?: string },
@@ -69,7 +85,14 @@ export function NumberWidget(
   const { def, value, onChange, error } = props;
   const kind = props.kind ?? "decimal";
   const locked = isLocked(def, props);
-  const current = toFiniteNumber(value);
+  // Keep raw strings (even malformed ones) so invalid input stays visible
+  // and the schema can flag it; empty trims to `null` (cleared).
+  const current =
+    typeof value === "string"
+      ? value.trim() === ""
+        ? null
+        : value.trim()
+      : decimalStringFromValue(value);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
 
@@ -99,14 +122,24 @@ export function NumberWidget(
           className={errorClass(error)}
           onFocus={() => {
             setEditing(true);
-            setDraft(current === null ? "" : String(current));
+            setDraft(current ?? "");
           }}
           onChange={(event) => {
             setDraft(event.target.value);
           }}
           onBlur={() => {
             setEditing(false);
-            const parsed = draft === null ? current : toFiniteNumber(draft);
+            // Empty clears to `null`; malformed input echoes the raw text
+            // so the schema can flag "Enter a valid number" (optional
+            // fields would otherwise swallow `"abc"` as a clear).
+            let parsed: string | null;
+            if (draft === null) {
+              parsed = current;
+            } else if (draft.trim() === "") {
+              parsed = null;
+            } else {
+              parsed = parseDecimalInput(draft, props.locale) ?? draft.trim();
+            }
             setDraft(null);
             onChange(parsed);
           }}

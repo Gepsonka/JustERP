@@ -68,4 +68,30 @@ describe("TableWidget", () => {
     render(<TableWidget def={def()} value={[]} onChange={onChange} error="Need one row" />);
     expect(screen.getByRole("alert")).toHaveTextContent("Need one row");
   });
+
+  it("keeps decimal cells as exact strings", async () => {
+    const decimalDef = def({
+      options: {
+        fields: [
+          { name: "item", type: "data", label: "Item" },
+          { name: "qty", type: "quantity", label: "Qty" },
+          { name: "rate", type: "decimal", label: "Rate" },
+        ],
+      },
+    });
+    const onChange = vi.fn();
+    render(
+      <TableWidget
+        def={decimalDef}
+        value={[{ item: "Bolt", qty: "2", rate: "19.99" }]}
+        onChange={onChange}
+      />,
+    );
+    expect(screen.getByLabelText("Qty row 1")).toHaveValue("2");
+    expect(screen.getByLabelText("Rate row 1")).toHaveValue("19.99");
+    fireEvent.change(screen.getByLabelText("Rate row 1"), { target: { value: "20.50" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", qty: "2", rate: "20.50" }]);
+    fireEvent.change(screen.getByLabelText("Qty row 1"), { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", qty: null, rate: "19.99" }]);
+  });
 });
