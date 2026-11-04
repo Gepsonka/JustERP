@@ -92,6 +92,7 @@ class MadeRef(BaseModel):
 
     id: UUID = Field(description="Document id")
     name: str = Field(description="Document name (naming-series value)")
+    version: int = Field(description="Document version for the next write")
 
 
 class MakeReceiptResponse(BaseModel):
@@ -229,6 +230,6 @@ async def make_receipt(
         },
     )
     return MakeReceiptResponse(
-        receipt=MadeRef(id=receipt["id"], name=receipt["name"]),
-        order=MadeRef(id=order["id"], name=order["name"]),
+        receipt=MadeRef(id=receipt["id"], name=receipt["name"], version=receipt["version"]),
+        order=MadeRef(id=order["id"], name=order["name"], version=order["version"]),
     )

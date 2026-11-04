@@ -221,16 +221,27 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
         tenant_id = None
         return summary
     except BaseException:
-        # Admin API first (the SQL cleanup below removes the same
-        # auth.users rows, which would turn these into 404 warnings).
-        for auth_id in created_auth_ids:
-            _delete_auth_user(supabase_url, service_key, auth_id)
+        # core.user rows first: the Auth Admin-API delete returns 500
+        # while core.user still references auth.users (about seven
+        # warnings on a failed seed). With the references gone the
+        # Admin-API deletes succeed, and the SQL cleanup below re-deletes
+        # the same rows as a no-op.
+        user_ids: list[UUID] = []
         if tenant_id is not None:
             try:
                 user_rows = await conn.fetch(
                     'SELECT id FROM core."user" WHERE active_tenant_id = $1', tenant_id
                 )
-                await cleanup_pilot_tenant(conn, tenant_id, [r["id"] for r in user_rows])
+                user_ids = [r["id"] for r in user_rows]
+                for user_id in user_ids:
+                    await conn.execute('DELETE FROM core."user" WHERE id = $1', user_id)
+            except Exception as exc:
+                print(f"warning: rollback failed for {slug!r}: {exc}", file=sys.stderr)
+        for auth_id in created_auth_ids:
+            _delete_auth_user(supabase_url, service_key, auth_id)
+        if tenant_id is not None:
+            try:
+                await cleanup_pilot_tenant(conn, tenant_id, user_ids)
             except Exception as exc:
                 print(f"warning: rollback failed for {slug!r}: {exc}", file=sys.stderr)
         raise

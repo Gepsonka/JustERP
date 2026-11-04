@@ -15,6 +15,7 @@ Approve; another tenant's order reads as 404.
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 
@@ -91,7 +92,8 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
         json={"warehouse": masters["warehouse"]["id"]},
     )
     assert made.status_code == 201, made.text
-    receipt_id = made.json()["receipt"]["id"]
+    receipt = made.json()["receipt"]
+    receipt_id = receipt["id"]
 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -99,7 +101,7 @@ async def test_pilot_po_approval_receipt_end_to_end(pilot: dict[str, Any]) -> No
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
         ) == Decimal("0")
         rows_before = await ledger_rows(admin, tenant_id, masters["item_b"]["id"])
-        submitted = await transition(manager, RECEIPT, receipt_id, "submit", 1)
+        submitted = await transition(manager, RECEIPT, receipt_id, "submit", receipt["version"])
         assert submitted.status_code == 200, submitted.text
         assert submitted.json()["stock_entry"] is not None
         assert await bin_qty(
@@ -156,6 +158,7 @@ async def test_pilot_big_order_needs_director(pilot: dict[str, Any]) -> None:
 
     refused = await transition(manager, ORDER, order["id"], "Approve", version)
     assert refused.status_code == 400, refused.text
+    assert "does not meet the condition for 'Approve'" in refused.text
 
     approved = await transition(director, ORDER, order["id"], "Approve (Director)", version)
     assert approved.status_code == 200, approved.text
@@ -193,6 +196,7 @@ async def test_pilot_make_receipt_needs_approval(pilot: dict[str, Any]) -> None:
         json={"warehouse": masters["warehouse"]["id"]},
     )
     assert refused.status_code == 400, refused.text
+    assert "only approved orders receive" in refused.text
 
 
 async def test_pilot_over_receipt_is_refused(pilot: dict[str, Any]) -> None:
@@ -242,7 +246,7 @@ async def test_pilot_over_receipt_is_refused(pilot: dict[str, Any]) -> None:
 
 
 async def test_pilot_concurrent_receipts_serialize(pilot: dict[str, Any]) -> None:
-    """Two receipts racing the last units: the second submit is refused."""
+    """Two receipts racing the last units: exactly one submits, one is refused."""
     tenant_id = pilot["tenant_id"]
     masters = pilot["masters"]
     buyer = app_for_role(pilot["users"], "Purchase User")
@@ -282,13 +286,18 @@ async def test_pilot_concurrent_receipts_serialize(pilot: dict[str, Any]) -> Non
     )
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
-        submitted = await transition(manager, RECEIPT, first["id"], "submit", first["version"])
-        assert submitted.status_code == 200, submitted.text
-        assert await bin_qty(
-            admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
-        ) == Decimal("6")
-        refused = await transition(manager, RECEIPT, second["id"], "submit", second["version"])
-        assert refused.status_code == 400, refused.text
+        # Both submits fly together: the per-order row lock serializes
+        # them, so exactly one posts 6 and the other is refused.
+        first_done, second_done = await asyncio.gather(
+            transition(manager, RECEIPT, first["id"], "submit", first["version"]),
+            transition(manager, RECEIPT, second["id"], "submit", second["version"]),
+        )
+        assert {first_done.status_code, second_done.status_code} == {200, 400}, (
+            first_done.text,
+            second_done.text,
+        )
+        refused = second_done if first_done.status_code == 200 else first_done
+        assert "is still open" in refused.text
         assert await bin_qty(
             admin, tenant_id, masters["warehouse"]["id"], masters["item_b"]["id"]
         ) == Decimal("6")

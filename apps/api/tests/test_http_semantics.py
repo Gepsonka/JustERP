@@ -33,7 +33,9 @@ ADMIN_DSN = os.environ.get(
 
 pytestmark = pytest.mark.db
 
-#: Every 204 handler the fix touched: (label, POST path, POST body, id getter, DELETE path).
+#: Every 204 handler the fix touched: (label, POST path, POST body, id key).
+# The resource deletes at ``{POST path}/{id}``; member unassigns are
+# covered inline in the test below.
 DELETES: tuple[tuple[str, str, dict[str, Any], str], ...] = (
     ("role", "/api/v1/access/roles", {"name": "CustomEmpty"}, "id"),
     ("role-profile", "/api/v1/access/role-profiles", {"name": "EmptyProfile"}, "id"),
@@ -153,13 +155,7 @@ async def test_deletes_answer_empty_204(seed: dict[str, Any]) -> None:
             )
             assert unassigned.status_code == 204, f"{label} unassign: {unassigned.text}"
             assert unassigned.content == b"", unassigned.content
-        if label == "module-profile":
-            delete_path = f"/api/v1/access/module-profiles/{resource_id}"
-        elif label == "role-profile":
-            delete_path = f"/api/v1/access/role-profiles/{resource_id}"
-        else:
-            delete_path = f"/api/v1/access/roles/{resource_id}"
-        deleted = await _request(app, "DELETE", delete_path)
+        deleted = await _request(app, "DELETE", f"{post_path}/{resource_id}")
         assert deleted.status_code == 204, f"{label}: {deleted.text}"
         assert deleted.content == b"", deleted.content
     # The user-permission restriction needs an entity scope, unlike the
@@ -194,3 +190,4 @@ async def test_etag_matches_answer_empty_304(seed: dict[str, Any]) -> None:
         second = await _request(app, "GET", path, headers={"if-none-match": etag})
         assert second.status_code == 304, f"{path}: {second.text}"
         assert second.content == b"", f"{path}: {second.content!r}"
+        assert second.headers["etag"] == etag, f"{path}: ETag missing on 304"

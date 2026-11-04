@@ -151,6 +151,9 @@ def test_pilot_scope_selection() -> None:
     assert "pilot" in run("apps/api/tests/pilot_seed.py")
     assert "pilot" in run("apps/web/e2e-live/quote-to-delivery.spec.ts")
     assert "pilot" in run("apps/web/playwright.live.config.ts")
+    # Unrelated leaf changes never pull the pilot flows (issue #290).
+    assert "pilot" not in run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py")
+    assert "pilot" not in run("tools/bench/src/erp_bench/stats.py")
 
 
 def test_module_dependencies_from_manifest(tmp_path: Path) -> None:

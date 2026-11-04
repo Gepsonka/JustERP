@@ -83,8 +83,10 @@ async def test_pilot_buy_then_sell_keeps_the_bin_and_ledger(pilot: dict[str, Any
         json={"warehouse": warehouse_id},
     )
     assert made.status_code == 201, made.text
-    receipt_id = made.json()["receipt"]["id"]
-    submitted_receipt = await transition(purchase_manager, RECEIPT, receipt_id, "submit", 1)
+    receipt = made.json()["receipt"]
+    submitted_receipt = await transition(
+        purchase_manager, RECEIPT, receipt["id"], "submit", receipt["version"]
+    )
     assert submitted_receipt.status_code == 200, submitted_receipt.text
 
     admin = await asyncpg.connect(ADMIN_DSN)

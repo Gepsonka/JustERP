@@ -17,6 +17,7 @@ submits are refused; two deliveries racing the last units serialize.
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 from typing import Any
 
@@ -36,6 +37,7 @@ from pilot_fixture import (
     ledger_rows,
     pilot_memberships,
     pilot_tenant,
+    seed_pilot_masters,
     transition,
 )
 
@@ -256,20 +258,20 @@ async def test_pilot_stock_user_cannot_submit_sales(pilot: dict[str, Any]) -> No
 
 
 async def test_pilot_sales_flows_are_cross_tenant_404(pilot: dict[str, Any]) -> None:
-    """Another tenant's order reads as 404 on the delivery flow and the API."""
+    """Another tenant's documents read as 404 on the delivery flow, a stranger submit and the API."""
     masters = pilot["masters"]
     seller = app_for_role(pilot["users"], "Sales User")
     other_admin = app_for_role(pilot["other"]["users"], "Tenant Admin")
     other_seller = app_for_role(pilot["other"]["users"], "Sales User")
 
-    other_masters = await _seed_other_masters(other_admin, pilot["run_id"])
+    other_masters = await seed_pilot_masters(other_admin, f"{pilot['run_id']}o")
     other_quotation = await create(
         other_seller,
         QUOTATION,
         {
             "customer": other_masters["customer"]["id"],
             "valid_until": "2027-06-30",
-            "lines": [{"item": other_masters["item"]["id"], "qty": "1", "rate": "10"}],
+            "lines": [{"item": other_masters["item_a"]["id"], "qty": "1", "rate": "10"}],
         },
     )
     other_quotation = await accept_quotation(other_seller, other_quotation)
@@ -287,40 +289,18 @@ async def test_pilot_sales_flows_are_cross_tenant_404(pilot: dict[str, Any]) -> 
         await api_request(seller, "GET", f"/api/v1/resource/{ORDER}/{other_order['id']}")
     ).status_code == 404
 
-
-async def _seed_other_masters(other_admin: Any, run_id: str) -> dict[str, dict[str, Any]]:
-    """Minimal masters in the other tenant for the cross-tenant delivery check."""
-    tag = f"{run_id}o"
-    customer = await create(
-        other_admin, "crm.Customer", {"customer_name": f"Other Customer {tag}", "status": "Active"}
+    # A stranger cannot submit the other tenant's delivery note either.
+    made_note = await api_request(
+        other_seller,
+        "POST",
+        MAKE_DELIVERY.format(id=other_order["id"]),
+        json={"warehouse": other_masters["warehouse"]["id"]},
     )
-    item = await create(
-        other_admin,
-        "inventory.Item",
-        {
-            "item_code": f"OTHER-{tag}-A",
-            "item_name": f"Other widget {tag}",
-            "uom": "pc",
-            "is_stock_item": True,
-        },
-    )
-    warehouse = await create(
-        other_admin, "inventory.Warehouse", {"warehouse_name": f"Other Warehouse {tag}"}
-    )
-    entry = await create(
-        other_admin,
-        "inventory.StockEntry",
-        {
-            "entry_type": "Receipt",
-            "posting_date": "2026-03-01",
-            "lines": [{"item": item["id"], "qty": "10", "target_warehouse": warehouse["id"]}],
-        },
-    )
-    submitted = await transition(
-        other_admin, "inventory.StockEntry", entry["id"], "submit", entry["version"]
-    )
-    assert submitted.status_code == 200, submitted.text
-    return {"customer": customer, "item": item, "warehouse": warehouse}
+    assert made_note.status_code == 201, made_note.text
+    note = made_note.json()
+    assert (
+        await transition(seller, DELIVERY, note["id"], "submit", note["version"])
+    ).status_code == 404
 
 
 async def test_pilot_over_delivery_is_refused_without_posting(pilot: dict[str, Any]) -> None:
@@ -435,8 +415,17 @@ async def test_pilot_concurrent_deliveries_serialize(pilot: dict[str, Any]) -> N
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         rows_before = await ledger_rows(admin, tenant_id, masters["item_a"]["id"])
-        shipped = await transition(seller, DELIVERY, first["id"], "submit", first["version"])
-        refused = await transition(seller, DELIVERY, second["id"], "submit", second["version"])
+        # Both submits fly together: the posting service serializes them,
+        # so exactly one posts and the other names the shortage.
+        first_done, second_done = await asyncio.gather(
+            transition(seller, DELIVERY, first["id"], "submit", first["version"]),
+            transition(seller, DELIVERY, second["id"], "submit", second["version"]),
+        )
+        shipped, refused = (
+            (first_done, second_done)
+            if first_done.status_code == 200
+            else (second_done, first_done)
+        )
         # Exactly one posting and one clean refusal naming the quantity.
         assert {shipped.status_code, refused.status_code} == {200, 400}, (
             shipped.text,
