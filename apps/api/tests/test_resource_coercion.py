@@ -755,7 +755,7 @@ def test_jsonable_handles_deep_nesting_without_recursion() -> None:
         nested: Any = []
         current = nested
         for _ in range(depth - 1):
-            child = []
+            child: list[Any] = []
             current.append(child)
             current = child
         _jsonable(nested)
