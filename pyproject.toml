@@ -13,6 +13,7 @@ members = [
   "apps/api",
   "apps/mcp",
   "apps/worker",
+  "modules/accounting",
   "modules/crm",
   "modules/inventory",
   "modules/masterdata",

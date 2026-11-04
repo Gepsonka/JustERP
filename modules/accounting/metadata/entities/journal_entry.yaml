@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Journal Entry: the manual voucher (issue #59, ARCHITECTURE.md §20).
+# Submitting posts one `accounting.GLEntry` row per line through
+# `erp_core.ledger.post_entries` in the same transaction (balanced:
+# total debits must equal total credits, refused otherwise); cancelling
+# appends reversals via `reverse_entries`. The per-line account rules
+# (leaf accounts only, exactly one side non-zero, no disabled accounts)
+# live in the submit path, so drafts may hold anything the write model
+# allows but only balanced documents ever post.
+entity: JournalEntry
+module: accounting
+table: accounting.journal_entry
+label: Journal Entry
+submittable: true
+naming:
+  series: "JV-.YYYY.-.#####"
+search_fields: [name, remarks]
+fields:
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: fiscal_year
+    type: link
+    target: accounting.FiscalYear
+    label: Fiscal year
+    in_list_view: true
+    in_filter: true
+
+  - name: remarks
+    type: text
+    label: Remarks
+
+  - name: is_closing_entry
+    type: check
+    label: Closing entry
+    default: false
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: lines
+    type: table
+    target: accounting.JournalEntryLine
+    label: Lines

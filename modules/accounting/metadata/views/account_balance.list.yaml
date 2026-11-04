@@ -1,0 +1,15 @@
+# Account Balance list view (ARCHITECTURE.md §7.4): the read-only
+# general-ledger balance cache. No form view — balances are rebuilt from
+# the ledger, never edited.
+view: AccountBalance.list
+entity: accounting.AccountBalance
+type: list
+layout:
+  - table:
+      id: tbl_account_balances
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_account, field: account }
+      - column: { id: c_debit, field: debit }
+      - column: { id: c_credit, field: credit }

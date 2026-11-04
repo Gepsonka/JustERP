@@ -1,0 +1,17 @@
+# Fiscal Year form view (ARCHITECTURE.md §7.4).
+view: FiscalYear.form
+entity: accounting.FiscalYear
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_year_name, field: year_name }
+          - field: { id: f_start_date, field: start_date }
+          - field: { id: f_end_date, field: end_date }
+          - field: { id: f_is_closed, field: is_closed }
+      - section: { id: sec_close, label: Closing }
+        children:
+          - field: { id: f_closed_by, field: closed_by }
+          - field: { id: f_closed_at, field: closed_at }

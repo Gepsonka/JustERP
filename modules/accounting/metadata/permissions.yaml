@@ -1,0 +1,169 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the accounting module (ARCHITECTURE.md §15.2,
+# issue #59). Tenant Admin holds every right on the writable entities;
+# Accounts Manager holds the full accounting set (including closing and
+# reopening periods and years); Accounts User reads everything and
+# creates + submits Journal Entries (draft edits stay with the
+# managers). AccountBalance and GLEntry are read-only for everyone —
+# balances rebuild from the ledger, they are never edited; nobody can
+# edit GLEntry (not even managers).
+permissions:
+  - entity: accounting.Account
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.Account
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.Account
+    role: Accounts User
+    permlevel: 0
+    read: true
+  - entity: accounting.JournalEntry
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.JournalEntry
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.JournalEntry
+    role: Accounts User
+    permlevel: 0
+    read: true
+    create: true
+    submit: true
+  - entity: accounting.JournalEntry
+    role: Accounts User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: accounting.JournalEntryLine
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.JournalEntryLine
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.JournalEntryLine
+    role: Accounts User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: accounting.JournalEntryLine
+    role: Accounts User
+    permlevel: 0
+    write: true
+    if_owner: true
+  - entity: accounting.FiscalYear
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.FiscalYear
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    submit: true
+    cancel: true
+    export: true
+    print: true
+  - entity: accounting.FiscalYear
+    role: Accounts User
+    permlevel: 0
+    read: true
+  - entity: accounting.FiscalPeriod
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    export: true
+    print: true
+  - entity: accounting.FiscalPeriod
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+    write: true
+    export: true
+    print: true
+  - entity: accounting.FiscalPeriod
+    role: Accounts User
+    permlevel: 0
+    read: true
+  - entity: accounting.AccountBalance
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: accounting.AccountBalance
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+  - entity: accounting.AccountBalance
+    role: Accounts User
+    permlevel: 0
+    read: true
+  - entity: accounting.GLEntry
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+  - entity: accounting.GLEntry
+    role: Accounts Manager
+    permlevel: 0
+    read: true
+  - entity: accounting.GLEntry
+    role: Accounts User
+    permlevel: 0
+    read: true

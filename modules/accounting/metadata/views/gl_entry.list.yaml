@@ -1,0 +1,20 @@
+# GL Entry list view (ARCHITECTURE.md §7.4): the append-only general
+# ledger for auditors. No form view — entries are posted by submitting
+# a Journal Entry (later invoices and payments) and reversed by
+# cancelling it, never edited.
+view: GLEntry.list
+entity: accounting.GLEntry
+type: list
+layout:
+  - table:
+      id: tbl_gl_entries
+      default_sort_field: posting_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_account, field: account }
+      - column: { id: c_fiscal_year, field: fiscal_year }
+      - column: { id: c_debit, field: debit }
+      - column: { id: c_credit, field: credit }
+      - column: { id: c_party_type, field: party_type }
+      - column: { id: c_party, field: party }

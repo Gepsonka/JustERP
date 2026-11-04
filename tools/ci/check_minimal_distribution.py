@@ -88,6 +88,18 @@ CONFIG_RE = re.compile(
     r"|/api/v1/config\b|config\.schema\.json"
 )
 
+#: The accounting module (issue #59): a minimal boot has no chart of
+#: accounts, ledger table, trial-balance route, journal entry, fiscal
+#: year, or accounting UI. The pattern names the module, its tables and
+#: its stable prefix (not bare "account" or "balance": user accounts
+#: and the kernel's ledger balance-cache vocabulary legitimately ship
+#: in a minimal build).
+ACCOUNTING_RE = re.compile(
+    r"(?i)erp_accounting|module-accounting|accounting\.GLEntry"
+    r"|accounting\.JournalEntry|accounting\.FiscalYear|gl_entry|journal_entry"
+    r"|fiscal_year|fiscal_period|trial_balance|/api/v1/accounting"
+)
+
 
 def _read(path: Path) -> str:
     try:
@@ -415,6 +427,13 @@ def check_build(
                 failures.append(
                     f"{label} mentions config as code ({config.group(0)!r}): "
                     "the optional config_as_code module must leave no trace"
+                    " in a minimal build"
+                )
+            accounting = ACCOUNTING_RE.search(text)
+            if accounting:
+                failures.append(
+                    f"{label} mentions accounting ({accounting.group(0)!r}): "
+                    "the optional accounting module must leave no trace"
                     " in a minimal build"
                 )
         else:

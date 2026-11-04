@@ -117,6 +117,44 @@ Post once per source document. The generic resource API refuses writes on
 ledger entities with a 400 (`reject_ledger_write`); reads stay open so
 auditors can list and inspect entries.
 
+## Voucher details (`extra`)
+
+Some ledgers carry per-row details beyond dimensions and amounts — the
+general ledger's posting date, currency and party (issue #59). Declare
+them as ordinary stored-column fields on the entry entity; they travel
+on `LedgerEntry` as `extra`, ride the INSERT in the same transaction,
+are copied onto reversals, and never enter the balance cache (which sums
+the declared amounts per dimension only):
+
+```python
+from erp_core.ledger import LedgerEntry, post_entries
+
+await post_entries(
+    connection,
+    tenant_id=tenant_id,
+    entity_key="accounting.GLEntry",
+    source_entity="accounting.JournalEntry",
+    source_id=document_id,
+    entries=[
+        LedgerEntry(
+            dimensions={"account": account_id},
+            amounts={"debit": 100, "credit": 0},
+            extra={"posting_date": posting_date, "remarks": "year-end"},
+        )
+    ],
+)
+```
+
+Rules: extra keys must name declared stored-column fields that are
+neither dimensions, amounts nor posting links (anything else is a 400);
+field types need a mappable column cast (`link`, `date`, `int`,
+`decimal` and the other stored scalar types — `table`/`computed`
+fields have no column to write, so they fail at spec time with the fix).
+The migration must create every declared field as a real column, or the
+post fails naming the migration (see the stock wiring above). Ledgers
+without extra fields post exactly as before — `extra` defaults empty
+and the stock ledger resolves zero extra columns.
+
 ## Reverse on cancel
 
 Cancelling the source document appends reversal entries — negated amounts,

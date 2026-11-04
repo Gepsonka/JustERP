@@ -1,0 +1,97 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# GLEntry: the append-only general ledger (issue #59, ARCHITECTURE.md
+# §20, `apps/docs/public/authoring/ledgers.md`). One row per posting
+# leg, never updated or deleted — corrections append reversals. Rows are
+# written only by `erp_core.ledger.post_entries` from the Journal Entry
+# submit path (and, later, invoices and payments through the posting
+# service), never by the generic API (which refuses ledger writes with a
+# 400); reads stay open so auditors can list and inspect entries.
+#
+# The ledger dimensions are [account] and the amounts are [debit,
+# credit]: the balance cache (`accounting.gl_entry_balance`, exposed as
+# the read-only `accounting.AccountBalance` entity) sums both columns per
+# account, and the net balance is debit minus credit. `allow_negative`
+# stays false: both columns only grow, so the cache never goes below
+# zero; reversals move it back toward zero but never past it.
+#
+# Voucher identity is the ledger posting link (`source_entity` /
+# `source_id`): the deferred `gl_voucher_balanced` constraint trigger
+# checks sum(debit) = sum(credit) per voucher at commit, so an unbalanced
+# voucher — including a partially posted one — can never commit. Money is
+# `numeric`, never float and never NaN/Infinity; `debit`/`credit` are the
+# base-currency amounts (originals positive and one-sided, reversals
+# negative and one-sided with `reversal_of` linking the original), and
+# the transaction currency travels in `transaction_currency` /
+# `transaction_amount` / `exchange_rate` when it differs from base.
+entity: GLEntry
+module: accounting
+table: accounting.gl_entry
+label: GL Entry
+ledger:
+  dimensions: [account]
+  amounts: [debit, credit]
+  allow_negative: false
+fields:
+  - name: account
+    type: link
+    target: accounting.Account
+    label: Account
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: debit
+    type: decimal
+    label: Debit
+    required: true
+    in_list_view: true
+
+  - name: credit
+    type: decimal
+    label: Credit
+    required: true
+    in_list_view: true
+
+  - name: transaction_currency
+    type: data
+    label: Transaction currency
+    in_list_view: true
+    in_filter: true
+
+  - name: transaction_amount
+    type: decimal
+    label: Transaction amount
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+
+  - name: party_type
+    type: data
+    label: Party type
+    in_list_view: true
+    in_filter: true
+
+  - name: party
+    type: data
+    label: Party
+    in_list_view: true
+    in_filter: true
+
+  - name: fiscal_year
+    type: link
+    target: accounting.FiscalYear
+    label: Fiscal year
+    in_list_view: true
+    in_filter: true
+
+  - name: remarks
+    type: text
+    label: Remarks

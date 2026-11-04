@@ -62,6 +62,14 @@ No stable prefix: serves under `/api/v1/m/crm`.
 
 - Baseline (#221 split): lead conversion and summary paths.
 
+## accounting (`0.1.0`)
+
+Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
+
+- Baseline (issue #59): 8 paths — trial balance, account and subtree
+  balances, monthly period generation, period close/reopen, year close
+  with a closing journal, year reopen, and year closing state.
+
 ## printing (`0.1.0`)
 
 No stable prefix: serves under `/api/v1/m/printing`.
