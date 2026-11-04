@@ -24,13 +24,14 @@ let cache: Record<string, string> | null = null;
 
 /**
  * Parsed stack file contents (empty when no stack file exists). Both
- * files contribute: `.stack.env` first, `.stack-demo.env` merged over
- * it (the demo file only adds demo credentials, never endpoints).
+ * files contribute: `.stack-demo.env` first, `.stack.env` merged over
+ * it (the demo file only adds demo credentials, never endpoints, and
+ * the ticket's own stack file always wins for shared keys).
  */
 export function loadStackFile(): Record<string, string> {
   if (cache !== null) return cache;
   const out: Record<string, string> = {};
-  for (const name of [".stack.env", ".stack-demo.env"]) {
+  for (const name of [".stack-demo.env", ".stack.env"]) {
     try {
       const text = readFileSync(resolve(repoRoot, name), "utf8");
       for (const line of text.split("\n")) {

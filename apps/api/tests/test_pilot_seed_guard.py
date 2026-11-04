@@ -26,9 +26,7 @@ def test_seed_guard_refuses_shared_stack_ports(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("PILOT_ALLOW_SHARED_STACK", raising=False)
     for port in (54321, 54322):
         with pytest.raises(SystemExit, match="shared dev stack"):
-            _check_database_url(
-                f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres"
-            )
+            _check_database_url(f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres")
 
 
 def test_seed_guard_allows_private_stacks(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -258,7 +258,7 @@ async def test_pilot_stock_user_cannot_submit_sales(pilot: dict[str, Any]) -> No
 
 
 async def test_pilot_sales_flows_are_cross_tenant_404(pilot: dict[str, Any]) -> None:
-    """Another tenant's documents read as 404 on the delivery flow, a stranger submit and the API."""
+    """Another tenant's documents read as 404: the delivery flow, a stranger submit, the API."""
     masters = pilot["masters"]
     seller = app_for_role(pilot["users"], "Sales User")
     other_admin = app_for_role(pilot["other"]["users"], "Tenant Admin")
