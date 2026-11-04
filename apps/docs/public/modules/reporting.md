@@ -30,8 +30,8 @@ Pick an entity, then choose:
   empty, exactly as if you could not read them.
 - **Filters** — the same filter language as the list (including tree
   filters), compiled the same way: a filter on a field you cannot
-  read narrows rows exactly as in the list view, while the hidden
-  value itself never renders.
+  read is refused with a 400 exactly as in the list view, and hidden
+  values never render.
 - **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
   `max` over the visible rows (dates bucket by day, week, month or
   year).

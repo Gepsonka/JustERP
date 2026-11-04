@@ -68,20 +68,21 @@ Validated by `schemas/entity.schema.json`, then normalized by the sync
 
 Field flags (`_normalize_field`):
 
-| Flag                            | Type    | Default                                            | Meaning                                                   |
-| ------------------------------- | ------- | -------------------------------------------------- | --------------------------------------------------------- |
-| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label                    |
-| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                 |
+| Flag                            | Type    | Default                                            | Meaning                                                                           |
+| ------------------------------- | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label                                            |
+| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                                         |
 | `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
-| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability (`read_only` still reads: below) |
-| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                         |
-| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                           |
-| `depends_on`                    | string  | —                                                  | Expression gating field visibility                        |
-| `permlevel`                     | integer | `0`                                                | Permission level                                          |
-| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                                 |
-| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                      |
-| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping              |
+| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                                        |
+| `required` / `read_only`        | boolean | `false`                                            | Validation / editability (`read_only` still reads: below)                         |
+| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                                                 |
+| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                                                   |
+| `depends_on`                    | string  | —                                                  | Expression gating field visibility                                                |
+| `permlevel`                     | integer | `0`                                                | Permission level                                                                  |
+| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                                                         |
+| `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
+| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
+| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -103,6 +104,28 @@ themselves live in `core.attachment` on RustFS/S3 (see the [storage and
 security notes](/internal/api/attachments)). Pictures are
 verified as real PNG/JPEG/GIF/WebP images at upload — anything else,
 including SVG, is refused for `image` fields.
+
+### Personal data (`personal_data: true`)
+
+Fields that hold personal data — names, emails, phones, addresses where
+they are personal — carry `personal_data: true` (default `false`). The
+sync persists the flag to `meta.field.personal_data`, the compiler
+serves it on the compiled field (`GET /api/v1/meta/{entity}` shows it),
+and the optional compliance module's anonymization job replaces exactly
+those values with type-aware, non-reversible placeholders, scrubbing
+the same values from the audit diffs. Module patches may add or modify
+the flag; tenant custom fields may declare it in their payload; tenants
+cannot loosen it through `property_override` (it is not an overridable
+property). Never flag business keys, amounts, or ledger dimensions —
+the anonymization trigger exception only opens `personal_data` columns,
+so a flagged ledger amount could never be anonymized without
+corrupting the ledger.
+
+Free-text bodies (comments, notes, rendered templates) are not
+flagged: anonymization replaces whole field values, it does not redact
+inside prose — see [Data exports and
+anonymization](../administration/compliance.md) for what the job does
+and does not touch.
 
 ### Importability
 

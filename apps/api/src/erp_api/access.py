@@ -43,7 +43,7 @@ from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_en
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
 from fastapi import Depends, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
@@ -384,7 +384,7 @@ async def update_role(
         404: {"description": "Unknown role."},
     },
 )
-async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext) -> JSONResponse:
+async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext) -> Response:
     """Delete a custom role; standard roles and the last admin stay put."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
@@ -405,7 +405,7 @@ async def delete_role(role_id: UUID, ctx: CurrentContext, tx: TransactionContext
             field_errors=[{"field": "role", "message": "the last Administrator cannot go"}],
         )
     await tx.connection.execute("DELETE FROM core.role WHERE id = $1", role_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 def _profile_out(row: dict[str, Any], roles: list[str], member_count: int) -> dict[str, Any]:
@@ -702,12 +702,12 @@ async def update_role_profile(
 )
 async def delete_role_profile(
     profile_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Delete a profile; synced grants go with it, direct grants stay."""
     _require_admin(ctx)
     await _get_role_profile(tx, _tenant_id(ctx), profile_id)
     await tx.connection.execute("DELETE FROM core.role_profile WHERE id = $1", profile_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 @router.post(
@@ -760,7 +760,7 @@ async def assign_role_profile(
 )
 async def unassign_role_profile(
     profile_id: UUID, user_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Unassign one member; profile-derived roles go, direct grants stay."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
@@ -808,7 +808,7 @@ async def unassign_role_profile(
         profile_id,
         user_id,
     )
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 class ModuleProfileCreate(BaseModel):
@@ -1037,12 +1037,12 @@ async def update_module_profile(
 )
 async def delete_module_profile(
     profile_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Delete a module profile; members keep their roles, blocks lift."""
     _require_admin(ctx)
     await _get_module_profile(tx, _tenant_id(ctx), profile_id)
     await tx.connection.execute("DELETE FROM core.module_profile WHERE id = $1", profile_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 @router.post(
@@ -1094,7 +1094,7 @@ async def assign_module_profile(
 )
 async def unassign_module_profile(
     profile_id: UUID, user_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Unassign one member; blocked modules return on their next request."""
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
@@ -1115,7 +1115,7 @@ async def unassign_module_profile(
         profile_id,
         user_id,
     )
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 class UserPermissionCreate(BaseModel):
@@ -1376,7 +1376,7 @@ async def bulk_user_permissions(
 )
 async def delete_user_permission(
     permission_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> JSONResponse:
+) -> Response:
     """Lift one restriction; the member's next request sees every record."""
     _require_admin(ctx)
     row = await tx.connection.fetchrow(
@@ -1387,7 +1387,7 @@ async def delete_user_permission(
     if row is None:
         raise errors.NotFound(f"Unknown User Permission {permission_id}")
     await tx.connection.execute("DELETE FROM core.user_permission WHERE id = $1", permission_id)
-    return JSONResponse(status_code=204, content=None)
+    return Response(status_code=204)
 
 
 def _rights_map(row: dict[str, Any]) -> dict[str, bool]:

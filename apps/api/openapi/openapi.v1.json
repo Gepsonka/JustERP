@@ -33,6 +33,86 @@
         "title": "AcceptOut",
         "type": "object"
       },
+      "AnonymizationExecute": {
+        "additionalProperties": false,
+        "description": "Execute a previewed run: the run id plus the typed confirmation.",
+        "properties": {
+          "confirmation": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "confirmation"
+        ],
+        "title": "AnonymizationExecute",
+        "type": "object"
+      },
+      "AnonymizationScope": {
+        "additionalProperties": false,
+        "description": "What to anonymize: one document, one entity's filtered set, or a subject.",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity": {
+            "maxLength": 300,
+            "minLength": 1,
+            "title": "Entity",
+            "type": "string"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filters"
+          },
+          "include_attachments": {
+            "default": false,
+            "title": "Include Attachments",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "document",
+              "entity",
+              "subject"
+            ],
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "entity"
+        ],
+        "title": "AnonymizationScope",
+        "type": "object"
+      },
       "AssignablesOut": {
         "additionalProperties": false,
         "description": "Pickers for the invite dialog and the member editor.",
@@ -68,6 +148,33 @@
           "module_profiles"
         ],
         "title": "AssignablesOut",
+        "type": "object"
+      },
+      "BalanceResponse": {
+        "description": "Net balance (debit minus credit) of one account and its subtree.",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "balance": {
+            "description": "Account balance (decimal as string)",
+            "title": "Balance",
+            "type": "string"
+          },
+          "subtree_balance": {
+            "description": "Account plus descendants (decimal as string)",
+            "title": "Subtree Balance",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "balance",
+          "subtree_balance"
+        ],
+        "title": "BalanceResponse",
         "type": "object"
       },
       "Body_preview_import_file_api_v1_import_export_import__entity__post": {
@@ -301,6 +408,11 @@
             "default": 0,
             "title": "Permlevel",
             "type": "integer"
+          },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
           },
           "read_only": {
             "default": false,
@@ -878,6 +990,67 @@
         "title": "EnableResultOut",
         "type": "object"
       },
+      "ExportCreate": {
+        "additionalProperties": false,
+        "description": "Create an export job (runs on ``POST /exports/{id}/run``).",
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity": {
+            "anyOf": [
+              {
+                "maxLength": 300,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity"
+          },
+          "include_attachments": {
+            "default": true,
+            "title": "Include Attachments",
+            "type": "boolean"
+          },
+          "kind": {
+            "enum": [
+              "full",
+              "subject"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "one_time_use": {
+            "default": false,
+            "title": "One Time Use",
+            "type": "boolean"
+          },
+          "retention_days": {
+            "default": 7,
+            "maximum": 90.0,
+            "minimum": 1.0,
+            "title": "Retention Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ExportCreate",
+        "type": "object"
+      },
       "FeatureStateOut": {
         "description": "One feature's per-tenant verdict (matches engine-web's schema).",
         "properties": {
@@ -964,6 +1137,117 @@
           }
         },
         "title": "FeaturesResponse",
+        "type": "object"
+      },
+      "FiscalPeriodStatus": {
+        "description": "One period with its closing state (read-only fields included).",
+        "properties": {
+          "end_date": {
+            "description": "End date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Period id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag",
+            "title": "Is Closed",
+            "type": "boolean"
+          },
+          "period_name": {
+            "description": "Period name",
+            "title": "Period Name",
+            "type": "string"
+          },
+          "start_date": {
+            "description": "Start date",
+            "title": "Start Date",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "period_name",
+          "start_date",
+          "end_date",
+          "is_closed"
+        ],
+        "title": "FiscalPeriodStatus",
+        "type": "object"
+      },
+      "FiscalYearStatus": {
+        "description": "A fiscal year with its closing state and periods (read-only included).\n\nThe generic reads omit read-only fields, so the year list shows a\nblank Closed column; this route is the screens' source of closing\nstate (issue #59 review).",
+        "properties": {
+          "closed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the year closed",
+            "title": "Closed At"
+          },
+          "closed_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who closed the year",
+            "title": "Closed By"
+          },
+          "end_date": {
+            "description": "End date",
+            "title": "End Date",
+            "type": "string"
+          },
+          "id": {
+            "description": "Fiscal year id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag",
+            "title": "Is Closed",
+            "type": "boolean"
+          },
+          "periods": {
+            "description": "Monthly periods in order",
+            "items": {
+              "$ref": "#/components/schemas/FiscalPeriodStatus"
+            },
+            "title": "Periods",
+            "type": "array"
+          },
+          "start_date": {
+            "description": "Start date",
+            "title": "Start Date",
+            "type": "string"
+          },
+          "year_name": {
+            "description": "Fiscal year",
+            "title": "Year Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "year_name",
+          "start_date",
+          "end_date",
+          "is_closed",
+          "periods"
+        ],
+        "title": "FiscalYearStatus",
         "type": "object"
       },
       "FrontendBundleSignatureOut": {
@@ -2564,6 +2848,27 @@
         "title": "PendingInvitationOut",
         "type": "object"
       },
+      "PeriodResponse": {
+        "description": "A fiscal period id and its closed flag after a transition.",
+        "properties": {
+          "id": {
+            "description": "Period id",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag after the transition",
+            "title": "Is Closed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "is_closed"
+        ],
+        "title": "PeriodResponse",
+        "type": "object"
+      },
       "PlatformModuleOut": {
         "properties": {
           "application": {
@@ -3939,6 +4244,87 @@
         "title": "TreeConfig",
         "type": "object"
       },
+      "TrialBalanceResponse": {
+        "description": "Trial balance: every account with postings in scope, plus totals.",
+        "properties": {
+          "rows": {
+            "description": "One row per account with postings",
+            "items": {
+              "$ref": "#/components/schemas/TrialBalanceRow"
+            },
+            "title": "Rows",
+            "type": "array"
+          },
+          "total_credit": {
+            "description": "Column total (decimal as string)",
+            "title": "Total Credit",
+            "type": "string"
+          },
+          "total_debit": {
+            "description": "Column total (decimal as string)",
+            "title": "Total Debit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "rows",
+          "total_debit",
+          "total_credit"
+        ],
+        "title": "TrialBalanceResponse",
+        "type": "object"
+      },
+      "TrialBalanceRow": {
+        "description": "One account's debit/credit sums (decimals as strings, never float).",
+        "properties": {
+          "account": {
+            "description": "Account id",
+            "title": "Account",
+            "type": "string"
+          },
+          "account_code": {
+            "description": "Account code",
+            "title": "Account Code",
+            "type": "string"
+          },
+          "account_name": {
+            "description": "Account name",
+            "title": "Account Name",
+            "type": "string"
+          },
+          "account_type": {
+            "description": "receivable, payable, bank, cash, stock, tax, ...",
+            "title": "Account Type",
+            "type": "string"
+          },
+          "credit": {
+            "description": "Summed credit (decimal as string)",
+            "title": "Credit",
+            "type": "string"
+          },
+          "debit": {
+            "description": "Summed debit (decimal as string)",
+            "title": "Debit",
+            "type": "string"
+          },
+          "root_type": {
+            "description": "Asset, Liability, Equity, Income or Expense",
+            "title": "Root Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "account",
+          "account_code",
+          "account_name",
+          "root_type",
+          "account_type",
+          "debit",
+          "credit"
+        ],
+        "title": "TrialBalanceRow",
+        "type": "object"
+      },
       "UninstallPreviewOut": {
         "properties": {
           "applied": {
@@ -4695,6 +5081,39 @@
           "base"
         ],
         "title": "WorkflowResponse",
+        "type": "object"
+      },
+      "YearCloseResponse": {
+        "description": "Year-end closing result: the closing journal and the closed year.",
+        "properties": {
+          "closing_entry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Submitted closing Journal Entry id (none when nothing to close)",
+            "title": "Closing Entry"
+          },
+          "fiscal_year": {
+            "description": "Fiscal year id",
+            "title": "Fiscal Year",
+            "type": "string"
+          },
+          "is_closed": {
+            "description": "Closed flag after the transition",
+            "title": "Is Closed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "fiscal_year",
+          "is_closed"
+        ],
+        "title": "YearCloseResponse",
         "type": "object"
       }
     },
@@ -6100,6 +6519,1179 @@
         "summary": "List Users",
         "tags": [
           "access"
+        ]
+      }
+    },
+    "/api/v1/accounting/balance": {
+      "get": {
+        "description": "Net balance (debit minus credit) of one account and its subtree.\n\nThe account loads through the generic read, so another tenant's\naccount reads as 404 exactly like every other lookup; the subtree\nwalks the chart with the same CTE shape the ``descendant_of``\nfilter compiles to.",
+        "operationId": "accounting_account_balance",
+        "parameters": [
+          {
+            "description": "Account id",
+            "in": "query",
+            "name": "account",
+            "required": true,
+            "schema": {
+              "description": "Account id",
+              "format": "uuid",
+              "title": "Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BalanceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Missing or invalid account id"
+          },
+          "403": {
+            "description": "No read grant on account balances"
+          },
+          "404": {
+            "description": "Unknown account in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Balance of one account and its subtree",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/periods/generate": {
+      "post": {
+        "description": "Create the twelve monthly periods of a year (idempotent).\n\nExisting months are left alone, so re-running after a tenant edits\na period never clobbers it.",
+        "operationId": "accounting_generate_periods",
+        "parameters": [
+          {
+            "description": "Fiscal year id",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": true,
+            "schema": {
+              "description": "Fiscal year id",
+              "format": "uuid",
+              "title": "Fiscal Year",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "title": "Response Accounting Generate Periods",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No write grant on fiscal periods"
+          },
+          "404": {
+            "description": "Unknown fiscal year in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Generate the monthly periods of a fiscal year",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/periods/{period_id}/close": {
+      "post": {
+        "description": "Close one period; every earlier period of the year closes first.",
+        "operationId": "accounting_close_period",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Period Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeriodResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "An earlier period is still open"
+          },
+          "403": {
+            "description": "No write grant on fiscal periods"
+          },
+          "404": {
+            "description": "Unknown period in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close one fiscal period",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/periods/{period_id}/reopen": {
+      "post": {
+        "description": "Reopen one period explicitly (permissioned, audit-logged).",
+        "operationId": "accounting_reopen_period",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "period_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Period Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PeriodResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No write grant on fiscal periods"
+          },
+          "404": {
+            "description": "Unknown period in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen one closed fiscal period",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/trial_balance": {
+      "get": {
+        "description": "Per-account debit/credit sums, optionally as of a date or one year.\n\nReads posted entries (not the cache) so the scope filters exactly;\nthe column totals always agree — unbalanced vouchers cannot commit.",
+        "operationId": "accounting_trial_balance",
+        "parameters": [
+          {
+            "description": "Cap posting dates at this day",
+            "in": "query",
+            "name": "as_of",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Cap posting dates at this day",
+              "title": "As Of"
+            }
+          },
+          {
+            "description": "Scope to one fiscal year",
+            "in": "query",
+            "name": "fiscal_year",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Scope to one fiscal year",
+              "title": "Fiscal Year"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialBalanceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on account balances"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Trial balance over posted entries",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/years/{year_id}/close": {
+      "post": {
+        "description": "Close a fiscal year: every period closed, then a closing journal.\n\nComputes the year's Income/Expense nets, submits one closing Journal\nEntry (each balance to zero, offset against retained earnings), and\nmarks the year closed with the closer and timestamp. A year with no\nincome/expense postings closes with no journal. Reopening is\nexplicit (``POST /years/{id}/reopen``), permissioned and audit-logged.",
+        "operationId": "accounting_close_year",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "year_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Year Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Retained-earnings account id",
+            "in": "query",
+            "name": "retained_earnings_account",
+            "required": true,
+            "schema": {
+              "description": "Retained-earnings account id",
+              "format": "uuid",
+              "title": "Retained Earnings Account",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearCloseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "An open period remains, or no retained-earnings account"
+          },
+          "403": {
+            "description": "No write grant on fiscal years"
+          },
+          "404": {
+            "description": "Unknown fiscal year in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Close a fiscal year with a closing journal",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/years/{year_id}/reopen": {
+      "post": {
+        "description": "Reopen a closed year explicitly (permissioned, audit-logged).\n\nThe closing journal stays posted unless ``cancel_closing_entry`` is\nset, in which case it is cancelled (appending reversals, never\nedits) — reopening never deletes the audit trail.",
+        "operationId": "accounting_reopen_year",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "year_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Year Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Cancel the closing journal as well",
+            "in": "query",
+            "name": "cancel_closing_entry",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Cancel the closing journal as well",
+              "title": "Cancel Closing Entry",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearCloseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No write grant on fiscal years"
+          },
+          "404": {
+            "description": "Unknown fiscal year in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen a closed fiscal year",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/accounting/years/{year_id}/status": {
+      "get": {
+        "description": "Closing state of one year with its periods, read-only fields included.",
+        "operationId": "accounting_year_status",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "year_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Year Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FiscalYearStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on fiscal years"
+          },
+          "404": {
+            "description": "Unknown fiscal year in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Fiscal year closing state with its periods",
+        "tags": [
+          "accounting"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations": {
+      "get": {
+        "description": "Newest-first anonymization runs the caller requested (requester-only).",
+        "operationId": "list_anonymizations_api_v1_compliance_anonymizations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Anonymizations Api V1 Compliance Anonymizations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List my anonymization runs (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/execute": {
+      "post": {
+        "description": "Irreversibly replace every previewed personal value (audited).\n\nVerifies the typed confirmation and re-hashes the dataset: anything\nthe preview did not cover fails closed. Every executed entity appends\nan ``anonymization_log`` row (field names, never values).",
+        "operationId": "execute_anonymization_api_v1_compliance_anonymizations_execute_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymizationExecute"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's or colleague's)."
+          },
+          "409": {
+            "description": "Stale preview, expired preview, or cancelled run."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Execute a previewed anonymization (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/log/entries": {
+      "get": {
+        "description": "Append-only audit of every execution (field names, never values).",
+        "operationId": "list_anonymization_log_api_v1_compliance_anonymizations_log_entries_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Anonymization Log Api V1 Compliance Anonymizations Log Entries Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Anonymization audit log (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/preview": {
+      "post": {
+        "description": "Dry-run: counts per entity and field plus the confirmation token.\n\nNever writes personal data anywhere. Only the filter SHAPE is stored;\nvalues never touch a job or log row. The token (the run id) binds the\nlater execute to this exact preview: changed datasets fail closed.",
+        "operationId": "preview_anonymization_api_v1_compliance_anonymizations_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AnonymizationScope"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Preview Anonymization Api V1 Compliance Anonymizations Preview Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview an anonymization (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/{run_id}": {
+      "get": {
+        "description": "One run: preview counts, confirmation, result and audit trail.",
+        "operationId": "get_anonymization_api_v1_compliance_anonymizations__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Anonymization Api V1 Compliance Anonymizations  Run Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's or colleague's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Anonymization run status and result (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/anonymizations/{run_id}/cancel": {
+      "post": {
+        "description": "Flag a running anonymization for cancellation (checked per entity).",
+        "operationId": "cancel_anonymization_api_v1_compliance_anonymizations__run_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Anonymization Api V1 Compliance Anonymizations  Run Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown run (or another tenant's or colleague's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel an anonymization run (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports": {
+      "get": {
+        "description": "Newest-first export jobs the caller requested (requester-only).",
+        "operationId": "list_exports_api_v1_compliance_exports_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "title": "Response List Exports Api V1 Compliance Exports Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List my export jobs (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      },
+      "post": {
+        "description": "Stage an export job; ``POST /exports/{id}/run`` executes it inline.",
+        "operationId": "create_export_api_v1_compliance_exports_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Create Export Api V1 Compliance Exports Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create an export job (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}": {
+      "delete": {
+        "description": "Delete the stored file now (the job row stays as the audit trail).\n\nThe storage key clears only when the object is really gone (or was\nalready missing); a failed delete keeps the key and fails the request\nso the retention job can retry. Deleting a running export is refused:\nits finish would flip the row back to done with the file.",
+        "operationId": "delete_export_api_v1_compliance_exports__job_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's or colleague's)."
+          },
+          "409": {
+            "description": "The export is still running: cancel it first."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "502": {
+            "description": "Export storage is unreachable; nothing was forgotten."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete an export file (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      },
+      "get": {
+        "description": "One export job: status, progress, manifest and integrity hashes.",
+        "operationId": "get_export_api_v1_compliance_exports__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Get Export Api V1 Compliance Exports  Job Id  Get",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's or colleague's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Export job status and progress (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/cancel": {
+      "post": {
+        "description": "Flag a running export for cancellation (checked between files).",
+        "operationId": "cancel_export_api_v1_compliance_exports__job_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Cancel Export Api V1 Compliance Exports  Job Id  Cancel Post",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's or colleague's)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel an export job (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/download": {
+      "get": {
+        "description": "Short-lived download: a presigned URL for ZIPs, bytes for subjects.\n\nOne-time links claim a single download atomically: concurrent first\nuses serialize on the job row and every replay fails closed with 409.\nA losing replay only fails closed -- the winner's file and the minted\nURL stay usable until retention deletes them. (The minted presigned\nURL itself stays valid until its own short expiry; only the API link\nis single-use.)",
+        "operationId": "download_export_api_v1_compliance_exports__job_id__download_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown, expired or foreign export."
+          },
+          "409": {
+            "description": "The one-time link was already used."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download a finished export (Tenant Admin only)",
+        "tags": [
+          "compliance"
+        ]
+      }
+    },
+    "/api/v1/compliance/exports/{job_id}/run": {
+      "post": {
+        "description": "Execute the job in the request: full exports stream a ZIP to S3.",
+        "operationId": "run_export_api_v1_compliance_exports__job_id__run_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown export (or another tenant's or colleague's)."
+          },
+          "409": {
+            "description": "The export was cancelled."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Too many concurrent compliance requests; retry after 5 seconds."
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Run an export job inline (Tenant Admin only)",
+        "tags": [
+          "compliance"
         ]
       }
     },

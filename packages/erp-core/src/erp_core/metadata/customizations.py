@@ -279,7 +279,14 @@ def _validate_custom_field(payload: Any, *, source: str) -> dict[str, Any]:
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise _fail(source, f"custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter", "ignore_user_permissions"):
+    for flag in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "ignore_user_permissions",
+        "personal_data",
+    ):
         if flag in payload and type(payload[flag]) is not bool:
             raise _fail(source, f"custom_field {name!r} {flag!r} must be true or false")
     return dict(payload)

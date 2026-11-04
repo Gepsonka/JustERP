@@ -110,9 +110,7 @@ async function installBackend(page: Page): Promise<{ exportPosts: unknown[] }> {
   await page.route("**/api/v1/reporting/reports/query", async (route) =>
     json(route, 200, { reports: [] }),
   );
-  await page.route("**/api/v1/reporting/run/report/**", async (route) =>
-    json(route, 200, PAYLOAD),
-  );
+  await page.route("**/api/v1/reporting/run/report/**", async (route) => json(route, 200, PAYLOAD));
   await page.route("**/api/v1/reporting/runs", async (route) => {
     if (route.request().method() === "POST") {
       exportPosts.push(route.request().postDataJSON());
@@ -167,9 +165,6 @@ test("reporting list runs a saved report and exports CSV", async ({ page }) => {
   await expect(page.getByRole("img", { name: "Widgets by status" })).toBeVisible();
 
   await page.getByRole("button", { name: /csv/i }).click();
-  await expect
-    .poll(() => backend.exportPosts.length, { timeout: 15000 })
-    .toBeGreaterThan(0);
+  await expect.poll(() => backend.exportPosts.length, { timeout: 15000 }).toBeGreaterThan(0);
   expect(errors).toEqual([]);
-
 });

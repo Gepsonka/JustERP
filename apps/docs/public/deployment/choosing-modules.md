@@ -9,7 +9,10 @@ A distribution is the set of modules built into one deployment
 `minimal` (the kernel only), `standard` (the kernel plus the first-party
 optional modules every business deployment wants: master data, webhooks,
 import/export and configuration as code — notifications joins it as it is
-extracted into a module), and `crm` (`standard` plus CRM). A deployment's
+extracted into a module), `crm` (`standard` plus CRM), and `accounting`
+(the kernel plus reference data and accounting: masterdata and the
+chart of accounts, general ledger, journal entries and fiscal years).
+A deployment's
 `justerp.deploy.yaml` can `extends:` a named distribution and then add
 `modules:`, and every command also accepts an explicit list.
 
@@ -44,9 +47,12 @@ chain (`crm` extends `standard`); a cycle is an error naming the chain.
 List what is available:
 
 ```bash
-erp distributions list              # minimal, standard, crm with members
+erp distributions list              # minimal, standard, crm, compliance with members
 erp distributions show standard     # direct members
 erp distributions show crm --resolved  # full list with the reason each entry is included
+
+`compliance` extends `standard` with the tenant export and
+anonymization module (see [Compliance](../modules/compliance.md)).
 ```
 
 `--resolved` prints one line per module: `named distribution 'x'`,

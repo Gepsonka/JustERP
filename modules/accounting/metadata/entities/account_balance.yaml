@@ -1,0 +1,34 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Account Balance: the read-only balance cache of the general ledger
+# (issue #59, ARCHITECTURE.md §20: "Never store a balance you cannot
+# rebuild"). Its table is the generated `<entry table>_balance` cache
+# that `erp_core.ledger.post_entries` and `ledger.rebuild_balances`
+# maintain; nothing else ever writes it. Every grant on this entity is
+# read-only (permissions.yaml), so the generic API can list and inspect
+# balances but never change one — drift is repaired by the rebuild, not
+# by edits. The net balance of an account is debit minus credit.
+entity: AccountBalance
+module: accounting
+table: accounting.gl_entry_balance
+label: Account Balance
+submittable: false
+fields:
+  - name: account
+    type: link
+    target: accounting.Account
+    label: Account
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: debit
+    type: decimal
+    label: Debit
+    read_only: true
+    in_list_view: true
+
+  - name: credit
+    type: decimal
+    label: Credit
+    read_only: true
+    in_list_view: true

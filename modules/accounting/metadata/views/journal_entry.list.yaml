@@ -1,0 +1,13 @@
+# Journal Entry list view (ARCHITECTURE.md §7.4).
+view: JournalEntry.list
+entity: accounting.JournalEntry
+type: list
+layout:
+  - table:
+      id: tbl_journal_entries
+      default_sort_field: posting_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_is_closing_entry, field: is_closing_entry }
+      - column: { id: c_remarks, field: remarks }

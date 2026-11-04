@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Account: one node of the chart of accounts (issue #59, ARCHITECTURE.md
+# §7, §20). A tree entity (`parent_account`, max depth 10): the first
+# real user of the `descendant_of` filter, which subtree balance reports
+# use to sum a group and everything below it. `account_code` is the
+# business key (unique per tenant). Groups (`is_group`) organise the
+# tree and hold no postings — the database refuses ledger rows against
+# them. `currency` stays a plain ISO code text field: the optional
+# masterdata module is only a `uses` feature, not a dependency (§9.12),
+# so a link field must not target it — the submit path validates the
+# code against `masterdata.Currency` only when that module is enabled.
+entity: Account
+module: accounting
+table: accounting.account
+label: Account
+tree:
+  parent: parent_account
+  max_depth: 10
+naming:
+  series: "ACC-.#####"
+title_field: account_name
+search_fields: [account_code, account_name]
+fields:
+  - name: account_code
+    type: data
+    label: Account code
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+
+  - name: account_name
+    type: data
+    label: Account name
+    required: true
+    in_list_view: true
+
+  - name: root_type
+    type: select
+    label: Root type
+    options: { choices: [Asset, Liability, Equity, Income, Expense] }
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: account_type
+    type: select
+    label: Account type
+    options:
+      choices: [receivable, payable, bank, cash, stock, tax, depreciation, fixed_asset, none]
+    default: none
+    in_list_view: true
+    in_filter: true
+
+  - name: parent_account
+    type: link
+    target: accounting.Account
+    label: Parent account
+    in_list_view: true
+
+  - name: is_group
+    type: check
+    label: Is group
+    default: false
+    in_list_view: true
+    in_filter: true
+
+  - name: currency
+    type: data
+    label: Currency
+    in_list_view: true
+    in_filter: true
+
+  - name: disabled
+    type: check
+    label: Disabled
+    default: false
+    in_list_view: true
+    in_filter: true

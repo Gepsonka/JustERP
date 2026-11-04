@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: compliance
+title: Compliance
+version: 0.1.0
+python_package: erp_compliance
+frontend_package: "@justerp/module-compliance"
+summary: Tenant data export (GDPR access/offboarding) and personal data anonymization
+icon: ShieldCheck
+# Stable top-level prefix for the compliance API (ARCHITECTURE.md §9.11):
+# the module router mounts here (in addition to /api/v1/m/compliance) so
+# the paths the web client and the public API reference use never change.
+api_prefix: /api/v1/compliance
+provides:
+  features: [compliance.export, compliance.anonymization]
+uses:
+  # Tenant meta customizations join the full export in the config-as-code
+  # format when that module is enabled; otherwise they are skipped
+  # (ARCHITECTURE.md §9.12: degrade through `ctx.features`).
+  - feature: config.export
+    fallback: skip
+    reason: Tenant customizations join the full export as config-as-code when config_as_code is enabled
+# No backend navigation: export jobs and anonymization runs are plain module
+# tables, not metadata entities, so no entity navigation target exists. The
+# frontend module registers the Administration / Compliance section itself.

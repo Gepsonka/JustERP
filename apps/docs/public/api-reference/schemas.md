@@ -100,6 +100,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `name` | `string` |
 | `options` | `object \| null` |
 | `permlevel` | `integer` |
+| `personal_data` | `boolean` |
 | `read_only` | `boolean` |
 | `required` | `boolean` |
 | `storage` | `string` |

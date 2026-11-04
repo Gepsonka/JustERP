@@ -288,6 +288,11 @@
             "title": "Permlevel",
             "type": "integer"
           },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
+          },
           "read_only": {
             "default": false,
             "title": "Read Only",

@@ -1,0 +1,17 @@
+# Accounting distribution: the kernel plus reference data and accounting
+# (ARCHITECTURE.md §9.13). `masterdata` ships the currencies the ledger's
+# transaction amounts validate against when enabled; `accounting` is the
+# chart of accounts, general ledger, journal entries and fiscal years
+# (issue #59). Invoices, payments and statements arrive later and extend
+# this file, they never rewrite it.
+#
+# yaml-language-server: $schema=../schemas/distribution.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: accounting
+platform: ">=0.1,<0.2"
+modules:
+  - name: masterdata
+    source: builtin
+  - name: accounting
+    source: builtin

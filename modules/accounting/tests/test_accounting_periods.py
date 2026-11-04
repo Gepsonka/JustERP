@@ -1,0 +1,223 @@
+"""Fiscal years and period closing tests (issue #59).
+
+Overlapping years are refused at the database level, monthly periods
+generate idempotently, closing requires every earlier period closed,
+postings into a closed period are rejected in the database (not just
+the API), year-end closing creates a balanced closing journal into
+retained earnings, and reopening is explicit.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc, submit_entry
+
+pytestmark = pytest.mark.db
+
+ACCOUNT = "accounting.Account"
+ENTRY = "accounting.JournalEntry"
+YEAR = "accounting.FiscalYear"
+PERIOD = "accounting.FiscalPeriod"
+
+
+async def test_overlapping_years_are_refused(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    year = await create_doc(
+        app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    assert year["year_name"] == "FY26"
+    clash = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{YEAR}",
+        json={"year_name": "FY26B", "start_date": "2026-06-01", "end_date": "2027-05-31"},
+    )
+    assert clash.status_code == 400, clash.text
+    adjacent = await create_doc(
+        app, YEAR, {"year_name": "FY27", "start_date": "2027-01-01", "end_date": "2027-12-31"}
+    )
+    assert adjacent["year_name"] == "FY27"
+
+
+async def test_periods_close_in_order_and_block_postings(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    cash = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "C-1000", "account_name": "Cash", "root_type": "Asset"},
+    )
+    income = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "C-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    year = await create_doc(
+        admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    generated = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    assert generated.status_code == 200, generated.text
+    assert len(generated.json()) == 12
+    again = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    assert again.status_code == 200, again.text
+    assert again.json() == []
+
+    periods = await api_request(
+        admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    assert periods.status_code == 200, periods.text
+    ordered = sorted(periods.json()["items"], key=lambda row: row["start_date"])
+    assert len(ordered) == 12
+    second = ordered[1]
+    early_close = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/{second['id']}/close"
+    )
+    assert early_close.status_code == 400, early_close.text
+
+    first = ordered[0]
+    closed = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/close"
+    )
+    assert closed.status_code == 200, closed.text
+    assert closed.json()["is_closed"] is True
+
+    entry = await create_doc(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-01-15",
+            "lines": [
+                {"account": cash["id"], "debit": "10", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "10"},
+            ],
+        },
+    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
+    assert submit.status_code == 400, submit.text
+    assert "closed" in submit.text.lower()
+
+    reopened = await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/{first['id']}/reopen"
+    )
+    assert reopened.status_code == 200, reopened.text
+    submit2 = await submit_entry(admin_app, ENTRY, entry)
+    assert submit2.status_code == 200, submit2.text
+
+
+async def test_year_end_closing_posts_closing_journal(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    manager_app = app_for(accounting_tenants["users"]["manager"], ("Accounts Manager",))
+    cash = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "Y-1000", "account_name": "Cash", "root_type": "Asset"},
+    )
+    income = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "Y-4000", "account_name": "Sales", "root_type": "Income"},
+    )
+    expense = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "Y-5000", "account_name": "Rent", "root_type": "Expense"},
+    )
+    retained = await create_doc(
+        admin_app,
+        ACCOUNT,
+        {"account_code": "Y-3200", "account_name": "Retained", "root_type": "Equity"},
+    )
+    year = await create_doc(
+        admin_app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    await api_request(
+        manager_app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}"
+    )
+    entry = await create_doc(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-03-10",
+            "lines": [
+                {"account": cash["id"], "debit": "100", "credit": "0"},
+                {"account": income["id"], "debit": "0", "credit": "100"},
+            ],
+        },
+    )
+    submit = await submit_entry(admin_app, ENTRY, entry)
+    assert submit.status_code == 200, submit.text
+    entry2 = await create_doc(
+        admin_app,
+        ENTRY,
+        {
+            "posting_date": "2026-04-10",
+            "lines": [
+                {"account": expense["id"], "debit": "30", "credit": "0"},
+                {"account": cash["id"], "debit": "0", "credit": "30"},
+            ],
+        },
+    )
+    submit2 = await submit_entry(admin_app, ENTRY, entry2)
+    assert submit2.status_code == 200, submit2.text
+
+    periods = await api_request(
+        admin_app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+    )
+    for row in sorted(periods.json()["items"], key=lambda item: item["start_date"]):
+        closed = await api_request(
+            manager_app, "POST", f"/api/v1/accounting/periods/{row['id']}/close"
+        )
+        assert closed.status_code == 200, closed.text
+
+    close = await api_request(
+        manager_app,
+        "POST",
+        f"/api/v1/accounting/years/{year['id']}/close?retained_earnings_account={retained['id']}",
+    )
+    assert close.status_code == 200, close.text
+    body = close.json()
+    assert body["is_closed"] is True
+    assert body["closing_entry"] is not None
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        flag = await admin.fetchval(
+            "SELECT is_closing_entry FROM accounting.journal_entry"
+            " WHERE id = $1 AND tenant_id = $2",
+            UUID(body["closing_entry"]),
+            accounting_tenants["tenant_id"],
+        )
+        assert flag is True
+    finally:
+        await admin.close()
+
+    trial = await api_request(
+        admin_app, "GET", f"/api/v1/accounting/trial_balance?fiscal_year={year['id']}"
+    )
+    assert trial.status_code == 200, trial.text
+    nets = {
+        row["account_code"]: Decimal(row["debit"]) - Decimal(row["credit"])
+        for row in trial.json()["rows"]
+    }
+    assert nets["Y-4000"] == Decimal(0)
+    assert nets["Y-5000"] == Decimal(0)
+    assert nets["Y-3200"] == Decimal(-70)
+
+    reopen = await api_request(manager_app, "POST", f"/api/v1/accounting/years/{year['id']}/reopen")
+    assert reopen.status_code == 200, reopen.text
+    assert reopen.json()["is_closed"] is False

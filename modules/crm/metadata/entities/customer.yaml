@@ -18,6 +18,10 @@ fields:
     type: data
     label: Customer name
     required: true
+    # Personal for kind=Person records (issue #71): the anonymization job
+    # replaces it. Company-kind names are replaced too when the record is
+    # anonymized; scope the run to data subjects, not business accounts.
+    personal_data: true
     in_list_view: true
     in_filter: true
 
@@ -32,11 +36,13 @@ fields:
   - name: email
     type: data
     label: Email
+    personal_data: true
     in_list_view: true
 
   - name: phone
     type: data
     label: Phone
+    personal_data: true
 
   - name: tax_id
     type: data

@@ -376,12 +376,13 @@ def test_validate_builder_definition_unit() -> None:
         )
 
 
-async def test_builder_filter_on_hidden_field_matches_list(seed: dict[str, Any]) -> None:
-    """Filtering by an unreadable field behaves exactly like the list.
+async def test_builder_filter_on_hidden_field_rejected(seed: dict[str, Any]) -> None:
+    """Filtering by an unreadable field is a 400, exactly like the list.
 
-    The filter compiles at storage level (row presence may reveal a
-    match, precisely as in the list view); the hidden value itself
-    never renders without the read grant.
+    The builder compiles filters through the generic list path, so a
+    filter that names a field above the caller's permlevel is refused
+    the same way the list refuses it: no value oracle, and the hidden
+    value itself never renders.
     """
     admin = await _admin()
     try:
@@ -407,10 +408,8 @@ async def test_builder_filter_on_hidden_field_matches_list(seed: dict[str, Any])
                 ),
             },
         )
-        assert response.status_code == 200, response.text
-        rows = response.json()["rows"]
-        assert [row["widget_name"] for row in rows] == ["Acme"]
-        assert all("secret_note" not in row for row in rows)
+        assert response.status_code == 400, response.text
+        assert "not readable for your roles" in response.text
     finally:
         await admin.execute(
             "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
