@@ -1,0 +1,199 @@
+/**
+ * Reporting page tests (issue #53): list, builder, viewer and
+ * dashboards render against a stubbed backend. Async catalog loading
+ * uses findBy; the module index is imported for its catalog side
+ * effect, like the real shell.
+ */
+import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { I18nProvider } from "@justerp/engine";
+// Side-effect import: registers the module catalog loaders, like the shell.
+import "../src/index.js";
+import { ReportsPage } from "../src/ReportsPage.js";
+import { ReportBuilderPage } from "../src/ReportBuilderPage.js";
+import { ReportViewerPage } from "../src/ReportViewerPage.js";
+import { DashboardPage, DashboardsPage } from "../src/DashboardsPage.js";
+
+const WIDGET_COLUMNS = [
+  { name: "widget_name", label: "widget_name" },
+  { name: "status", label: "status" },
+];
+
+const PAYLOAD = {
+  entity: "test.Widget",
+  columns: WIDGET_COLUMNS,
+  rows: [{ widget_name: "Acme", status: "Active" }],
+  truncated: false,
+  total: 1,
+};
+
+function stubFetch(handler: (url: string, init?: RequestInit) => unknown): void {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+      const payload = handler(url, init);
+      const status = typeof payload === "number" ? payload : 200;
+      const body = typeof payload === "number" ? {} : payload;
+      return Promise.resolve({
+        ok: status >= 200 && status < 300,
+        status,
+        json: () => Promise.resolve(body),
+      });
+    }),
+  );
+}
+
+function renderAt(path: string, element: React.ReactNode): ReturnType<typeof render> {
+  return render(
+    <I18nProvider initialLanguage="en">
+      <MemoryRouter initialEntries={[path]}>{element}</MemoryRouter>
+    </I18nProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.unstubAllGlobals();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("ReportsPage", () => {
+  it("lists saved reports and the query catalog", async () => {
+    stubFetch((url) => {
+      if (url.includes("/reports/query")) return { reports: [] };
+      return { items: [{ id: "r1", title: "Widgets", kind: "builder", entity_key: "t.W" }] };
+    });
+    renderAt("/reporting", <ReportsPage />);
+    expect(await screen.findByText("Widgets")).toBeInTheDocument();
+  });
+});
+
+describe("ReportBuilderPage", () => {
+  it("builds a filter row and previews through the run endpoint", async () => {
+    const user = userEvent.setup();
+    const posts: Array<{ url: string; body: unknown }> = [];
+    stubFetch((url, init) => {
+      if (url.endsWith("/run/builder")) {
+        posts.push({ url, body: JSON.parse((init?.body as string) ?? "{}") });
+        return PAYLOAD;
+      }
+      return { items: [] };
+    });
+    renderAt("/reporting/builder", <ReportBuilderPage />);
+    await user.type(await screen.findByLabelText("Entity"), "t99.Widget");
+    await user.type(await screen.findByLabelText("Fields"), "widget_name");
+    await user.click(await screen.findByRole("button", { name: "Add filter" }));
+    await user.type(await screen.findByLabelText("Field"), "status");
+    await user.type(await screen.findByLabelText("Value (comma-separated for in)"), "Active");
+    await user.click(await screen.findByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(posts.length).toBeGreaterThan(0));
+    const definition = (posts[0]?.body as { definition?: Record<string, unknown> })?.definition;
+    expect(definition).toMatchObject({
+      fields: ["widget_name"],
+      filters: { field: "status", op: "=", value: "Active" },
+    });
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+  });
+});
+
+describe("ReportViewerPage", () => {
+  it("renders declared parameters and runs on submit", async () => {
+    const user = userEvent.setup();
+    const posts: string[] = [];
+    stubFetch((url) => {
+      if (url.includes("/reports/query")) {
+        return {
+          reports: [
+            {
+              key: "t99.widgets",
+              title: "Widgets by status",
+              parameters: [{ name: "status", type: "text", required: false, default: null }],
+            },
+          ],
+        };
+      }
+      if (url.includes("/run/query/")) {
+        posts.push(url);
+        return PAYLOAD;
+      }
+      return { items: [] };
+    });
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByLabelText("status")).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Run" }));
+    await waitFor(() => expect(posts.length).toBeGreaterThan(0));
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+  });
+});
+
+describe("DashboardsPage", () => {
+  it("creates a dashboard through the generic API", async () => {
+    const user = userEvent.setup();
+    const posts: string[] = [];
+    stubFetch((url, init) => {
+      if (url.endsWith("/reporting.Dashboard") && init?.method === "POST") {
+        posts.push(url);
+        return { id: "d1", title: "Ops", version: 1, layout: { widgets: [] } };
+      }
+      return { items: [] };
+    });
+    renderAt("/reporting/dashboards", <DashboardsPage />);
+    await user.type(await screen.findByPlaceholderText("New dashboard"), "Ops");
+    await user.click(await screen.findByRole("button", { name: "New dashboard" }));
+    await waitFor(() => expect(posts.length).toBeGreaterThan(0));
+  });
+});
+
+describe("DashboardPage", () => {
+  it("renders server-run widgets and adds one", async () => {
+    const user = userEvent.setup();
+    const patches: unknown[] = [];
+    stubFetch((url, init) => {
+      if (url.includes("/dashboards/d1/run")) {
+        return {
+          dashboard_id: "d1",
+          widgets: [{ id: "w1", title: "W", kind: "number", result: PAYLOAD, error: null }],
+        };
+      }
+      if (url.includes("/reporting.Dashboard/d1")) {
+        if (init?.method === "PATCH") {
+          patches.push(JSON.parse((init.body as string) ?? "{}"));
+          return { id: "d1", title: "Ops", version: 2, layout: { widgets: [] } };
+        }
+        return {
+          id: "d1",
+          title: "Ops",
+          version: 1,
+          layout: { widgets: [{ id: "w1", title: "W", kind: "number", params: {} }] },
+        };
+      }
+      return { items: [] };
+    });
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/dashboards/d1"]}>
+          <Routes>
+            <Route path="/reporting/dashboards/:id" element={<DashboardPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    await user.type(await screen.findByLabelText("Widget title"), "New");
+    await user.type(await screen.findByLabelText("Report id or query key"), "r1");
+    await user.click(await screen.findByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(patches.length).toBeGreaterThan(0));
+  });
+});

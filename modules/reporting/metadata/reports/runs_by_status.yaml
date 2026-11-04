@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../../schemas/report.schema.json
+# Finished report runs by status (issue #53): a self-contained example
+# query report. It reads only the reporting module's own run table, so
+# it adds no dependency, and it exercises the row-scope wrapper (every
+# caller sees only their own tenant's runs, record rules included).
+name: runs_by_status
+title: Report runs by status
+entity: reporting.ReportRun
+scope: rows
+record_id_column: id
+reads: [reporting.ReportRun]
+allowed_roles: [Tenant Admin]
+description: Finished report runs by status for this tenant.
+parameters: []
+columns: [id, status, format, total_rows]
+sql: |
+  SELECT id, status, format, total_rows FROM reporting.report_run
+  WHERE tenant_id = :tenant_id AND deleted_at IS NULL

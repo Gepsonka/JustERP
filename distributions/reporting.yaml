@@ -1,0 +1,12 @@
+# Reporting distribution: the kernel plus master data plus reporting
+# (ARCHITECTURE.md §9.13).
+#
+# yaml-language-server: $schema=../schemas/distribution.schema.json
+apiVersion: justerp/v1
+kind: Distribution
+name: reporting
+extends: standard
+platform: ">=0.1,<0.2"
+modules:
+  - name: reporting
+    source: builtin

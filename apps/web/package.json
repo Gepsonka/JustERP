@@ -25,6 +25,7 @@
     "@justerp/module-import-export": "workspace:*",
     "@justerp/module-notifications": "workspace:*",
     "@justerp/module-printing": "workspace:*",
+    "@justerp/module-reporting": "workspace:*",
     "@justerp/module-webhooks": "workspace:*",
     "@justerp/ui": "workspace:*",
     "@supabase/supabase-js": "^2.118.0",

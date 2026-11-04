@@ -1,0 +1,69 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the reporting module (ARCHITECTURE.md §15.2, issue #53).
+# Tenant Admin holds every right on reports, dashboards and runs. Members
+# with a read grant may run what they may read: the report's own rows are
+# only ever what the CALLER may read, so a narrow role sees narrow rows.
+permissions:
+  - entity: reporting.Report
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+  - entity: reporting.Report
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: reporting.Report
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+  - entity: reporting.Dashboard
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+  - entity: reporting.Dashboard
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: reporting.Dashboard
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+  - entity: reporting.ReportRun
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+  - entity: reporting.ReportRun
+    role: Sales User
+    permlevel: 0
+    read: true
+    create: true
+  - entity: reporting.ReportRun
+    role: Sales Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true

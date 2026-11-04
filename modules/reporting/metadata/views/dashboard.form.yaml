@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../../../../schemas/view.schema.json
+# Dashboard form view (ARCHITECTURE.md §7.4). The widget layout is edited
+# in the dashboard page, not in the raw form.
+view: Dashboard.form
+entity: reporting.Dashboard
+type: form
+layout:
+  - section:
+      id: s_main
+      children:
+        - field: { id: f_title, field: title }

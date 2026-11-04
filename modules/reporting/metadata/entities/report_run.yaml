@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Report run (issue #53): the job record for long reports and exports.
+# Rows are written by the reporting API (never directly by tenants) and
+# read through the status/download endpoints; the finished file lives in
+# S3-compatible storage under the tenant prefix, never on the row.
+entity: ReportRun
+module: reporting
+table: reporting.report_run
+label: Report run
+submittable: false
+naming:
+  series: "RPTR-.#####"
+title_field: name
+search_fields: [name, entity_key]
+fields:
+  - name: entity_key
+    type: data
+    label: Entity
+    in_list_view: true
+    in_filter: true
+  - name: kind
+    type: select
+    label: Kind
+    options: { choices: [run, export] }
+    default: run
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: format
+    type: select
+    label: Format
+    options: { choices: [csv, xlsx, pdf] }
+    default: csv
+    required: true
+    in_list_view: true
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [pending, running, done, failed, expired] }
+    default: pending
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: params
+    type: json
+    label: Parameters
+  - name: definition
+    type: json
+    label: Definition
+  - name: result_key
+    type: data
+    label: Result key
+    read_only: true
+  - name: result_size
+    type: int
+    label: Result size
+    read_only: true
+  - name: total_rows
+    type: int
+    label: Total rows
+    read_only: true
+    default: 0
+  - name: error
+    type: text
+    label: Error
+    read_only: true

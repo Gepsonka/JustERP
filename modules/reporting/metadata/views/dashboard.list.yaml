@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../../../../schemas/view.schema.json
+# Dashboards list view (ARCHITECTURE.md §7.4).
+view: Dashboard.list
+entity: reporting.Dashboard
+type: list
+layout:
+  - table:
+      id: tbl_dashboards
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_title, field: title }

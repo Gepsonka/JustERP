@@ -1,0 +1,49 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Saved report (issue #53): tenant-owned, shareable through the existing
+# sharing model. Kind `builder` carries a no-code definition (entity +
+# fields + filters + group by + aggregates + sort + limit, validated by
+# the API schema); kind `query` points at a module YAML report
+# (`query_name: "<module>.<name>"`). A report never carries its own
+# access rules: everything it returns is what the CALLER may read.
+entity: Report
+module: reporting
+table: reporting.report
+label: Report
+submittable: false
+naming:
+  series: "RPT-.#####"
+title_field: title
+search_fields: [name, title, entity_key]
+fields:
+  - name: title
+    type: data
+    label: Title
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: kind
+    type: select
+    label: Kind
+    options: { choices: [builder, query] }
+    default: builder
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: entity_key
+    type: data
+    label: Entity
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: query_name
+    type: data
+    label: Query report
+    in_list_view: true
+    in_filter: true
+  - name: definition
+    type: json
+    label: Definition
+    required: true
+  - name: allowed_roles
+    type: json
+    label: Allowed roles

@@ -1,0 +1,51 @@
+"""Reporting module: no-code builder, query reports, dashboards (issue #53).
+
+``module`` is the ``erp.modules`` entry point (``ARCHITECTURE.md`` §9.3):
+installing this package plus ``erp modules install reporting`` makes the
+module available to the API and the worker. The platform never imports
+this package (``ARCHITECTURE.md`` §9.11); the API discovers it through
+entry points, mounts its routers under ``/api/v1/m/reporting`` plus the
+stable ``api_prefix`` (``/api/v1/reporting``), and the worker discovers
+its ``reporting.export_requested`` job the same way.
+
+The module provides ``reporting.builder``, ``reporting.query``,
+``reporting.dashboards`` and ``reporting.export`` (availability: S3 file
+storage configured, so finished exports have somewhere to go). It uses
+``notifications.send`` and ``printing.render`` with ``fallback="skip"``
+(``ARCHITECTURE.md`` §9.12): completion notices and PDF exports degrade
+to a skip instead of failing when those modules are absent.
+"""
+
+from __future__ import annotations
+
+from erp_core.modules.registration import Module, RegistrationContext
+from erp_core.storage import s3_settings_from_env
+
+__all__ = ["ReportingModule", "module"]
+
+
+def _storage_configured(_tenant_id: str) -> bool:
+    """Availability probe for ``reporting.export``: finished runs need S3."""
+    settings = s3_settings_from_env()
+    return bool(settings.endpoint_url and settings.bucket)
+
+
+class ReportingModule(Module):
+    """First-party reporting module: routes, export job, and features."""
+
+    name = "reporting"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        """Mount the API router, expose the job, provide the features."""
+        from erp_reporting import jobs as _jobs
+        from erp_reporting.api import router
+
+        ctx.routers.add(router)
+        ctx.jobs.load(_jobs)
+        ctx.features.provide("reporting.builder")
+        ctx.features.provide("reporting.query")
+        ctx.features.provide("reporting.dashboards")
+        ctx.features.provide("reporting.export", check=_storage_configured)
+
+
+module = ReportingModule()

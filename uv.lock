@@ -27,6 +27,7 @@ members = [
     "justerp-module-notifications",
     "justerp-module-printing",
     "justerp-module-purchasing",
+    "justerp-module-reporting",
     "justerp-module-sales",
     "justerp-module-webhooks",
 ]
@@ -1370,6 +1371,21 @@ version = "0.1.0"
 source = { editable = "modules/purchasing" }
 
 [[package]]
+name = "justerp-module-reporting"
+version = "0.1.0"
+source = { editable = "modules/reporting" }
+dependencies = [
+    { name = "openpyxl" },
+    { name = "sqlglot" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "openpyxl", specifier = ">=3.1.5" },
+    { name = "sqlglot", specifier = "~=30.27" },
+]
+
+[[package]]
 name = "justerp-module-sales"
 version = "0.1.0"
 source = { editable = "modules/sales" }
@@ -2535,6 +2551,15 @@ wheels = [
 [package.optional-dependencies]
 asyncio = [
     { name = "greenlet" },
+]
+
+[[package]]
+name = "sqlglot"
+version = "30.27.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/5b/d8/322dee46e3fd283a3b249a22e4f369693f9aad9fdc714df66b815882e99e/sqlglot-30.27.0.tar.gz", hash = "sha256:10617b2beee196e88a310c6a5348482248bf10ac01c6ade22128bf4a690ec0ee", size = 6172431, upload-time = "2026-10-30T18:18:59.13Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/8f/88/fb7ce53c23e171ad059fd3a5ff6889399da2804cf0cfda2a10c64f32fdf7/sqlglot-30.27.0-py3-none-any.whl", hash = "sha256:b630686fc167762e20960ad3d007ad03d81af0a804c9f7d117f1fe06433c839e", size = 801972, upload-time = "2026-10-30T18:18:57.65Z" },
 ]
 
 [[package]]
