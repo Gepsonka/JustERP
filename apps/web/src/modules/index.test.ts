@@ -107,6 +107,12 @@ describe("generated modules index", () => {
   it("discovers the installed frontend modules from the repo", () => {
     expect(discoverFrontendModules(repoRoot)).toEqual([
       {
+        moduleName: "compliance",
+        version: "0.1.0",
+        packageName: "@justerp/module-compliance",
+        depends: [],
+      },
+      {
         moduleName: "crm",
         version: "0.3.0",
         packageName: "@justerp/module-crm",

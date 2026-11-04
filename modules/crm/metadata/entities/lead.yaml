@@ -18,6 +18,7 @@ fields:
     type: data
     label: Name
     required: true
+    personal_data: true
     in_list_view: true
     in_filter: true
 
@@ -30,11 +31,13 @@ fields:
   - name: email
     type: data
     label: Email
+    personal_data: true
     in_list_view: true
 
   - name: phone
     type: data
     label: Phone
+    personal_data: true
 
   - name: source
     type: data

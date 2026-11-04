@@ -1,0 +1,110 @@
+import { useState } from "react";
+import type { JSX } from "react";
+import { FileJson } from "lucide-react";
+import { useI18n } from "@justerp/engine";
+import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
+import { createComplianceClient, saveDownload } from "./complianceApi.js";
+
+/**
+ * Data-subject request screen (issue #71): one record, its child rows and
+ * the rows that link to it, permission-checked as the caller, downloaded
+ * as JSON. Larger histories belong to a full tenant export.
+ */
+export function SubjectRequest(): JSX.Element {
+  const { t } = useI18n();
+  const [entity, setEntity] = useState("");
+  const [documentId, setDocumentId] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+
+  async function exportSubject(): Promise<void> {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const client = createComplianceClient();
+      const job = await client.createExport({
+        kind: "subject",
+        entity: entity.trim(),
+        document_id: documentId.trim(),
+      });
+      const finished = await client.runExport(job.id);
+      setDone(finished.id);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function downloadSubject(): Promise<void> {
+    if (done === null) return;
+    setError(null);
+    try {
+      // The subject file returns as an attachment; same branch as the list.
+      saveDownload(await createComplianceClient().downloadExport(done));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2 text-[15px]">
+          <FileJson aria-hidden className="size-4" />
+          {t("compliance.subject.title")}
+        </CardTitle>
+      </CardHeader>
+      <CardContent>
+        <div aria-live="polite" role="status" className="sr-only">
+          {done ?? ""}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <Label htmlFor="compliance-subject-entity">{t("compliance.subject.entity")}</Label>
+            <Input
+              id="compliance-subject-entity"
+              value={entity}
+              placeholder={t("compliance.subject.entity_placeholder")}
+              onChange={(event) => setEntity(event.target.value)}
+            />
+          </div>
+          <div>
+            <Label htmlFor="compliance-subject-document">
+              {t("compliance.subject.document_id")}
+            </Label>
+            <Input
+              id="compliance-subject-document"
+              value={documentId}
+              placeholder={t("compliance.subject.document_id_placeholder")}
+              onChange={(event) => setDocumentId(event.target.value)}
+            />
+          </div>
+        </div>
+        <div className="mt-3">
+          <Button
+            disabled={busy || documentId.trim().length === 0 || entity.trim().length === 0}
+            onClick={() => void exportSubject()}
+          >
+            {t("compliance.subject.export")}
+          </Button>
+        </div>
+        {error ? (
+          <p role="alert" className="mt-2 text-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        {done !== null ? (
+          <p className="mt-2 text-sm">
+            {t("compliance.subject.done", { id: done })}{" "}
+            <Button variant="outline" size="sm" onClick={() => void downloadSubject()}>
+              {t("compliance.subject.download")}
+            </Button>
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}

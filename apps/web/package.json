@@ -19,6 +19,7 @@
   "dependencies": {
     "@hookform/resolvers": "^5.9.2",
     "@justerp/engine": "workspace:*",
+    "@justerp/module-compliance": "workspace:*",
     "@justerp/module-crm": "workspace:*",
     "@justerp/module-import-export": "workspace:*",
     "@justerp/module-notifications": "workspace:*",

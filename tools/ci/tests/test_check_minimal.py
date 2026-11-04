@@ -124,6 +124,31 @@ def test_config_trace_is_reported(tmp_path: Path) -> None:
     assert any("config" in failure and "minimal" in failure for failure in failures)
 
 
+def test_compliance_trace_is_reported(tmp_path: Path) -> None:
+    """The optional compliance module leaves no trace in a minimal build."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "COPY --from=builder /src/modules/compliance ./modules/compliance\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("compliance" in failure and "minimal" in failure for failure in failures)
+
+
+def test_compliance_route_trace_is_reported(tmp_path: Path) -> None:
+    """The stable ``/api/v1/compliance`` prefix belongs to the module."""
+    build = _clean_build(tmp_path)
+    web = build / "Dockerfile.web"
+    web.write_text(
+        web.read_text(encoding="utf-8") + "# compliance route /api/v1/compliance/exports\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("compliance" in failure and "minimal" in failure for failure in failures)
+
+
 def test_config_route_trace_is_reported(tmp_path: Path) -> None:
     """The stable ``/api/v1/config`` prefix belongs to the module (issue #224)."""
     build = _clean_build(tmp_path)

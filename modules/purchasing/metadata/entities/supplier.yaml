@@ -29,11 +29,15 @@ fields:
   - name: email
     type: data
     label: Email
+    # Contact details of the supplier (issue #71): anonymized on request.
+    # The business name above is not personal data and stays untouched.
+    personal_data: true
     in_list_view: true
 
   - name: phone
     type: data
     label: Phone
+    personal_data: true
 
   - name: payment_terms
     type: int

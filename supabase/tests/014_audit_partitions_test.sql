@@ -2,7 +2,7 @@
 -- ARCHITECTURE.md §19). Runs in a rolled-back transaction: partitions and
 -- rows created here never reach the shared database.
 begin;
-select plan(46);
+select plan(49);
 
 -- Partitioned parent -------------------------------------------------------
 select is(
@@ -47,8 +47,26 @@ select is(
   true, 'change_log has RLS enabled and forced');
 select policies_are('audit', 'change_log', array['tenant_isolation'], 'tenant_isolation policy kept');
 
+-- UPDATE serves the anonymization scrub of superseded personal values
+-- (issue #71, platform migration 0058): the diff column only, gated by a
+-- trigger that additionally requires the anonymization setting. The grant
+-- is column-level on purpose, so the table-level pin lists only
+-- SELECT and INSERT while the column pin carries the UPDATE.
 select table_privs_are('audit', 'change_log', 'erp_engine',
   array['SELECT', 'INSERT'], 'engine keeps select+insert on change_log');
+select column_privs_are('audit', 'change_log', 'diff', 'erp_engine',
+  array['SELECT', 'INSERT', 'UPDATE'], 'engine keeps update on the diff column only');
+-- Pin the full set of updatable columns: UPDATE must be exactly
+-- {diff}, so a future `grant update (actor, action)` fails here.
+select is(
+  (select coalesce(array_agg(privs.column_name::text order by privs.column_name::text), '{}')
+     from (select distinct column_name
+             from information_schema.column_privileges
+            where grantee = 'erp_engine' and table_schema = 'audit'
+              and table_name = 'change_log' and privilege_type = 'UPDATE') privs),
+  array['diff'], 'engine UPDATE on change_log is exactly the diff column');
+select has_trigger('audit', 'change_log', 'change_log_scrub_guard',
+  'change_log carries the scrub guard');
 select table_privs_are('audit', 'change_log', 'erp_worker',
   array[]::text[], 'worker has no privileges on change_log');
 select table_privs_are('audit', 'change_log', 'anon',
