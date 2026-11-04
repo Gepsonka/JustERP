@@ -165,13 +165,52 @@ def _bind_value(value: Any) -> Any:
 
 
 def _jsonable(value: Any) -> Any:
+    """Render one value JSON-serializable (iterative, never a 500).
+
+    UUIDs, datetimes and decimals become strings; mappings and sequences
+    are copied with converted leaves. The explicit stack keeps hostile
+    nesting from exhausting the interpreter stack: deep payloads are
+    rejected earlier with a 400 naming the field (``_check_text_safe``
+    in ``errors.py``); this helper just must never raise
+    ``RecursionError`` itself (issue #285).
+    """
     if isinstance(value, UUID | datetime | date | time | Decimal):
         return str(value)
-    if isinstance(value, dict):
-        return {key: _jsonable(item) for key, item in value.items()}
-    if isinstance(value, list):
-        return [_jsonable(item) for item in value]
-    return value
+    if not isinstance(value, dict | list):
+        return value
+    root: Any = {} if isinstance(value, dict) else []
+    stack: list[tuple[Any, Any]] = [(value, root)]
+    while stack:
+        src, dst = stack.pop()
+        if isinstance(src, dict):
+            for key, item in src.items():
+                if isinstance(item, UUID | datetime | date | time | Decimal):
+                    dst[key] = str(item)
+                elif isinstance(item, dict):
+                    child: dict[Any, Any] = {}
+                    dst[key] = child
+                    stack.append((item, child))
+                elif isinstance(item, list):
+                    child_list: list[Any] = []
+                    dst[key] = child_list
+                    stack.append((item, child_list))
+                else:
+                    dst[key] = item
+        else:
+            for item in src:
+                if isinstance(item, UUID | datetime | date | time | Decimal):
+                    dst.append(str(item))
+                elif isinstance(item, dict):
+                    child_dict: dict[Any, Any] = {}
+                    dst.append(child_dict)
+                    stack.append((item, child_dict))
+                elif isinstance(item, list):
+                    nested: list[Any] = []
+                    dst.append(nested)
+                    stack.append((item, nested))
+                else:
+                    dst.append(item)
+    return root
 
 
 # ---------------------------------------------------------------------------

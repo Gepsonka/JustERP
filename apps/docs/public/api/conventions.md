@@ -129,6 +129,27 @@ get-one, `version` for the next write) plus the named readable fields.
 Unknown names are `400`; unreadable fields are silently absent, never an
 error. Omit the parameter for the full document.
 
+## Timestamps and JSON values
+
+- `datetime` fields store instants (`timestamptz`). A naive input (no
+  offset) and a date-only string (`"2026-05-06"`) both mean midnight
+  UTC (`"2026-05-06T00:00:00+00:00"`), identically on create and
+  `PATCH` and on every host — naive values never bind in the session
+  timezone. An explicit offset is converted to UTC. An instant outside
+  years 1–9999 (after conversion) is `400` naming the field.
+- `json` fields accept objects and arrays. Stored JSON text binds back
+  byte-identical, so exact numbers (`12.50`, large integers) survive an
+  unrelated `PATCH`; legacy scalar and `null` values already in storage
+  survive the same way. New scalar numbers and booleans (`3`, `true`)
+  are `400` naming the field — send an object or array. A string that
+  is itself valid JSON (`"3"`) is stored as that JSON (number `3`):
+  strings are the stored-text passthrough that keeps legacy scalars
+  alive, while bare scalars are rejected. This asymmetry is intentional
+  for storage fidelity; clients writing new values use objects/arrays.
+- Text (including inside `json` and custom fields) rejects NUL bytes,
+  lone surrogates and nesting deeper than 1000 levels with a `400`
+  naming the field, never a `500`.
+
 ## Conditional requests
 
 - `GET` one and `GET` list return an `ETag` (`"<version>"` for one
