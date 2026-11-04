@@ -241,6 +241,14 @@ _DATETIME_MAX_UTC: Final = datetime(9999, 12, 31, 23, 59, 59, 999999, tzinfo=UTC
 #: cannot occur in a Python ``str``).
 _SURROGATE_RE: Final = re.compile("[\ud800-\udfff]")
 
+#: Deepest JSON container nesting ``_check_text_safe`` accepts (issue #285).
+#: The recursive ``_jsonable`` in ``common.py`` (run from
+#: ``_flush_hook_side_effects`` after the INSERT, so the transaction rolls
+#: back) exhausts the interpreter stack around 1000 levels: 900 still
+#: converts, 1001 already raises ``RecursionError`` (a 500). Capping here
+#: rejects hostile nesting with a 400 naming the field before the write.
+_JSON_MAX_DEPTH: Final = 1000
+
 #: ``select`` values pass through unchecked: the write model enforces the
 #: choices on changed values, but a choice removed from the metadata must
 #: not break PATCHes of documents that still hold it (expand/contract).
@@ -250,11 +258,36 @@ _NO_COERCE_TYPES: Final = frozenset({"select"})
 #: create and update share one semantics source (no second type table).
 _coercer_cache: dict[Any, TypeAdapter[Any]] = {}
 
-#: Physical column types per table, keyed ``(schema, table, etag)``: the
-#: metadata ETag moves on every migration, so a structural change always
-#: refetches while steady state costs no query (issue #277, item 5).
-_column_type_cache: dict[tuple[str, str, str], dict[str, str]] = {}
+#: Physical column types per table, keyed ``(schema, table)`` with a DDL
+#: fingerprint (issue #285). The metadata ETag bumps only when a catalog
+#: sync changes something — not on a pure-DDL migration such as
+#: ``ALTER COLUMN ... TYPE bigint`` — so keying on it alone goes stale
+#: (fails closed until restart). The fingerprint (``pg_class.oid`` +
+#: ``relfilenode`` + ordered ``pg_attribute`` types) moves on any rewrite,
+#: add/drop or type change, so a structural change refetches while steady
+#: state costs one cheap fingerprint row (issue #277, item 5).
+_column_type_cache: dict[tuple[str, str], tuple[str, dict[str, str]]] = {}
 _COLUMN_TYPE_CACHE_MAX_SIZE: Final = 256
+
+
+async def _table_fingerprint(connection: Any, schema: str, table: str) -> str:
+    """Fingerprint one table's physical shape for the column-type cache."""
+    row = await connection.fetchrow(
+        "SELECT c.oid::text AS oid, c.relfilenode::text AS filenode,"
+        " COALESCE(string_agg(a.attname || ':' || a.atttypid::text"
+        " || ':' || a.atttypmod::text, ',' ORDER BY a.attnum), '') AS attrs"
+        " FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " LEFT JOIN pg_attribute a ON a.attrelid = c.oid"
+        " AND a.attnum > 0 AND NOT a.attisdropped"
+        " WHERE n.nspname = $1 AND c.relname = $2"
+        " GROUP BY c.oid, c.relfilenode",
+        schema,
+        table,
+    )
+    if row is None:
+        return ""
+    return f"{row['oid']}:{row['filenode']}:{row['attrs']}"
 
 
 async def _column_types(connection: Any, schema: str, table: str, *, etag: str) -> dict[str, str]:
@@ -265,12 +298,17 @@ async def _column_types(connection: Any, schema: str, table: str, *, etag: str) 
     The helper needs the physical type to enforce each integer column's
     own range on the shared write path. ``pg_catalog`` (like the unique
     index lookup) instead of ``information_schema``; cached per table and
-    metadata ETag, so migrations invalidate it.
+    validated against the DDL fingerprint, so pure-DDL migrations
+    invalidate it. ``etag`` stays in the signature for caller
+    compatibility but no longer keys the cache: physical types do not
+    depend on metadata state.
     """
-    key = (schema, table, etag)
+    del etag
+    key = (schema, table)
+    fingerprint = await _table_fingerprint(connection, schema, table)
     cached = _column_type_cache.get(key)
-    if cached is not None:
-        return cached
+    if cached is not None and cached[0] == fingerprint:
+        return cached[1]
     rows = await connection.fetch(
         "SELECT a.attname AS column_name,"
         " format_type(a.atttypid, a.atttypmod) AS data_type"
@@ -283,7 +321,7 @@ async def _column_types(connection: Any, schema: str, table: str, *, etag: str) 
         table,
     )
     types = {str(row["column_name"]): str(row["data_type"]) for row in rows}
-    _column_type_cache[key] = types
+    _column_type_cache[key] = (fingerprint, types)
     while len(_column_type_cache) > _COLUMN_TYPE_CACHE_MAX_SIZE:
         _column_type_cache.pop(next(iter(_column_type_cache)))
     return types
@@ -311,26 +349,40 @@ def _coercer_for(fieldtype: str | None, annotation: Any) -> TypeAdapter[Any] | N
 
 
 def _check_text_safe(entity_key: str, field: str, value: Any) -> None:
-    """Reject NUL bytes and lone surrogates in text (400 naming the field).
+    """Reject NUL bytes, lone surrogates and hostile nesting (400).
 
-    Postgres rejects both in ``text`` and ``jsonb``; without this check a
-    stored or hook-supplied string would escape as a 500. Containers are
-    scanned iteratively (an explicit stack, so hostile nesting cannot
-    exhaust the interpreter stack), including mapping keys.
+    Postgres rejects NUL bytes and lone surrogates in ``text`` and
+    ``jsonb``; without this check a stored or hook-supplied string would
+    escape as a 500. Containers are scanned iteratively (an explicit
+    stack, so hostile nesting cannot exhaust the interpreter stack),
+    including mapping keys. Nesting deeper than :data:`_JSON_MAX_DEPTH`
+    is a 400 naming the field: it would exhaust the recursive
+    ``_jsonable`` in ``common.py`` after the INSERT (rolling the
+    transaction back as a 500).
     """
-    stack: list[Any] = [value]
+    stack: list[tuple[Any, int]] = [(value, 0)]
     while stack:
-        item = stack.pop()
+        item, depth = stack.pop()
         if isinstance(item, str):
             if "\x00" in item:
                 raise _invalid_field(entity_key, field, "must not contain NUL bytes")
             if _SURROGATE_RE.search(item) is not None:
                 raise _invalid_field(entity_key, field, "must not contain lone surrogates")
         elif isinstance(item, dict):
-            stack.extend(item.keys())
-            stack.extend(item.values())
+            if depth + 1 > _JSON_MAX_DEPTH:
+                raise _invalid_field(
+                    entity_key, field, f"is too deeply nested (max {_JSON_MAX_DEPTH} levels)"
+                )
+            for map_key, map_value in item.items():
+                stack.append((map_key, depth + 1))
+                stack.append((map_value, depth + 1))
         elif isinstance(item, list):
-            stack.extend(item)
+            if depth + 1 > _JSON_MAX_DEPTH:
+                raise _invalid_field(
+                    entity_key, field, f"is too deeply nested (max {_JSON_MAX_DEPTH} levels)"
+                )
+            for entry in item:
+                stack.append((entry, depth + 1))
 
 
 def check_text_values(entity_key: str, values: Mapping[str, Any]) -> None:
@@ -416,9 +468,51 @@ def coerce_column_values(
         try:
             new = adapter.validate_python(value) if adapter is not None else value
         except PydanticValidationError as exc:
-            details = exc.errors(include_url=False)
-            message = str(details[0].get("msg", "invalid value")) if details else "invalid value"
-            raise _invalid_field(entity_key, name, message) from exc
+            if annotation is int and isinstance(value, str):
+                # ``int`` on a ``numeric`` column (issue #285): asyncpg
+                # returns trailing-zero values as ``3.0E+9``, which
+                # ``TypeAdapter(int)`` rejects, so any unrelated PATCH of
+                # such a document 400s. Decimal-parsable integral strings
+                # are the same value reads produce, so accept them.
+                try:
+                    parsed_decimal = Decimal(value.strip())
+                except Exception:
+                    parsed_decimal = None
+                if (
+                    parsed_decimal is not None
+                    and parsed_decimal.is_finite()
+                    and parsed_decimal == parsed_decimal.to_integral_value()
+                ):
+                    # Guard the ``int()`` against hostile exponents
+                    # (``"1e999999"``): without it the conversion
+                    # allocates a million-digit integer before the range
+                    # check below can reject it.
+                    tup = parsed_decimal.as_tuple()
+                    exp = tup.exponent
+                    int_digits = (
+                        len(tup.digits) + exp
+                        if isinstance(exp, int) and exp >= 0
+                        else max(len(tup.digits) + exp, 0)
+                        if isinstance(exp, int)
+                        else 0
+                    )
+                    if int_digits > _NUMERIC_INT_DIGITS_MAX:
+                        raise _invalid_field(
+                            entity_key, name, "is out of range for this column"
+                        ) from exc
+                    new = int(parsed_decimal)
+                else:
+                    details = exc.errors(include_url=False)
+                    message = (
+                        str(details[0].get("msg", "invalid value")) if details else "invalid value"
+                    )
+                    raise _invalid_field(entity_key, name, message) from exc
+            else:
+                details = exc.errors(include_url=False)
+                message = (
+                    str(details[0].get("msg", "invalid value")) if details else "invalid value"
+                )
+                raise _invalid_field(entity_key, name, message) from exc
         if annotation is int:
             # Unknown physical types get no range check (the database and
             # the ``DataError`` net decide); an ``int`` field on a

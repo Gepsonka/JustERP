@@ -1,6 +1,6 @@
 import type { JSX } from "react";
 import type { FieldDef, WidgetProps } from "@justerp/engine";
-import { fieldLabel } from "@justerp/engine";
+import { decimalStringFromValue, fieldLabel, parseDecimalInput } from "@justerp/engine";
 import { Plus, X } from "lucide-react";
 import { Button } from "../components/ui/button.js";
 import { Checkbox } from "../components/ui/checkbox.js";
@@ -131,7 +131,8 @@ export function TableWidget(props: WidgetProps): JSX.Element {
   );
 }
 
-const NUMERIC_COLUMN_TYPES = new Set(["int", "decimal", "currency", "percent", "quantity"]);
+const INT_COLUMN_TYPES = new Set(["int"]);
+const DECIMAL_COLUMN_TYPES = new Set(["decimal", "currency", "percent", "quantity"]);
 
 function CellEditor(props: {
   column: FieldDef;
@@ -157,17 +158,38 @@ function CellEditor(props: {
       />
     );
   }
-  if (NUMERIC_COLUMN_TYPES.has(column.type)) {
+  if (INT_COLUMN_TYPES.has(column.type)) {
+    const numeric = typeof value === "number" ? value : null;
     return (
       <Input
         type="number"
         aria-label={label}
-        value={typeof value === "number" ? value : ""}
+        value={numeric ?? ""}
         required={column.required}
         disabled={locked}
         onChange={(event) =>
           onChange(event.target.value === "" ? null : Number(event.target.value))
         }
+      />
+    );
+  }
+  if (DECIMAL_COLUMN_TYPES.has(column.type)) {
+    // Exact decimals (the API wire form for `numeric`, §20): text input
+    // with a numeric keyboard keeps `"19.99"` a string end to end —
+    // `type="number"` would coerce through float64 and blank string reads.
+    const text = decimalStringFromValue(value) ?? "";
+    return (
+      <Input
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={text}
+        required={column.required}
+        disabled={locked}
+        onChange={(event) => {
+          const raw = event.target.value;
+          onChange(raw.trim() === "" ? null : (parseDecimalInput(raw) ?? raw));
+        }}
       />
     );
   }

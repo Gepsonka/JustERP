@@ -182,6 +182,17 @@ def recalculate(entity: str) -> Any:
         engine, tenant_id = _engine_state(ctx, entity)
         connection = engine.tx.connection
         document_id = await _document_id(ctx, doc, kind, tenant_id)
+        # Totals freeze at submit (#278): a PATCH on a submitted document
+        # only carries allow_on_submit fields, so rewriting the lines would
+        # hit the child lifecycle guard (500). Skip when not a draft.
+        docstatus = await connection.fetchval(
+            f"SELECT docstatus FROM {kind.parent_table}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if docstatus is not None and int(docstatus) != 0:
+            return
         try:
             await documents.recalculate_totals(
                 connection,

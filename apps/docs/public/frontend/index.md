@@ -158,10 +158,15 @@ under `/shared/` (`react`, `react-dom`, `react-dom/client`,
 `lucide-react`, `react-router-dom`, `react-router`,
 `@tanstack/*`) and installs an inline import map in `index.html`
 before any module script, mapping the bare specifiers to those URLs.
-`pnpm --filter @justerp/web build:shared` rebuilds the files (the
-`dev` and `build` scripts run it first); `index.html` and
+`pnpm --filter @justerp/web build:shared -- --write` rebuilds the files
+and regenerates the committed `index.html` import map plus
+`src/shared/versions.ts` (the `dev` and `build` scripts run the same
+script without `--write`, so they never rewrite the tracked files and
+fail with the regenerate hint when the map is stale); `index.html` and
 `src/shared/versions.ts` are committed and freshness-checked, the
-built files are not. Production builds externalize the same
+built files are not. `react-router` is the transitive companion of the
+app's `react-router-dom@7` (same lockstep version), resolved from its
+parent's directory — never the docs' `react-router@5` hoist. Production builds externalize the same
 specifiers, so shell and runtime modules share one copy of React —
 hooks keep working across the boundary. In `dev` the app keeps Vite's
 normal pre-bundling, so runtime modules there run against a second

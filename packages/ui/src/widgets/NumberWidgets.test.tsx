@@ -45,7 +45,7 @@ describe("IntWidget", () => {
 });
 
 describe("DecimalWidget", () => {
-  it("formats with precision and writes back the typed number", async () => {
+  it("formats with precision and writes back the exact decimal string", async () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(
@@ -62,7 +62,51 @@ describe("DecimalWidget", () => {
     await user.clear(input);
     await user.type(input, "99.25");
     await user.tab();
-    expect(onChange).toHaveBeenLastCalledWith(99.25);
+    expect(onChange).toHaveBeenLastCalledWith("99.25");
+  });
+
+  it("accepts the API string form and clears to null", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(
+      <DecimalWidget
+        def={def({ options: { precision: 2 } })}
+        value="39.98"
+        onChange={onChange}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("39.98");
+    await user.click(screen.getByLabelText("Amount"));
+    await user.clear(screen.getByLabelText("Amount"));
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("keeps large decimals exact without float64", () => {
+    const onChange = vi.fn();
+    render(
+      <DecimalWidget
+        def={def()}
+        value="12345678901234567890.12"
+        onChange={onChange}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("12,345,678,901,234,567,890.12");
+  });
+
+  it("parses locale grouping back to an exact string", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<DecimalWidget def={def()} value="1234.5" onChange={onChange} locale="de-DE" />);
+    expect(screen.getByLabelText("Amount")).toHaveValue("1.234,5");
+    const input = screen.getByLabelText("Amount");
+    await user.click(input);
+    await user.clear(input);
+    await user.type(input, "1.234,50");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith("1234.50");
   });
 });
 
@@ -72,7 +116,7 @@ describe("CurrencyWidget", () => {
     render(
       <CurrencyWidget
         def={def({ type: "currency", options: { currency: "USD" } })}
-        value={1234}
+        value="1234"
         onChange={onChange}
         locale="en-US"
       />,
@@ -100,7 +144,7 @@ describe("PercentWidget", () => {
     render(
       <PercentWidget
         def={def({ type: "percent" })}
-        value={19}
+        value="19"
         onChange={onChange}
         locale="en-US"
       />,
@@ -111,7 +155,7 @@ describe("PercentWidget", () => {
     await user.clear(input);
     await user.type(input, "7.5");
     await user.tab();
-    expect(onChange).toHaveBeenLastCalledWith(7.5);
+    expect(onChange).toHaveBeenLastCalledWith("7.5");
   });
 });
 
@@ -121,7 +165,7 @@ describe("QuantityWidget", () => {
     render(
       <QuantityWidget
         def={def({ type: "quantity" })}
-        value={1500}
+        value="1500"
         onChange={onChange}
         locale="en-US"
         error="No stock"

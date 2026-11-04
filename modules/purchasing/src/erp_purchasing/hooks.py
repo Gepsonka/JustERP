@@ -238,11 +238,22 @@ async def recompute_order_totals_after_update(doc: Any, ctx: Any) -> None:
 
     Child diffs apply before ``after_update``, so line edits, reorders
     and deletions all land in the recomputed money. Idempotent: a patch
-    that never touched the lines rewrites the same values.
+    that never touched the lines rewrites the same values. Totals freeze
+    at submit (#278): a PATCH on a submitted order only carries
+    ``allow_on_submit`` fields, so rewriting the lines would hit the
+    child lifecycle guard (500) — skip when not a draft.
     """
     connection, tenant_id, document_id = _request_state(ctx)
     if document_id is None:
         raise errors.IntegrationError(f"{ORDER} totals hook has no document id")
+    docstatus = await connection.fetchval(
+        "SELECT docstatus FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        document_id,
+        tenant_id,
+    )
+    if docstatus is not None and int(docstatus) != 0:
+        return
     stored = await _apply_order_totals(
         connection, tenant_id=tenant_id, order_id=document_id, services=ctx.services
     )
