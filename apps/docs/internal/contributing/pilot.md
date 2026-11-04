@@ -54,7 +54,7 @@ The seed script refuses the shared dev stack's default ports
 (`:54321`, `:54322`) unless `PILOT_ALLOW_SHARED_STACK=1` is set:
 plain `supabase start` and the CI runner are throwaway stacks, so
 export the flag there — never against a database that holds real
-data, since seeding creates a tenant and seven Auth users.
+data, since seeding creates a tenant and eight Auth users.
 
 Seed one tenant (password via env only, never printed, logged or written):
 
@@ -74,10 +74,11 @@ Stock User and Director stay single-role for the negative cases.
 
 ## Running the flows
 
-Pytest (private stack, hermetic JWTs):
+Pytest (private stack, hermetic JWTs) runs in the shell the block
+above exported into (in an orchestrated worktree the same variables
+come from the ticket's `.stack.env`: `set -a; . ./.stack.env; set +a`):
 
 ```bash
-set -a; . ./.stack.env; set +a
 uv run pytest -m db apps/api/tests/test_pilot_quote_to_delivery.py \
   apps/api/tests/test_pilot_purchase_to_receipt.py \
   apps/api/tests/test_pilot_combined.py -q
@@ -101,11 +102,10 @@ The live project (`apps/web/playwright.live.config.ts`,
 `apps/web/e2e-live/`) starts the API and the web dev server on the
 ticket's own ports against the ticket's own Supabase stack (never the
 shared dev database), uses one worker with unique names per run, and
-skips cleanly when the stack environment is absent. Creation and the
-approval buttons go through the UI; `submit`, `make-order`,
+skips cleanly when the stack environment is absent. Creation, the
+approval buttons and the submits go through the UI; `make-order`,
 `make-delivery` and `make-receipt` go through the real HTTP API because
-the generic form has no Submit/Cancel buttons and no module contributes
-the conversion panels yet (follow-up below).
+no module contributes the conversion panels.
 
 ## When a step fails, who owns it
 
@@ -119,8 +119,7 @@ the conversion panels yet (follow-up below).
 | `Submit for Approval` / `Approve` transitions                            | workflow engine (`core`)                        |
 | 403s on create/submit/cancel, cross-tenant 404s                          | permissions (`core`, module `permissions.yaml`) |
 
-Two known gaps are follow-ups, not test weaknesses: the generic form
-shows no Submit/Cancel for submittable documents (quote and purchase
-specs submit through the API and verify in the UI), and `Bin` rows omit
-their link fields through the generic resource API (specs read stock
-through `GET /api/v1/inventory/stock`, the supported balance route).
+The no-negative-stock guarantee lives in the posting service, not in a
+database constraint: concurrent delivery submits serialize and the loser
+is refused with "balance would go negative" (the race tests pin
+exactly one posting and an untouched ledger).

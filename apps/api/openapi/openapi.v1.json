@@ -1947,11 +1947,17 @@
             "description": "Document name (naming-series value)",
             "title": "Name",
             "type": "string"
+          },
+          "version": {
+            "description": "Document version for the next write",
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "version"
         ],
         "title": "MadeRef",
         "type": "object"

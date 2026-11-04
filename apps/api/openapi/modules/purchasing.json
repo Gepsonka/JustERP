@@ -27,11 +27,17 @@
             "description": "Document name (naming-series value)",
             "title": "Name",
             "type": "string"
+          },
+          "version": {
+            "description": "Document version for the next write",
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "name"
+          "name",
+          "version"
         ],
         "title": "MadeRef",
         "type": "object"
@@ -185,9 +191,9 @@
   },
   "info": {
     "title": "JustERP purchasing API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-module": "purchasing",
-    "x-module-version": "0.1.0"
+    "x-module-version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
