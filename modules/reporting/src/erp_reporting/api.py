@@ -32,8 +32,8 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from erp_api.registries import EngineRegistries, get_engine_registries
-from erp_api.resource.common import _json_body
 from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.reporting import json_body
 from erp_core import errors
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import require_permission
@@ -132,7 +132,7 @@ async def validate_report_definition(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Check a builder definition or query pointer before saving (no run)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     kind = body.get("kind", "builder")
     if kind == "builder":
         entity_key = body.get("entity_key")
@@ -180,7 +180,7 @@ async def run_builder_report(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Run an ad-hoc builder definition as the caller (rules apply)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     entity_key = body.get("entity")
     if not isinstance(entity_key, str) or not entity_key:
         raise errors.ValidationError(
@@ -203,7 +203,7 @@ async def run_query_report(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Run a query report inline as the caller (wrapper applies)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     engine = _engine(ctx, tx, registries)
     payload = await _service.run_now(engine, query_name=key, params=body.get("params"))
     return JSONResponse(content=payload)
@@ -218,7 +218,7 @@ async def run_saved_report(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Run a saved report inline as the caller (viewer permissions apply)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     engine = _engine(ctx, tx, registries)
     payload = await _service.run_now(engine, report_id=report_id, params=body.get("params"))
     return JSONResponse(content=payload)
@@ -237,7 +237,7 @@ async def create_report_run(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Enqueue a long report or export (always a job row, status poll)."""
-    body = await _json_body(request)
+    body = await json_body(request)
     engine = _engine(ctx, tx, registries)
     report_id = body.get("report_id")
     claimed = await _service.create_run(

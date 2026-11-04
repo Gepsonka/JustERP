@@ -106,7 +106,8 @@ The `crm` summary route (`modules/crm/src/erp_crm/api.py`) counts visible
 customers per status for the caller. The `read` grant is enforced by
 `require_permission("crm.Customer", "read")`; row visibility uses the same
 record-rule compilation as the generic list endpoint (the
-`compiled._record_clause` path: compile the caller's filter and `AND` it
+`erp_api.resource.reporting.record_clause` path: compile the caller's
+filter and `AND` it
 into the query before aggregating, never aggregate first and filter
 later), so hidden rows never reach the counts. Tenant scoping comes from
 the `tenant_id` filter inside the tenant's RLS-secured transaction.
@@ -144,6 +145,22 @@ the `tenant_id` filter inside the tenant's RLS-secured transaction.
   installs nothing of it: no code, no routes, no OpenAPI paths — proven
   per distribution by `tools/ci/check_minimal_distribution.py`, which
   derives the module list from the repo instead of hardcoding names.
+
+## Report-execution seam (`erp_api.resource.reporting`)
+
+A module that executes reports through the generic resource engine —
+visible-rows scope, dot-path projection, multi-measure aggregates —
+imports only the public `erp_api.resource.reporting` seam (issue #294),
+never the engine's `_`-private helpers. The seam re-exports exactly what
+report execution needs (grant gate, record-rule predicate, filter
+compiler, sort resolver, readable-field projection, aggregate field
+resolvers) with identical signatures and semantics.
+
+Stability promise: the kernel may refactor its internals at any time,
+but the seam's names keep their signatures and semantics; a breaking
+change rides a major version with a migration note. Verify with
+`grep -rn "from erp_api" modules/<name>/src` — every imported name
+must be public (no leading underscore).
 
 ## Testing a module route
 
