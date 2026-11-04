@@ -1,0 +1,1267 @@
+"""Personal data anonymization tests (issue #71, section 19).
+
+Placeholder unit tests are pure; the database tests prove the whole
+contract: dry-run previews change nothing, execute irreversibly replaces
+every personal value in scope (including on submitted documents, through
+the ONLY trigger exception), non-personal columns stay immutable, audit
+diffs are scrubbed so the original is unrecoverable, every run is audited
+in the append-only log, and stale previews or wrong confirmations fail
+closed.
+"""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
+from erp_compliance.anonymize import placeholder_for
+
+pytestmark = pytest.mark.db
+
+
+async def _admin() -> asyncpg.Connection:
+    return await asyncpg.connect(ADMIN_DSN)
+
+
+async def _insert_person(
+    admin: asyncpg.Connection,
+    tenant_id: UUID,
+    name: str,
+    email: str,
+    phone: str,
+    *,
+    status: str = "Active",
+    submitted: bool = False,
+) -> UUID:
+    doc_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO t71.person (id, tenant_id, name, full_name, email, phone, status)"
+        " VALUES ($1, $2, $3, $4, $5, $6, $7)",
+        doc_id,
+        tenant_id,
+        name,
+        name,
+        email,
+        phone,
+        status,
+    )
+    if submitted:
+        await admin.execute("UPDATE t71.person SET docstatus = 1 WHERE id = $1", doc_id)
+    return doc_id
+
+
+async def _insert_note(admin: asyncpg.Connection, tenant_id: UUID, person_id: UUID) -> UUID:
+    doc_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO t71.note (id, tenant_id, name, body, person)"
+        " VALUES ($1, $2, $3, 'call back soon', $4)",
+        doc_id,
+        tenant_id,
+        "NOTE-" + doc_id.hex[:8],
+        person_id,
+    )
+    return doc_id
+
+
+async def _insert_line(
+    admin: asyncpg.Connection, tenant_id: UUID, person_id: UUID, ssn: str
+) -> UUID:
+    doc_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO t71.line (id, tenant_id, parent_id, parent_field, idx, label, ssn)"
+        " VALUES ($1, $2, $3, 'lines', 0, 'line', $4)",
+        doc_id,
+        tenant_id,
+        person_id,
+        ssn,
+    )
+    return doc_id
+
+
+async def _person(admin: asyncpg.Connection, doc_id: UUID) -> dict[str, Any]:
+    row = await admin.fetchrow("SELECT * FROM t71.person WHERE id = $1", doc_id)
+    assert row is not None
+    return dict(row)
+
+
+async def _audit_texts(admin: asyncpg.Connection, doc_id: UUID) -> list[str]:
+    rows = await admin.fetch("SELECT diff FROM audit.change_log WHERE document_id = $1", doc_id)
+    out = []
+    for row in rows:
+        out.append(row["diff"] if isinstance(row["diff"], str) else json.dumps(row["diff"]))
+    return out
+
+
+async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
+    assert response.status_code == 201, response.text
+    return response.status_code, response.json()
+
+
+async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
+    return await request(
+        app,
+        "POST",
+        "/api/v1/compliance/anonymizations/execute",
+        json={"run_id": run_id, "confirmation": confirmation},
+    )
+
+
+def test_placeholders_are_type_aware_and_non_reversible() -> None:
+    """Fixed markers per type, never a hash of the original value."""
+    # Nullable always wins over unique (NULLs never collide, not even
+    # under a unique index); non-nullable unique fields get distinct
+    # random markers per row.
+    assert placeholder_for("data", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for("text", nullable=False, unique=False, options=None) == (
+        "[redacted]",
+        False,
+    )
+    assert placeholder_for("int", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for("decimal", nullable=False, unique=False, options=None) == (0, False)
+    assert placeholder_for("check", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for("date", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for("select", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for(
+        "select", nullable=False, unique=False, options={"choices": ["New", "Active"]}
+    ) == ("New", False)
+    assert placeholder_for("multi_select", nullable=False, unique=False, options=None) == (
+        [],
+        False,
+    )
+    assert placeholder_for("link", nullable=True, unique=False, options=None) == (None, False)
+    # A non-nullable relation cannot be redacted without breaking the
+    # reference: the run reports it as skipped instead.
+    assert placeholder_for("link", nullable=False, unique=False, options=None) == (None, True)
+    assert placeholder_for("json", nullable=True, unique=False, options=None) == (None, False)
+    assert placeholder_for("table", nullable=True, unique=False, options=None) == (None, True)
+    assert placeholder_for("nope", nullable=True, unique=False, options=None) == (None, False)
+    # Nullable always wins over unique (NULLs never collide, not even
+    # under a unique index); required unique fields get distinct random
+    # markers per row instead of one shared fixed marker.
+    assert placeholder_for("data", nullable=True, unique=True, options=None) == (None, False)
+    first = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
+    second = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-2")
+    assert first[0] != second[0] and first[1] is False and second[1] is False
+    # Same row id reproduces the same marker (the audit scrub relies on it).
+    repeat = placeholder_for("data", nullable=False, unique=True, options=None, row_key="row-1")
+    assert repeat == first
+    # The marker never derives from the original value: brute-forcing a
+    # low-entropy original back from its marker must be impossible.
+    import hashlib as _hashlib
+
+    original = "secret@example.com"
+    marker, skipped = placeholder_for(
+        "data", nullable=False, unique=True, options=None, row_key="row-9"
+    )
+    assert skipped is False and isinstance(marker, str)
+    assert original not in marker
+    assert marker not in _hashlib.sha256(original.encode()).hexdigest()
+    # Unique int markers fit int4 columns.
+    int_marker, _ = placeholder_for(
+        "int", nullable=False, unique=True, options=None, row_key="row-9"
+    )
+    assert isinstance(int_marker, int) and int_marker < 2_000_000_000
+
+
+async def test_preview_changes_nothing(seed: dict[str, Any]) -> None:
+    """Dry-run: counts per entity and field, zero writes."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-P1", "preview@example.com", "+31-6-700"
+        )
+        # The child row joins while the parent is still a draft, then submits.
+        await _insert_line(admin, tenant_a["tenant_id"], person_id, "999-11-2222")
+        await admin.execute("UPDATE t71.person SET docstatus = 1 WHERE id = $1", person_id)
+        before = await _person(admin, person_id)
+        audit_before = await admin.fetchval(
+            "SELECT count(*) FROM audit.change_log WHERE document_id = $1", person_id
+        )
+        app = app_for(tenant_a, FakeS3())
+        status, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        assert status == 201
+        assert run["status"] == "preview"
+        preview = run["preview"]
+        assert preview["total_rows"] == 1
+        assert preview["entities"]["t71.Person"]["rows"] == 1
+        assert preview["entities"]["t71.Person"]["fields"] == {"email": 1, "phone": 1}
+        assert run["confirmation"] == "ANONYMIZE 1 ROW"
+        assert run["preview_hash"]
+        # Nothing changed: no row writes, no audit rows, no log rows.
+        assert await _person(admin, person_id) == before
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM audit.change_log WHERE document_id = $1", person_id
+            )
+            == audit_before
+        )
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM compliance.anonymization_log WHERE tenant_id = $1",
+                tenant_a["tenant_id"],
+            )
+            == 0
+        )
+    finally:
+        await admin.close()
+
+
+async def test_execute_replaces_and_scrubs_irreversibly(seed: dict[str, Any]) -> None:
+    """Submitted documents are anonymized; the original is unrecoverable."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        email = "irreversible@example.com"
+        phone = "+31-6-12345678"
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-X1", email, phone, submitted=True
+        )
+        assert (await _person(admin, person_id))["docstatus"] == 1
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        result = executed.json()
+        assert result["status"] == "done", result
+        assert result["result"]["total_rows"] == 1
+        # Nullable personal columns become NULL (never collide, not even
+        # under a unique index); everything else is untouched.
+        after = await _person(admin, person_id)
+        assert after["email"] is None
+        assert after["phone"] is None
+        assert after["full_name"] == "PRS-X1"
+        assert after["status"] == "Active"
+        assert after["docstatus"] == 1
+        assert int(after["version"]) >= 2
+        # The original value is gone from the row, the audit diffs and the
+        # version history (which reads from the audit trail).
+        for text in await _audit_texts(admin, person_id):
+            assert email not in text and phone not in text
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM t71.person WHERE tenant_id = $1"
+                " AND (email = $2 OR phone = $3)",
+                tenant_a["tenant_id"],
+                email,
+                phone,
+            )
+            == 0
+        )
+        # Audited with field names but never values.
+        log = await admin.fetchrow(
+            "SELECT entity_key, document_id, rows_affected, fields, scope"
+            " FROM compliance.anonymization_log WHERE run_id = $1",
+            UUID(run["id"]),
+        )
+        assert log is not None
+        assert log["entity_key"] == "t71.Person"
+        assert log["document_id"] == person_id
+        assert log["rows_affected"] == 1
+        assert set(log["fields"]) == {"email", "phone"}
+        # The audit trail carries names, never values: prove it on the
+        # stored rows, not on a dict the test builds itself.
+        stored_run = await admin.fetchrow(
+            "SELECT scope, preview FROM compliance.anonymization_run WHERE id = $1",
+            UUID(run["id"]),
+        )
+        assert email not in json.dumps(dict(stored_run))
+        assert phone not in json.dumps(dict(stored_run))
+        stored_logs = await admin.fetch(
+            "SELECT scope, fields FROM compliance.anonymization_log WHERE run_id = $1",
+            UUID(run["id"]),
+        )
+        assert stored_logs, "every execution appends audit rows"
+        for entry in stored_logs:
+            assert email not in json.dumps(dict(entry))
+            assert phone not in json.dumps(dict(entry))
+    finally:
+        await admin.close()
+
+
+async def test_personals_builder_covers_columns_and_custom(seed: dict[str, Any]) -> None:
+    """The personals builder maps personal columns AND custom keys.
+
+    Regression: the builder once called the placeholder with a wrong
+    keyword and built the spec objects with wrong fields, which raised
+    TypeError on any preview touching personal data. The end-to-end run
+    below executes the builder for both a personal column (email) and a
+    personal custom key (nickname).
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await admin.execute(
+            "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label,"
+            " storage, options, required, personal_data, in_list_view, in_filter)"
+            " VALUES ('t71.Person', 'nickname', 't71', 'data', 'Nickname',"
+            " 'custom', NULL, FALSE, TRUE, FALSE, FALSE)"
+        )
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-C1", "custom@example.com", "+31-6-111"
+        )
+        await admin.execute(
+            "UPDATE t71.person SET custom = $2::jsonb WHERE id = $1",
+            person_id,
+            json.dumps({"nickname": "Bobby", "other": "keep"}),
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        entity_preview = run["preview"]["entities"]["t71.Person"]
+        assert "email" in entity_preview["personal_fields"]
+        assert "nickname" in entity_preview["personal_fields"]
+        stored = await admin.fetchrow(
+            "SELECT scope, preview FROM compliance.anonymization_run WHERE id = $1",
+            UUID(run["id"]),
+        )
+        assert "Bobby" not in json.dumps(dict(stored))
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        after = await _person(admin, person_id)
+        assert after["email"] is None
+        custom = after["custom"]
+        if isinstance(custom, str):
+            custom = json.loads(custom)
+        assert custom["nickname"] is None
+        assert custom["other"] == "keep"
+    finally:
+        await admin.close()
+
+
+async def test_scrub_clears_history_of_previously_cleared_rows(seed: dict[str, Any]) -> None:
+    """Audit history is scrubbed even when the row needs no rewrite.
+
+    A document whose personal fields were cleared before the run (and a
+    row that never held any) keeps its originals in ``audit.change_log``
+    -- the insert diff and the ``{old: ...}`` update diff. Execute must
+    scrub every personal field of every in-scope document, rewritten or
+    not, so no original survives anywhere.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        email, phone = "cy@example.com", "+363333"
+        cleared_id = await _insert_person(admin, tenant_a["tenant_id"], "PRS-CLEARED", email, phone)
+        await admin.execute(
+            "UPDATE t71.person SET email = NULL, phone = NULL WHERE id = $1", cleared_id
+        )
+        never_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO t71.person (id, tenant_id, name, full_name, status)"
+            " VALUES ($1, $2, 'PRS-NEVER', 'PRS-NEVER', 'Active')",
+            never_id,
+            tenant_a["tenant_id"],
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["status"] == "done", executed.text
+        for text in await _audit_texts(admin, cleared_id):
+            assert email not in text and phone not in text, text
+        for text in await _audit_texts(admin, never_id):
+            assert email not in text and phone not in text, text
+        # The cleared row still reads cleared; the never-held row is intact.
+        assert (await _person(admin, cleared_id))["email"] is None
+        assert (await _person(admin, never_id))["email"] is None
+    finally:
+        await admin.close()
+
+
+async def test_tenant_b_document_executes_in_isolation(seed: dict[str, Any]) -> None:
+    """Tenant B's real document anonymizes without touching tenant A.
+
+    The pgTAP tenant-B check pins the trigger window; this pins the
+    whole path with real tenant ids: B previews and executes B's own
+    row while A's identical row keeps its values and its history.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        tenant_b = seed["tenant_b"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-TA", "same@example.com", "+31-6-930"
+        )
+        b_id = await _insert_person(
+            admin, tenant_b["tenant_id"], "PRS-TB", "same@example.com", "+31-6-931"
+        )
+        app_b = app_for(tenant_b, FakeS3())
+        _, run = await _preview(
+            app_b, {"kind": "document", "entity": "t71.Person", "document_id": str(b_id)}
+        )
+        executed = await _execute(app_b, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        after_b = await _person(admin, b_id)
+        assert after_b["email"] is None and after_b["phone"] is None
+        for text in await _audit_texts(admin, b_id):
+            assert "same@example.com" not in text
+        kept = await admin.fetchrow(
+            "SELECT email, phone FROM t71.person WHERE tenant_id = $1", tenant_a["tenant_id"]
+        )
+        assert dict(kept) == {"email": "same@example.com", "phone": "+31-6-930"}
+    finally:
+        await admin.close()
+
+
+async def test_entity_scope_counts_and_non_personal_stays(seed: dict[str, Any]) -> None:
+    """A filtered set of one entity: counts match, ledger-like columns stay."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        tenant_b = seed["tenant_b"]
+        for index in range(3):
+            await _insert_person(
+                admin,
+                tenant_a["tenant_id"],
+                "PRS-E" + str(index),
+                "entity" + str(index) + "@example.com",
+                "+31-6-800" + str(index),
+            )
+        await _insert_person(
+            admin, tenant_b["tenant_id"], "PRS-EB", "other-tenant@example.com", "+31-6-900"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        assert run["preview"]["total_rows"] == 3
+        assert run["preview"]["entities"]["t71.Person"]["fields"]["email"] == 3
+        assert run["confirmation"] == "ANONYMIZE 3 ROWS"
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["total_rows"] == 3
+        remaining = await admin.fetchval(
+            "SELECT count(*) FROM t71.person WHERE tenant_id = $1 AND email <> '[redacted]'",
+            tenant_a["tenant_id"],
+        )
+        assert remaining == 0
+        # The other tenant's rows are untouched.
+        assert (
+            await admin.fetchval(
+                "SELECT email FROM t71.person WHERE tenant_id = $1",
+                tenant_b["tenant_id"],
+            )
+            == "other-tenant@example.com"
+        )
+    finally:
+        await admin.close()
+
+
+async def test_subject_scope_covers_graph(seed: dict[str, Any]) -> None:
+    """Subject: the document, its child rows and the rows that link to it."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-S1", "subject@example.com", "+31-6-710"
+        )
+        line_id = await _insert_line(admin, tenant_a["tenant_id"], person_id, "111-22-3333")
+        note_id = await _insert_note(admin, tenant_a["tenant_id"], person_id)
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        assert run["preview"]["total_rows"] == 3
+        assert set(run["preview"]["entities"]) == {"t71.Person", "t71.Line", "t71.Note"}
+        assert run["confirmation"] == "ANONYMIZE 3 ROWS"
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert (await _person(admin, person_id))["email"] is None
+        assert (await admin.fetchrow("SELECT ssn FROM t71.line WHERE id = $1", line_id))[
+            "ssn"
+        ] is None
+        # The note has no personal fields: untouched, link intact.
+        note = await admin.fetchrow("SELECT body, person FROM t71.note WHERE id = $1", note_id)
+        assert note["body"] == "call back soon" and note["person"] == person_id
+    finally:
+        await admin.close()
+
+
+async def test_stale_preview_fails_closed(seed: dict[str, Any]) -> None:
+    """Data created after the preview aborts the execute with 409."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-STALE", "stale@example.com", "+31-6-720"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-STALE2", "stale2@example.com", "+31-6-721"
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 409, executed.text
+        status = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
+        assert status.json()["status"] == "failed"
+        # Nothing was anonymized.
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM t71.person WHERE tenant_id = $1 AND email <> '[redacted]'",
+                tenant_a["tenant_id"],
+            )
+            == 2
+        )
+    finally:
+        await admin.close()
+
+
+async def test_wrong_confirmation_fails_without_writing(seed: dict[str, Any]) -> None:
+    """The typed phrase must match exactly; a miss is a 400 with no writes."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-CF", "confirm@example.com", "+31-6-730"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        assert run["confirmation"] == "ANONYMIZE 1 ROW"
+        executed = await _execute(app, run["id"], "anonymize 1 row")
+        assert executed.status_code == 400, executed.text
+        assert (await _person(admin, person_id))["email"] == "confirm@example.com"
+    finally:
+        await admin.close()
+
+
+async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None:
+    """Attachment blobs die only when the scope explicitly asks."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-AT", "attach@example.com", "+31-6-740"
+        )
+        fake = FakeS3()
+        key = storage_key_for(tenant_a["tenant_id"], "t71.Person", person_id, "photo.png")
+        fake.objects[key] = b"png-bytes"
+        attachment_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.attachment"
+            " (id, tenant_id, parent_entity, parent_id, storage_key, filename,"
+            "  content_type, size_bytes, status, attached_at)"
+            " VALUES ($1, $2, 't71.Person', $3, $4, 'photo.png', 'image/png', 9,"
+            "  'attached', now())",
+            attachment_id,
+            tenant_a["tenant_id"],
+            person_id,
+            key,
+        )
+        app = app_for(tenant_a, fake)
+        _, run = await _preview(
+            app,
+            {
+                "kind": "document",
+                "entity": "t71.Person",
+                "document_id": str(person_id),
+            },
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        # Not requested: the blob survives.
+        assert key in fake.objects
+        assert (
+            await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
+            == "attached"
+        )
+        _, run2 = await _preview(
+            app,
+            {
+                "kind": "document",
+                "entity": "t71.Person",
+                "document_id": str(person_id),
+                "include_attachments": True,
+            },
+        )
+        executed2 = await _execute(app, run2["id"], run2["confirmation"])
+        assert executed2.status_code == 200, executed2.text
+        assert executed2.json()["result"]["attachments_deleted"] == [str(attachment_id)]
+        assert key not in fake.objects
+        assert (
+            await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
+            == "deleted"
+        )
+    finally:
+        await admin.close()
+
+
+async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
+    """The audit trail cannot be rewritten, even by a superuser session."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-LG", "log@example.com", "+31-6-750"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        with pytest.raises(asyncpg.exceptions.PostgresError):
+            await admin.execute(
+                "UPDATE compliance.anonymization_log SET rows_affected = 0 WHERE run_id = $1",
+                UUID(run["id"]),
+            )
+        with pytest.raises(asyncpg.exceptions.PostgresError):
+            await admin.execute(
+                "DELETE FROM compliance.anonymization_log WHERE run_id = $1", UUID(run["id"])
+            )
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1",
+                UUID(run["id"]),
+            )
+            == 1
+        )
+    finally:
+        await admin.close()
+
+
+async def test_filter_scope_stores_shape_only(seed: dict[str, Any]) -> None:
+    """A personal value in the filter never lands in a run or log row."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        secret = "shape-only-x1@example.com"
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-F1", secret, "+31-6-810"
+        )
+        app = app_for(tenant_a, FakeS3())
+        scope = {
+            "kind": "entity",
+            "entity": "t71.Person",
+            "filters": json.dumps({"field": "status", "op": "=", "value": "Active"}),
+        }
+        _, run = await _preview(app, scope)
+        assert run["preview"]["total_rows"] == 1
+        stored_scope = run["scope"]
+        assert stored_scope["filters"] == {
+            "field": "status",
+            "op": "=",
+            "value_type": "string",
+        }
+        assert secret not in json.dumps(run)
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        stored = await admin.fetchrow(
+            "SELECT scope, preview FROM compliance.anonymization_run WHERE id = $1",
+            UUID(run["id"]),
+        )
+        assert secret not in json.dumps(dict(stored))
+        logs = await admin.fetch(
+            "SELECT scope, fields FROM compliance.anonymization_log WHERE run_id = $1",
+            UUID(run["id"]),
+        )
+        assert logs, "the execution is audited"
+        for entry in logs:
+            assert secret not in json.dumps(dict(entry))
+            assert list(entry["fields"]) != []
+        assert (await _person(admin, person_id))["email"] is None
+    finally:
+        await admin.close()
+
+
+async def _insert_crm_customer(
+    admin: asyncpg.Connection, tenant_id: UUID, name: str, email: str
+) -> UUID:
+    doc_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO crm.customer (id, tenant_id, name, customer_name, email, status)"
+        " VALUES ($1, $2, $3, $4, $5, 'Active')",
+        doc_id,
+        tenant_id,
+        name,
+        name,
+        email,
+    )
+    return doc_id
+
+
+async def _enable_module(admin: asyncpg.Connection, tenant_id: UUID, module: str) -> None:
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')"
+        " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'enabled'",
+        tenant_id,
+        module,
+    )
+
+
+async def test_personal_filter_refused(seed: dict[str, Any]) -> None:
+    """Filters on personal data fail closed with guidance (#71)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        app = app_for(tenant_a, FakeS3())
+        response = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/anonymizations/preview",
+            json={
+                "kind": "entity",
+                "entity": "t71.Person",
+                "filters": json.dumps({"field": "email", "op": "=", "value": "x@example.com"}),
+            },
+        )
+        assert response.status_code == 400, response.text
+        assert "personal" in response.text.lower()
+    finally:
+        await admin.close()
+
+
+@pytest.mark.parametrize("scope_kind", ["document", "entity", "subject"])
+async def test_crm_unique_emails_anonymize_cleanly(seed: dict[str, Any], scope_kind: str) -> None:
+    """Two customers under the unique lower(email) index: no abort (#71)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _enable_module(admin, tenant_a["tenant_id"], "crm")
+        first = await _insert_crm_customer(
+            admin, tenant_a["tenant_id"], "CUST-U1", "unique1@example.com"
+        )
+        second = await _insert_crm_customer(
+            admin, tenant_a["tenant_id"], "CUST-U2", "unique2@example.com"
+        )
+        app = app_for(tenant_a, FakeS3())
+        if scope_kind == "document":
+            scopes = [
+                {"kind": "document", "entity": "crm.Customer", "document_id": str(first)},
+                {"kind": "document", "entity": "crm.Customer", "document_id": str(second)},
+            ]
+        elif scope_kind == "entity":
+            scopes = [{"kind": "entity", "entity": "crm.Customer"}]
+        else:
+            scopes = [
+                {"kind": "subject", "entity": "crm.Customer", "document_id": str(first)},
+                {"kind": "subject", "entity": "crm.Customer", "document_id": str(second)},
+            ]
+        for scope in scopes:
+            _, run = await _preview(app, scope)
+            executed = await _execute(app, run["id"], run["confirmation"])
+            assert executed.status_code == 200, executed.text
+            assert executed.json()["status"] == "done", executed.json()
+        remaining = await admin.fetchval(
+            "SELECT count(*) FROM crm.customer WHERE tenant_id = $1 AND email IS NOT NULL",
+            tenant_a["tenant_id"],
+        )
+        assert remaining == 0
+    finally:
+        await admin.close()
+
+
+async def test_required_unique_fields_get_random_markers(seed: dict[str, Any]) -> None:
+    """Required unique personal columns get distinct random markers (#71)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        # Required + single-column unique email: the run must mint distinct
+        # random markers instead of one shared fixed marker.
+        await admin.execute(
+            "UPDATE meta.field SET required = true"
+            " WHERE entity_key = 't71.Person' AND fieldname = 'email'"
+        )
+        await admin.execute("CREATE UNIQUE INDEX t71_uniq_email ON t71.person (email)")
+        from erp_core.metadata.compiler import invalidate_all_cached
+
+        invalidate_all_cached()
+        first = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-R1", "r1@example.com", "+31-6-811"
+        )
+        second = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-R2", "r2@example.com", "+31-6-822"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        assert run["preview"]["total_rows"] == 2
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["status"] == "done", executed.json()
+        emails = await admin.fetch(
+            "SELECT email FROM t71.person WHERE tenant_id = $1 ORDER BY email",
+            tenant_a["tenant_id"],
+        )
+        markers = [row["email"] for row in emails]
+        assert all(marker and marker != "[redacted]" for marker in markers)
+        assert len(set(markers)) == 2
+        assert first is not None and second is not None
+    finally:
+        await admin.close()
+
+
+async def _assert_pool_window_shut(
+    admin: asyncpg.Connection, tenant_id: UUID, doc_id: UUID
+) -> None:
+    """Every engine-pool connection sees an empty anonymization window.
+
+    Drains the pool so the check hits the very connections the API
+    requests just used (a session-level leak would poison one of them):
+    the setting reads empty everywhere, and a plain UPDATE of a
+    submitted personal column is rejected -- which only holds when the
+    window is really shut.
+    """
+    from erp_core.db import get_pool
+
+    pool = await get_pool()
+    conns = [await pool.acquire() for _ in range(pool.get_max_size())]
+    try:
+        for conn in conns:
+            async with conn.transaction():
+                await conn.execute("SELECT set_config('app.tenant_id', $1, true)", str(tenant_id))
+                leaked = await conn.fetchval(
+                    "SELECT nullif(current_setting('app.anonymize_entity', true), '')"
+                )
+                assert leaked is None, "anonymization setting leaked into a pooled session"
+                with pytest.raises(asyncpg.RaiseError) as exc_info:
+                    await conn.execute(
+                        "UPDATE t71.person SET email = 'leak@example.com' WHERE id = $1", doc_id
+                    )
+                assert exc_info.value.sqlstate == "P0001"
+    finally:
+        for conn in conns:
+            await pool.release(conn)
+
+
+async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, Any]) -> None:
+    """The GUC window never escapes the request, success or failure.
+
+    After a successful execute and after a failed one, the pooled
+    connections the API used read an empty setting and reject a plain
+    UPDATE: a session-level leak (or a reset skipped on an aborted
+    transaction) would let the UPDATE through on the poisoned session.
+    """
+    import erp_compliance.anonymize as anonymize_module
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        ok_id = await _insert_person(
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-NL1",
+            "nl1@example.com",
+            "+31-6-910",
+            submitted=True,
+        )
+        fail_id = await _insert_person(
+            admin,
+            tenant_a["tenant_id"],
+            "PRS-NL2",
+            "nl2@example.com",
+            "+31-6-911",
+            submitted=True,
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(ok_id)}
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        await _assert_pool_window_shut(admin, tenant_a["tenant_id"], ok_id)
+        real_update = anonymize_module._update_personal_row
+
+        async def _boom(*args: Any, **kwargs: Any) -> None:
+            raise RuntimeError("injected leak-probe failure")
+
+        anonymize_module._update_personal_row = _boom  # type: ignore[assignment]
+        try:
+            _, run2 = await _preview(
+                app,
+                {"kind": "document", "entity": "t71.Person", "document_id": str(fail_id)},
+            )
+            failed = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/anonymizations/execute",
+                json={"run_id": run2["id"], "confirmation": run2["confirmation"]},
+                expect_server_error=True,
+            )
+            assert failed.status_code == 500, failed.text
+        finally:
+            anonymize_module._update_personal_row = real_update  # type: ignore[assignment]
+        await _assert_pool_window_shut(admin, tenant_a["tenant_id"], fail_id)
+    finally:
+        await admin.close()
+
+
+async def test_audit_scrub_guard_rejects_unsafe_updates(seed: dict[str, Any]) -> None:
+    """The diff grant's second gate, exercised where each check bites.
+
+    As ``erp_engine`` (the realistic path) a ``diff`` rewrite without
+    the setting is rejected and with it succeeds; the grant itself stops
+    ``actor``/``action`` writes there, so the guard's own column check
+    is proven as superuser, where grants pass and only the trigger
+    judges. Neutering the guard (or either of its checks) lets a
+    forbidden write through and fails this test.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-GR", "guard@example.com", "+31-6-912"
+        )
+        async with admin.transaction():
+            # Everything below rolls back: the fixture stays pristine.
+            await admin.execute("SET ROLE erp_engine")
+            await admin.execute(
+                "SELECT set_config('app.tenant_id', $1, true)", str(tenant_a["tenant_id"])
+            )
+            row = await admin.fetchrow(
+                "SELECT id, action FROM audit.change_log WHERE tenant_id = $1 LIMIT 1",
+                tenant_a["tenant_id"],
+            )
+            assert row is not None
+            # The raise must escape the savepoint (rollback) before the
+            # assertion: catching it inside would leave RELEASE to fail
+            # on the aborted transaction.
+            with pytest.raises(asyncpg.RaiseError) as no_setting:
+                async with admin.transaction():
+                    await admin.execute(
+                        "UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"]
+                    )
+            assert no_setting.value.sqlstate == "P0001"
+            await admin.execute("SELECT set_config('app.anonymize_entity', 't71.Person', true)")
+            await admin.execute("UPDATE audit.change_log SET diff = '{}' WHERE id = $1", row["id"])
+            await admin.execute("RESET ROLE")
+            # Grants pass for superuser, so only the trigger judges the
+            # column check: actor/action stay rejected with the setting.
+            other_action = "delete" if row["action"] != "delete" else "insert"
+            with pytest.raises(asyncpg.RaiseError) as actor_write:
+                async with admin.transaction():
+                    await admin.execute(
+                        "UPDATE audit.change_log SET actor = $2 WHERE id = $1",
+                        row["id"],
+                        uuid.uuid4(),
+                    )
+            assert actor_write.value.sqlstate == "P0001"
+            with pytest.raises(asyncpg.RaiseError) as action_write:
+                async with admin.transaction():
+                    await admin.execute(
+                        "UPDATE audit.change_log SET action = $2 WHERE id = $1",
+                        row["id"],
+                        other_action,
+                    )
+            assert action_write.value.sqlstate == "P0001"
+    finally:
+        await admin.close()
+
+
+async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None:
+    """Aborting on the second entity rolls everything back: no log rows."""
+    import erp_compliance.anonymize as anonymize_module
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-FI", "fail@example.com", "+31-6-830"
+        )
+        await _insert_line(admin, tenant_a["tenant_id"], person_id, "555-66-7777")
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        assert run["preview"]["total_rows"] == 2
+        real_update = anonymize_module._update_personal_row
+        calls = 0
+
+        async def _fail_on_second(*args: Any, **kwargs: Any) -> None:
+            nonlocal calls
+            calls += 1
+            if calls >= 2:
+                raise RuntimeError("injected failure on the second entity")
+            await real_update(*args, **kwargs)
+
+        anonymize_module._update_personal_row = _fail_on_second  # type: ignore[assignment]
+        try:
+            executed = await request(
+                app,
+                "POST",
+                "/api/v1/compliance/anonymizations/execute",
+                json={"run_id": run["id"], "confirmation": run["confirmation"]},
+                expect_server_error=True,
+            )
+        finally:
+            anonymize_module._update_personal_row = real_update  # type: ignore[assignment]
+        assert executed.status_code == 500, executed.text
+        assert (await _person(admin, person_id))["email"] == "fail@example.com"
+        # The child row was rewritten first, then rolled back with the rest.
+        line_ssn = await admin.fetchval("SELECT ssn FROM t71.line WHERE parent_id = $1", person_id)
+        assert line_ssn == "555-66-7777"
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1",
+                UUID(run["id"]),
+            )
+            == 0
+        )
+        # Terminal failure state: the claim committed through the side
+        # channel (so no silent 'preview' reset), the data rolled back,
+        # no audit rows were written, and the error is recorded.
+        status = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
+        assert status.json()["status"] == "failed"
+        assert "injected failure" in status.json()["error"]
+    finally:
+        await admin.close()
+
+
+async def test_swapped_rows_fail_closed(seed: dict[str, Any]) -> None:
+    """Same counts but different ids: execute refuses the unreviewed set."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        first = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-SW1", "sw1@example.com", "+31-6-840"
+        )
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-SW2", "sw2@example.com", "+31-6-841"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        assert run["preview"]["total_rows"] == 2
+        await admin.execute("DELETE FROM t71.person WHERE id = $1", first)
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-SW3", "sw3@example.com", "+31-6-842"
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 409, executed.text
+        remaining = await admin.fetch(
+            "SELECT email FROM t71.person WHERE tenant_id = $1 ORDER BY email",
+            tenant_a["tenant_id"],
+        )
+        assert [row["email"] for row in remaining] == ["sw2@example.com", "sw3@example.com"]
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM compliance.anonymization_log WHERE run_id = $1",
+                UUID(run["id"]),
+            )
+            == 0
+        )
+    finally:
+        await admin.close()
+
+
+async def test_concurrent_executes_single_winner(seed: dict[str, Any]) -> None:
+    """Three concurrent executes: one runs, two fail closed with 409."""
+    import asyncio as _asyncio
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-CC1", "cc1@example.com", "+31-6-850"
+        )
+        await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-CC2", "cc2@example.com", "+31-6-851"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(app, {"kind": "entity", "entity": "t71.Person"})
+        # Bounded: a claim/lock regression must fail, never hang the suite.
+        results = await _asyncio.wait_for(
+            _asyncio.gather(
+                _execute(app, run["id"], run["confirmation"]),
+                _execute(app, run["id"], run["confirmation"]),
+                _execute(app, run["id"], run["confirmation"]),
+            ),
+            timeout=180,
+        )
+        codes = sorted(response.status_code for response in results)
+        assert codes == [200, 409, 409], [response.text for response in results]
+        assert (
+            await admin.fetchval(
+                "SELECT count(*) FROM t71.person WHERE tenant_id = $1 AND email IS NOT NULL",
+                tenant_a["tenant_id"],
+            )
+            == 0
+        )
+    finally:
+        await admin.close()
+
+
+async def test_concurrent_executes_fail_fast_under_load(seed: dict[str, Any]) -> None:
+    """Ten parallel executes never stall the API: fast 200s and 503s.
+
+    Each execute owns its run, so every admitted request succeeds; the
+    per-process cap answers 503 + Retry-After to the overflow instead
+    of queueing behind the engine pool. A normal request on the same
+    app still succeeds afterwards.
+    """
+    import asyncio as _asyncio
+    import time as _time
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        app = app_for(tenant_a, FakeS3())
+        person_ids: list[str] = []
+        for index in range(10):
+            person_ids.append(
+                str(
+                    await _insert_person(
+                        admin,
+                        tenant_a["tenant_id"],
+                        "PRS-LOAD" + str(index),
+                        "load" + str(index) + "@example.com",
+                        "+31-6-95" + str(index),
+                    )
+                )
+            )
+        # All previews after all inserts: the preview hash binds the
+        # dataset, so an insert between preview and execute must 409.
+        runs: list[dict[str, Any]] = []
+        for person_id in person_ids:
+            _, run = await _preview(
+                app,
+                {"kind": "document", "entity": "t71.Person", "document_id": person_id},
+            )
+            runs.append(run)
+        started = _time.monotonic()
+        results = await _asyncio.wait_for(
+            _asyncio.gather(
+                *(_execute(app, run["id"], run["confirmation"]) for run in runs),
+                return_exceptions=True,
+            ),
+            timeout=180,
+        )
+        elapsed = _time.monotonic() - started
+        codes = sorted(
+            result.status_code for result in results if not isinstance(result, BaseException)
+        )
+        assert set(codes) <= {200, 503}, codes
+        assert codes.count(200) >= 1, codes
+        assert elapsed < 120, elapsed
+        listed = await request(app, "GET", "/api/v1/compliance/anonymizations")
+        assert listed.status_code == 200, listed.text
+    finally:
+        await admin.close()
+
+
+async def test_s3_delete_failure_keeps_key_and_reports(seed: dict[str, Any]) -> None:
+    """A failed attachment delete keeps the row and reports the failure."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-DF", "df@example.com", "+31-6-860"
+        )
+        fake = FakeS3()
+        key = storage_key_for(tenant_a["tenant_id"], "t71.Person", person_id, "photo.png")
+        fake.objects[key] = b"png-bytes"
+        attachment_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.attachment"
+            " (id, tenant_id, parent_entity, parent_id, storage_key, filename,"
+            "  content_type, size_bytes, status, attached_at)"
+            " VALUES ($1, $2, 't71.Person', $3, $4, 'photo.png', 'image/png', 9,"
+            "  'attached', now())",
+            attachment_id,
+            tenant_a["tenant_id"],
+            person_id,
+            key,
+        )
+
+        class FailingS3(FakeS3):
+            def delete_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+                raise RuntimeError("storage is down")
+
+        failing = FailingS3()
+        failing.objects[key] = b"png-bytes"
+        app = app_for(tenant_a, failing)
+        _, run = await _preview(
+            app,
+            {
+                "kind": "document",
+                "entity": "t71.Person",
+                "document_id": str(person_id),
+                "include_attachments": True,
+            },
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        result = executed.json()["result"]
+        assert result["attachments_deleted"] == []
+        assert len(result["attachments_failed"]) == 1
+        assert (
+            await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
+            == "attached"
+        )
+    finally:
+        await admin.close()
+
+
+async def test_expired_preview_cannot_execute(seed: dict[str, Any]) -> None:
+    """A preview past its TTL fails closed with 409 and changes nothing."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-EP", "ep@example.com", "+31-6-870"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        await admin.execute(
+            "UPDATE compliance.anonymization_run SET expires_at = now() - interval '1 hour'"
+            " WHERE id = $1",
+            uuid.UUID(run["id"]),
+        )
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 409, executed.text
+        assert (await _person(admin, person_id))["email"] == "ep@example.com"
+    finally:
+        await admin.close()
+
+
+async def test_double_execute_is_rejected(seed: dict[str, Any]) -> None:
+    """Execute is once-only: the second call fails closed."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-DE", "de@example.com", "+31-6-871"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        first = await _execute(app, run["id"], run["confirmation"])
+        assert first.status_code == 200, first.text
+        second = await _execute(app, run["id"], run["confirmation"])
+        assert second.status_code == 400, second.text
+    finally:
+        await admin.close()
+
+
+async def test_cancel_before_execute_aborts(seed: dict[str, Any]) -> None:
+    """A cancelled preview never executes."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-CX", "cx@example.com", "+31-6-872"
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        cancelled = await request(
+            app, "POST", "/api/v1/compliance/anonymizations/" + run["id"] + "/cancel"
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["status"] == "cancelled"
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 409, executed.text
+        assert (await _person(admin, person_id))["email"] == "cx@example.com"
+    finally:
+        await admin.close()

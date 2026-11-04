@@ -2,6 +2,7 @@
 // Regenerate with `pnpm --filter @justerp/web build:modules`.
 import type { FrontendModule } from "@justerp/engine";
 import accountingModule from "@justerp/module-accounting";
+import complianceModule from "@justerp/module-compliance";
 import crmModule from "@justerp/module-crm";
 import importExportModule from "@justerp/module-import-export";
 import notificationsModule from "@justerp/module-notifications";
@@ -11,6 +12,7 @@ import webhooksModule from "@justerp/module-webhooks";
 /** Every installed frontend module, in module dependency order. */
 export const frontendModules: FrontendModule[] = [
   accountingModule,
+  complianceModule,
   crmModule,
   importExportModule,
   notificationsModule,
@@ -21,6 +23,7 @@ export const frontendModules: FrontendModule[] = [
 /** Build-time module versions by name (the runtime loader's baseline). */
 export const frontendModuleVersions: Record<string, string> = {
   "accounting": "0.1.0",
+  "compliance": "0.1.0",
   "crm": "0.3.0",
   "import_export": "0.1.0",
   "notifications": "0.1.0",

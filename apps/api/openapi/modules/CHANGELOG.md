@@ -9,6 +9,16 @@ under that module's section, or the `openapi-contract` CI scope fails.
 The kernel contract (`kernel.v1.json`, `../CHANGELOG.md`) never moves
 for a module change.
 
+## compliance (`0.1.0`)
+
+Stable prefix `/api/v1/compliance` (plus the `/api/v1/m/compliance`
+mount).
+
+- Baseline (issue #71): 13 paths — Tenant Admin-only full and
+  data-subject export job lifecycle (create, run, status, cancel,
+  download, delete) plus anonymization preview/execute with the typed
+  confirmation, run status and cancel, and the append-only audit log.
+
 ## webhooks (`0.1.0`)
 
 Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).

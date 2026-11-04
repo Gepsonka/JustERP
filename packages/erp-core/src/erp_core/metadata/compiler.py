@@ -271,6 +271,7 @@ class CompiledField(BaseModel):
     depends_on: str | None = None
     permlevel: int = 0
     allow_on_submit: bool = False
+    personal_data: bool = False
     in_list_view: bool = False
     in_filter: bool = False
 
@@ -413,6 +414,8 @@ def _base_field_mappings(
             "storage": str(row.get("storage", "column")),
             "allow_on_submit": bool(raw.get("allow_on_submit", False))
             or bool(row.get("allow_on_submit", False)),
+            "personal_data": bool(row.get("personal_data", False))
+            or bool(raw.get("personal_data", False)),
             "options": _coerce_json(row.get("options")) or {},
             "in_list_view": bool(row["in_list_view"]),
             "in_filter": bool(row["in_filter"]),
@@ -455,7 +458,7 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise errors.ValidationError(f"{source}: custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter"):
+    for flag in ("required", "read_only", "in_list_view", "in_filter", "personal_data"):
         if flag in payload and type(payload[flag]) is not bool:
             raise errors.ValidationError(
                 f"{source}: custom_field {name!r} {flag!r} must be true or false"
@@ -466,7 +469,15 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
         "label": label if isinstance(label, str) else name,
         "options": dict(options),
     }
-    for key in ("required", "read_only", "in_list_view", "in_filter", "depends_on", "target"):
+    for key in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "personal_data",
+        "depends_on",
+        "target",
+    ):
         if payload.get(key) is not None:
             definition[key] = payload[key]
     return definition
@@ -915,6 +926,7 @@ def compile_entity_document(
                 )
             ),
             allow_on_submit=bool(item.get("allow_on_submit", False)),
+            personal_data=bool(item.get("personal_data", False)),
             in_list_view=bool(item.get("in_list_view", False)),
             in_filter=bool(item.get("in_filter", False)),
         )
@@ -1222,6 +1234,19 @@ def _compile_ledger(
                 layer=layer,
             )
     assert isinstance(dimensions, list) and isinstance(amounts, list)
+    personal = sorted(
+        {str(name) for name in (*dimensions, *amounts)}
+        & {fld.name for fld in fields if fld.personal_data}
+    )
+    if personal:
+        raise MetadataCompileError(
+            f"ledger field(s) {', '.join(personal)} of {entity_key!r} are flagged"
+            " personal_data: the anonymization trigger exception never opens"
+            " ledger fields, so a flagged ledger field could never be"
+            " anonymized",
+            entity_key=entity_key,
+            layer=layer,
+        )
     overlap = sorted(set(dimensions) & set(amounts))
     if overlap:
         raise MetadataCompileError(
@@ -1620,7 +1645,7 @@ async def get_compiled_entity(
         for row in await connection.fetch(
             "select entity_key, fieldname, module, fieldtype, label, storage, options,"
             " required, read_only, unique_field, default_val, depends_on, permlevel,"
-            " allow_on_submit, in_list_view, in_filter from meta.field"
+            " allow_on_submit, personal_data, in_list_view, in_filter from meta.field"
             " where entity_key = $1 and is_active order by created_at, fieldname",
             entity_key,
         )

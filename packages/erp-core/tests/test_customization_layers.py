@@ -149,6 +149,11 @@ def test_registry_rejects_unknown_kind() -> None:
             {"field": "title", "property": "permlevel", "value": -1},
             "integer >= 0",
         ),
+        (
+            "custom_field",
+            {"name": "x", "type": "data", "personal_data": "yes"},
+            "must be true or false",
+        ),
         ("view_patch", {"operations": []}, "non-empty 'operations' list"),
         (
             "view_patch",
@@ -172,6 +177,15 @@ def test_registry_rejects_unknown_kind() -> None:
 def test_registry_rejects_malformed_payloads(kind: str, payload: Any, match: str) -> None:
     with pytest.raises(errors.ValidationError, match=match):
         validate_customization_payload(kind, payload, source=_source(kind))
+
+
+def test_custom_field_accepts_personal_data_flag() -> None:
+    """Write-time validation carries the GDPR flag to the compiler (#71)."""
+    assert validate_customization_payload(
+        "custom_field",
+        {"name": "nick", "type": "data", "personal_data": True},
+        source="scratch custom_field",
+    ) == {"name": "nick", "type": "data", "personal_data": True}
 
 
 # ---------------------------------------------------------------------------

@@ -93,7 +93,7 @@ def test_shipped_distributions_validate() -> None:
     schema = json.loads(REAL_DIST_SCHEMA.read_text(encoding="utf-8"))
     names = sorted(p.stem for p in (repo_root() / "distributions").glob("*.yaml"))
     # Exact pin: a new distribution updates this list on purpose.
-    assert names == ["accounting", "crm", "minimal", "standard"]
+    assert names == ["accounting", "compliance", "crm", "minimal", "standard"]
     for name in names:
         data = yaml.safe_load((repo_root() / "distributions" / f"{name}.yaml").read_text())
         validate_against_schema(data, schema)
@@ -359,4 +359,4 @@ def test_flatten_module_args() -> None:
 
 def test_list_named_distributions_real_repo() -> None:
     named = list_named_distributions(repo_root())
-    assert named == ["accounting", "crm", "minimal", "standard"]
+    assert named == ["accounting", "compliance", "crm", "minimal", "standard"]

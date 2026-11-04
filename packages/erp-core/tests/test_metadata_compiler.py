@@ -1381,3 +1381,111 @@ def test_singleton_naming_override_is_a_layer_error() -> None:
                 }
             ],
         )
+
+
+def test_personal_data_flag_compiles_from_field_row() -> None:
+    """`personal_data: true` in the field row reaches the compiled field (#71)."""
+    fields = [_field_row("email", personal_data=True), _field_row("phone")]
+    document = _compile(fields=fields)
+    by_name = {item.name: item for item in document.fields}
+    assert by_name["email"].personal_data is True
+    assert by_name["phone"].personal_data is False
+
+
+def test_personal_data_flag_falls_back_to_raw_definition() -> None:
+    """Scratch rows without the column still compile from the YAML definition."""
+    entity = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Widget",
+                "fields": [
+                    {"name": "email", "type": "data", "personal_data": True},
+                ],
+            }
+        )
+    )
+    fields = [{key: value for key, value in _field_row("email").items() if key != "personal_data"}]
+    assert "personal_data" not in fields[0]
+    document = compile_entity_document(
+        entity=entity,
+        fields=fields,
+        entity_patches=[],
+        customizations=[],
+        views=[],
+        version=7,
+    )
+    assert document.fields[0].personal_data is True
+
+
+def test_personal_data_flag_flows_through_patches() -> None:
+    """Module patches may add and modify the `personal_data` flag (#71)."""
+    fields = [_field_row("email"), _field_row("phone")]
+    patches = [
+        {
+            "module": "other",
+            "payload": {
+                "add_fields": [{"name": "mobile", "type": "data", "personal_data": True}],
+                "modify_fields": [{"name": "email", "personal_data": True}],
+            },
+        }
+    ]
+    document = _compile(fields=fields, entity_patches=patches)
+    by_name = {item.name: item for item in document.fields}
+    assert by_name["mobile"].personal_data is True
+    assert by_name["email"].personal_data is True
+    assert by_name["phone"].personal_data is False
+
+
+def test_personal_data_custom_field_reaches_compiled_document() -> None:
+    """Tenant custom fields may be flagged personal; others reject the flag."""
+    document = _compile(
+        customizations=[
+            {
+                "id": "cust-personal",
+                "target": "test.Widget",
+                "kind": "custom_field",
+                "payload": {"name": "nickname", "type": "data", "personal_data": True},
+                "updated_at": "2026-01-01T00:00:00+00:00",
+            }
+        ]
+    )
+    by_name = {item.name: item for item in document.fields}
+    assert by_name["nickname"].personal_data is True
+    with pytest.raises(MetadataCompileError, match="must be true or false"):
+        _compile(
+            customizations=[
+                {
+                    "id": "cust-bad",
+                    "target": "test.Widget",
+                    "kind": "custom_field",
+                    "payload": {"name": "nick2", "type": "data", "personal_data": "yes"},
+                    "updated_at": "2026-01-01T00:00:00+00:00",
+                }
+            ]
+        )
+
+
+def test_ledger_with_personal_data_is_a_layer_error() -> None:
+    """A flagged ledger field can never be anonymized: compile fails (#71)."""
+    entity = _entity_row(
+        definition=json.dumps(
+            {
+                "entity": "Widget",
+                "fields": [
+                    {"name": "book", "type": "data"},
+                    {"name": "amount", "type": "decimal", "personal_data": True},
+                ],
+                "ledger": {"dimensions": ["book"], "amounts": ["amount"]},
+            }
+        )
+    )
+    fields = [_field_row("book"), _field_row("amount", "decimal", personal_data=True)]
+    with pytest.raises(MetadataCompileError, match="personal_data"):
+        compile_entity_document(
+            entity=entity,
+            fields=fields,
+            entity_patches=[],
+            customizations=[],
+            views=[],
+            version=7,
+        )

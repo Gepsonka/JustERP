@@ -113,6 +113,12 @@ describe("generated modules index", () => {
         depends: [],
       },
       {
+        moduleName: "compliance",
+        version: "0.1.0",
+        packageName: "@justerp/module-compliance",
+        depends: [],
+      },
+      {
         moduleName: "crm",
         version: "0.3.0",
         packageName: "@justerp/module-crm",

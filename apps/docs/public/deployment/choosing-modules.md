@@ -47,9 +47,12 @@ chain (`crm` extends `standard`); a cycle is an error naming the chain.
 List what is available:
 
 ```bash
-erp distributions list              # minimal, standard, crm with members
+erp distributions list              # minimal, standard, crm, compliance with members
 erp distributions show standard     # direct members
 erp distributions show crm --resolved  # full list with the reason each entry is included
+
+`compliance` extends `standard` with the tenant export and
+anonymization module (see [Compliance](../modules/compliance.md)).
 ```
 
 `--resolved` prints one line per module: `named distribution 'x'`,
