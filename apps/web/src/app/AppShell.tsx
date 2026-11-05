@@ -48,6 +48,7 @@ import {
 } from "@justerp/ui";
 import { useAuth } from "./auth.js";
 import { getApi } from "./api.js";
+import { useBranding } from "../theme/branding.js";
 import { useTenantTheme } from "../theme/tenantTheme.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
@@ -238,7 +239,11 @@ export function AppShell(): JSX.Element {
     retry: false,
     staleTime: 30_000,
   });
-  useTenantTheme(profileQuery.data?.default_company_id ?? null);
+  const companyId = profileQuery.data?.default_company_id ?? null;
+  useTenantTheme(companyId);
+  // Brand assets (issue 109): the company logo replaces the tenant
+  // initials in the rail header, the favicon follows the same layering.
+  const { logoUrl } = useBranding(companyId);
   // Small screens collapse the rail into a sheet so nothing is clipped at
   // 375px (the old header overflowed: sign-out unreachable).
   const [menuOpen, setMenuOpen] = useState(false);
@@ -296,7 +301,7 @@ export function AppShell(): JSX.Element {
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
-      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} />}
+      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} logoUrl={logoUrl} />}
       footer={
         <RailFooter
           email={email}

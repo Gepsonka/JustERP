@@ -14,6 +14,22 @@ your tenant gets the saved theme; other tenants never see it.
 Choose your avatar menu, then **Theme** (visible to Tenant Admins only),
 or open `/app/admin/theme` directly.
 
+## Tenant and company scope
+
+The **Scope** picker at the top of the editor switches between the
+**tenant theme** (every company) and one **company layer** (that
+company only). A company layer stores only the tokens you change: the
+preview merges your layer over the tenant theme, and saving validates
+that merged result, so both agree on what the company's users will
+see. Tokens you leave empty inherit the tenant theme; **Reset to
+default** on a company scope clears the whole layer. Saving a company
+scope with no changed tokens clears it too.
+
+Every user sees their own company's layer automatically: the app
+applies the layer of the user's default company (set on their profile)
+over the tenant theme. Users without a company, and companies without
+a layer, get the tenant theme unchanged.
+
 ## Editing the draft
 
 - **Identity** — the theme name and id. The id scopes the CSS to your
@@ -68,6 +84,10 @@ else's view.
   the server.
 - Reading the theme needs any signed-in tenant member; saving or
   resetting it needs the Tenant Admin role — anything else gets a 403.
-- Theme changes are audited like every other customization.
-- Per-company themes, logo and favicon upload, and theme tokens in print
-  formats and emails are not part of this release.
+- Theme changes are audited like every other customization, and themes
+  travel with [config-as-code exports](../modules/config-as-code.md) so
+  a tenant's brand moves between environments with everything else.
+- Print formats can use the brand in letterheads through the `theme`
+  template variable (`theme.colors.primary` and friends).
+- Logo and favicon upload, and theme tokens in notification emails, are
+  not part of this release.

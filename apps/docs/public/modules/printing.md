@@ -78,7 +78,12 @@ the HTML is scrubbed before it is shown. Editing re-renders
 automatically; **Refresh** re-renders on demand.
 
 The **Variables** card lists every `{{ doc.* }}` field the entity
-offers — click one to insert it at the caret. Useful filters:
+offers — click one to insert it at the caret. Besides `doc`, templates
+see `format` (title, entity, template version), `tenant` (id, name),
+and `theme`: the tenant — or the document company's — brand tokens
+(`theme.colors.primary`, `theme.colors.primary-foreground`,
+`theme.colors.highlight`, `theme.colors.highlight-foreground`), so
+letterheads stay consistent with the screen. Useful filters:
 
 - `{{ doc.posting_date|format_date }}` — dates in `YYYY-MM-DD` (pass a
   second argument for another shape, for example `"%d.%m.%Y"`).

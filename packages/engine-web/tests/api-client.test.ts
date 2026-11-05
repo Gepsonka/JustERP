@@ -472,6 +472,49 @@ describe("tenant theme endpoints (issue #109)", () => {
     expect(putInit.method).toBe("PUT");
     expect(putInit.body).toBe(JSON.stringify({ mode: "light" }));
   });
+
+  it("reads tenant and company branding", async () => {
+    const branding = { logo: null, favicon: null };
+    const fetchMock = vi.fn(async () => jsonResponse(branding));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getBranding()).resolves.toEqual(branding);
+    await expect(api.getCompanyBranding("company-1")).resolves.toEqual(branding);
+    const [companyUrl] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(companyUrl).toBe("/api/v1/meta/branding/companies/company-1");
+  });
+
+  it("uploads and removes brand assets as multipart form data", async () => {
+    const asset = { media_type: "image/png", byte_size: 8, updated_at: "t", url: "/u" };
+    const fetchMock = vi.fn(async () => jsonResponse(asset));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+    const file = new File(["01234567"], "logo.png", { type: "image/png" });
+
+    await expect(api.putBrandAsset("logo", file)).resolves.toEqual(asset);
+    const [putUrl, putInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(putUrl).toBe("/api/v1/meta/branding/logo");
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBeInstanceOf(FormData);
+
+    await api.deleteBrandAsset("favicon");
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(deleteUrl).toBe("/api/v1/meta/branding/favicon");
+    expect(deleteInit.method).toBe("DELETE");
+
+    await api.putCompanyBrandAsset("company-1", "favicon", file);
+    const [companyPutUrl] = fetchMock.mock.calls[2] as unknown as [string, RequestInit];
+    expect(companyPutUrl).toBe("/api/v1/meta/branding/companies/company-1/favicon");
+
+    await api.deleteCompanyBrandAsset("company-1", "logo");
+    const [companyDeleteUrl, companyDeleteInit] = fetchMock.mock.calls[3] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(companyDeleteUrl).toBe("/api/v1/meta/branding/companies/company-1/logo");
+    expect(companyDeleteInit.method).toBe("DELETE");
+  });
 });
 
 describe("user management endpoints (issue 215)", () => {

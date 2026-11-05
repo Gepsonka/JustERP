@@ -13,8 +13,11 @@ from typing import Any
 from erp_core.metadata.theme import (
     COMPANY_THEME_PREFIX,
     THEME_TARGET,
+    brand_tokens,
     company_id_for_target,
     company_theme_target,
+    fetch_brand_asset,
+    fetch_theme_layers,
     merge_theme_overrides,
     theme_layer_has_tokens,
     validate_theme_override,
@@ -105,3 +108,81 @@ def test_merge_never_mutates_inputs() -> None:
     merge_theme_overrides(tenant, company)
     assert tenant == {"colors": {"primary": {"light": "#1d4f91", "dark": "#7fb0f0"}}}
     assert company == {"colors": {"primary": {"dark": "#9cc3f5"}}}
+
+
+class _FakeConnection:
+    """Minimal asyncpg stand-in: theme rows by target, assets by scope."""
+
+    def __init__(
+        self,
+        layers: dict[str, Any] | None = None,
+        assets: dict[tuple[str, str | None], dict[str, Any]] | None = None,
+    ) -> None:
+        self._layers = layers or {}
+        self._assets = assets or {}
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        if "meta.customization" in query:
+            payload = self._layers.get(args[1])
+            return None if payload is None else {"payload": payload}
+        kind = args[1]
+        scope = args[2] if len(args) > 2 else None
+        return self._assets.get((kind, scope))
+
+
+async def test_brand_tokens_default_to_builtin() -> None:
+    tokens = brand_tokens(None, None)
+    assert tokens["id"] == "justerp"
+    assert tokens["company_id"] is None
+    assert tokens["colors"]["primary"] == "#0b6168"
+
+
+async def test_brand_tokens_merge_company_over_tenant() -> None:
+    tokens = brand_tokens(
+        {"extends": "justerp", "colors": {"primary": "#1d4f91"}},
+        {"colors": {"primary": "#8a2be2"}},
+        company_id="company-1",
+    )
+    assert tokens["colors"]["primary"] == "#8a2be2"
+    assert tokens["company_id"] == "company-1"
+
+
+async def test_brand_tokens_degrade_past_bad_layers() -> None:
+    tokens = brand_tokens(
+        {"extends": "justerp", "colors": {"primary": "#1d4f91"}},
+        {"colors": {"card": "#1d4f91"}},  # kills the primary-on-card pair
+    )
+    assert tokens["colors"]["primary"] == "#1d4f91"
+
+
+async def test_fetch_theme_layers_reads_both_scopes() -> None:
+    company = "12345678-1234-1234-1234-1234567890ab"
+    tenant_layer = {"extends": "justerp"}
+    company_layer = {"colors": {"sidebar": "#101010"}}
+    connection = _FakeConnection(
+        {THEME_TARGET: tenant_layer, company_theme_target(company): company_layer}
+    )
+    assert await fetch_theme_layers(connection, tenant_id="t") == (tenant_layer, None)
+    assert await fetch_theme_layers(connection, tenant_id="t", company_id=company) == (
+        tenant_layer,
+        company_layer,
+    )
+
+
+async def test_fetch_brand_asset_prefers_company() -> None:
+    tenant_asset = {"media_type": "image/png", "data": b"tenant", "updated_at": None}
+    company_asset = {"media_type": "image/png", "data": b"company", "updated_at": None}
+    connection = _FakeConnection(
+        assets={("logo", None): tenant_asset, ("logo", "company-1"): company_asset}
+    )
+    asset = await fetch_brand_asset(connection, tenant_id="t", kind="logo")
+    assert asset is not None and asset["data"] == b"tenant"
+    assert asset["company_id"] is None
+    asset = await fetch_brand_asset(
+        connection, tenant_id="t", kind="logo", company_id="company-1"
+    )
+    assert asset is not None and asset["data"] == b"company"
+    assert asset["company_id"] == "company-1"
+    assert (
+        await fetch_brand_asset(connection, tenant_id="t", kind="favicon") is None
+    )

@@ -52,6 +52,7 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
+from erp_api.branding import router as branding_router
 from erp_api.shares import router as shares_router
 from erp_api.tenants import router as tenants_router
 from erp_api.theme import router as theme_router
@@ -193,6 +194,7 @@ def create_app(
     app.include_router(inspector_router)
     app.include_router(preferences_router)
     app.include_router(theme_router)
+    app.include_router(branding_router)
     app.include_router(meta_router)
     app.include_router(modules_router)
     app.include_router(platform_router)

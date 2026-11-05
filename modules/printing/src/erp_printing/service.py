@@ -245,15 +245,6 @@ def build_template_context(
     }
 
 
-#: Letterhead tokens: the light-mode brand colors a print template needs.
-PRINT_THEME_COLORS: Final = (
-    "primary",
-    "primary-foreground",
-    "highlight",
-    "highlight-foreground",
-)
-
-
 def snapshot_company_id(snapshot: Mapping[str, Any]) -> UUID | None:
     """Best-effort company for a document snapshot (issue #109).
 
@@ -277,70 +268,41 @@ async def load_theme_for_print(
 ) -> dict[str, Any]:
     """Brand tokens for print templates (issue #109, §17.7).
 
-    Merges the company layer over the tenant ``theme`` customization and
-    returns the light-mode letterhead colors plus the brand identity. A
-    corrupt or failing stored layer degrades to the tenant theme (then
-    the built-in theme) instead of failing the render — a bad theme row
-    must never block a document — but an unreadable base theme still
-    raises, exactly like the theme API: the whole tenant is broken then.
+    The shared kernel merge (company layer over tenant, graceful
+    degradation) plus the effective logo as a data URI for letterheads.
+    Never fails a render for a bad stored row — see
+    :func:`erp_core.metadata.theme.brand_tokens` — but an unreadable
+    base theme still raises, exactly like the theme API.
     """
-    import logging
+    import base64
 
     from erp_core.metadata.theme import (
-        company_theme_target,
-        load_base_theme,
-        merge_theme_overrides,
-        resolve_theme,
+        brand_tokens,
+        fetch_brand_asset,
+        fetch_theme_layers,
     )
 
-    async def layer(target: str) -> dict[str, Any] | None:
-        try:
-            row = await connection.fetchrow(
-                "select payload from meta.customization"
-                " where tenant_id = $1 and target = $2 and kind = 'theme'",
-                tenant_id,
-                target,
-            )
-        except Exception:
-            return None
-        if row is None:
-            return None
-        payload = row["payload"]
-        if isinstance(payload, str):
-            try:
-                payload = json.loads(payload)
-            except ValueError:
-                return None
-        return dict(payload) if isinstance(payload, dict) else None
-
-    tenant_layer = await layer("theme")
-    company_layer: dict[str, Any] | None = None
-    if company_id is not None:
-        company_layer = await layer(company_theme_target(str(company_id)))
-    merged = merge_theme_overrides(tenant_layer, company_layer)
-    resolved = None
-    if merged is not None:
-        try:
-            resolved = resolve_theme(load_base_theme(), merged)
-        except Exception:
-            logging.getLogger(__name__).warning(
-                "print theme layer invalid for tenant %s; using tenant theme", tenant_id
-            )
-            try:
-                resolved = (
-                    resolve_theme(load_base_theme(), tenant_layer) if tenant_layer else None
-                )
-            except Exception:
-                resolved = None
-    if resolved is None:
-        resolved = resolve_theme(load_base_theme(), None)
-    light = resolved.colors.get("light", {})
-    return {
-        "id": resolved.id,
-        "name": resolved.name,
-        "company_id": str(company_id) if company_id is not None else None,
-        "colors": {token: light[token] for token in PRINT_THEME_COLORS if token in light},
-    }
+    tenant_layer, company_layer = await fetch_theme_layers(
+        connection, tenant_id=tenant_id, company_id=company_id
+    )
+    theme = brand_tokens(
+        tenant_layer,
+        company_layer,
+        company_id=str(company_id) if company_id is not None else None,
+    )
+    logo = await fetch_brand_asset(
+        connection,
+        tenant_id=tenant_id,
+        kind="logo",
+        company_id=company_id,
+    )
+    theme["logo"] = (
+        f"data:{logo['media_type']};base64,"
+        f"{base64.b64encode(logo['data']).decode('ascii')}"
+        if logo is not None
+        else None
+    )
+    return theme
 
 
 async def load_format_for_render(

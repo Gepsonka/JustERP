@@ -182,6 +182,21 @@ async def resolve_template(connection: Any, *, tenant_id: UUID, key: str) -> dic
     }
 
 
+async def _theme_for_email(connection: Any, tenant_id: UUID) -> dict[str, Any]:
+    """Tenant brand tokens for notification templates (issue #109).
+
+    Never raises: a missing or corrupt theme row yields the built-in
+    tokens so template rendering cannot fail for branding reasons.
+    """
+    from erp_core.metadata.theme import brand_tokens, fetch_theme_layers
+
+    try:
+        tenant_layer, _ = await fetch_theme_layers(connection, tenant_id=tenant_id)
+        return brand_tokens(tenant_layer, None)
+    except Exception:
+        return {"id": "justerp", "name": "JustERP", "company_id": None, "colors": {}}
+
+
 async def email_opted_out(connection: Any, *, tenant_id: UUID, user_id: UUID) -> bool:
     """Whether the user disabled email notifications (default enabled)."""
     row = await connection.fetchrow(
@@ -315,6 +330,12 @@ async def notify(
             ) from exc
 
     mapping: Mapping[str, Any] = context or {}
+    if "theme" not in mapping:
+        # Letterhead brand tokens (issue #109, §17.7): every notification
+        # template can use ``theme.colors`` without callers threading it
+        # through. An explicit caller ``theme`` wins; a bad stored row
+        # degrades to the built-in theme instead of blocking the send.
+        mapping = {**mapping, "theme": await _theme_for_email(connection, tenant_id)}
     subject = _check_subject(
         templates.render_text(resolved["subject"], mapping), template_key=template
     )

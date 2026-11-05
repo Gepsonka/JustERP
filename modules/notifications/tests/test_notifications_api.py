@@ -613,6 +613,69 @@ async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -
     assert email["attempts"] == 0
 
 
+async def test_notify_templates_see_theme_tokens(notify_seed: dict[str, Any]) -> None:
+    """Notification templates render the tenant brand (issue #109): the
+    caller context wins, otherwise the theme layer fills ``theme`` in."""
+    admin: asyncpg.Connection = notify_seed["admin"]
+    tenant_id = notify_seed["member"]["tenant_id"]
+    await admin.execute(
+        "INSERT INTO notifications.notification_template"
+        " (tenant_id, name, template_key, subject, body_text, channels)"
+        " VALUES ($1, 'NT-BRAND', 'comment_mentioned', '{{ theme.colors.primary }}',"
+        " '{{ theme.colors.primary }}', '{in_app}')",
+        tenant_id,
+    )
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, 'theme', 'theme', $2::jsonb)",
+        tenant_id,
+        json.dumps(
+            {"extends": "justerp", "colors": {"primary": "#1d4f91"}, "id": "t", "name": "T"}
+        ),
+    )
+    try:
+        async with _EngineScope(tenant_id) as conn:
+            result = await notify_service.notify(
+                conn,
+                tenant_id=tenant_id,
+                template="comment_mentioned",
+                context=_MENTION_CONTEXT,
+                recipients=[notify_seed["seller_id"]],
+            )
+        async with _EngineScope(tenant_id) as conn:
+            row = await conn.fetchrow(
+                "SELECT subject, body_text FROM notifications.notification WHERE id = $1",
+                _nids(result)[0],
+            )
+        assert row is not None
+        assert row["subject"] == "#1d4f91"
+        assert row["body_text"] == "#1d4f91"
+
+        # An explicit caller theme is never overwritten.
+        async with _EngineScope(tenant_id) as conn:
+            result = await notify_service.notify(
+                conn,
+                tenant_id=tenant_id,
+                template="comment_mentioned",
+                context={**_MENTION_CONTEXT, "theme": {"colors": {"primary": "#8a2be2"}}},
+                recipients=[notify_seed["seller_id"]],
+            )
+        async with _EngineScope(tenant_id) as conn:
+            row = await conn.fetchrow(
+                "SELECT subject FROM notifications.notification WHERE id = $1",
+                _nids(result)[0],
+            )
+        assert row is not None
+        assert row["subject"] == "#8a2be2"
+    finally:
+        await admin.execute(
+            "DELETE FROM notifications.notification_template WHERE tenant_id = $1", tenant_id
+        )
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id
+        )
+
+
 async def test_notify_subject_newline_rejected(notify_seed: dict[str, Any]) -> None:
     """A stored template whose subject renders a newline is refused (header injection)."""
     admin: asyncpg.Connection = notify_seed["admin"]

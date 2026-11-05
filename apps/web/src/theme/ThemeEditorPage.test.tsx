@@ -24,10 +24,46 @@ function stubThemeBackend(handlers?: {
   companies?: { id: string; name: string; company_name: string }[];
 }): { seenPut: () => Record<string, unknown> | null } {
   let seen: Record<string, unknown> | null = null;
+  let storedLogo: Record<string, unknown> | null = null;
+  const logoMeta = () => ({
+    media_type: "image/png",
+    byte_size: 8,
+    updated_at: new Date().toISOString(),
+    url: "/api/v1/meta/branding/logo/content",
+  });
   server.use(
     http.get("/api/v1/meta/theme", () => HttpResponse.json(DEFAULT_THEME)),
     http.get("/api/v1/resource/core.Company", () =>
       HttpResponse.json({ items: handlers?.companies ?? [], next_cursor: null }),
+    ),
+    http.get("/api/v1/meta/branding", () =>
+      HttpResponse.json({ logo: storedLogo, favicon: null }),
+    ),
+    http.get("/api/v1/meta/branding/companies/:id", ({ params }) =>
+      HttpResponse.json({
+        company_id: params.id,
+        company: { logo: null, favicon: null },
+        tenant: { logo: storedLogo, favicon: null },
+      }),
+    ),
+    http.put("/api/v1/meta/branding/logo", () => {
+      storedLogo = logoMeta();
+      return HttpResponse.json(storedLogo);
+    }),
+    http.put("/api/v1/meta/branding/companies/:id/logo", async ({ params }) => {
+      storedLogo = logoMeta();
+      return HttpResponse.json({
+        ...storedLogo,
+        url: `/api/v1/meta/branding/companies/${params.id}/logo/content`,
+      });
+    }),
+    http.delete("/api/v1/meta/branding/logo", () => {
+      storedLogo = null;
+      return new HttpResponse(null, { status: 204 });
+    }),
+    http.delete(
+      "/api/v1/meta/branding/companies/:id/logo",
+      () => new HttpResponse(null, { status: 204 }),
     ),
     http.put("/api/v1/meta/theme", async ({ request }) => {
       seen = (await request.json()) as Record<string, unknown>;
@@ -308,5 +344,33 @@ describe("ThemeEditorPage", () => {
       colors: { sidebar: { light: "#101010" } },
     });
     expect(seenCompanyPut).not.toHaveProperty(["colors", "primary"]);
+  });
+
+  it("uploads and removes the tenant logo", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    await user.upload(
+      screen.getByLabelText("Upload logo"),
+      new File(["\x89PNG\r\n\x1a\n01234567"], "logo.png", { type: "image/png" }),
+    );
+
+    // The uploaded file previews once the mutation settles (the preview
+    // image is presentational: the tenant name next to it carries the label).
+    await waitFor(() =>
+      expect(
+        document.querySelector('img[src="/api/v1/meta/branding/logo/content"]'),
+      ).not.toBeNull(),
+    );
+
+    await user.click(screen.getByRole("button", { name: /Reset logo/ }));
+    await waitFor(() =>
+      expect(
+        document.querySelector('img[src="/api/v1/meta/branding/logo/content"]'),
+      ).toBeNull(),
+    );
   });
 });

@@ -215,7 +215,14 @@ function initials(name: string | null): string {
  * The raw tenant id stays in the accessible label so automation and tests
  * can assert the switch result.
  */
-export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element {
+export function TenantSwitcher({
+  onOpen,
+  logoUrl,
+}: {
+  onOpen?: () => void;
+  /** Tenant or company logo (issue 109): replaces the initials avatar. */
+  logoUrl?: string | null;
+}): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -247,12 +254,21 @@ export function TenantSwitcher({ onOpen }: { onOpen?: () => void }): JSX.Element
         }}
         className="flex min-h-[44px] items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
-        <span
-          aria-hidden="true"
-          className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
-        >
-          {initials(current?.name ?? tenantId)}
-        </span>
+        {logoUrl != null && logoUrl !== "" ? (
+          <img
+            src={logoUrl}
+            alt=""
+            aria-hidden="true"
+            className="size-8 shrink-0 rounded-md object-contain"
+          />
+        ) : (
+          <span
+            aria-hidden="true"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-xs font-semibold text-primary-foreground"
+          >
+            {initials(current?.name ?? tenantId)}
+          </span>
+        )}
         <span className="min-w-0">
           <span className="block truncate text-sm font-medium text-sidebar-foreground">
             {current?.name ?? <ShortTenant id={tenantId} />}

@@ -97,14 +97,23 @@ def test_snapshot_company_id_prefers_explicit_uuids() -> None:
 
 
 class _FakeConnection:
-    """Minimal asyncpg stand-in: theme rows by target."""
+    """Minimal asyncpg stand-in: theme rows by target, assets by scope."""
 
-    def __init__(self, rows: dict[str, object]) -> None:
+    def __init__(
+        self,
+        rows: dict[str, object],
+        assets: dict[tuple[str, str | None], dict[str, Any]] | None = None,
+    ) -> None:
         self._rows = rows
+        self._assets = assets or {}
 
-    async def fetchrow(self, _query: str, _tenant_id: object, target: str) -> Any:
-        payload = self._rows.get(target)
-        return None if payload is None else {"payload": payload}
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        if "meta.customization" in query:
+            payload = self._rows.get(args[1])
+            return None if payload is None else {"payload": payload}
+        kind = args[1]
+        scope = args[2] if len(args) > 2 else None
+        return self._assets.get((kind, scope))
 
 
 def _tenant_target() -> str:
@@ -172,6 +181,26 @@ async def test_print_theme_ignores_contrast_breaking_company_layer() -> None:
         company=company,
     )
     assert theme["colors"]["primary"] == "#1d4f91"
+
+
+async def test_print_theme_carries_logo_data_uri() -> None:
+    logo = {
+        "media_type": "image/png",
+        "data": b"\x89PNG\r\n\x1a\n01234567",
+        "updated_at": None,
+    }
+    connection = _FakeConnection(
+        {_tenant_target(): {"extends": "justerp"}}, assets={("logo", None): logo}
+    )
+    theme = await load_theme_for_print(connection, tenant_id=uuid.uuid4())
+    assert theme["logo"] is not None
+    assert theme["logo"].startswith("data:image/png;base64,")
+
+    bare = await load_theme_for_print(
+        _FakeConnection({_tenant_target(): {"extends": "justerp"}}),
+        tenant_id=uuid.uuid4(),
+    )
+    assert bare["logo"] is None
 
 
 def test_storage_key_is_tenant_namespaced() -> None:

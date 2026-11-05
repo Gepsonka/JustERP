@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from erp_core import errors
 from erp_core.errors import ValidationError
 
 MODES = ("light", "dark")
@@ -480,6 +481,141 @@ def theme_layer_has_tokens(layer: dict[str, Any] | None) -> bool:
             "fonts",
         )
     )
+
+
+#: Light-mode brand colors curated for print and email templates
+#: (issue #109, §17.7): the letterhead set, not the whole token table.
+BRAND_COLORS: tuple[str, ...] = (
+    "primary",
+    "primary-foreground",
+    "highlight",
+    "highlight-foreground",
+)
+
+
+def brand_tokens(
+    tenant_layer: dict[str, Any] | None,
+    company_layer: dict[str, Any] | None,
+    *,
+    company_id: str | None = None,
+) -> dict[str, Any]:
+    """Brand tokens for print and email templates (issue #109, §17.7).
+
+    Merges the company layer over the tenant layer and returns the brand
+    identity plus the light-mode letterhead colors. A corrupt stored
+    layer degrades to the tenant theme (then the built-in theme) instead
+    of raising — a bad theme row must never block a document or a
+    notification — but an unreadable base theme still raises, exactly
+    like the theme API: the whole tenant is broken then.
+    """
+    import logging
+
+    merged = merge_theme_overrides(tenant_layer, company_layer)
+    resolved = None
+    if merged is not None:
+        try:
+            resolved = resolve_theme(load_base_theme(), merged)
+        except (ThemeValidationError, errors.ValidationError):
+            logging.getLogger(__name__).warning("print theme layer invalid; using tenant theme")
+            try:
+                resolved = (
+                    resolve_theme(load_base_theme(), tenant_layer) if tenant_layer else None
+                )
+            except (ThemeValidationError, errors.ValidationError):
+                resolved = None
+    if resolved is None:
+        resolved = resolve_theme(load_base_theme(), None)
+    light = resolved.colors.get("light", {})
+    return {
+        "id": resolved.id,
+        "name": resolved.name,
+        "company_id": company_id,
+        "colors": {token: light[token] for token in BRAND_COLORS if token in light},
+    }
+
+
+async def fetch_theme_layers(
+    connection: Any,
+    *,
+    tenant_id: Any,
+    company_id: Any | None = None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """Load the tenant and company theme layers for brand resolution.
+
+    Returns ``(tenant_layer, company_layer)``; either is ``None`` when no
+    row is stored (or the payload is not a mapping). Corrupt payloads
+    read as absent — :func:`brand_tokens` degrades them — while the
+    theme API itself reports them as server errors.
+    """
+    import json as _json
+
+    async def layer(target: str) -> dict[str, Any] | None:
+        try:
+            row = await connection.fetchrow(
+                "select payload from meta.customization"
+                " where tenant_id = $1 and target = $2 and kind = 'theme'",
+                tenant_id,
+                target,
+            )
+        except Exception:
+            return None
+        if row is None:
+            return None
+        payload = row["payload"]
+        if isinstance(payload, str):
+            try:
+                payload = _json.loads(payload)
+            except ValueError:
+                return None
+        return dict(payload) if isinstance(payload, dict) else None
+
+    tenant_layer = await layer(THEME_TARGET)
+    company_layer: dict[str, Any] | None = None
+    if company_id is not None:
+        company_layer = await layer(company_theme_target(str(company_id)))
+    return tenant_layer, company_layer
+
+
+async def fetch_brand_asset(
+    connection: Any,
+    *,
+    tenant_id: Any,
+    kind: str,
+    company_id: Any | None = None,
+) -> dict[str, Any] | None:
+    """Effective brand asset (issue #109): company row over tenant row.
+
+    Returns ``{"media_type", "data", "company_id", "updated_at"}`` or
+    ``None`` when neither scope stores the asset. ``data`` is raw bytes;
+    callers encode (data URIs for print, bytes responses for the API).
+    """
+    for scope in ([str(company_id)] if company_id is not None else []) + [None]:
+        try:
+            if scope is None:
+                row = await connection.fetchrow(
+                    "select media_type, data, updated_at from core.tenant_asset"
+                    " where tenant_id = $1 and kind = $2 and company_id is null",
+                    tenant_id,
+                    kind,
+                )
+            else:
+                row = await connection.fetchrow(
+                    "select media_type, data, updated_at from core.tenant_asset"
+                    " where tenant_id = $1 and kind = $2 and company_id = $3",
+                    tenant_id,
+                    kind,
+                    scope,
+                )
+        except Exception:
+            return None
+        if row is not None:
+            return {
+                "media_type": str(row["media_type"]),
+                "data": bytes(row["data"]),
+                "company_id": scope,
+                "updated_at": row["updated_at"],
+            }
+    return None
 
 
 def theme_to_css(resolved: ResolvedTheme) -> str:

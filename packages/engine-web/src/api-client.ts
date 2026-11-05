@@ -171,6 +171,27 @@ export interface TenantTheme {
   company_layer?: Record<string, unknown> | null;
 }
 
+/** One brand file (issue 109): metadata plus the content URL. */
+export interface BrandAsset {
+  media_type: string;
+  byte_size: number;
+  updated_at: string;
+  url: string;
+}
+
+/** Tenant brand files; null where nothing is uploaded. */
+export interface Branding {
+  logo: BrandAsset | null;
+  favicon: BrandAsset | null;
+}
+
+/** Company brand files over the tenant files they fall back to. */
+export interface CompanyBranding {
+  company_id: string;
+  company: Branding;
+  tenant: Branding;
+}
+
 /** Light / dark / system theme mode preference (issue 109). */
 export type ThemeMode = "light" | "dark" | "system";
 
@@ -787,6 +808,64 @@ export function createApiClient(opts: ApiClientOptions) {
       request<void>(`/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`, {
         method: "DELETE",
       }),
+
+    /**
+     * Brand files (issue 109): the tenant logo and favicon, null where
+     * nothing is uploaded. `url` serves the bytes with an ETag.
+     */
+    getBranding: (): Promise<Branding> => request<Branding>("/api/v1/meta/branding"),
+
+    /** Company brand files over the tenant files they fall back to. */
+    getCompanyBranding: (companyId: string): Promise<CompanyBranding> =>
+      request<CompanyBranding>(
+        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}`,
+      ),
+
+    /**
+     * Upload a brand file (Tenant Admin only). `kind` is `logo` or
+     * `favicon`; the server sniffs the bytes (PNG/JPEG/WebP/SVG) and
+     * size-caps them, so a wrong client MIME never stores a bad file.
+     */
+    putBrandAsset: (kind: "logo" | "favicon", file: File): Promise<BrandAsset> => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<BrandAsset>(`/api/v1/meta/branding/${kind}`, {
+        method: "PUT",
+        body: form,
+      });
+    },
+
+    /** Remove a brand file (Tenant Admin only). */
+    deleteBrandAsset: (kind: "logo" | "favicon"): Promise<void> =>
+      request<void>(`/api/v1/meta/branding/${kind}`, {
+        method: "DELETE",
+      }),
+
+    /** Upload a company's brand file (Tenant Admin only). */
+    putCompanyBrandAsset: (
+      companyId: string,
+      kind: "logo" | "favicon",
+      file: File,
+    ): Promise<BrandAsset> => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<BrandAsset>(
+        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}/${kind}`,
+        {
+          method: "PUT",
+          body: form,
+        },
+      );
+    },
+
+    /** Remove a company's brand file (Tenant Admin only). */
+    deleteCompanyBrandAsset: (companyId: string, kind: "logo" | "favicon"): Promise<void> =>
+      request<void>(
+        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}/${kind}`,
+        {
+          method: "DELETE",
+        },
+      ),
 
     /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>

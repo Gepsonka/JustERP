@@ -282,6 +282,57 @@ export function ThemeEditorPage(): JSX.Element {
   });
   const tenantLayer =
     companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
+  // Brand assets (issue 109, §20): logo and favicon per scope, with the
+  // tenant file as the company fallback. Uploads replace the previous
+  // file; removing a company file restores the tenant one.
+  const brandingQuery = useQuery({
+    queryKey: ["tenant-theme", "editor-branding", scopeKey],
+    queryFn: () =>
+      companyId === null ? getApi().getBranding() : getApi().getCompanyBranding(companyId),
+    enabled: isAdmin,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const companyBranding =
+    companyId !== null && brandingQuery.data !== undefined && "company_id" in brandingQuery.data
+      ? brandingQuery.data
+      : null;
+  const effectiveLogo =
+    companyBranding !== null
+      ? (companyBranding.company.logo ?? companyBranding.tenant.logo)
+      : (brandingQuery.data?.logo ?? null);
+  const effectiveFavicon =
+    companyBranding !== null
+      ? (companyBranding.company.favicon ?? companyBranding.tenant.favicon)
+      : (brandingQuery.data?.favicon ?? null);
+  const assetMutation = useMutation({
+    mutationFn: ({ kind, file }: { kind: "logo" | "favicon"; file: File }) =>
+      companyId === null
+        ? getApi().putBrandAsset(kind, file)
+        : getApi().putCompanyBrandAsset(companyId, kind, file),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor-branding"] });
+      void queryClient.invalidateQueries({ queryKey: ["branding"] });
+      toast.success(t("theme.saved"));
+    },
+    onError: (error: unknown) => {
+      toast.error(error instanceof ApiError ? error.message : t("theme.save_failed"));
+    },
+  });
+  const assetRemoval = useMutation({
+    mutationFn: (kind: "logo" | "favicon") =>
+      companyId === null
+        ? getApi().deleteBrandAsset(kind)
+        : getApi().deleteCompanyBrandAsset(companyId, kind),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor-branding"] });
+      void queryClient.invalidateQueries({ queryKey: ["branding"] });
+      toast.success(t("theme.reset_done"));
+    },
+    onError: (error: unknown) => {
+      toast.error(error instanceof ApiError ? error.message : t("theme.reset_failed"));
+    },
+  });
   const [draft, setDraft] = useState<ThemeOverride | null>(null);
   const [serverIssues, setServerIssues] = useState<ThemeIssue[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
@@ -622,6 +673,88 @@ export function ThemeEditorPage(): JSX.Element {
                 />
               </div>
             </div>
+          </section>
+
+          <section aria-labelledby="theme-assets" className="flex flex-col gap-3">
+            <h2 id="theme-assets" className="text-sm font-semibold">
+              {t("theme.assets_title")}
+            </h2>
+            {(
+              [
+                { kind: "logo", asset: effectiveLogo },
+                { kind: "favicon", asset: effectiveFavicon },
+              ] as const
+            ).map(({ kind, asset }) => {
+              const inputId = `theme-${kind}-file`;
+              const inherited =
+                companyBranding !== null &&
+                asset !== null &&
+                companyBranding.company[kind] === null;
+              return (
+                <div
+                  key={kind}
+                  className="flex flex-wrap items-center gap-3 rounded-lg border p-3"
+                >
+                  {asset?.url != null ? (
+                    <img
+                      src={asset.url}
+                      alt=""
+                      aria-hidden="true"
+                      className="size-10 shrink-0 rounded-md border border-input object-contain"
+                    />
+                  ) : (
+                    <span
+                      aria-hidden="true"
+                      className="flex size-10 shrink-0 items-center justify-center rounded-md border border-dashed border-input text-xs text-muted-foreground"
+                    >
+                      —
+                    </span>
+                  )}
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="text-sm font-medium">
+                      {kind === "logo" ? t("theme.logo_label") : t("theme.favicon_label")}
+                    </span>
+                    {inherited && (
+                      <span className="text-xs text-muted-foreground">
+                        {t("theme.asset_inherited")}
+                      </span>
+                    )}
+                  </div>
+                  <Input
+                    id={inputId}
+                    type="file"
+                    accept=".png,.jpg,.jpeg,.webp,.svg"
+                    className="sr-only"
+                    aria-label={t("theme.asset_upload", { kind })}
+                    disabled={assetMutation.isPending}
+                    onChange={(event) => {
+                      const file = event.target.files?.[0];
+                      event.target.value = "";
+                      if (file !== undefined) assetMutation.mutate({ kind, file });
+                    }}
+                  />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={assetMutation.isPending}
+                    onClick={() => document.getElementById(inputId)?.click()}
+                  >
+                    <Upload className="size-4" aria-hidden="true" />
+                    {t("theme.asset_upload", { kind })}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={asset === null || assetRemoval.isPending}
+                    onClick={() => assetRemoval.mutate(kind)}
+                    aria-label={t("theme.reset_token", { token: kind })}
+                  >
+                    <RotateCcw className="size-4" aria-hidden="true" />
+                    {t("theme.asset_remove")}
+                  </Button>
+                </div>
+              );
+            })}
           </section>
 
           <section aria-labelledby="theme-colors" className="flex flex-col gap-4">
