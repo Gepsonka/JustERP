@@ -734,6 +734,37 @@ function FormBody({
                 onRun={(action, comment) => void onTransition(action, comment)}
               />
             )}
+            {/* Module record actions (issue 273): buttons a module
+                contributes to `{entity}.form.actions` (e.g. sales
+                "Create Sales Order"). The kernel passes the document,
+                its lifecycle state and a reload helper, and knows
+                nothing about the contributing module: without one the
+                slot renders nothing and no request is made. */}
+            {documentId !== null && (
+              <ErrorBoundary
+                name="form-actions"
+                onError={(error) =>
+                  reportError(error, {
+                    route: window.location.pathname,
+                    entity,
+                    boundary: "form-actions",
+                  })
+                }
+              >
+                <Slot
+                  name={`${entity}.form.actions`}
+                  entity={entity}
+                  documentId={documentId}
+                  doc={doc}
+                  docstatus={lifecycleStatus}
+                  workflowState={workflowState}
+                  canWrite={meta.caller_rights?.["write"] ?? true}
+                  reload={() => {
+                    void onReload();
+                  }}
+                />
+              </ErrorBoundary>
+            )}
             <ErrorBoundary
               name="customize-dialog"
               onError={(error) =>

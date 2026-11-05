@@ -204,7 +204,7 @@ base layer, tenants customize on top.
 UI extension points, registered in `defineFrontendModule` (see the
 [frontend API](../frontend/index.md)): `widgets` replace the editor for
 an `Entity.field`, `slots` inject components into named regions of
-another module's views (`Entity.form.header|sidebar|footer|tab:{tabId}`,
+another module's views (`Entity.form.header|sidebar|footer|actions|tab:{tabId}`,
 `Entity.list.toolbar|row_actions`, `app.dashboard.widgets`,
 `app.navbar.right`), `routes` add pages, `actions` add row and toolbar
 buttons. Duplicate or unknown registrations fail at startup with a

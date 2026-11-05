@@ -16,6 +16,7 @@ export const STANDARD_SLOT_NAMES: readonly string[] = [
   "{entity}.form.header",
   "{entity}.form.sidebar",
   "{entity}.form.footer",
+  "{entity}.form.actions",
   "{entity}.form.tab:{tabId}",
   "{entity}.list.toolbar",
   "{entity}.list.row_actions",
@@ -27,7 +28,7 @@ export const STANDARD_SLOT_NAMES: readonly string[] = [
 
 const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
 const ENTITY_SLOT_SUFFIX =
-  "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
+  "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.actions|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
 const ENTITY_SLOT_PATTERN = new RegExp(`^${ENTITY_KEY_PATTERN}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 const TEMPLATE_SLOT_PATTERN = new RegExp(`^\\{entity\\}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
 
