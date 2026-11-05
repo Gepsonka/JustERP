@@ -84,11 +84,16 @@ async def _require_render_available(tx: TransactionContext) -> None:
     """Raise 503 with the computed reason when ``printing.render`` is off.
 
     Issue #253: without Pango/WeasyPrint the manifest ``available_when``
-    (``python_import: weasyprint``) makes the feature unavailable with an
-    actionable reason; without S3 the Python probe does. Surfacing
-    ``status.reason`` (instead of a hardcoded S3 message) names the actual
-    cause so a bare-metal install degrades with a clear message.
+    (``python_import: weasyprint``) or the Python probe (S3 plus a working
+    PDF backend, which needs Pango for WeasyPrint) makes the feature
+    unavailable; without S3 the probe does. Surfacing ``status.reason``
+    (instead of a hardcoded S3 message) names the actual cause so a
+    bare-metal install degrades with a clear message. When the backend
+    itself is broken (Pango missing but the feature still looks available),
+    surface the backend's actionable message too.
     """
+    from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
+
     status = await tx.features.status("printing.render")
     if not status.available:
         raise errors.FeatureUnavailable(
@@ -97,6 +102,15 @@ async def _require_render_available(tx: TransactionContext) -> None:
             provider="printing",
             reason=status.reason,
         )
+    try:
+        get_pdf_renderer()
+    except PdfUnavailableError as exc:
+        raise errors.FeatureUnavailable(
+            f"PDF rendering is unavailable: {exc}",
+            feature="printing.render",
+            provider="printing",
+            reason=str(exc),
+        ) from exc
 
 
 router = APIRouter()

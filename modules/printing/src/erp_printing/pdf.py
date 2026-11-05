@@ -245,6 +245,25 @@ class WeasyPrintPdfRenderer:
                 f" {exc}. Set PRINTING_PDF_BACKEND=test-double for development,"
                 " or install Pango and the weasyprint package."
             ) from exc
+        # Issue #253: the Python package imports without Pango, but rendering
+        # needs the shared library. Fail fast here so `pdf_backend_available`
+        # (and the `printing.render` feature probe) degrade with a clear reason
+        # instead of queueing jobs that can never render.
+        try:
+            import ctypes.util as _ctypes_util
+
+            found = _ctypes_util.find_library("pango-1.0") is not None
+        except Exception:
+            found = False
+        if not found:
+            raise PdfUnavailableError(
+                "WeasyPrint is unavailable (it needs the Pango system library,"
+                " e.g. Debian package libpango-1.0-0): shared library"
+                " 'pango-1.0' was not found. Set"
+                " PRINTING_PDF_BACKEND=test-double for development, or install"
+                " Pango (erp build installs it for selected modules only) and"
+                " the weasyprint package."
+            )
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Typeset ``html`` to PDF bytes (raises :class:`PdfUnavailableError`)."""
