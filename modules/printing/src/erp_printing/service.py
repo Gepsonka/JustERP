@@ -7,7 +7,8 @@ semantics:
   in a full page with the ``@page`` rule from the format row.
 - :func:`build_template_context` is the exact variable set a template
   sees: the permission-filtered ``doc`` snapshot, ``format`` facts,
-  ``tenant`` facts, and nothing else.
+  ``tenant`` facts, the ``theme`` brand tokens (issue #109), and nothing
+  else.
 - :func:`emit_render_requested` writes the transactional outbox row that
   wakes the worker (``ARCHITECTURE.md`` §13.1): the API runs as
   ``erp_engine``, which cannot touch pgmq directly, so the handoff goes
@@ -38,6 +39,8 @@ __all__ = [
     "claim_job",
     "download_url_for_job",
     "emit_render_requested",
+    "load_theme_for_print",
+    "snapshot_company_id",
     "fail_job",
     "finish_job",
     "load_format_for_render",
@@ -216,13 +219,18 @@ def build_template_context(
     tenant_id: UUID,
     tenant_name: str,
     document_version: int = 1,
+    theme: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
     ``doc`` is the permission-filtered snapshot pinned at request time
     (field and record rules already applied by the single read path), so
     templates can never reach a field the caller could not see. ``tenant``
-    carries only the id and name from ``core.tenant``.
+    carries only the id and name from ``core.tenant``. ``theme`` carries
+    the tenant (or company) brand tokens from :func:`load_theme_for_print`
+    — letterhead colors should come from ``theme.colors`` so print and
+    screen stay consistent (issue #109); ``{}`` when the caller renders
+    without a database (unit previews).
     """
     return {
         "doc": dict(document),
@@ -232,7 +240,106 @@ def build_template_context(
             "template_version": template_version,
         },
         "tenant": {"id": str(tenant_id), "name": tenant_name},
+        "theme": dict(theme) if theme is not None else {},
         "document_version": document_version,
+    }
+
+
+#: Letterhead tokens: the light-mode brand colors a print template needs.
+PRINT_THEME_COLORS: Final = (
+    "primary",
+    "primary-foreground",
+    "highlight",
+    "highlight-foreground",
+)
+
+
+def snapshot_company_id(snapshot: Mapping[str, Any]) -> UUID | None:
+    """Best-effort company for a document snapshot (issue #109).
+
+    Letterheads render the snapshot's company layer when the document
+    names one (``company_id`` or a ``company`` link UUID); anything else
+    renders the tenant theme. Only plain UUID strings count, so a hostile
+    snapshot value can never steer the lookup.
+    """
+    for key in ("company_id", "company"):
+        value = snapshot.get(key)
+        if isinstance(value, str) and value:
+            try:
+                return UUID(value)
+            except ValueError:
+                continue
+    return None
+
+
+async def load_theme_for_print(
+    connection: Any, *, tenant_id: UUID, company_id: UUID | None = None
+) -> dict[str, Any]:
+    """Brand tokens for print templates (issue #109, §17.7).
+
+    Merges the company layer over the tenant ``theme`` customization and
+    returns the light-mode letterhead colors plus the brand identity. A
+    corrupt or failing stored layer degrades to the tenant theme (then
+    the built-in theme) instead of failing the render — a bad theme row
+    must never block a document — but an unreadable base theme still
+    raises, exactly like the theme API: the whole tenant is broken then.
+    """
+    import logging
+
+    from erp_core.metadata.theme import (
+        company_theme_target,
+        load_base_theme,
+        merge_theme_overrides,
+        resolve_theme,
+    )
+
+    async def layer(target: str) -> dict[str, Any] | None:
+        try:
+            row = await connection.fetchrow(
+                "select payload from meta.customization"
+                " where tenant_id = $1 and target = $2 and kind = 'theme'",
+                tenant_id,
+                target,
+            )
+        except Exception:
+            return None
+        if row is None:
+            return None
+        payload = row["payload"]
+        if isinstance(payload, str):
+            try:
+                payload = json.loads(payload)
+            except ValueError:
+                return None
+        return dict(payload) if isinstance(payload, dict) else None
+
+    tenant_layer = await layer("theme")
+    company_layer: dict[str, Any] | None = None
+    if company_id is not None:
+        company_layer = await layer(company_theme_target(str(company_id)))
+    merged = merge_theme_overrides(tenant_layer, company_layer)
+    resolved = None
+    if merged is not None:
+        try:
+            resolved = resolve_theme(load_base_theme(), merged)
+        except Exception:
+            logging.getLogger(__name__).warning(
+                "print theme layer invalid for tenant %s; using tenant theme", tenant_id
+            )
+            try:
+                resolved = (
+                    resolve_theme(load_base_theme(), tenant_layer) if tenant_layer else None
+                )
+            except Exception:
+                resolved = None
+    if resolved is None:
+        resolved = resolve_theme(load_base_theme(), None)
+    light = resolved.colors.get("light", {})
+    return {
+        "id": resolved.id,
+        "name": resolved.name,
+        "company_id": str(company_id) if company_id is not None else None,
+        "colors": {token: light[token] for token in PRINT_THEME_COLORS if token in light},
     }
 
 
@@ -285,10 +392,21 @@ async def render_job_html(
     tenant_name: str,
     document_version: int = 1,
     timeout: float | None = None,
+    connection: Any = None,
 ) -> str:
-    """Render a pinned snapshot through the format into a full HTML page."""
+    """Render a pinned snapshot through the format into a full HTML page.
+
+    With a ``connection`` the template also sees the tenant (or snapshot
+    company) brand tokens (issue #109); without one — unit previews —
+    ``theme`` renders as ``{}``.
+    """
     from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS
 
+    theme: dict[str, Any] | None = None
+    if connection is not None:
+        theme = await load_theme_for_print(
+            connection, tenant_id=tenant_id, company_id=snapshot_company_id(snapshot)
+        )
     context = build_template_context(
         snapshot,
         format_title=str(format_row.get("title") or ""),
@@ -297,6 +415,7 @@ async def render_job_html(
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         document_version=document_version,
+        theme=theme,
     )
     kwargs: dict[str, Any] = {}
     if timeout is not None:
