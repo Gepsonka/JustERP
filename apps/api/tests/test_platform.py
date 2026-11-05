@@ -59,6 +59,22 @@ def _write_scratch_module(modules_dir: Any, name: str, *, depends: str = "") -> 
     (module_dir / "migrations" / "0001_init.sql").write_text(_MIGRATION_1.format(mod=name))
 
 
+def _write_scratch_module_with_system(
+    modules_dir: Any, name: str, *, python_import: str = ""
+) -> None:
+    """Scratch module whose feature needs a missing system-backed import (issue #253)."""
+    module_dir = modules_dir / name
+    (module_dir / "migrations").mkdir(parents=True, exist_ok=True)
+    manifest = (
+        f"name: {name}\ntitle: {name}\nversion: 1.0.0\napplication: true\n"
+        "category: Technical\nsummary: scratch\n"
+        "provides:\n  features: [scratch.render]\n"
+        f"available_when:\n  - python_import: {python_import}\n"
+    )
+    (module_dir / "module.yaml").write_text(manifest)
+    (module_dir / "migrations" / "0001_init.sql").write_text(_MIGRATION_1.format(mod=name))
+
+
 @pytest_asyncio.fixture
 async def platform_env(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
@@ -414,6 +430,23 @@ async def test_platform_modules_catalog(platform_env: dict[str, Any]) -> None:
     assert widget["available_version"] == "1.0.0"
     assert widget["tenants_using"] == 0
     assert "email" not in str(body)
+
+
+async def test_platform_install_preview_refuses_missing_system_library(
+    platform_env: dict[str, Any],
+) -> None:
+    """Issue #253: runtime installs validate system libs and refuse precisely."""
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(
+        modules_dir, "plat_sysdep", python_import="definitely_not_a_real_module_xyz"
+    )
+    app = _platform_app()
+    preview = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_sysdep/install?preview=true", json={}
+    )
+    assert preview.status_code == 400, preview.text
+    assert "rebuild the backend image" in preview.text
+    assert "definitely_not_a_real_module_xyz" in preview.text
 
 
 async def test_platform_install_preview_then_job(platform_env: dict[str, Any]) -> None:
