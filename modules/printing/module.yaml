@@ -11,6 +11,15 @@ icon: Printer
 provides:
   entities: [PrintFormat, PrintJob]
   features: [printing.render]
+# Issue #253: PDF typesetting needs Pango at the OS level. The backend
+# image installs these apt packages for selected modules only; a
+# bare-metal install without them degrades `printing.render` (via
+# `available_when` below) instead of failing, and runtime installs
+# refuse with a precise message (system libraries need a rebuild).
+available_when:
+  - python_import: weasyprint
+system_dependencies:
+  debian: [libpango-1.0-0, libpangoft2-1.0-0, libharfbuzz-subset0, libjpeg-dev, libopenjp2-7-dev, libffi-dev]
 uses:
   - feature: notifications.send
     fallback: skip

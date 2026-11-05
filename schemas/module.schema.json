@@ -133,7 +133,7 @@
     },
     "available_when": {
       "type": "array",
-      "description": "Declarative availability checks for every feature this module provides.",
+      "description": "Declarative availability checks for every feature this module provides (issue #253 adds python_import/system_library for system-library degradation).",
       "items": {
         "type": "object",
         "properties": {
@@ -144,12 +144,37 @@
           "setting": {
             "type": "string",
             "minLength": 1
+          },
+          "python_import": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Python module that must be importable (e.g. 'weasyprint', which needs the Pango system library)."
+          },
+          "system_library": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Shared library that must be present (checked via ctypes.util.find_library, e.g. 'pango-1.0')."
           }
         },
         "minProperties": 1,
         "maxProperties": 1,
         "additionalProperties": false
       }
+    },
+    "system_dependencies": {
+      "type": "object",
+      "description": "System libraries the module needs (issue #253): installed by `erp build` for selected modules only; runtime installs validate and refuse when missing.",
+      "properties": {
+        "debian": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Debian/Ubuntu apt packages installed in the backend image (e.g. libpango for WeasyPrint)."
+        }
+      },
+      "additionalProperties": false
     },
     "trust": {
       "type": "string",

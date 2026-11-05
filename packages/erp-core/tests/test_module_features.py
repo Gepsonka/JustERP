@@ -240,6 +240,57 @@ async def test_status_config_check() -> None:
     assert present.available is True
 
 
+async def test_status_python_import_and_system_library_checks() -> None:
+    """Issue #253: missing Python imports / system libs degrade with a clear reason."""
+    from erp_core.modules.features import resolve_feature_status
+    from erp_core.modules.manifest import AvailableWhen
+
+    registry = FeatureRegistry()
+    registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(
+            AvailableWhen(kind="python_import", name="definitely_not_a_real_module_xyz"),
+        ),
+    )
+    missing = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=registry, enabled={"printing"}
+    )
+    assert missing.available is False
+    assert "definitely_not_a_real_module_xyz" in (missing.reason or "")
+    assert "rebuild" in (missing.reason or "").lower() or "system" in (missing.reason or "").lower()
+
+    present = await resolve_feature_status(
+        "other.ok", tenant_id="t1", registry=registry, enabled={"printing"}
+    )
+    assert present.available is False  # no provider: still unavailable, different reason.
+
+    lib_registry = FeatureRegistry()
+    lib_registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(
+            AvailableWhen(kind="system_library", name="definitely-not-a-real-lib-xyz"),
+        ),
+    )
+    lib_missing = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=lib_registry, enabled={"printing"}
+    )
+    assert lib_missing.available is False
+    assert "definitely-not-a-real-lib-xyz" in (lib_missing.reason or "")
+
+    ok_registry = FeatureRegistry()
+    ok_registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(AvailableWhen(kind="python_import", name="sys"),),
+    )
+    ok = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=ok_registry, enabled={"printing"}
+    )
+    assert ok.available is True
+
+
 async def test_status_setting_and_probe_checks() -> None:
     registry = FeatureRegistry()
 

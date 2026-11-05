@@ -1282,8 +1282,24 @@ def write_lock(
     fetched: dict[str, FetchedModule],
     origins: dict[str, str] | None = None,
     base_distribution: str | None = None,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Write ``justerp.lock`` and return the lock data."""
+    """Write ``justerp.lock`` and return the lock data (issue #253 records deps)."""
+    per_module, _ = (
+        collect_module_python_requirements(order, fetched, repo_root)
+        if repo_root is not None
+        else ({}, {})
+    )
+    manifests = _load_fetched_manifests(fetched)
+    modules: dict[str, dict[str, Any]] = {}
+    for name in order:
+        entry: dict[str, Any] = {"kind": fetched[name].kind, **fetched[name].pin}
+        if name in per_module:
+            entry["python_requirements"] = per_module[name]
+        manifest = manifests.get(name)
+        if manifest is not None and manifest.system_dependencies:
+            entry["system_dependencies"] = {"debian": list(manifest.system_dependencies)}
+        modules[name] = entry
     data: dict[str, Any] = {
         "lockVersion": 1,
         "manifest": manifest_path.name,
@@ -1291,7 +1307,7 @@ def write_lock(
         "distribution": dist.name,
         "distribution_version": dist.version,
         "platform": platform_version(),
-        "modules": {name: {"kind": fetched[name].kind, **fetched[name].pin} for name in order},
+        "modules": modules,
     }
     if base_distribution is not None:
         data["base_distribution"] = base_distribution
@@ -1343,10 +1359,15 @@ def check_lock_fresh(
             want = {"kind": fetched_module.kind, **fetched_module.pin}
             have = locked[name]
             # Locks written by old releases store exactly kind+pin; new locks
-            # add an `origins` top-level map (and never per-module `origin`), so
-            # strip any informational keys before comparing for freshness.
+            # add an `origins` top-level map (and never per-module `origin`), plus
+            # informational `python_requirements`/`system_dependencies` (issue #253),
+            # so strip informational keys before comparing for freshness.
             if isinstance(have, dict):
-                have = {k: v for k, v in have.items() if k != "origin"}
+                have = {
+                    k: v
+                    for k, v in have.items()
+                    if k not in ("origin", "python_requirements", "system_dependencies")
+                }
             if have != want:
                 problems.append(f"module '{name}' changed")
                 break
@@ -1388,6 +1409,198 @@ def _copy_lines(
         for name in order
         if fetched[name].kind != "builtin"
     ]
+
+
+def _normalize_python_name(name: str) -> str:
+    """Normalize a Python distribution name (PEP 503)."""
+    return name.strip().lower().replace("_", "-").replace(".", "-")
+
+
+def _module_pyproject_dependencies(source_dir: Path) -> list[str]:
+    """Third-party ``project.dependencies`` from a module's pyproject (issue #253).
+
+    Looks for ``backend/pyproject.toml`` then ``pyproject.toml``; returns []
+    when the module ships no Python package. Workspace siblings (``erp-core``
+    and friends, provided by the platform) are filtered by the caller.
+    """
+    for candidate in (source_dir / "backend" / "pyproject.toml", source_dir / "pyproject.toml"):
+        if not candidate.is_file():
+            continue
+        try:
+            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return []
+        project = data.get("project")
+        if not isinstance(project, dict):
+            return []
+        raw = project.get("dependencies", [])
+        if not isinstance(raw, list):
+            return []
+        return [str(item) for item in raw if isinstance(item, str) and str(item).strip()]
+    return []
+
+
+def _workspace_python_names(repo_root: Path) -> set[str]:
+    """Distribution names of every workspace member (provided by the platform)."""
+    names: set[str] = set()
+    try:
+        root = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        members = root["tool"]["uv"]["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return names
+    candidates: list[str] = []
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        if member.endswith("/*"):
+            for path in sorted((repo_root / member[:-2]).glob("*")):
+                if path.is_dir() and (path / "pyproject.toml").is_file():
+                    candidates.append(str(path.relative_to(repo_root)))
+        else:
+            candidates.append(member)
+    for candidate in candidates:
+        pyproject = repo_root / candidate / "pyproject.toml"
+        # ``backend/pyproject.toml`` layout (custom modules) holds the name one level down.
+        backend_pyproject = repo_root / candidate / "backend" / "pyproject.toml"
+        for path in (pyproject, backend_pyproject):
+            if not path.is_file():
+                continue
+            try:
+                data = tomllib.loads(path.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError):
+                continue
+            project = data.get("project")
+            if isinstance(project, dict) and isinstance(project.get("name"), str):
+                names.add(_normalize_python_name(str(project["name"])))
+    return names
+
+
+def _uv_lock_packages(repo_root: Path) -> dict[str, dict[str, Any]]:
+    """``uv.lock`` packages by normalized name: ``{version, hashes}`` (issue #253)."""
+    lock = repo_root / "uv.lock"
+    try:
+        text = lock.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    try:
+        import tomllib as _tomllib
+
+        data = _tomllib.loads(text)
+    except Exception:
+        return {}
+    packages: dict[str, dict[str, Any]] = {}
+    raw = data.get("package")
+    if not isinstance(raw, list):
+        return {}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        version = entry.get("version")
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        hashes: list[str] = []
+        sdist = entry.get("sdist")
+        if isinstance(sdist, dict) and isinstance(sdist.get("hash"), str):
+            hashes.append(str(sdist["hash"]))
+        wheels = entry.get("wheels")
+        if isinstance(wheels, list):
+            for wheel in wheels:
+                if isinstance(wheel, dict) and isinstance(wheel.get("hash"), str):
+                    hashes.append(str(wheel["hash"]))
+        packages[_normalize_python_name(name)] = {"version": version, "hashes": hashes}
+    return packages
+
+
+def collect_module_python_requirements(
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    repo_root: Path | None,
+) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, Any]]]:
+    """Per-module pinned third-party requirements, resolved against ``uv.lock``.
+
+    Returns ``(per_module, pinned)``: ``per_module[module]`` maps distribution
+    name to the locked version, ``pinned[name]`` carries ``version`` + ``hashes``
+    for Dockerfile generation. Workspace siblings are excluded (provided by
+    the platform); modules without a pyproject contribute nothing. Package-kind
+    modules (fetched wheels) are installed as artifacts with their own hash
+    (see ``render_backend_requirements``) and contribute no third-party pins here.
+    """
+    if repo_root is None:
+        return {}, {}
+    provided = _workspace_python_names(repo_root)
+    locked = _uv_lock_packages(repo_root)
+    per_module: dict[str, dict[str, str]] = {}
+    pinned: dict[str, dict[str, Any]] = {}
+    for name in order:
+        fetched_module = fetched[name]
+        if fetched_module.kind == "package":
+            continue
+        raw_deps = _module_pyproject_dependencies(fetched_module.source_dir)
+        resolved: dict[str, str] = {}
+        for raw in raw_deps:
+            try:
+                req = Requirement(raw)
+            except Exception:
+                continue
+            normalized = _normalize_python_name(req.name)
+            if normalized in provided:
+                continue
+            entry = locked.get(normalized)
+            if entry is None:
+                continue
+            resolved[req.name] = str(entry["version"])
+            if normalized not in pinned:
+                pinned[normalized] = {
+                    "name": req.name,
+                    "version": str(entry["version"]),
+                    "hashes": list(entry["hashes"]),
+                }
+        if resolved:
+            per_module[name] = resolved
+    return per_module, pinned
+
+
+def render_backend_thirdparty_requirements(
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+    repo_root: Path | None,
+) -> str | None:
+    """Pinned third-party requirements for selected modules (issue #253).
+
+    Every line is ``name==locked-version`` with the ``uv.lock`` hashes, so
+    ``erp build`` installs exactly what the platform lock resolved — versions
+    cannot drift, and an unselected module's libraries never appear. Returns
+    ``None`` when no selected module needs a third-party library.
+    """
+    _, pinned = collect_module_python_requirements(order, fetched, repo_root)
+    if not pinned:
+        return None
+    lines: list[str] = []
+    for normalized in sorted(pinned):
+        entry = pinned[normalized]
+        lines.append(f"{entry['name']}=={entry['version']} \\")
+        for digest in sorted(set(entry["hashes"])):
+            lines.append(f"    --hash={digest}")
+    if not lines:
+        return None
+    return "".join(f"{line}\n" for line in lines)
+
+
+def collect_system_dependencies(
+    order: list[str],
+    fetched: dict[str, FetchedModule],
+) -> list[str]:
+    """Sorted Debian packages for the selected modules (issue #253)."""
+    manifests = _load_fetched_manifests(fetched)
+    seen: dict[str, None] = {}
+    for name in order:
+        manifest = manifests.get(name)
+        if manifest is None:
+            continue
+        for package in manifest.system_dependencies:
+            seen.setdefault(package)
+    return sorted(seen)
 
 
 def render_backend_requirements(
@@ -1519,20 +1732,42 @@ def render_backend_dockerfile(
     staging_prefix: str,
     repo_root: Path | None = None,
 ) -> str:
-    """Multi-stage Dockerfile: one image for api, worker, and migrate."""
+    """Multi-stage Dockerfile: one image for api, worker, and migrate (issue #253)."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
     extra_uv, _ = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
     builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_uv)
     runtime_modules = "".join(
         f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
     )
+    # Issue #253: third-party Python deps live in each module's own pyproject
+    # and are pinned against uv.lock (no drift, none of an unselected module's).
+    # They install first with hashes; the module backends themselves install
+    # afterwards without --require-hashes (local paths carry no hash, and their
+    # deps are already pinned above so pip reuses them instead of resolving fresh).
+    thirdparty_block = ""
+    if render_backend_thirdparty_requirements(order, fetched, repo_root) is not None:
+        third_req = _ctx_path(out_prefix, "backend-thirdparty-requirements.txt")
+        thirdparty_block = (
+            f"COPY {third_req} ./{third_req}\n"
+            "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
+            f"  uv pip install --system --require-hashes -r {third_req}\n"
+        )
     requirements_block = ""
     if render_backend_requirements(order, fetched, staging_prefix) is not None:
         req = _ctx_path(out_prefix, "backend-requirements.txt")
         requirements_block = (
             f"COPY {req} ./{req}\n"
             "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
-            f"  uv pip install --system --require-hashes -r {req}\n"
+            f"  uv pip install --system -r {req}\n"
+        )
+    # Issue #253: system libraries from selected modules' manifests only.
+    system_packages = collect_system_dependencies(order, fetched)
+    apt_block = ""
+    if system_packages:
+        joined = " ".join(system_packages)
+        apt_block = (
+            "RUN apt-get update && apt-get install -y --no-install-recommends "
+            f"{joined} && rm -rf /var/lib/apt/lists/*\n"
         )
     return f"""# {_header(dist)}
 # Context: repo root; build with `docker build -f {_ctx_path(out_prefix, "Dockerfile.backend")} .`.
@@ -1552,9 +1787,9 @@ COPY tools/erp-cli ./tools/erp-cli
 {builtins}
 {staged}RUN --mount=type=cache,target=/root/.cache/uv \\
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
-{requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+{thirdparty_block}{requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
+{apt_block}RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
@@ -1966,6 +2201,7 @@ def run_build(
             fetched=fetched,
             origins=origins,
             base_distribution=base_name,
+            repo_root=repo_root,
         )
     assert lock is not None
     out.mkdir(parents=True, exist_ok=True)
@@ -2009,6 +2245,10 @@ def run_build(
     if requirements is not None:
         written["backend_requirements"] = out / "backend-requirements.txt"
         contents["backend_requirements"] = requirements
+    thirdparty = render_backend_thirdparty_requirements(order, fetched, repo_root)
+    if thirdparty is not None:
+        written["backend_thirdparty_requirements"] = out / "backend-thirdparty-requirements.txt"
+        contents["backend_thirdparty_requirements"] = thirdparty
     for key, target in written.items():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(contents[key], encoding="utf-8", newline="\n")
@@ -2138,6 +2378,7 @@ def build(
         "compose",
         "helm_values",
         "backend_requirements",
+        "backend_thirdparty_requirements",
     ):
         if key in written:
             typer.echo(f"wrote {written[key]}")

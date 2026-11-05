@@ -54,6 +54,26 @@ available_when:
 tenant setting. For richer checks, pass `check=` to `provide` — a sync or
 async callable receiving the tenant id.
 
+System-backed features (issue #253) degrade the same way. When your feature
+needs a Python package that itself needs a system library (for example
+WeasyPrint, which needs Pango), declare it so a machine without the library
+degrades instead of failing:
+
+```yaml
+available_when:
+  - python_import: weasyprint # importable only when Pango is present
+  # - system_library: pango-1.0  # or check the shared library directly
+```
+
+`python_import` names a module that must be importable; `system_library`
+names a shared library checked via `ctypes.util.find_library`. The feature
+reports itself unavailable with an actionable reason (which library is
+missing, and that a rebuild is needed), and callers gating on
+`available()` / `status()` see that reason instead of a generic failure.
+Pair this with `system_dependencies` in the same `module.yaml` so `erp build`
+installs the Debian packages for selected modules only (see
+[Choosing a distribution](../deployment/choosing-modules.md)).
+
 ## Use a feature
 
 Declare what you would like to use, with the fallback contract that

@@ -476,6 +476,9 @@ def check_build(
 
     requirements = build_dir / "backend-requirements.txt"
     req_text = _read(requirements) if requirements.is_file() else ""
+    # Issue #253: third-party pins (jinja2/weasyprint/...) live in a separate file.
+    thirdparty = build_dir / "backend-thirdparty-requirements.txt"
+    thirdparty_text = _read(thirdparty) if thirdparty.is_file() else ""
     helm_text = _read(helm)
     entrypoint = build_dir / "entrypoint.sh"
     entrypoint_text = _read(entrypoint) if entrypoint.is_file() else ""
@@ -486,6 +489,7 @@ def check_build(
         ("compose file", compose_text),
         ("helm values", helm_text),
         ("backend requirements", req_text),
+        ("backend third-party requirements", thirdparty_text),
         ("entrypoint", entrypoint_text),
     ]
     if distribution == "minimal":
@@ -507,6 +511,32 @@ def check_build(
             failures.append(
                 "backend requirements mention openpyxl: the XLSX dependency is"
                 " module-level (issue #223) and must not ship in a minimal build"
+            )
+        # Issue #253: kernel-only images carry no module libraries (jinja2/WeasyPrint)
+        # and no system packages: third-party pins and apt installs are selected-only.
+        for label, text in (
+            ("backend third-party requirements", thirdparty_text),
+            ("Dockerfile.backend", backend_text),
+        ):
+            for pattern, hint in (
+                (r"(?i)jinja2", "jinja2 is a printing-module library (issue #253)"),
+                (r"(?i)weasyprint", "WeasyPrint is a printing-module library (issue #253)"),
+                (r"(?i)segno|python-barcode", "barcode helpers are printing-module libraries"),
+                (r"(?i)openpyxl", "openpyxl is module-level (issue #223)"),
+                (r"(?i)sqlglot", "sqlglot is module-level (reporting)"),
+            ):
+                if re.search(pattern, text):
+                    failures.append(f"{label} mentions {hint} in a minimal build")
+                    break
+        if re.search(r"(?i)libpango|apt-get install", backend_text):
+            failures.append(
+                "Dockerfile.backend installs system libraries in a minimal build:"
+                " system packages ship for selected modules only (issue #253)"
+            )
+        if thirdparty_text.strip():
+            failures.append(
+                "backend third-party requirements are non-empty in a minimal build:"
+                " kernel-only images carry no module libraries (issue #253)"
             )
     elif req_text:
         for forbidden in forbidden_mods:

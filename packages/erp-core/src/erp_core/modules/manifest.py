@@ -82,11 +82,16 @@ class AvailableWhen:
 
     ``config`` names a deployment setting (an environment variable such as
     ``S3_ENDPOINT_URL``) that must be non-empty; ``setting`` names a tenant
-    setting that must be truthy. Providers with richer needs register a
-    Python check callable alongside these (see ``features.py``).
+    setting that must be truthy; ``python_import`` names a Python module
+    that must be importable (issue #253: e.g. ``weasyprint``, which needs
+    the Pango system library — a bare-metal install without it degrades
+    instead of failing); ``system_library`` names a shared library that
+    must be present (checked via ``ctypes.util.find_library``).
+    Providers with richer needs register a Python check callable alongside
+    these (see ``features.py``).
     """
 
-    kind: Literal["config", "setting"]
+    kind: Literal["config", "setting", "python_import", "system_library"]
     name: str
 
 
@@ -140,6 +145,11 @@ class ModuleManifest:
     provides_features: tuple[str, ...] = ()
     uses: tuple[FeatureUse, ...] = ()
     available_when: tuple[AvailableWhen, ...] = ()
+    #: Debian/Ubuntu system packages the module needs (issue #253).
+    #: Parsed from ``system_dependencies: {debian: [...]}``; installed by
+    #: ``erp build`` for selected modules only, validated (not installed)
+    #: by runtime installs. Empty when the module needs no system library.
+    system_dependencies: tuple[str, ...] = ()
     trust: Trust | None = None
     navigation: tuple[NavigationEntry, ...] = ()
     #: Languages with complete module catalogs beyond English (issue 254).
@@ -300,6 +310,7 @@ def _manifest_from_dict(data: dict[str, object], source: Path) -> ModuleManifest
         provides_features=_provides_features(provides.get("features"), source),
         uses=_feature_uses(data.get("uses"), source),
         available_when=_available_when(data.get("available_when"), source),
+        system_dependencies=_system_dependencies(data.get("system_dependencies"), source),
         trust=_trust(data.get("trust"), source),
         navigation=_navigation(data.get("navigation"), source),
         api_prefix=_api_prefix(data.get("api_prefix"), source),
@@ -353,25 +364,71 @@ def _feature_uses(value: object, source: Path) -> tuple[FeatureUse, ...]:
 
 
 def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
-    """Parse ``available_when:``: ``[{config: NAME} | {setting: NAME}]`` (§9.12)."""
+    """Parse ``available_when:`` (issue #253 adds ``python_import``/``system_library``)."""
     if value is None:
         return ()
     if not isinstance(value, list):
         raise ManifestError(f"Manifest {source}: 'available_when' must be a list of entries.")
     checks: list[AvailableWhen] = []
+    allowed = ("config", "setting", "python_import", "system_library")
     for index, raw in enumerate(value):
         where = f"Manifest {source}: 'available_when[{index}]'"
-        if not isinstance(raw, dict) or set(raw) not in ({"config"}, {"setting"}):
+        if not isinstance(raw, dict) or set(raw) not in (
+            {"config"},
+            {"setting"},
+            {"python_import"},
+            {"system_library"},
+        ):
             raise ManifestError(
-                f"{where} must be exactly one of '{{config: NAME}}' or "
-                f"'{{setting: NAME}}', got {raw!r}."
+                f"{where} must be exactly one of '{{config: NAME}}', "
+                f"'{{setting: NAME}}', '{{python_import: MODULE}}' or "
+                f"'{{system_library: LIB}}', got {raw!r}."
             )
         kind, name = next(iter(raw.items()))
-        assert kind in ("config", "setting")
+        assert kind in allowed
         if not isinstance(name, str) or not name:
             raise ManifestError(f"{where} '{kind}' must be a non-empty string.")
         checks.append(AvailableWhen(kind=kind, name=name))
     return tuple(checks)
+
+
+def _system_dependencies(value: object, source: Path) -> tuple[str, ...]:
+    """Parse ``system_dependencies: {debian: [...]}`` (issue #253)."""
+    if value is None:
+        return ()
+    if not isinstance(value, dict):
+        raise ManifestError(
+            f"Manifest {source}: 'system_dependencies' must be a mapping like "
+            f"'{{debian: [libpango-1.0-0]}}', got {value!r}."
+        )
+    for key in value:
+        if key != "debian":
+            raise ManifestError(
+                f"Manifest {source}: 'system_dependencies' only supports the "
+                f"'debian' key (got {key!r}); other distros are future work."
+            )
+    raw = value.get("debian", [])
+    if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
+        raise ManifestError(
+            f"Manifest {source}: 'system_dependencies.debian' must be a list of "
+            f"non-empty package names."
+        )
+    # Debian package names are lowercase alphanumerics plus + - . : _ ~.
+    import re as _re
+
+    pattern = _re.compile(r"^[a-z0-9][a-z0-9+\-.~:]*$")
+    for item in raw:
+        assert isinstance(item, str)
+        if not pattern.match(item):
+            raise ManifestError(
+                f"Manifest {source}: 'system_dependencies.debian' has an invalid "
+                f"Debian package name {item!r}."
+            )
+    seen: dict[str, None] = {}
+    for item in raw:
+        assert isinstance(item, str)
+        seen.setdefault(item)
+    return tuple(seen)
 
 
 def _i18n_languages(value: object, source: Path) -> tuple[str, ...]:

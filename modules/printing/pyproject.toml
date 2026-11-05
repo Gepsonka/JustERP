@@ -4,13 +4,18 @@ version = "0.1.0"
 description = "JustERP print formats module: sandboxed Jinja templates rendered to PDF in the worker"
 requires-python = ">=3.12"
 # Runtime dependencies: the module backend runs inside the platform
-# virtualenv, and these are plain PyPI packages (unlike workspace
-# packages, `uv pip install <module path>` resolves them from an index
-# during image builds). `segno` (BSD-3-Clause) encodes real QR Model 2
-# codes and `python-barcode` (MIT) real Code 128 barcodes for the
-# sandboxed `qrcode`/`barcode` template filters. Jinja2 itself comes
-# from the platform packages (`apps/api`, `apps/worker` depend on it).
-dependencies = ["segno>=1.6", "python-barcode>=0.15"]
+# virtualenv, but every third-party library it imports lives here
+# (ARCHITECTURE.md §9.11, issue #253): the platform never carries a
+# module's libraries. `jinja2` (BSD-3-Clause) renders the sandboxed
+# templates, `segno` (BSD-3-Clause) encodes real QR Model 2 codes and
+# `python-barcode` (MIT) real Code 128 barcodes for the sandboxed
+# `qrcode`/`barcode` template filters, and `weasyprint` (BSD-3-Clause)
+# typesets HTML to PDF (it needs the Pango system library, declared in
+# `module.yaml` `system_dependencies`, so Pango-less machines degrade to
+# `PRINTING_PDF_BACKEND=test-double` instead of failing). Workspace
+# packages (`erp-core` and friends) are provided by the platform and are
+# never listed here.
+dependencies = ["jinja2>=3.1", "segno>=1.6", "python-barcode>=0.15", "weasyprint>=62"]
 
 # Test-only: `zxing-cpp` (Apache-2.0) decodes rendered SVGs back in the
 # round-trip tests; production code never imports it.

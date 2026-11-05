@@ -572,6 +572,8 @@ jobs:
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
       - run: uv run python tools/license-check/check_licenses.py
+      - name: platform packages must not depend on module-only libraries
+        run: python3 tools/ci/check_platform_deps.py --root .
 
   security:
     if: inputs.licenses

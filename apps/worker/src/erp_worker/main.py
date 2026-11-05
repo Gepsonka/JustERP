@@ -47,6 +47,14 @@ async def run() -> None:
     and event handlers with retries, and the scheduler fans out
     ``@scheduled`` ticks — all until SIGTERM/SIGINT.
     """
+    # Issue #253: runtime-installed module libs (<store>/*/lib) join sys.path
+    # before discovery so a rolling reload picks them up without a rebuild.
+    try:
+        from erp_core.modules.runtime import ensure_module_store_on_sys_path
+
+        ensure_module_store_on_sys_path()
+    except Exception:
+        pass
     discovered = discover_modules()
     entries = {
         name: ModuleEntry(

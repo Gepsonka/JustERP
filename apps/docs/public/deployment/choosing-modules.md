@@ -23,6 +23,14 @@ OpenAPI, and sample data. (Docker builder stages still see the full
 workspace so `uv`/`pnpm` can verify their lockfiles, but the builder is
 discarded: the runtime stage copies exactly the selected modules.)
 
+The same strict absence applies to dependencies (issue #253): a module's
+third-party Python requirements (`pyproject.toml` `dependencies`) and
+Debian system libraries (`module.yaml` `system_dependencies`) install for
+the selected modules only. A kernel-only image has no `jinja2` or WeasyPrint
+beyond the kernel's own needs; selecting `printing` adds exactly its pins
+(recorded in `justerp.lock`) plus `libpango` via `apt-get install`. The
+license check covers every locked requirement.
+
 ## Named distributions
 
 ```yaml

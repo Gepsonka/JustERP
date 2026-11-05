@@ -194,6 +194,29 @@ def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
     assert any("openpyxl" in failure for failure in failures)
 
 
+def test_jinja_in_minimal_thirdparty_is_reported(tmp_path: Path) -> None:
+    """jinja2/WeasyPrint are printing-module libraries (issue #253)."""
+    build = _clean_build(tmp_path)
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "jinja2==3.1.6\n    --hash=sha256:aaa\n", encoding="utf-8"
+    )
+    failures = check.check_build(build)
+    assert any("jinja2" in failure for failure in failures)
+
+
+def test_apt_install_in_minimal_is_reported(tmp_path: Path) -> None:
+    """System libraries ship for selected modules only (issue #253)."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "RUN apt-get update && apt-get install -y --no-install-recommends libpango-1.0-0\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("system" in failure.lower() and "minimal" in failure for failure in failures)
+
+
 # ---------------------------------------------------------------------------
 # Generic repo-derived loop (issue #221): any module, any dimension
 # ---------------------------------------------------------------------------

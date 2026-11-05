@@ -140,6 +140,13 @@ is the whole mechanism.
 - PDF rendering needs file storage configured by the operator; when it
   is missing, printing reports itself unavailable instead of queueing
   jobs that can never finish.
+- PDF typesetting needs the Pango system library plus the `weasyprint`
+  Python package (issue #253): `erp build` installs both for selected
+  modules only (`system_dependencies: {debian: [libpango-...]}` plus the
+  pinned `weasyprint` requirement). A machine without Pango degrades
+  `printing.render` to unavailable with a clear reason (the API answers
+  `503` naming the missing library) instead of failing; set
+  `PRINTING_PDF_BACKEND=test-double` for development without Pango.
 - Every render runs in a killable child process with CPU, memory, and
   output caps (10 s wall clock, 1 MiB output). A runaway template is
   killed and reported — it cannot slow the API or the worker.

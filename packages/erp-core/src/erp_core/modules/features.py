@@ -415,6 +415,55 @@ async def resolve_feature_status(
                         ),
                     ),
                 )
+        elif check.kind == "python_import":
+            # Issue #253: a missing Python import (e.g. weasyprint without
+            # Pango) degrades instead of failing, with an actionable reason.
+            try:
+                import importlib.util as _importlib_util
+
+                found = _importlib_util.find_spec(check.name) is not None
+            except Exception:
+                found = False
+            if not found:
+                return _store(
+                    cache_key,
+                    enabled is None,
+                    FeatureStatus(
+                        feature=feature,
+                        available=False,
+                        provider=record.module,
+                        reason=(
+                            f"feature {feature!r} needs Python package "
+                            f"{check.name!r} to be installed (a system library "
+                            f"it needs, e.g. Pango, may be missing; rebuild "
+                            f"the image with the module included or set "
+                            f"PRINTING_PDF_BACKEND=test-double for development)"
+                        ),
+                    ),
+                )
+        elif check.kind == "system_library":
+            try:
+                import ctypes.util as _ctypes_util
+
+                found_lib = _ctypes_util.find_library(check.name) is not None
+            except Exception:
+                found_lib = False
+            if not found_lib:
+                return _store(
+                    cache_key,
+                    enabled is None,
+                    FeatureStatus(
+                        feature=feature,
+                        available=False,
+                        provider=record.module,
+                        reason=(
+                            f"feature {feature!r} needs system library "
+                            f"{check.name!r} to be installed (rebuild the "
+                            f"image with the module included; system "
+                            f"libraries cannot be installed at runtime)"
+                        ),
+                    ),
+                )
         else:
             value: Any = None
             if settings_reader is not None:

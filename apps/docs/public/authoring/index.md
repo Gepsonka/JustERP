@@ -367,8 +367,12 @@ name = "justerp-module-quality"
 version = "0.1.0"
 description = "JustERP quality module: inspection tracking"
 requires-python = ">=3.12"
-# No runtime dependencies: a module backend runs inside the platform
-# virtualenv, and image builds cannot resolve workspace packages from an index.
+# Third-party libraries your backend imports live here (issue #253).
+# Workspace packages (`erp-core` and friends) are provided by the platform
+# and are never listed. `erp build` installs each selected module's
+# requirements into the backend image, pinned against the platform lock
+# (no drift, none of an unselected module's); the lock records them and the
+# license check covers them.
 dependencies = []
 
 [project.entry-points."erp.modules"]

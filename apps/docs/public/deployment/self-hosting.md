@@ -83,6 +83,36 @@ the lock. The build generates, under the out directory:
   list, modules enabled for new tenants, remote modules, and the Supabase
   connection).
 
+## Module Python and system dependencies
+
+Third-party Python libraries live in each module's own `pyproject.toml`
+(issue #253): `erp build` installs each selected module's requirements
+into the backend image, pinned against the platform lock (no drift), and
+none of an unselected module's. A kernel-only (`minimal`) image therefore
+carries no `jinja2` or WeasyPrint beyond the kernel's own needs; adding
+`printing` adds exactly its `jinja2`, `segno`, `python-barcode` and
+`weasyprint` pins (recorded in `justerp.lock`, covered by the license
+check).
+
+System libraries work the same way at build time. A module declares them
+in `module.yaml`:
+
+```yaml
+system_dependencies:
+  debian: [libpango-1.0-0, libpangoft2-1.0-0]
+```
+
+The generated `Dockerfile.backend` installs these apt packages for the
+selected modules only (`apt-get install` appears only when a selected
+module needs it). The printing module needs Pango to typeset PDFs: a
+built image with printing renders, while a bare-metal checkout without
+Pango (or without the `weasyprint` package) degrades `printing.render`
+to unavailable with a clear reason instead of failing — set
+`PRINTING_PDF_BACKEND=test-double` for development, or install Pango and
+rebuild. Runtime installs cannot add system libraries (see
+[Operating through the platform API](platform-api.md)): they validate and
+refuse with the missing package names when they are absent.
+
 ## Configuration
 
 All services are configured with environment variables; deployments
