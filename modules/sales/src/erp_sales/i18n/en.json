@@ -1,0 +1,27 @@
+{
+  "_meta": {
+    "language": "en",
+    "source": "en",
+    "provenance": "Source language: authored with the module, reviewed in pull requests.",
+    "completeness": "complete",
+    "namespace": "sales",
+    "cldr": "47"
+  },
+  "sales.order.create_action": "Create Sales Order",
+  "sales.order.create_failed": "Could not create the sales order.",
+  "sales.delivery.create_action": "Create Delivery Note",
+  "sales.delivery.dialog_title": "Create delivery note",
+  "sales.delivery.dialog_description": "Ship the undelivered quantities of this sales order.",
+  "sales.delivery.warehouse": "Warehouse",
+  "sales.delivery.mode_all": "Deliver all remaining quantities",
+  "sales.delivery.mode_partial": "Choose lines and quantities",
+  "sales.delivery.lines": "Lines",
+  "sales.delivery.quantity": "Quantity",
+  "sales.delivery.include": "Include",
+  "sales.delivery.cancel": "Cancel",
+  "sales.delivery.create": "Create delivery note",
+  "sales.delivery.load_failed": "Could not load warehouses.",
+  "sales.delivery.no_warehouse": "Choose a warehouse.",
+  "sales.delivery.no_lines": "Include at least one line.",
+  "sales.delivery.create_failed": "Could not create the delivery note."
+}
