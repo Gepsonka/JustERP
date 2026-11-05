@@ -14,6 +14,75 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from erp_core.filters import FilterField
+from erp_core.store import TableStore
+
+_RUN_FIELDS: dict[str, FilterField] = {
+    "id": FilterField(name="id", column="id", fieldtype="uuid"),
+    "requested_by": FilterField(name="requested_by", column="requested_by", fieldtype="uuid"),
+    "status": FilterField(name="status", column="status"),
+    "created_at": FilterField(name="created_at", column="created_at", fieldtype="datetime"),
+}
+
+_LOG_FIELDS: dict[str, FilterField] = {
+    "id": FilterField(name="id", column="id", fieldtype="uuid"),
+    "run_id": FilterField(name="run_id", column="run_id", fieldtype="uuid"),
+    "entity_key": FilterField(name="entity_key", column="entity_key"),
+    "created_at": FilterField(name="created_at", column="created_at", fieldtype="datetime"),
+}
+
+
+def _run_store(connection: Any, tenant_id: UUID) -> TableStore:
+    """Tenant-scoped store for ``compliance.anonymization_run`` (no hand SQL)."""
+    return TableStore(
+        connection,
+        "compliance.anonymization_run",
+        tenant_id=tenant_id,
+        fields=_RUN_FIELDS,
+    )
+
+
+def _log_store(connection: Any, tenant_id: UUID) -> TableStore:
+    """Tenant-scoped store for ``compliance.anonymization_log`` (no hand SQL)."""
+    return TableStore(
+        connection,
+        "compliance.anonymization_log",
+        tenant_id=tenant_id,
+        fields=_LOG_FIELDS,
+    )
+
+
+_EXPORT_FIELDS: dict[str, FilterField] = {
+    "id": FilterField(name="id", column="id", fieldtype="uuid"),
+    "requested_by": FilterField(name="requested_by", column="requested_by", fieldtype="uuid"),
+    "status": FilterField(name="status", column="status"),
+    "created_at": FilterField(name="created_at", column="created_at", fieldtype="datetime"),
+}
+
+
+def _export_store(connection: Any, tenant_id: UUID) -> TableStore:
+    """Tenant-scoped store for ``compliance.export_job`` (no hand SQL)."""
+    return TableStore(
+        connection,
+        "compliance.export_job",
+        tenant_id=tenant_id,
+        fields=_EXPORT_FIELDS,
+    )
+
+
+def _as_export_row(row: Any) -> dict[str, Any]:
+    """Shape a ``SELECT *`` export row like ``_EXPORT_COLUMNS`` (no blob fetch)."""
+    data = dict(row)
+    blob = data.pop("result_data", None)
+    if blob is None:
+        data["result_bytes"] = None
+    elif isinstance(blob, (bytes, bytearray, memoryview)):
+        data["result_bytes"] = len(bytes(blob))
+    else:
+        data["result_bytes"] = None
+    return data
+
+
 __all__ = [
     "ExportJobNotFound",
     "RunNotFound",
@@ -117,30 +186,24 @@ async def create_export_job(
     max_downloads: int | None = None,
 ) -> dict[str, Any]:
     """Insert an export job row; return the rendered job."""
-    row = await connection.fetchrow(
-        "INSERT INTO compliance.export_job"
-        " (tenant_id, kind, requested_by, params, expires_at, max_downloads)"
-        f" VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING {_EXPORT_COLUMNS}",
-        tenant_id,
-        kind,
-        requested_by,
-        json.dumps(params),
-        expires_at,
-        max_downloads,
+    row = await _export_store(connection, tenant_id).insert(
+        {
+            "kind": kind,
+            "requested_by": requested_by,
+            "params": params,
+            "expires_at": expires_at,
+            "max_downloads": max_downloads,
+        }
     )
-    return _render(row)
+    return _render(_as_export_row(row))
 
 
 async def get_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any]:
     """Fetch one export job or raise :class:`ExportJobNotFound`."""
-    row = await connection.fetchrow(
-        f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job WHERE id = $1 AND tenant_id = $2",
-        job_id,
-        tenant_id,
-    )
+    row = await _export_store(connection, tenant_id).find_by_id(job_id)
     if row is None:
         raise ExportJobNotFound(str(job_id))
-    return _render(row)
+    return _render(_as_export_row(row))
 
 
 async def list_exports(
@@ -152,25 +215,14 @@ async def list_exports(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Newest-first export jobs (requester-only unless asked otherwise)."""
-    if requested_by is None:
-        rows = await connection.fetch(
-            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-            " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-            tenant_id,
-            limit,
-            offset,
-        )
-    else:
-        rows = await connection.fetch(
-            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-            " WHERE tenant_id = $1 AND requested_by = $2"
-            " ORDER BY created_at DESC LIMIT $3 OFFSET $4",
-            tenant_id,
-            requested_by,
-            limit,
-            offset,
-        )
-    return [_render(row) for row in rows]
+    store = _export_store(connection, tenant_id)
+    where = (
+        {"field": "requested_by", "op": "=", "value": str(requested_by)}
+        if requested_by is not None
+        else None
+    )
+    rows = await store.find_many(where, order_by=["created_at DESC"], limit=limit, offset=offset)
+    return [_render(_as_export_row(row)) for row in rows]
 
 
 async def start_export(
@@ -374,25 +426,19 @@ async def create_run(
     expires_at: datetime,
 ) -> dict[str, Any]:
     """Stage an anonymization run (status ``preview`` until executed)."""
-    row = await connection.fetchrow(
-        "INSERT INTO compliance.anonymization_run"
-        " (tenant_id, requested_by, scope, expires_at)"
-        f" VALUES ($1, $2, $3::jsonb, $4) RETURNING {_RUN_COLUMNS}",
-        tenant_id,
-        requested_by,
-        json.dumps(scope),
-        expires_at,
+    row = await _run_store(connection, tenant_id).insert(
+        {
+            "requested_by": requested_by,
+            "scope": scope,
+            "expires_at": expires_at,
+        }
     )
     return _render(row)
 
 
 async def get_run(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
     """Fetch one run or raise :class:`RunNotFound`."""
-    row = await connection.fetchrow(
-        f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run WHERE id = $1 AND tenant_id = $2",
-        run_id,
-        tenant_id,
-    )
+    row = await _run_store(connection, tenant_id).find_by_id(run_id)
     if row is None:
         raise RunNotFound(str(run_id))
     return _render(row)
@@ -407,24 +453,13 @@ async def list_runs(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Newest-first anonymization runs (requester-only unless asked otherwise)."""
-    if requested_by is None:
-        rows = await connection.fetch(
-            f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
-            " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-            tenant_id,
-            limit,
-            offset,
-        )
-    else:
-        rows = await connection.fetch(
-            f"SELECT {_RUN_COLUMNS} FROM compliance.anonymization_run"
-            " WHERE tenant_id = $1 AND requested_by = $2"
-            " ORDER BY created_at DESC LIMIT $3 OFFSET $4",
-            tenant_id,
-            requested_by,
-            limit,
-            offset,
-        )
+    store = _run_store(connection, tenant_id)
+    where = (
+        {"field": "requested_by", "op": "=", "value": str(requested_by)}
+        if requested_by is not None
+        else None
+    )
+    rows = await store.find_many(where, order_by=["created_at DESC"], limit=limit, offset=offset)
     return [_render(row) for row in rows]
 
 
@@ -536,19 +571,16 @@ async def log_execution(
     fields: list[str],
 ) -> None:
     """Append one audit row per anonymized entity (field NAMES, never values)."""
-    await connection.execute(
-        "INSERT INTO compliance.anonymization_log"
-        " (tenant_id, run_id, requested_by, scope, entity_key, document_id,"
-        "  rows_affected, fields)"
-        " VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8::text[])",
-        tenant_id,
-        run_id,
-        requested_by,
-        json.dumps(scope),
-        entity_key,
-        document_id,
-        rows_affected,
-        sorted(set(fields)),
+    await _log_store(connection, tenant_id).insert(
+        {
+            "run_id": run_id,
+            "requested_by": requested_by,
+            "scope": scope,
+            "entity_key": entity_key,
+            "document_id": document_id,
+            "rows_affected": rows_affected,
+            "fields": sorted(set(fields)),
+        }
     )
 
 
@@ -556,12 +588,8 @@ async def list_log(
     connection: Any, *, tenant_id: UUID, limit: int = 100, offset: int = 0
 ) -> list[dict[str, Any]]:
     """Newest-first anonymization audit entries for the tenant (bounded page)."""
-    rows = await connection.fetch(
-        f"SELECT {_LOG_COLUMNS} FROM compliance.anonymization_log"
-        " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-        tenant_id,
-        limit,
-        offset,
+    rows = await _log_store(connection, tenant_id).find_many(
+        order_by=["created_at DESC"], limit=limit, offset=offset
     )
     rendered = [_render(row) for row in rows]
     for entry in rendered:

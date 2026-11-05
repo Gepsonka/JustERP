@@ -91,23 +91,50 @@ def test_controller_owns_the_totals_computation() -> None:
     assert totals.grand_total == Decimal("16.50")
 
 
-class _StubConnection:
-    """Minimal asyncpg stand-in: canned rows for the price lookup."""
+class _StubStore:
+    """Minimal EntityStore stand-in: filters in-memory rows via the filter DSL."""
 
-    def __init__(self, rows: list[dict[str, Any]]) -> None:
+    def __init__(self, rows: list[dict[str, Any]], tenant_id: Any) -> None:
         self._rows = rows
+        self._tenant_id = tenant_id
+        self.calls: list[tuple[Any, Any]] = []
 
-    async def fetchrow(self, _query: str, *args: Any) -> dict[str, Any] | None:
-        tenant_id, item, currency, on_date = args[0], args[1], args[2], args[3]
+    async def find_one(
+        self, where: Any = None, *, order_by: Any = None, include_deleted: bool = False
+    ) -> dict[str, Any] | None:
+        assert not include_deleted
+        self.calls.append((where, order_by))
+        # The store is tenant-bound: rows of other tenants never match,
+        # and the caller never passes tenant_id in the filter.
+        assert where is not None and "tenant_id" not in str(where)
+        clauses = where.get("and", []) if isinstance(where, dict) else []
+        item: Any = None
+        currency: Any = None
+        on_date: Any = None
+        for leaf in clauses:
+            if not isinstance(leaf, dict):
+                continue
+            if leaf.get("field") == "item":
+                item = leaf.get("value")
+            elif leaf.get("field") == "currency_code":
+                currency = leaf.get("value")
+            elif leaf.get("or"):
+                for branch in leaf["or"]:
+                    if isinstance(branch, dict) and branch.get("op") in ("<=", ">="):
+                        on_date = branch.get("value")
+        assert item is not None and currency is not None and on_date is not None
+        assert order_by == ["valid_from DESC NULLS LAST", "id DESC"]
+        probe = date.fromisoformat(str(on_date)) if isinstance(on_date, str) else on_date
         candidates = [
             row
             for row in self._rows
-            if row["tenant_id"] == tenant_id
-            and row["item"] == item
+            if row["tenant_id"] == self._tenant_id
+            and str(row["item"]) == str(item)
             and row["currency_code"] == currency
-            and (row["valid_from"] is None or row["valid_from"] <= on_date)
-            and (row["valid_until"] is None or row["valid_until"] >= on_date)
+            and (row["valid_from"] is None or row["valid_from"] <= probe)
+            and (row["valid_until"] is None or row["valid_until"] >= probe)
         ]
+        # ORDER BY valid_from DESC NULLS LAST, id DESC: nulls sort last.
         candidates.sort(
             key=lambda row: (row["valid_from"] is not None, row["valid_from"] or date.min),
             reverse=True,
@@ -115,30 +142,43 @@ class _StubConnection:
         return dict(candidates[0]) if candidates else None
 
 
-async def test_default_pricing_picks_latest_covering_row() -> None:
+async def test_default_pricing_picks_latest_covering_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import erp_sales.pricing as pricing_module
+
     tenant_id = uuid4()
     item = uuid4()
     service = DefaultPricingService()
-    connection = _StubConnection(
-        [
-            {
-                "tenant_id": tenant_id,
-                "item": item,
-                "currency_code": "USD",
-                "price": Decimal("10"),
-                "valid_from": None,
-                "valid_until": None,
-            },
-            {
-                "tenant_id": tenant_id,
-                "item": item,
-                "currency_code": "USD",
-                "price": Decimal("12"),
-                "valid_from": date(2026, 1, 1),
-                "valid_until": None,
-            },
-        ]
-    )
+    rows = [
+        {
+            "tenant_id": tenant_id,
+            "item": item,
+            "currency_code": "USD",
+            "price": Decimal("10"),
+            "valid_from": None,
+            "valid_until": None,
+        },
+        {
+            "tenant_id": tenant_id,
+            "item": item,
+            "currency_code": "USD",
+            "price": Decimal("12"),
+            "valid_from": date(2026, 1, 1),
+            "valid_until": None,
+        },
+    ]
+    stores: list[_StubStore] = []
+
+    async def fake_for_entity(connection: Any, entity_key: str, *, tenant_id: Any) -> Any:
+        assert entity_key == "sales.ItemPrice"
+        assert tenant_id == rows[0]["tenant_id"]
+        store = _StubStore(rows, tenant_id)
+        stores.append(store)
+        return store
+
+    monkeypatch.setattr(pricing_module.EntityStore, "for_entity", fake_for_entity)
+    connection = object()
     assert await service.price_for(
         connection,  # type: ignore[arg-type]
         tenant_id,

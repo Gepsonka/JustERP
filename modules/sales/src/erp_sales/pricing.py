@@ -19,6 +19,7 @@ from typing import Final
 from uuid import UUID
 
 import asyncpg
+from erp_core.store import EntityStore
 
 __all__ = ["PRICING_SERVICE", "DefaultPricingService", "lookup_item_price"]
 
@@ -40,17 +41,27 @@ async def lookup_item_price(
     forever / no end. Returns ``None`` when no row covers the date — the
     caller (rate defaulting) then refuses the line instead of guessing.
     """
-    row = await connection.fetchrow(
-        "SELECT price FROM sales.item_price"
-        " WHERE tenant_id = $1 AND item = $2 AND currency_code = $3"
-        " AND (valid_from IS NULL OR valid_from <= $4)"
-        " AND (valid_until IS NULL OR valid_until >= $4)"
-        " AND deleted_at IS NULL"
-        " ORDER BY valid_from DESC NULLS LAST, id DESC LIMIT 1",
-        tenant_id,
-        item,
-        currency,
-        on_date,
+    store = await EntityStore.for_entity(connection, "sales.ItemPrice", tenant_id=tenant_id)
+    row = await store.find_one(
+        {
+            "and": [
+                {"field": "item", "op": "=", "value": str(item)},
+                {"field": "currency_code", "op": "=", "value": currency},
+                {
+                    "or": [
+                        {"field": "valid_from", "op": "is_null"},
+                        {"field": "valid_from", "op": "<=", "value": on_date.isoformat()},
+                    ]
+                },
+                {
+                    "or": [
+                        {"field": "valid_until", "op": "is_null"},
+                        {"field": "valid_until", "op": ">=", "value": on_date.isoformat()},
+                    ]
+                },
+            ]
+        },
+        order_by=["valid_from DESC NULLS LAST", "id DESC"],
     )
     if row is None:
         return None
