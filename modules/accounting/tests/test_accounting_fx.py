@@ -14,7 +14,7 @@ from typing import Any
 import asyncpg
 import pytest
 from erp_accounting.rules import currency_places
-from test_accounting_helpers import ADMIN_DSN, app_for, create_doc, submit_entry
+from test_accounting_helpers import app_for, create_doc, submit_entry
 
 pytestmark = pytest.mark.db
 
@@ -119,11 +119,20 @@ async def test_jpy_and_kwd_legs_post_against_base_scale(
 
 
 async def test_currency_places_lookup(fx_tenant: dict[str, Any]) -> None:
+    import os
+
+    from erp_core.db import engine_transaction_for_job
+
     tenant_id = fx_tenant["tenant_id"]
-    admin = await asyncpg.connect(ADMIN_DSN)
+    engine_dsn = os.environ.get(
+        "ENGINE_DATABASE_URL",
+        "postgresql://erp_engine:postgres@127.0.0.1:54322/postgres",
+    )
+    pool = await asyncpg.create_pool(engine_dsn, min_size=1, max_size=2, statement_cache_size=0)
     try:
-        assert (await currency_places(admin, tenant_id=tenant_id, code="JPY")) == 0
-        assert (await currency_places(admin, tenant_id=tenant_id, code="KWD")) == 3
-        assert (await currency_places(admin, tenant_id=tenant_id, code="XXQ")) is None
+        async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:
+            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="JPY")) == 0
+            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="KWD")) == 3
+            assert (await currency_places(tx.connection, tenant_id=tenant_id, code="XXQ")) is None
     finally:
-        await admin.close()
+        await pool.close()

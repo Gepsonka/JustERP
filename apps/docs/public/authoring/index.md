@@ -536,6 +536,107 @@ This mirrors `modules/crm/src/erp_crm/api.py`, the reference router.
 (403); the tenant comes from the authenticated session, never from the
 request body.
 
+### Tenant-scoped data access without hand SQL (`EntityStore`)
+
+Custom logic — price lookups, posting rules, compliance helpers — used to
+repeat the same tenant and soft-delete scoping by hand. Use
+`erp_core.store.EntityStore` instead: it is bound to the compiled entity
+metadata, so `WHERE` reuses the filter compiler and every query adds
+`tenant_id` plus `deleted_at` filtering, UUID/Decimal coercion, and the
+`version` optimistic-locking column automatically. It is not an ORM:
+permissions, hooks, validation and naming stay in the generic API, and
+genuinely complex SQL (reporting builders, ledger aggregations with joins)
+stays raw.
+
+Before (hand SQL, easy to forget a predicate):
+
+```python
+row = await connection.fetchrow(
+    "SELECT price FROM sales.item_price"
+    " WHERE tenant_id = $1 AND item = $2 AND currency_code = $3"
+    " AND (valid_from IS NULL OR valid_from <= $4)"
+    " AND (valid_until IS NULL OR valid_until >= $4)"
+    " AND deleted_at IS NULL"
+    " ORDER BY valid_from DESC NULLS LAST, id DESC LIMIT 1",
+    tenant_id,
+    item,
+    currency,
+    on_date,
+)
+price = Decimal(str(row["price"])) if row else None
+```
+
+After (no SQL, no `tenant_id`/`deleted_at` in the call):
+
+```python
+from erp_core.store import EntityStore
+
+store = await EntityStore.for_entity(connection, "sales.ItemPrice", tenant_id=tenant_id)
+row = await store.find_one(
+    {
+        "and": [
+            {"field": "item", "op": "=", "value": str(item)},
+            {"field": "currency_code", "op": "=", "value": currency},
+            {
+                "or": [
+                    {"field": "valid_from", "op": "is_null"},
+                    {"field": "valid_from", "op": "<=", "value": on_date.isoformat()},
+                ]
+            },
+            {
+                "or": [
+                    {"field": "valid_until", "op": "is_null"},
+                    {"field": "valid_until", "op": ">=", "value": on_date.isoformat()},
+                ]
+            },
+        ]
+    },
+    order_by=["valid_from DESC NULLS LAST", "id DESC"],
+)
+price = row["price"] if row is not None else None  # already a Decimal
+```
+
+Reads and writes share the same shape:
+
+```python
+# One live row by id (foreign or soft-deleted ids read as None).
+account = await store.find_by_id(account_id)
+
+# Paged list in an explicit order (custom JSONB fields never sort).
+rows = await store.find_many(
+    {"field": "is_closed", "op": "=", "value": True},
+    order_by=["-modified_at"],
+    limit=50,
+    offset=0,
+)
+
+# Patch with optimistic locking (409 on a stale version, 404 when missing).
+updated = await store.update(row_id, {"title": "new"}, expected_version=row["version"])
+
+# Soft-delete (sets deleted_at, bumps version; 404 for foreign ids).
+await store.soft_delete(row_id)
+```
+
+Rules for the store:
+
+- The connection must already be tenant-scoped (`app.tenant_id` set by the
+  request or job transaction); RLS still applies, the store adds the
+  manual predicate as defense in depth, like the SQL it replaces.
+- `where` is the same filter DSL as the generic list endpoint
+  (`erp_core.filters`); unknown fields are a 400, values bind as
+  parameters, tree operators stay tenant-scoped.
+- `order_by` takes `"field"`, `"-field"` or `"field ASC|DESC
+[NULLS FIRST|LAST]"` entries; several entries order by several keys.
+- `insert` takes business columns plus custom fields only (`name` is
+  required for non-child entities; allocate one with
+  `erp_core.naming.allocate_name` first). Child rows need `parent_id` /
+  `parent_field`. Engine columns (`tenant_id`, `version`, timestamps,
+  `deleted_at`, `docstatus`) are never accepted.
+- Plain module tables that are not metadata entities (no `meta.entity`
+  row, e.g. `compliance.export_job`) use `TableStore` in the same module
+  for the same tenant scoping without the entity parts; anything with a
+  join, a CTE or a computed column stays raw SQL.
+
 ## 8. The frontend (optional but recommended)
 
 The metadata renderer already covers CRUD. Add a frontend package when you

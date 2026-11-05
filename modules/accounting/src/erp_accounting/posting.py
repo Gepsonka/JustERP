@@ -24,6 +24,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import LedgerEntry, LedgerReversal, post_entries, reverse_entries
+from erp_core.store import EntityStore
 
 from erp_accounting import rules
 
@@ -70,12 +71,8 @@ async def _entry_row(
     connection: asyncpg.Connection, *, tenant_id: UUID, entry_id: UUID
 ) -> dict[str, Any]:
     """Load the Journal Entry row tenant-scoped (404 for foreign rows)."""
-    row = await connection.fetchrow(
-        "SELECT id, posting_date, docstatus, is_closing_entry"
-        " FROM accounting.journal_entry WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        entry_id,
-        tenant_id,
-    )
+    store = await EntityStore.for_entity(connection, JOURNAL_ENTRY, tenant_id=tenant_id)
+    row = await store.find_by_id(entry_id)
     if row is None:
         raise errors.NotFound(f"Unknown {JOURNAL_ENTRY} document {entry_id}")
     return dict(row)
@@ -85,14 +82,15 @@ async def _line_rows(
     connection: asyncpg.Connection, *, tenant_id: UUID, entry_id: UUID
 ) -> list[dict[str, Any]]:
     """Load the entry's lines in posting order."""
-    rows = await connection.fetch(
-        "SELECT account, debit, credit, transaction_currency, transaction_amount,"
-        " exchange_rate, party_type, party, remarks"
-        " FROM accounting.journal_entry_line"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
-        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
-        tenant_id,
-        entry_id,
+    store = await EntityStore.for_entity(connection, JOURNAL_ENTRY_LINE, tenant_id=tenant_id)
+    rows = await store.find_many(
+        {
+            "and": [
+                {"field": "parent_id", "op": "=", "value": str(entry_id)},
+                {"field": "parent_field", "op": "=", "value": "lines"},
+            ]
+        },
+        order_by=["idx", "id"],
     )
     return [dict(row) for row in rows]
 
@@ -266,12 +264,20 @@ async def _validate_currency_codes(
         if not code:
             continue
         try:
+            currency_store = await EntityStore.for_entity(
+                connection, "masterdata.Currency", tenant_id=tenant_id
+            )
+        except errors.NotFound:
+            return
+        try:
             async with connection.transaction():
-                found = await connection.fetchval(
-                    "SELECT 1 FROM masterdata.currency"
-                    " WHERE tenant_id = $1 AND code = $2 AND active AND deleted_at IS NULL",
-                    tenant_id,
-                    code,
+                found = await currency_store.find_one(
+                    {
+                        "and": [
+                            {"field": "code", "op": "=", "value": code},
+                            {"field": "active", "op": "=", "value": True},
+                        ]
+                    }
                 )
         except asyncpg.UndefinedTableError:
             return
@@ -366,21 +372,19 @@ async def _resolve_fiscal_year(
     year); otherwise the year containing the date is picked up, and
     tenants without any fiscal setup post with no year attached.
     """
-    named = await connection.fetchval(
-        "SELECT fiscal_year FROM accounting.journal_entry WHERE id = $1 AND tenant_id = $2",
-        entry_id,
-        tenant_id,
-    )
+    entry_store = await EntityStore.for_entity(connection, JOURNAL_ENTRY, tenant_id=tenant_id)
+    entry = await entry_store.find_by_id(entry_id)
+    named = entry.get("fiscal_year") if entry is not None else None
+    year_store = await EntityStore.for_entity(connection, FISCAL_YEAR, tenant_id=tenant_id)
     if named is not None:
-        covers = await connection.fetchval(
-            "SELECT 1 FROM accounting.fiscal_year"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
-            " AND $3 BETWEEN start_date AND end_date",
-            UUID(str(named)),
-            tenant_id,
-            posting_date,
+        year = await year_store.find_by_id(UUID(str(named)))
+        covers = (
+            year is not None
+            and year.get("start_date") is not None
+            and year.get("end_date") is not None
+            and year["start_date"] <= posting_date <= year["end_date"]
         )
-        if covers is None:
+        if not covers:
             raise errors.ValidationError(
                 f"Invalid {JOURNAL_ENTRY} document:"
                 " the fiscal year does not cover the posting date",
@@ -392,22 +396,22 @@ async def _resolve_fiscal_year(
                 ],
             )
         return UUID(str(named))
-    found = await connection.fetchval(
-        "SELECT id FROM accounting.fiscal_year"
-        " WHERE tenant_id = $1 AND deleted_at IS NULL"
-        " AND $2 BETWEEN start_date AND end_date ORDER BY start_date LIMIT 1",
-        tenant_id,
-        posting_date,
+    day = posting_date.isoformat()
+    found_row = await year_store.find_one(
+        {
+            "and": [
+                {"field": "start_date", "op": "<=", "value": day},
+                {"field": "end_date", "op": ">=", "value": day},
+            ]
+        },
+        order_by=["start_date"],
     )
-    if found is not None:
-        return UUID(str(found))
+    if found_row is not None:
+        return UUID(str(found_row["id"]))
     # Postings outside every configured fiscal year are refused once any
     # year exists (issue #59 review): silent off-year books would escape
     # the close. Tenants without any fiscal setup post freely.
-    configured = await connection.fetchval(
-        "SELECT 1 FROM accounting.fiscal_year WHERE tenant_id = $1 AND deleted_at IS NULL LIMIT 1",
-        tenant_id,
-    )
+    configured = await year_store.find_one()
     if configured is not None:
         raise errors.ValidationError(
             f"Invalid {JOURNAL_ENTRY} document: posting date {posting_date}"

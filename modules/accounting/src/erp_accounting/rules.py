@@ -16,6 +16,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.store import EntityStore
 
 __all__ = [
     "BASE_PLACES",
@@ -126,15 +127,24 @@ async def currency_places(
     transaction aborted.
     """
     try:
+        store = await EntityStore.for_entity(connection, "masterdata.Currency", tenant_id=tenant_id)
+    except errors.NotFound:
+        return None
+    try:
         async with connection.transaction():
-            places = await connection.fetchval(
-                "SELECT decimal_places FROM masterdata.currency"
-                " WHERE tenant_id = $1 AND code = $2 AND active AND deleted_at IS NULL",
-                tenant_id,
-                code,
+            row = await store.find_one(
+                {
+                    "and": [
+                        {"field": "code", "op": "=", "value": code},
+                        {"field": "active", "op": "=", "value": True},
+                    ]
+                }
             )
     except asyncpg.UndefinedTableError:
         return None
+    if row is None:
+        return None
+    places = row.get("decimal_places")
     return int(places) if places is not None else None
 
 
@@ -174,12 +184,8 @@ async def check_postable_account(
     to the closed-period rule. A missing, deleted or foreign account
     fails one way, so existence in another tenant never leaks.
     """
-    account = await connection.fetchrow(
-        "SELECT id, is_group, disabled, currency FROM accounting.account"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        account_id,
-        tenant_id,
-    )
+    store = await EntityStore.for_entity(connection, "accounting.Account", tenant_id=tenant_id)
+    account = await store.find_by_id(account_id)
     if account is None:
         raise errors.ValidationError(
             f"Invalid {voucher}: {where}.account is unknown",
@@ -291,20 +297,31 @@ async def check_open_period(
     """
     if is_closing:
         return
-    shut = await connection.fetchval(
-        "SELECT 1 FROM accounting.fiscal_period"
-        " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-        " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-        tenant_id,
-        posting_date,
+    day = posting_date.isoformat()
+    period_store = await EntityStore.for_entity(
+        connection, "accounting.FiscalPeriod", tenant_id=tenant_id
+    )
+    shut = await period_store.find_one(
+        {
+            "and": [
+                {"field": "is_closed", "op": "=", "value": True},
+                {"field": "start_date", "op": "<=", "value": day},
+                {"field": "end_date", "op": ">=", "value": day},
+            ]
+        }
     )
     if shut is None:
-        shut = await connection.fetchval(
-            "SELECT 1 FROM accounting.fiscal_year"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL AND is_closed"
-            " AND $2 BETWEEN start_date AND end_date LIMIT 1",
-            tenant_id,
-            posting_date,
+        year_store = await EntityStore.for_entity(
+            connection, "accounting.FiscalYear", tenant_id=tenant_id
+        )
+        shut = await year_store.find_one(
+            {
+                "and": [
+                    {"field": "is_closed", "op": "=", "value": True},
+                    {"field": "start_date", "op": "<=", "value": day},
+                    {"field": "end_date", "op": ">=", "value": day},
+                ]
+            }
         )
     if shut is not None:
         raise errors.ValidationError(
