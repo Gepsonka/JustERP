@@ -3,6 +3,7 @@ name: sales
 title: Sales
 version: 0.1.0
 python_package: erp_sales
+frontend_package: "@justerp/module-sales"
 depends:
   - crm >=0.1
   - inventory >=0.1

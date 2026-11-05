@@ -174,6 +174,14 @@ export {
 export type { SlotOutletProps } from "./slots.js";
 export { Slot, useSlotComponents, useWidget } from "./slots.js";
 export {
+  callModuleRoute,
+  problemMessage,
+  recordDocField,
+  recordDocLines,
+  useModuleRoute,
+} from "./record-actions.js";
+export type { RecordActionSlotProps } from "./record-actions.js";
+export {
   accessKeys,
   activityKeys,
   featureKeys,

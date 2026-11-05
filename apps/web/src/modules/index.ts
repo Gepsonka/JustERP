@@ -7,7 +7,9 @@ import crmModule from "@justerp/module-crm";
 import importExportModule from "@justerp/module-import-export";
 import notificationsModule from "@justerp/module-notifications";
 import printingModule from "@justerp/module-printing";
+import purchasingModule from "@justerp/module-purchasing";
 import reportingModule from "@justerp/module-reporting";
+import salesModule from "@justerp/module-sales";
 import webhooksModule from "@justerp/module-webhooks";
 
 /** Every installed frontend module, in module dependency order. */
@@ -18,7 +20,9 @@ export const frontendModules: FrontendModule[] = [
   importExportModule,
   notificationsModule,
   printingModule,
+  purchasingModule,
   reportingModule,
+  salesModule,
   webhooksModule,
 ];
 
@@ -30,7 +34,9 @@ export const frontendModuleVersions: Record<string, string> = {
   "import_export": "0.1.0",
   "notifications": "0.1.0",
   "printing": "0.1.0",
+  "purchasing": "0.2.0",
   "reporting": "0.1.0",
+  "sales": "0.1.0",
   "webhooks": "0.1.0",
 };
 

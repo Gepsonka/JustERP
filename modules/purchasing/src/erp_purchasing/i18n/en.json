@@ -1,0 +1,25 @@
+{
+  "_meta": {
+    "language": "en",
+    "source": "en",
+    "provenance": "Source language: authored with the module, reviewed in pull requests.",
+    "completeness": "complete",
+    "namespace": "purchasing",
+    "cldr": "47"
+  },
+  "purchasing.receipt.create_action": "Create Receipt",
+  "purchasing.receipt.dialog_title": "Create purchase receipt",
+  "purchasing.receipt.dialog_description": "Receive the open quantities of this purchase order.",
+  "purchasing.receipt.warehouse": "Warehouse",
+  "purchasing.receipt.mode_all": "Receive all remaining quantities",
+  "purchasing.receipt.mode_partial": "Choose lines and quantities",
+  "purchasing.receipt.lines": "Lines",
+  "purchasing.receipt.quantity": "Quantity",
+  "purchasing.receipt.include": "Include",
+  "purchasing.receipt.cancel": "Cancel",
+  "purchasing.receipt.create": "Create receipt",
+  "purchasing.receipt.load_failed": "Could not load warehouses.",
+  "purchasing.receipt.no_warehouse": "Choose a warehouse.",
+  "purchasing.receipt.no_lines": "Include at least one line.",
+  "purchasing.receipt.create_failed": "Could not create the purchase receipt."
+}

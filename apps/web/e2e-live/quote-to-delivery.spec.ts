@@ -1,31 +1,32 @@
 /**
- * Live quote-to-delivery flow (issue #58).
+ * Live quote-to-delivery flow (issues #58, #273).
  *
  * Pilot tenant seeded by the global setup (strict modules, masters via
  * the API). The quotation is created in the real form (login, lists,
  * line items with the seeded item id — table link cells are plain text
  * inputs, so the id is typed directly). Status changes (`Sent` /
- * `Accepted`) go through the real HTTP API with explicitly fetched
- * versions, while the order and the delivery submit through the generic
- * form's own Submit button; `make-order` and `make-delivery` go through
- * the API (no module contributes the conversion panels). Every step is
- * verified back in the UI. Stock assertions are relative
- * (`after == before - 3`) so a CI retry against already consumed stock
- * still passes. Skipped cleanly when the stack environment is absent.
+ * `Accepted`) go through the form's own Status field, conversion
+ * (`Create Sales Order`) and delivery (`Create Delivery Note`) through
+ * the module buttons in the `{entity}.form.actions` slot, and the order
+ * and the delivery submit through the generic form's own Submit button.
+ * Every step is verified back in the UI. Stock assertions are relative
+ * (`after == before - 3`, read from the Bin list) so a CI retry against
+ * already consumed stock still passes. Skipped cleanly when the stack
+ * environment is absent. No direct API call anywhere in the flow.
  */
 import { expect, test } from "@playwright/test";
 import {
-  apiCall,
-  authToken,
+  binQty,
   pilotEmail,
   pilotPassword,
   readPilot,
   recordIdFromUrl,
+  setSelectThroughUi,
   signIn,
   submitThroughUi,
 } from "./helpers.js";
 
-test("pilot quote to delivery", async ({ page, request }) => {
+test("pilot quote to delivery", async ({ page }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live Supabase stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
@@ -35,7 +36,6 @@ test("pilot quote to delivery", async ({ page, request }) => {
 
   const password = pilotPassword();
   const salesEmail = pilotEmail(pilot, "Sales User");
-  const token = await authToken(request, salesEmail, password);
 
   // Sign in as the Sales User through the real login form.
   await signIn(page, salesEmail, password);
@@ -57,96 +57,55 @@ test("pilot quote to delivery", async ({ page, request }) => {
   await page.getByLabel("Quantity row 1").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   // The rate defaulted from the price list; header totals are exact
-  // (server-formatted with the currency decimals, like the API below).
+  // (server-formatted with the currency decimals).
   await expect(page.getByLabel("Grand total")).toHaveValue("127.50");
   await page.waitForURL(/\/app\/sales\.Quotation\/[^/]+$/);
   const quoteId = recordIdFromUrl(page.url());
 
-  // Accept the quote (Draft -> Sent -> Accepted) through the API with
-  // explicitly fetched versions, then verify back in the UI.
-  for (const status of ["Sent", "Accepted"]) {
-    const current = await apiCall(
-      request,
-      token,
-      "GET",
-      `/api/v1/resource/sales.Quotation/${quoteId}`,
-    );
-    expect(current.status, current.text).toBe(200);
-    const version = (current.json as { version: number }).version;
-    const patched = await apiCall(
-      request,
-      token,
-      "PATCH",
-      `/api/v1/resource/sales.Quotation/${quoteId}`,
-      {
-        version,
-        status,
-      },
-    );
-    expect(patched.status, patched.text).toBe(200);
-  }
+  // Accept the quote (Draft -> Sent -> Accepted) through the form's own
+  // Status field. Plain field saves keep the cached document (the header
+  // badge and the slot props read it), so reload for server truth — the
+  // same reload the pre-#273 spec ran after its API PATCHes.
+  await setSelectThroughUi(page, "Status", "Sent");
+  await setSelectThroughUi(page, "Status", "Accepted");
   await page.reload();
   await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
     "Accepted",
   );
+  await expect(page.getByTitle("Status: Accepted")).toBeVisible();
 
-  // Convert through the API (no conversion panel in the UI), then
-  // submit the order through the form's own Submit button.
-  const madeOrder = await apiCall(
-    request,
-    token,
-    "POST",
-    `/api/v1/sales/quotations/${quoteId}/make-order`,
-    {},
-  );
-  expect(madeOrder.status, madeOrder.text).toBe(201);
-  const order = madeOrder.json as { id: string; grand_total: string };
-  expect(order.grand_total).toBe("127.50");
-  await page.goto(`/app/sales.SalesOrder/${order.id}`);
+  // Convert through the module button (no conversion API call), then
+  // submit the order through the form's own Submit button. Creation
+  // navigates to the new draft order.
+  await page.goto(`/app/sales.Quotation/${quoteId}`);
+  await expect(page.getByTitle("Status: Accepted")).toBeVisible();
+  await page.getByRole("button", { name: "Create Sales Order", exact: true }).click();
+  await page.waitForURL(/\/app\/sales\.SalesOrder\/[^/]+$/);
+  const orderId = recordIdFromUrl(page.url());
+  await expect(page.getByLabel("Grand total")).toHaveValue("127.50");
   await submitThroughUi(page);
-  const madeDelivery = await apiCall(
-    request,
-    token,
-    "POST",
-    `/api/v1/sales/orders/${order.id}/make-delivery`,
-    { warehouse: pilot.warehouse_id },
-  );
-  expect(madeDelivery.status, madeDelivery.text).toBe(201);
-  const note = madeDelivery.json as { id: string };
 
   // Relative stock assertion so a retry against consumed stock passes.
-  const before = await apiCall(
-    request,
-    token,
-    "GET",
-    `/api/v1/inventory/stock?item=${pilot.item_a_id}&warehouse=${pilot.warehouse_id}`,
-  );
-  expect(before.status, before.text).toBe(200);
-  const beforeQty = Number((before.json as { qty: string }).qty);
+  const beforeQty = await binQty(page, pilot.item_a_id);
+
+  // Deliver through the module button: the dialog ships everything
+  // still open, and creation navigates to the new draft note.
+  await page.goto(`/app/sales.SalesOrder/${orderId}`);
+  await page.getByRole("button", { name: "Create Delivery Note", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Warehouse").selectOption(pilot.warehouse_id);
+  await dialog.getByRole("button", { name: "Create delivery note", exact: true }).click();
+  await page.waitForURL(/\/app\/sales\.DeliveryNote\/[^/]+$/);
   // Submit the delivery through the form's own Submit button.
-  await page.goto(`/app/sales.DeliveryNote/${note.id}`);
   await submitThroughUi(page);
 
   // See the stock back in the UI: the order reads Completed and the
-  // Bin row for the shipped item carries the lowered quantity (the
-  // list renders raw values, so the row is found by the item id and
-  // the quantity cell holds the API-asserted balance below).
-  await page.goto(`/app/sales.SalesOrder/${order.id}`);
+  // Bin row for the shipped item carries the lowered quantity.
+  await page.goto(`/app/sales.SalesOrder/${orderId}`);
   await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
     "Completed",
   );
-  await page.goto("/app/inventory.Bin");
-  await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
-  const binRow = page.getByRole("row", { name: new RegExp(pilot.item_a_id) });
-  await expect(
-    binRow.getByRole("cell", { name: String(beforeQty - 3), exact: true }),
-  ).toBeVisible();
-  const after = await apiCall(
-    request,
-    token,
-    "GET",
-    `/api/v1/inventory/stock?item=${pilot.item_a_id}&warehouse=${pilot.warehouse_id}`,
-  );
-  expect(after.status, after.text).toBe(200);
-  expect(Number((after.json as { qty: string }).qty)).toBe(beforeQty - 3);
+  const afterQty = await binQty(page, pilot.item_a_id);
+  expect(afterQty).toBe(beforeQty - 3);
 });

@@ -143,10 +143,22 @@ describe("generated modules index", () => {
         depends: [],
       },
       {
+        moduleName: "purchasing",
+        version: "0.2.0",
+        packageName: "@justerp/module-purchasing",
+        depends: ["inventory"],
+      },
+      {
         moduleName: "reporting",
         version: "0.1.0",
         packageName: "@justerp/module-reporting",
         depends: [],
+      },
+      {
+        moduleName: "sales",
+        version: "0.1.0",
+        packageName: "@justerp/module-sales",
+        depends: ["crm", "inventory"],
       },
       {
         moduleName: "webhooks",

@@ -5,6 +5,7 @@ name: purchasing
 title: Purchasing
 version: 0.2.0
 python_package: erp_purchasing
+frontend_package: "@justerp/module-purchasing"
 depends:
   - inventory >=0.1
 application: true

@@ -68,7 +68,7 @@ standard regions (`packages/engine-web/src/registry.ts`,
 `STANDARD_SLOT_NAMES`):
 
 - `{Entity}.form.header`, `{Entity}.form.sidebar`,
-  `{Entity}.form.footer`, `{Entity}.form.tab:{tabId}`
+  `{Entity}.form.footer`, `{Entity}.form.actions`, `{Entity}.form.tab:{tabId}`
 - `{Entity}.list.toolbar`, `{Entity}.list.row_actions`
 - `app.dashboard.widgets`, `app.navbar.right`
 - `app.header.actions` (the shell header, for example the notifications bell) and `app.mobile.tabs`
@@ -78,6 +78,26 @@ A contribution keyed by the `{entity}.*` template (for example
 `{entity}.list.toolbar`) serves every entity's matching region without
 enumerating entities the module must not know — the import/export list
 buttons work this way. Exact entity keys still win and render first.
+
+## Record actions (`{entity}.form.actions`)
+
+The generic form renders this slot in its header actions row (next to
+Save and the lifecycle buttons) for every saved document. Contribute
+a button that runs one of the module's flow actions — for example
+sales `"Create Sales Order"` on an accepted quotation — without the
+kernel naming the module. The slot receives `RecordActionSlotProps`
+(`entity`, `documentId`, the saved `doc`, `docstatus` (0 Draft /
+1 Submitted / 2 Cancelled, `null` for non-submittable entities),
+`workflowState`, the owner-blind `canWrite` grant from entity
+metadata, and a `reload` helper that refetches the source document).
+Return `null` unless the action applies (wrong entity, unusable
+state, no write grant); the outlet renders nothing while no enabled
+module contributes, and makes no request itself. Run the module route
+with `callModuleRoute(path, init)` (or the stable `useModuleRoute()`
+callback): it attaches the caller's session, throws the server's
+problem title on 400/403/404/409, and leaves display, `reload`, and
+navigation to the new draft to the component. Narrow the document
+with `recordDocField(doc, field)` / `recordDocLines(doc, field)`.
 
 Use `useSlotComponents(slot, props)` to render a region and `useWidget(entity,
 field)` to resolve an override. Read regions with `<Slot name={...} />`

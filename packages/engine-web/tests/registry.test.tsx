@@ -36,6 +36,7 @@ describe("isStandardSlotName", () => {
     "crm.Customer.form.header",
     "crm.Customer.form.sidebar",
     "crm.Customer.form.footer",
+    "sales.SalesOrder.form.actions",
     "sales.SalesOrder.form.tab:tab_details",
     "sales.SalesOrder.list.toolbar",
     "sales.SalesOrder.list.row_actions",
@@ -46,6 +47,7 @@ describe("isStandardSlotName", () => {
     // Generic contributions serve every entity (issue #223).
     "{entity}.form.header",
     "{entity}.form.footer",
+    "{entity}.form.actions",
     "{entity}.list.toolbar",
     "{entity}.list.row_actions",
   ])("accepts %s", (name) => {
