@@ -52,6 +52,37 @@ def _log_store(connection: Any, tenant_id: UUID) -> TableStore:
     )
 
 
+_EXPORT_FIELDS: dict[str, FilterField] = {
+    "id": FilterField(name="id", column="id", fieldtype="uuid"),
+    "requested_by": FilterField(name="requested_by", column="requested_by", fieldtype="uuid"),
+    "status": FilterField(name="status", column="status"),
+    "created_at": FilterField(name="created_at", column="created_at", fieldtype="datetime"),
+}
+
+
+def _export_store(connection: Any, tenant_id: UUID) -> TableStore:
+    """Tenant-scoped store for ``compliance.export_job`` (no hand SQL)."""
+    return TableStore(
+        connection,
+        "compliance.export_job",
+        tenant_id=tenant_id,
+        fields=_EXPORT_FIELDS,
+    )
+
+
+def _as_export_row(row: Any) -> dict[str, Any]:
+    """Shape a ``SELECT *`` export row like ``_EXPORT_COLUMNS`` (no blob fetch)."""
+    data = dict(row)
+    blob = data.pop("result_data", None)
+    if blob is None:
+        data["result_bytes"] = None
+    elif isinstance(blob, (bytes, bytearray, memoryview)):
+        data["result_bytes"] = len(bytes(blob))
+    else:
+        data["result_bytes"] = None
+    return data
+
+
 __all__ = [
     "ExportJobNotFound",
     "RunNotFound",
@@ -155,30 +186,24 @@ async def create_export_job(
     max_downloads: int | None = None,
 ) -> dict[str, Any]:
     """Insert an export job row; return the rendered job."""
-    row = await connection.fetchrow(
-        "INSERT INTO compliance.export_job"
-        " (tenant_id, kind, requested_by, params, expires_at, max_downloads)"
-        f" VALUES ($1, $2, $3, $4::jsonb, $5, $6) RETURNING {_EXPORT_COLUMNS}",
-        tenant_id,
-        kind,
-        requested_by,
-        json.dumps(params),
-        expires_at,
-        max_downloads,
+    row = await _export_store(connection, tenant_id).insert(
+        {
+            "kind": kind,
+            "requested_by": requested_by,
+            "params": params,
+            "expires_at": expires_at,
+            "max_downloads": max_downloads,
+        }
     )
-    return _render(row)
+    return _render(_as_export_row(row))
 
 
 async def get_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any]:
     """Fetch one export job or raise :class:`ExportJobNotFound`."""
-    row = await connection.fetchrow(
-        f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job WHERE id = $1 AND tenant_id = $2",
-        job_id,
-        tenant_id,
-    )
+    row = await _export_store(connection, tenant_id).find_by_id(job_id)
     if row is None:
         raise ExportJobNotFound(str(job_id))
-    return _render(row)
+    return _render(_as_export_row(row))
 
 
 async def list_exports(
@@ -190,25 +215,14 @@ async def list_exports(
     offset: int = 0,
 ) -> list[dict[str, Any]]:
     """Newest-first export jobs (requester-only unless asked otherwise)."""
-    if requested_by is None:
-        rows = await connection.fetch(
-            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-            " WHERE tenant_id = $1 ORDER BY created_at DESC LIMIT $2 OFFSET $3",
-            tenant_id,
-            limit,
-            offset,
-        )
-    else:
-        rows = await connection.fetch(
-            f"SELECT {_EXPORT_COLUMNS} FROM compliance.export_job"
-            " WHERE tenant_id = $1 AND requested_by = $2"
-            " ORDER BY created_at DESC LIMIT $3 OFFSET $4",
-            tenant_id,
-            requested_by,
-            limit,
-            offset,
-        )
-    return [_render(row) for row in rows]
+    store = _export_store(connection, tenant_id)
+    where = (
+        {"field": "requested_by", "op": "=", "value": str(requested_by)}
+        if requested_by is not None
+        else None
+    )
+    rows = await store.find_many(where, order_by=["created_at DESC"], limit=limit, offset=offset)
+    return [_render(_as_export_row(row)) for row in rows]
 
 
 async def start_export(

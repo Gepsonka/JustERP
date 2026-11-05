@@ -437,6 +437,7 @@ async def reverse_journal_entry(
         # Closing is reversible only by the explicit reopen (issue #59
         # review): cancelling the closing journal while its year stays
         # closed would un-close income and expense behind a closed year.
+        # Stays raw SQL: a two-table join is relational, out of store scope.
         shut_year = await connection.fetchval(
             "SELECT 1 FROM accounting.journal_entry j"
             " JOIN accounting.fiscal_year y ON y.id = j.fiscal_year"
