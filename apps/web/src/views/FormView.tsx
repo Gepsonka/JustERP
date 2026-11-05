@@ -735,11 +735,11 @@ function FormBody({
               />
             )}
             {/* Module record actions (issue 273): buttons a module
-                contributes to `{entity}.form.actions` (e.g. sales
-                "Create Sales Order"). The kernel passes the document,
-                its lifecycle state and a reload helper, and knows
-                nothing about the contributing module: without one the
-                slot renders nothing and no request is made. */}
+                contributes to `{entity}.form.actions` for its flow
+                actions. The kernel passes the document, its lifecycle
+                state and a reload helper, and knows nothing about the
+                contributing module: without one the slot renders nothing
+                and no request is made. */}
             {documentId !== null && (
               <ErrorBoundary
                 name="form-actions"
