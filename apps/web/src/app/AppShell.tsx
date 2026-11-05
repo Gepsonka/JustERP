@@ -233,13 +233,18 @@ export function AppShell(): JSX.Element {
   // default company selects the company layer (same `["profile"]` cache
   // the profile page uses, so this adds no request); companies the user
   // cannot see simply resolve to the tenant theme.
-  const profileQuery = useQuery({
-    queryKey: ["profile"],
-    queryFn: () => getApi().getProfile(),
+  // Company context (issue 109): the caller's default company in this
+  // tenant selects the company theme and brand layers. It rides on the
+  // switcher's `["session", "tenants"]` query — one shared cache entry,
+  // no extra boot request — so hermetic e2e setups keep working: their
+  // tenants mock simply carries no default company.
+  const tenantsQuery = useQuery({
+    queryKey: ["session", "tenants"],
+    queryFn: () => getApi().listTenants(),
     retry: false,
     staleTime: 30_000,
   });
-  const companyId = profileQuery.data?.default_company_id ?? null;
+  const companyId = tenantsQuery.data?.find((member) => member.current)?.default_company_id ?? null;
   useTenantTheme(companyId);
   // Brand assets (issue 109): the company logo replaces the tenant
   // initials in the rail header, the favicon follows the same layering.

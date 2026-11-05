@@ -3330,6 +3330,18 @@
             "title": "Current",
             "type": "boolean"
           },
+          "default_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Company Id"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -11386,7 +11398,7 @@
     },
     "/api/v1/session/tenants": {
       "get": {
-        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active), so the tenant switcher can offer a pick list instead of a raw UUID input.",
+        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active and the caller's default company in it), so the tenant switcher can offer a pick list instead of a raw UUID input.",
         "operationId": "list_tenants_api_v1_session_tenants_get",
         "responses": {
           "200": {

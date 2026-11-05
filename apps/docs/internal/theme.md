@@ -123,9 +123,10 @@ carries every issue together:
   and reconciles with the server; the cache key and the pre-paint
   script are company-scoped (`justerp-tenant-theme:{tenant}:{company}`)
   so tenant and company themes never share a cache entry. `AppShell`
-  passes the caller's default company from the shared `["profile"]`
-  query, so every user lands on their company's layer with no extra
-  request. Exactly one `<style id="justerp-tenant-theme">` holds the
+  passes the caller's default company from the switcher's shared
+  `["session", "tenants"]` memberships (the `default_company_id` rides
+  on `GET /api/v1/session/tenants`, so company resolution adds no boot
+  request), so every user lands on their company's layer. Exactly one `<style id="justerp-tenant-theme">` holds the
   CSS and `data-brand` on `<html>` scopes it; switching tenants or
   companies repaints from that scope's cache.
 - `data-theme` on `<html>` carries the mode preference (`light`, `dark`;

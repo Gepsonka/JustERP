@@ -64,8 +64,12 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
   const company = companyId ?? null;
   const brandingQuery = useQuery<BrandingData>({
     queryKey: ["branding", tenantId, company ?? "tenant"],
+    // Silent on 401 (issue #109): branding degrades to no logo or
+    // favicon instead of bouncing the shell.
     queryFn: (): Promise<BrandingData> =>
-      company === null ? getApi().getBranding() : getApi().getCompanyBranding(company),
+      company === null
+        ? getApi().getBranding({ silentUnauthorized: true })
+        : getApi().getCompanyBranding(company, { silentUnauthorized: true }),
     enabled: tenantId !== null,
     retry: false,
     staleTime: 30_000,

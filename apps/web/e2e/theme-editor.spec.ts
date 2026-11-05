@@ -55,6 +55,12 @@ async function installBackend(page: Page, state: ThemeState): Promise<void> {
   await page.route("**/api/v1/meta/navigation", async (route) =>
     json(route, 200, { navigation: [] }),
   );
+  // Company list for the editor scope picker (empty here; the company
+  // test below registers its own). Without this the query escapes to
+  // the dev server and a 401 bounces the shell back to /login.
+  await page.route("**/api/v1/resource/core.Company**", async (route) =>
+    json(route, 200, { items: [], next_cursor: null }),
+  );
   await page.route("**/api/v1/meta/**", async (route) =>
     json(route, 404, { errors: [{ field: "", message: "Not found" }] }),
   );
@@ -206,20 +212,19 @@ test.describe("tenant theme editor", () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     const state: ThemeState = { override: null, etag: '"e2e-default"' };
     await installBackend(page, state);
-    // The caller's default company selects the company layer; the company
-    // theme endpoint serves the merged CSS the way the real API does.
-    await page.route("**/api/v1/profile", async (route) =>
-      json(route, 200, {
-        id: "user-1",
-        email: "test@example.com",
-        display_name: "Admin",
-        user_type: "admin",
-        roles: ["Tenant Admin"],
-        language: null,
-        time_zone: null,
-        default_company_id: "company-1",
-        last_sign_in_at: null,
-      }),
+    // The caller's default company (on the tenants membership) selects the
+    // company layer; the company theme endpoint serves the merged CSS the
+    // way the real API does.
+    await page.route("**/api/v1/session/tenants", async (route) =>
+      json(route, 200, [
+        {
+          id: "tenant-1",
+          name: "Acme",
+          slug: "acme",
+          current: true,
+          default_company_id: "company-1",
+        },
+      ]),
     );
     await page.route("**/api/v1/resource/core.Company**", async (route) =>
       json(route, 200, {

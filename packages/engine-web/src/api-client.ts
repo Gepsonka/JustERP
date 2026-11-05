@@ -109,6 +109,13 @@ export interface ListParams {
 
 export interface RequestOptions {
   signal?: AbortSignal;
+  /**
+   * A 401 still rejects, but skips the global sign-out redirect (issue
+   * #109): auxiliary boot reads (profile, branding, theme) degrade to
+   * tenant defaults instead of bouncing the shell. The session-owning
+   * queries keep the loud default, so a truly dead token still signs out.
+   */
+  silentUnauthorized?: boolean;
 }
 
 /**
@@ -688,7 +695,10 @@ export function createApiClient(opts: ApiClientOptions) {
      * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
-     * body so the loader can key its `localStorage` cache on it.
+     * body so the loader can key its `localStorage` cache on it. A 401
+     * rejects without the sign-out redirect (the loader degrades to the
+     * cached or built-in theme); the session-owning reads keep the loud
+     * default, so a truly dead token still signs out.
      */
     getTheme: async (options?: {
       etag?: string | null;
@@ -710,7 +720,8 @@ export function createApiClient(opts: ApiClientOptions) {
         return { data: null as never, etag: options?.etag ?? null, notModified: true };
       }
       if (res.status === 401) {
-        opts.onUnauthorized?.();
+        // Degrade, never redirect (issue #109): the loader catches
+        // the failure and keeps the cached or built-in theme.
         throw new ApiError(401, "Session expired — please sign in again");
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
@@ -745,6 +756,7 @@ export function createApiClient(opts: ApiClientOptions) {
      * over the tenant theme, with the same CSS the loader injects. A 304
      * reuses the cached copy. `company_layer` is the stored layer the
      * editor edits (null when the company inherits the tenant theme).
+     * A 401 rejects without the sign-out redirect, like getTheme.
      */
     getCompanyTheme: async (
       companyId: string,
@@ -769,7 +781,8 @@ export function createApiClient(opts: ApiClientOptions) {
         return { data: null as never, etag: options?.etag ?? null, notModified: true };
       }
       if (res.status === 401) {
-        opts.onUnauthorized?.();
+        // Degrade, never redirect (issue #109): the loader catches
+        // the failure and keeps the cached or built-in theme.
         throw new ApiError(401, "Session expired — please sign in again");
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
@@ -801,13 +814,24 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /**
      * Brand files (issue 109): the tenant logo and favicon, null where
-     * nothing is uploaded. `url` serves the bytes with an ETag.
+     * nothing is uploaded. `url` serves the bytes with an ETag. A 401
+     * degrades to no brand (never a sign-out redirect): the shell owns
+     * auth, this hook only paints.
      */
-    getBranding: (): Promise<Branding> => request<Branding>("/api/v1/meta/branding"),
+    getBranding: (options?: RequestOptions): Promise<Branding> =>
+      request<Branding>(
+        "/api/v1/meta/branding",
+        { signal: options?.signal },
+        { silentUnauthorized: options?.silentUnauthorized },
+      ),
 
     /** Company brand files over the tenant files they fall back to. */
-    getCompanyBranding: (companyId: string): Promise<CompanyBranding> =>
-      request<CompanyBranding>(`/api/v1/meta/branding/companies/${companyId}`),
+    getCompanyBranding: (companyId: string, options?: RequestOptions): Promise<CompanyBranding> =>
+      request<CompanyBranding>(
+        `/api/v1/meta/branding/companies/${companyId}`,
+        { signal: options?.signal },
+        { silentUnauthorized: options?.silentUnauthorized },
+      ),
 
     /**
      * Upload a brand file (Tenant Admin only). `kind` is `logo` or
