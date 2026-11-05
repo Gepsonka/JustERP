@@ -421,6 +421,46 @@ describe("tenant theme endpoints (issue #109)", () => {
     expect(init.method).toBe("DELETE");
   });
 
+  it("fetches a company's effective theme with ETag and 304 support", async () => {
+    const companyTheme = { ...theme, company_id: "company-1", company_layer: null };
+    const fetchMock = vi.fn(async () => jsonResponse(companyTheme, { etag: '"def"' }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.getCompanyTheme("company-1", { etag: '"cached"' });
+
+    expect(result.data).toEqual(companyTheme);
+    expect(result.etag).toBe('"def"');
+    expect(result.notModified).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/meta/theme/companies/company-1");
+    expect((init.headers as Record<string, string>)["if-none-match"]).toBe('"cached"');
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 304 })),
+    );
+    const cached = await api.getCompanyTheme("company-1", { etag: '"cached"' });
+    expect(cached.notModified).toBe(true);
+  });
+
+  it("saves and resets a company's theme layer", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(theme));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await api.putCompanyTheme("company-1", { extends: "justerp" });
+    const [putUrl, putInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(putUrl).toBe("/api/v1/meta/theme/companies/company-1");
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBe(JSON.stringify({ extends: "justerp" }));
+
+    await api.deleteCompanyTheme("company-1");
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(deleteUrl).toBe("/api/v1/meta/theme/companies/company-1");
+    expect(deleteInit.method).toBe("DELETE");
+  });
+
   it("reads and persists the caller's theme mode", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ mode: "dark" }));
     vi.stubGlobal("fetch", fetchMock);

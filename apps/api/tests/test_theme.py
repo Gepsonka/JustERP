@@ -362,3 +362,251 @@ async def test_theme_mode_is_caller_only(seed: dict[str, Any]) -> None:
     assert put.status_code == 200
     get_b = await _request(app_b, "GET", "/api/v1/meta/theme/mode")
     assert get_b.json() == {"mode": "system"}
+
+
+# ---------------------------------------------------------------------------
+# Company themes (issue #109, §8, §17.7).
+#
+# One company per seed tenant; the fixture removes the companies and
+# their ``theme/company/%`` rows afterwards so company tests never leak
+# into each other or into the tenant-level suite above.
+# ---------------------------------------------------------------------------
+
+_COMPANY_LAYER = {
+    "extends": "justerp",
+    "colors": {"sidebar": {"light": "#101010", "dark": "#0a0a0a"}},
+    "radius": {"radius-md": "12px"},
+}
+
+
+async def _make_company(
+    admin: asyncpg.Connection, tenant_id: UUID, tag: str
+) -> dict[str, UUID]:
+    company_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO core.company (id, tenant_id, name, company_name)"
+        " VALUES ($1, $2, $3, $4)",
+        company_id,
+        tenant_id,
+        f"th109co-{tag}-{company_id.hex[:8]}",
+        f"TH109 Co {tag}",
+    )
+    return {"tenant_id": tenant_id, "company_id": company_id}
+
+
+@pytest_asyncio.fixture
+async def companies(seed: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    company_a = await _make_company(admin, seed["tenant_a"]["tenant_id"], "a")
+    company_b = await _make_company(admin, seed["tenant_b"]["tenant_id"], "b")
+    try:
+        yield {"company_a": company_a, "company_b": company_b}
+    finally:
+        try:
+            for company in (company_a, company_b):
+                await admin.execute(
+                    "DELETE FROM meta.customization"
+                    " WHERE tenant_id = $1 AND target LIKE 'theme/%'",
+                    company["tenant_id"],
+                )
+                await admin.execute(
+                    "DELETE FROM core.company WHERE id = $1", company["company_id"]
+                )
+        finally:
+            await admin.close()
+
+
+def _company_path(company: dict[str, UUID]) -> str:
+    return f"/api/v1/meta/theme/companies/{company['company_id']}"
+
+
+async def test_company_theme_defaults_to_tenant_theme(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    response = await _request(app, "GET", _company_path(companies["company_a"]))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == "justerp"
+    assert body["override"] is None
+    assert body["company_layer"] is None
+    assert body["company_id"] == str(companies["company_a"]["company_id"])
+    assert ":root" in body["css"]
+    assert response.headers["ETag"] == body["etag"]
+
+
+async def test_company_theme_layers_over_tenant_theme(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    tenant_put = await _request(app, "PUT", "/api/v1/meta/theme", json=_VALID_OVERRIDE)
+    assert tenant_put.status_code == 200
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    body = put.json()
+    # The tenant tokens survive under the company layer; the company wins.
+    assert body["override"]["colors"]["primary"] == _VALID_OVERRIDE["colors"]["primary"]
+    assert body["override"]["colors"]["sidebar"] == _COMPANY_LAYER["colors"]["sidebar"]
+    assert body["override"]["radius"] == {"radius-md": "12px"}
+    # Identity falls back to the tenant brand: one <style> carries the theme.
+    assert body["id"] == "acme"
+    assert ':root[data-brand="acme"]' in body["css"]
+    assert "--radius-md: 12px;" in body["css"]
+    assert body["company_layer"] == _COMPANY_LAYER
+
+    get = await _request(app, "GET", _company_path(companies["company_a"]))
+    assert get.status_code == 200
+    assert get.json()["override"] == body["override"]
+
+    # The tenant theme itself is untouched.
+    tenant_get = await _request(app, "GET", "/api/v1/meta/theme")
+    assert tenant_get.json()["override"] == _VALID_OVERRIDE
+    assert tenant_get.headers["ETag"] != body["etag"]
+
+
+async def test_company_theme_merges_per_mode(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    tenant_put = await _request(app, "PUT", "/api/v1/meta/theme", json=_VALID_OVERRIDE)
+    assert tenant_put.status_code == 200
+    put = await _request(
+        app,
+        "PUT",
+        _company_path(companies["company_a"]),
+        json={"colors": {"primary": {"dark": "#9cc3f5"}}},
+    )
+    assert put.status_code == 200
+    primary = put.json()["override"]["colors"]["primary"]
+    assert primary == {"light": "#1d4f91", "dark": "#9cc3f5"}
+
+
+async def test_company_theme_contrast_runs_on_merged_theme(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    tenant_put = await _request(app, "PUT", "/api/v1/meta/theme", json=_VALID_OVERRIDE)
+    assert tenant_put.status_code == 200
+    # Each layer passes alone; the card the company adds kills primary links.
+    response = await _request(
+        app,
+        "PUT",
+        _company_path(companies["company_a"]),
+        json={"colors": {"card": "#1d4f91"}},
+    )
+    assert response.status_code == 400
+    fields = [error["field"] for error in response.json()["errors"]]
+    assert "light.primary-on-card" in fields
+
+
+async def test_company_theme_empty_layer_clears_to_tenant(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    cleared = await _request(app, "PUT", _company_path(companies["company_a"]), json={})
+    assert cleared.status_code == 200
+    assert cleared.json()["company_layer"] is None
+    assert cleared.json()["override"] is None
+    missing = await _request(app, "DELETE", _company_path(companies["company_a"]))
+    assert missing.status_code == 404
+
+
+async def test_company_theme_delete_resets_to_tenant(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    tenant_put = await _request(app, "PUT", "/api/v1/meta/theme", json=_VALID_OVERRIDE)
+    assert tenant_put.status_code == 200
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    deleted = await _request(app, "DELETE", _company_path(companies["company_a"]))
+    assert deleted.status_code == 204
+    get = await _request(app, "GET", _company_path(companies["company_a"]))
+    assert get.json()["override"] == _VALID_OVERRIDE
+    assert get.json()["company_layer"] is None
+    missing = await _request(app, "DELETE", _company_path(companies["company_a"]))
+    assert missing.status_code == 404
+
+
+async def test_company_theme_304_on_etag_match(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    etag = put.headers["ETag"]
+    again = await _request(
+        app, "GET", _company_path(companies["company_a"]), headers={"If-None-Match": etag}
+    )
+    assert again.status_code == 304
+
+
+async def test_company_theme_unknown_company_404s(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    ghost = f"/api/v1/meta/theme/companies/{uuid.uuid4()}"
+    get = await _request(app, "GET", ghost)
+    assert get.status_code == 404
+    put = await _request(app, "PUT", ghost, json=_COMPANY_LAYER)
+    assert put.status_code == 404
+    deleted = await _request(app, "DELETE", ghost)
+    assert deleted.status_code == 404
+
+
+async def test_company_theme_rejects_malformed_id(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    response = await _request(app, "GET", "/api/v1/meta/theme/companies/not-a-uuid")
+    assert response.status_code == 400
+
+
+async def test_company_theme_requires_admin(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"], roles=("Viewer",))
+    readable = await _request(app, "GET", _company_path(companies["company_a"]))
+    assert readable.status_code == 200
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 403
+    deleted = await _request(app, "DELETE", _company_path(companies["company_a"]))
+    assert deleted.status_code == 403
+
+
+async def test_company_theme_is_tenant_scoped(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    put = await _request(app_a, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    # Tenant B cannot see or touch tenant A's company: same 404 as unknown.
+    path = _company_path(companies["company_a"])
+    assert (await _request(app_b, "GET", path)).status_code == 404
+    assert (await _request(app_b, "PUT", path, json=_COMPANY_LAYER)).status_code == 404
+    assert (await _request(app_b, "DELETE", path)).status_code == 404
+    # Tenant B's own company is unaffected.
+    get_b = await _request(app_b, "GET", _company_path(companies["company_b"]))
+    assert get_b.json()["override"] is None
+
+
+async def test_company_theme_write_is_audited(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=_COMPANY_LAYER)
+    assert put.status_code == 200
+    admin = await _admin(seed["tenant_a"]["tenant_id"])
+    try:
+        row = await admin.fetchrow(
+            "SELECT id FROM audit.change_log WHERE tenant_id = $1"
+            " AND entity = $2 ORDER BY created_at DESC LIMIT 1",
+            seed["tenant_a"]["tenant_id"],
+            "meta.customization",
+        )
+    finally:
+        await admin.close()
+    assert row is not None, "expected an audit row for the company theme write"

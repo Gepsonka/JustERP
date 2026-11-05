@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -227,8 +228,17 @@ export function AppShell(): JSX.Element {
   const { mode, cycle } = useThemeMode();
   const isTenantAdmin = useIsTenantAdmin();
   // Tenant theme CSS + `<html data-brand>` (issue 109): the cached copy
-  // paints synchronously, the ETag fetch reconciles after.
-  useTenantTheme();
+  // paints synchronously, the ETag fetch reconciles after. The caller's
+  // default company selects the company layer (same `["profile"]` cache
+  // the profile page uses, so this adds no request); companies the user
+  // cannot see simply resolve to the tenant theme.
+  const profileQuery = useQuery({
+    queryKey: ["profile"],
+    queryFn: () => getApi().getProfile(),
+    retry: false,
+    staleTime: 30_000,
+  });
+  useTenantTheme(profileQuery.data?.default_company_id ?? null);
   // Small screens collapse the rail into a sheet so nothing is clipped at
   // 375px (the old header overflowed: sign-out unreachable).
   const [menuOpen, setMenuOpen] = useState(false);

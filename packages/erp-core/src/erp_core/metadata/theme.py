@@ -384,6 +384,104 @@ def validate_theme_override(payload: Any) -> ResolvedTheme:
     return resolved
 
 
+#: Token groups whose values vary per light/dark mode (issue #109).
+#: A company layer merges per mode here, so a company can restyle dark
+#: mode without touching light mode; every other group merges per token.
+_MODE_GROUPS = ("colors", "shadow")
+
+#: ``meta.customization`` target for the tenant theme row.
+THEME_TARGET = "theme"
+
+#: Prefix for company theme rows: ``theme/company/<company uuid>``.
+COMPANY_THEME_PREFIX = "theme/company/"
+
+
+def company_theme_target(company_id: str) -> str:
+    """Customization target for one company's theme layer."""
+    return f"{COMPANY_THEME_PREFIX}{company_id}"
+
+
+def company_id_for_target(target: str) -> str | None:
+    """Company uuid for a company theme target, else ``None``."""
+    if not target.startswith(COMPANY_THEME_PREFIX):
+        return None
+    return target[len(COMPANY_THEME_PREFIX):] or None
+
+
+def merge_theme_overrides(
+    lower: dict[str, Any] | None, upper: dict[str, Any] | None
+) -> dict[str, Any] | None:
+    """Layer a company override over the tenant override (issue #109).
+
+    Token groups merge per token (per mode for colors/shadows), so a
+    company layer with ``{"colors": {"primary": ...}}`` keeps every
+    tenant token it does not touch. Identity (``id``/``name``/
+    ``description``) comes from the upper layer when set, else the lower:
+    a company without its own id inherits the tenant brand scope, so one
+    ``<style>`` still carries the effective theme. ``None`` layers are
+    skipped; two ``None`` layers merge to ``None`` (the built-in theme).
+    """
+    if lower is None:
+        return dict(upper) if upper is not None else None
+    if upper is None:
+        return dict(lower)
+    merged: dict[str, Any] = {}
+    for key in ("id", "name", "description", "extends"):
+        value = upper.get(key, lower.get(key))
+        if value is not None:
+            merged[key] = value
+    for group in (
+        "colors",
+        "radius",
+        "borderWidth",
+        "shadow",
+        "spacing",
+        "opacity",
+        "fonts",
+    ):
+        low_section = lower.get(group) or {}
+        high_section = upper.get(group) or {}
+        if not isinstance(low_section, dict) and not isinstance(high_section, dict):
+            continue
+        section: dict[str, Any] = {}
+        if isinstance(low_section, dict):
+            section.update(low_section)
+        if isinstance(high_section, dict):
+            if group in _MODE_GROUPS:
+                for token, value in high_section.items():
+                    base_value = section.get(token)
+                    if (
+                        isinstance(base_value, dict)
+                        and isinstance(value, dict)
+                    ):
+                        section[token] = {**base_value, **value}
+                    else:
+                        section[token] = value
+            else:
+                section.update(high_section)
+        if section:
+            merged[group] = section
+    return merged
+
+
+def theme_layer_has_tokens(layer: dict[str, Any] | None) -> bool:
+    """Whether a theme layer changes any token (identity alone is not a theme)."""
+    if not layer:
+        return False
+    return any(
+        isinstance(layer.get(group), dict) and bool(layer[group])
+        for group in (
+            "colors",
+            "radius",
+            "borderWidth",
+            "shadow",
+            "spacing",
+            "opacity",
+            "fonts",
+        )
+    )
+
+
 def theme_to_css(resolved: ResolvedTheme) -> str:
     """Build the tenant ``<style>`` body from the validated token table.
 

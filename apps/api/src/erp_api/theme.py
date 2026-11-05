@@ -13,6 +13,12 @@ the editor rejects and returns every issue at once.
 preference in ``core.user_view_settings`` (entity ``theme``, view
 ``mode``): caller-only rows like the view preferences, never part of the
 metadata ETag.
+
+``GET/PUT/DELETE /api/v1/meta/theme/companies/{company_id}`` layer a
+company's brand over the tenant theme (``target='theme/company/<uuid>'``):
+the response compiles the merged override, so contrast runs on what the
+company's users actually see, and a company without a layer inherits the
+tenant theme.
 """
 
 from __future__ import annotations
@@ -25,8 +31,11 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.theme import (
+    company_theme_target,
     load_base_theme,
+    merge_theme_overrides,
     resolve_theme,
+    theme_layer_has_tokens,
     theme_to_css,
     validate_theme_override,
 )
@@ -53,7 +62,13 @@ _DEFAULT_MODE: Final = "system"
 
 
 class ThemeResponse(BaseModel):
-    """The tenant's theme: override plus compiled CSS."""
+    """The tenant's theme: override plus compiled CSS.
+
+    Company endpoints set ``company_id`` to the resolved company and
+    ``company_layer`` to its stored layer (``None`` when the company
+    inherits the tenant theme unchanged); tenant endpoints leave both
+    ``None``.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -62,6 +77,8 @@ class ThemeResponse(BaseModel):
     override: dict[str, Any] | None = None
     css: str
     etag: str
+    company_id: str | None = None
+    company_layer: dict[str, Any] | None = None
 
 
 class ThemeModeResponse(BaseModel):
@@ -220,6 +237,210 @@ async def delete_theme(ctx: CurrentContext, tx: TransactionContext) -> None:
     if deleted.split()[-1] == "0":
         raise errors.NotFound("No tenant theme is set")
     return None
+
+
+# ---------------------------------------------------------------------------
+# Company themes (issue #109, §8, §17.7).
+#
+# A company in a multi-company tenant layers its own brand over the tenant
+# theme: the API merges the company layer over the tenant layer and
+# validates + compiles the merged result, so contrast runs on what the
+# company's users actually see. A layer with no token changes is not
+# stored (PUT clears the row); soft-deleted companies keep their row so
+# undeleting restores their theme, and reads 404 while deleted.
+# ---------------------------------------------------------------------------
+
+
+def _parse_company_id(company_id: str) -> UUID:
+    try:
+        return UUID(company_id)
+    except ValueError:
+        raise errors.ValidationError(
+            f"Unknown company {company_id!r}",
+            field_errors=[{"field": "company_id", "message": "must be a UUID"}],
+        ) from None
+
+
+async def _require_live_company(
+    company_id: UUID, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    exists = await tx.connection.fetchval(
+        "select 1 from core.company"
+        " where tenant_id = $1::uuid and id = $2 and deleted_at is null",
+        ctx.tenant_id,
+        company_id,
+    )
+    if exists is None:
+        # Same 404 as another tenant's id: never reveal existence.
+        raise errors.NotFound(f"Unknown company {company_id}")
+
+
+async def _load_layer(
+    target: str, ctx: CurrentContext, tx: TransactionContext
+) -> dict[str, Any] | None:
+    row = await tx.connection.fetchrow(
+        "select payload from meta.customization"
+        " where tenant_id = $1::uuid and target = $2 and kind = $3",
+        ctx.tenant_id,
+        target,
+        _KIND,
+    )
+    if row is None:
+        return None
+    layer = _coerce_payload(row["payload"])
+    if layer is None:
+        raise errors.IntegrationError("Stored theme is not valid JSON")
+    return layer
+
+
+def _effective_theme(
+    tenant_layer: dict[str, Any] | None,
+    company_layer: dict[str, Any] | None,
+    company_id: UUID,
+) -> ThemeResponse:
+    """Merge both layers and validate the result users actually see."""
+    merged = merge_theme_overrides(tenant_layer, company_layer)
+    resolved = validate_theme_override(merged) if merged is not None else None
+    if resolved is None:
+        default = _default_theme()
+        return ThemeResponse(
+            id=default.id,
+            name=default.name,
+            override=None,
+            css=default.css,
+            etag=default.etag,
+            company_id=str(company_id),
+            company_layer=None,
+        )
+    css = theme_to_css(resolved)
+    return ThemeResponse(
+        id=resolved.id,
+        name=resolved.name,
+        override=merged,
+        css=css,
+        etag=_etag_for(css),
+        company_id=str(company_id),
+        company_layer=company_layer,
+    )
+
+
+@router.get(
+    "/companies/{company_id}",
+    response_model=ThemeResponse,
+    summary="Read a company's effective theme (company layer over tenant)",
+    responses={
+        304: {"description": "Theme unchanged (ETag match)."},
+        404: {"description": "Unknown company."},
+    },
+)
+async def read_company_theme(
+    company_id: str,
+    request: Request,
+    response: Response,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+) -> ThemeResponse | Response:
+    """Return the merged override plus the CSS the app injects."""
+    parsed = _parse_company_id(company_id)
+    await _require_live_company(parsed, ctx, tx)
+    tenant_layer = await _load_layer(_TARGET, ctx, tx)
+    company_layer = await _load_layer(company_theme_target(str(parsed)), ctx, tx)
+    effective = _effective_theme(tenant_layer, company_layer, parsed)
+    if _not_modified(request, effective.etag):
+        return Response(status_code=304, headers={"ETag": effective.etag})
+    response.headers["ETag"] = effective.etag
+    return effective
+
+
+@router.put(
+    "/companies/{company_id}",
+    response_model=ThemeResponse,
+    summary="Replace a company's theme layer (Tenant Admin only)",
+    responses={
+        400: {"description": "Invalid tokens or a failing contrast pair (all listed)."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown company."},
+    },
+)
+async def write_company_theme(
+    company_id: str,
+    body: dict[str, Any],
+    response: Response,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+) -> ThemeResponse:
+    """Validate the merged theme, then upsert the company's layer row."""
+    _require_admin(ctx)
+    parsed = _parse_company_id(company_id)
+    await _require_live_company(parsed, ctx, tx)
+    tenant_layer = await _load_layer(_TARGET, ctx, tx)
+    target = company_theme_target(str(parsed))
+    if not theme_layer_has_tokens(body):
+        # A layer with no token changes inherits the tenant theme: keep
+        # no row so a cleared company falls back without a stale override.
+        await tx.connection.execute(
+            "delete from meta.customization"
+            " where tenant_id = $1::uuid and target = $2 and kind = $3",
+            ctx.tenant_id,
+            target,
+            _KIND,
+        )
+        effective = _effective_theme(tenant_layer, None, parsed)
+        response.headers["ETag"] = effective.etag
+        return effective
+    # Every issue at once, on the merged theme users actually see.
+    merged = merge_theme_overrides(tenant_layer, body)
+    assert merged is not None
+    validate_theme_override(merged)
+    await tx.connection.execute(
+        "insert into meta.customization (tenant_id, target, kind, payload, created_by)"
+        " values ($1::uuid, $2, $3, $4::jsonb, $5)"
+        " on conflict (tenant_id, target)"
+        " where kind = 'theme' and target like 'theme/company/%' do update"
+        " set payload = excluded.payload, updated_at = now()",
+        ctx.tenant_id,
+        target,
+        _KIND,
+        json.dumps(body, sort_keys=True),
+        _created_by(ctx),
+    )
+    effective = _effective_theme(tenant_layer, body, parsed)
+    response.headers["ETag"] = effective.etag
+    return effective
+
+
+@router.delete(
+    "/companies/{company_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Reset a company to the tenant theme (Tenant Admin only)",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown company or no company theme is set."},
+    },
+)
+async def delete_company_theme(
+    company_id: str, ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Remove the company layer; the company inherits the tenant theme."""
+    _require_admin(ctx)
+    parsed = _parse_company_id(company_id)
+    await _require_live_company(parsed, ctx, tx)
+    deleted = await tx.connection.execute(
+        "delete from meta.customization where tenant_id = $1::uuid and target = $2 and kind = $3",
+        ctx.tenant_id,
+        company_theme_target(str(parsed)),
+        _KIND,
+    )
+    if deleted.split()[-1] == "0":
+        raise errors.NotFound(f"No theme is set for company {parsed}")
+    return None
+
+
+def _created_by(ctx: CurrentContext) -> UUID | None:
+    try:
+        return UUID(ctx.user_id)
+    except ValueError:
+        return None
 
 
 def _caller_user_id(ctx: CurrentContext) -> UUID:

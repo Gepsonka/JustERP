@@ -8,8 +8,10 @@ import {
   applyTenantTheme,
   brandForTheme,
   readCachedTheme,
+  readLastCompany,
   useTenantTheme,
   writeCachedTheme,
+  writeLastCompany,
 } from "./tenantTheme.js";
 
 const TENANT = "tenant-theme-1";
@@ -148,5 +150,73 @@ describe("useTenantTheme", () => {
 
     await waitFor(() => expect(styleElement()?.textContent).toBe(":root-b{}"));
     expect(document.documentElement.dataset.brand).toBe("b");
+  });
+
+  it("keeps tenant and company caches separate", () => {
+    writeCachedTheme(TENANT, { css: ":root-tenant{}", etag: '"t"', brand: null });
+    writeCachedTheme(
+      TENANT,
+      { css: ":root-company{}", etag: '"c"', brand: "acme-berlin" },
+      "company-1",
+    );
+
+    expect(readCachedTheme(TENANT)).toEqual({ css: ":root-tenant{}", etag: '"t"', brand: null });
+    expect(readCachedTheme(TENANT, "company-1")).toEqual({
+      css: ":root-company{}",
+      etag: '"c"',
+      brand: "acme-berlin",
+    });
+    expect(readCachedTheme(TENANT, "company-2")).toBeNull();
+  });
+
+  it("remembers the last company per tenant", () => {
+    expect(readLastCompany(TENANT)).toBeNull();
+    writeLastCompany(TENANT, "company-1");
+    expect(readLastCompany(TENANT)).toBe("company-1");
+    writeLastCompany(TENANT, null);
+    expect(readLastCompany(TENANT)).toBeNull();
+  });
+
+  it("fetches the company theme when a company is selected", async () => {
+    writeCachedTheme(
+      TENANT,
+      { css: ":root-company{}", etag: '"c"', brand: "acme-berlin" },
+      "company-1",
+    );
+    let seenEtag: string | null = null;
+    server.use(
+      http.get("/api/v1/meta/theme/companies/:id", ({ request }) => {
+        seenEtag = request.headers.get("if-none-match");
+        return new HttpResponse(null, { status: 304 });
+      }),
+    );
+    signIn();
+
+    renderHook(() => useTenantTheme("company-1"));
+
+    expect(styleElement()?.textContent).toBe(":root-company{}");
+    expect(document.documentElement.dataset.brand).toBe("acme-berlin");
+    await waitFor(() => expect(seenEtag).toBe('"c"'));
+    expect(window.localStorage.getItem(`justerp-last-company:${TENANT}`)).toBe("company-1");
+  });
+
+  it("applies the tenant theme again when the company is cleared", async () => {
+    writeCachedTheme(TENANT, { css: ":root-tenant{}", etag: '"t"', brand: null });
+    server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 304 })));
+    server.use(
+      http.get(
+        "/api/v1/meta/theme/companies/:id",
+        () => new HttpResponse(null, { status: 304 }),
+      ),
+    );
+    signIn();
+
+    const { rerender } = renderHook(({ company }) => useTenantTheme(company), {
+      initialProps: { company: "company-1" as string | null },
+    });
+    rerender({ company: null });
+
+    await waitFor(() => expect(styleElement()?.textContent).toBe(":root-tenant{}"));
+    expect(window.localStorage.getItem(`justerp-last-company:${TENANT}`)).toBeNull();
   });
 });

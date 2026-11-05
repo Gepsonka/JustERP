@@ -21,10 +21,14 @@ const DEFAULT_THEME = {
 
 function stubThemeBackend(handlers?: {
   onPut?: (body: Record<string, unknown>) => Record<string, unknown>;
+  companies?: { id: string; name: string; company_name: string }[];
 }): { seenPut: () => Record<string, unknown> | null } {
   let seen: Record<string, unknown> | null = null;
   server.use(
     http.get("/api/v1/meta/theme", () => HttpResponse.json(DEFAULT_THEME)),
+    http.get("/api/v1/resource/core.Company", () =>
+      HttpResponse.json({ items: handlers?.companies ?? [], next_cursor: null }),
+    ),
     http.put("/api/v1/meta/theme", async ({ request }) => {
       seen = (await request.json()) as Record<string, unknown>;
       if (handlers?.onPut) return HttpResponse.json(handlers.onPut(seen));
@@ -234,5 +238,75 @@ describe("ThemeEditorPage", () => {
     }
     expect(clicks).toHaveLength(1);
     expect(clicks[0]?.download).toMatch(/theme.*\.json/);
+  });
+
+  it("edits a company layer over the tenant theme", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    let seenCompanyPut: Record<string, unknown> | null = null;
+    stubThemeBackend({
+      companies: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
+    });
+    server.use(
+      http.get("/api/v1/meta/theme", () =>
+        HttpResponse.json({
+          ...DEFAULT_THEME,
+          override: { extends: "justerp", colors: { primary: { light: "#1d4f91" } } },
+        }),
+      ),
+      http.get("/api/v1/meta/theme/companies/:id", () =>
+        HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: { extends: "justerp", colors: { primary: { light: "#1d4f91" } } },
+          company_layer: null,
+          company_id: "company-1",
+          css: ":root-company{}",
+          etag: '"company-v1"',
+        }),
+      ),
+      http.put("/api/v1/meta/theme/companies/:id", async ({ request }) => {
+        seenCompanyPut = (await request.json()) as Record<string, unknown>;
+        return HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: seenCompanyPut,
+          company_layer: seenCompanyPut,
+          company_id: "company-1",
+          css: ":root-company-saved{}",
+          etag: '"company-v2"',
+        });
+      }),
+      http.delete(
+        "/api/v1/meta/theme/companies/:id",
+        () => new HttpResponse(null, { status: 204 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    // The company scope appears once the company list loads.
+    const scope = await screen.findByLabelText("Scope");
+    await user.selectOptions(scope, "company-1");
+
+    // The layer hint names the company; the tenant primary shows through.
+    expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
+    await waitFor(() => {
+      const preview = document.getElementById("justerp-theme-preview");
+      expect(preview?.textContent).toContain("#1d4f91");
+    });
+
+    const sidebar = screen.getByLabelText("sidebar light value (hex or {alias})");
+    await user.clear(sidebar);
+    await user.type(sidebar, "#101010");
+    await user.click(screen.getByRole("button", { name: "Save theme" }));
+
+    await waitFor(() => expect(seenCompanyPut).not.toBeNull());
+    // Only the changed company token is sent — the tenant layer stays put.
+    expect(seenCompanyPut).toMatchObject({
+      extends: "justerp",
+      colors: { sidebar: { light: "#101010" } },
+    });
+    expect(seenCompanyPut).not.toHaveProperty(["colors", "primary"]);
   });
 });

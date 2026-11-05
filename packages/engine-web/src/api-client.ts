@@ -165,6 +165,10 @@ export interface TenantTheme {
   override: Record<string, unknown> | null;
   css: string;
   etag: string;
+  /** Resolved company for company endpoints; absent on tenant endpoints. */
+  company_id?: string | null;
+  /** The company's stored layer; null when it inherits the tenant theme. */
+  company_layer?: Record<string, unknown> | null;
 }
 
 /** Light / dark / system theme mode preference (issue 109). */
@@ -712,6 +716,75 @@ export function createApiClient(opts: ApiClientOptions) {
     /** Reset the tenant theme to the built-in default (Tenant Admin only). */
     deleteTheme: (): Promise<void> =>
       request<void>("/api/v1/meta/theme", {
+        method: "DELETE",
+      }),
+
+    /**
+     * A company's effective theme (issue 109): the company layer merged
+     * over the tenant theme, with the same CSS the loader injects. A 304
+     * reuses the cached copy. `company_layer` is the stored layer the
+     * editor edits (null when the company inherits the tenant theme).
+     */
+    getCompanyTheme: async (
+      companyId: string,
+      options?: {
+        etag?: string | null;
+        signal?: AbortSignal;
+      },
+    ): Promise<EtagResult<TenantTheme>> => {
+      const token = opts.getToken();
+      const res = await fetch(
+        `${opts.baseUrl}/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`,
+        {
+          signal: options?.signal,
+          headers: {
+            ...(token !== undefined && token !== null && token.length > 0
+              ? { authorization: `Bearer ${token}` }
+              : {}),
+            ...(options?.etag !== undefined && options?.etag !== null
+              ? { "if-none-match": options.etag }
+              : {}),
+          },
+        },
+      );
+      if (res.status === 304) {
+        return { data: null as never, etag: options?.etag ?? null, notModified: true };
+      }
+      if (res.status === 401) {
+        opts.onUnauthorized?.();
+        throw new ApiError(401, "Session expired — please sign in again");
+      }
+      if (res.status === 404)
+        throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 403) {
+        const body = await parseBody(res);
+        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      }
+      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      const data = (await parseBody(res)) as TenantTheme;
+      return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
+    },
+
+    /**
+     * Save a company's theme layer (issue 109, Tenant Admin only). The
+     * server validates the merged theme, so a 400 lists every grammar
+     * and contrast issue on what the company's users would actually see.
+     */
+    putCompanyTheme: (
+      companyId: string,
+      override: Record<string, unknown>,
+    ): Promise<TenantTheme> =>
+      request<TenantTheme>(
+        `/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`,
+        {
+          method: "PUT",
+          body: JSON.stringify(override),
+        },
+      ),
+
+    /** Reset a company to the tenant theme (Tenant Admin only). */
+    deleteCompanyTheme: (companyId: string): Promise<void> =>
+      request<void>(`/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`, {
         method: "DELETE",
       }),
 

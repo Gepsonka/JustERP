@@ -46,6 +46,7 @@ import {
   baseShadowKeys,
   draftFromServer,
   emptyDraft,
+  mergeThemeLayers,
   perModeOf,
   suggestFix,
   toColorInput,
@@ -224,6 +225,11 @@ function ThemePreview({ brand }: { brand: string }): JSX.Element {
  * with one-click fixes, per-token reset, import/export. Save stays
  * disabled while any grammar or contrast rule fails — the server
  * re-validates with the same rules before persisting.
+ *
+ * Scope (issue 109, §8): the tenant theme applies to every company; a
+ * company layer overrides it for that company's users only. The preview
+ * merges the draft over the tenant theme, and the server validates the
+ * same merged result, so both agree on what the company will see.
  */
 export function ThemeEditorPage(): JSX.Element {
   const { t, language } = useI18n();
@@ -231,24 +237,75 @@ export function ThemeEditorPage(): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const queryClient = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
+  const [companyId, setCompanyId] = useState<string | null>(null);
+  const scopeKey = companyId ?? "tenant";
   const themeQuery = useQuery({
-    queryKey: ["tenant-theme", "editor"],
-    queryFn: () => getApi().getTheme(),
+    queryKey: ["tenant-theme", "editor", scopeKey],
+    queryFn: () =>
+      companyId === null ? getApi().getTheme() : getApi().getCompanyTheme(companyId),
     retry: false,
   });
+  // Companies the admin can scope a layer to (Tenant Admins hold the
+  // Company read grant; anyone else never reaches this page). A failed
+  // list hides the scope picker instead of blocking the tenant editor.
+  const companiesQuery = useQuery({
+    queryKey: ["tenant-theme", "editor-companies"],
+    queryFn: () => getApi().listDocuments("core.Company", { limit: 100, order_by: "name" }),
+    enabled: isAdmin,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const companies = useMemo(
+    () =>
+      (companiesQuery.data?.items ?? [])
+        .map((item) => ({
+          id: typeof item.id === "string" ? item.id : "",
+          name:
+            typeof item.company_name === "string" && item.company_name !== ""
+              ? item.company_name
+              : typeof item.name === "string"
+                ? item.name
+                : "",
+        }))
+        .filter((company) => company.id !== "" && company.name !== ""),
+    [companiesQuery.data],
+  );
+  // Tenant layer the company preview merges over (tenant scope edits it
+  // directly, so no second query there). Best-effort: a pending tenant
+  // theme previews the draft alone until it arrives.
+  const tenantThemeQuery = useQuery({
+    queryKey: ["tenant-theme", "editor-tenant"],
+    queryFn: () => getApi().getTheme(),
+    enabled: isAdmin && companyId !== null,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const tenantLayer =
+    companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
   const [draft, setDraft] = useState<ThemeOverride | null>(null);
   const [serverIssues, setServerIssues] = useState<ThemeIssue[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
 
   useEffect(() => {
-    const override = themeQuery.data?.data.override;
-    if (override !== undefined) setDraft(draftFromServer(override));
-  }, [themeQuery.data]);
+    const theme = themeQuery.data?.data;
+    if (theme === undefined) return;
+    if (companyId !== null && theme.company_layer == null) {
+      // No company layer yet: seed the identity-free layer so the
+      // tenant brand (and an empty save clearing the row) applies.
+      setDraft({ extends: "justerp" } as ThemeOverride);
+      return;
+    }
+    const stored = (theme.company_layer ?? theme.override) as Record<string, unknown> | null;
+    setDraft(draftFromServer(stored));
+  }, [themeQuery.data, companyId]);
 
   const live = useMemo(() => {
     if (draft === null) return null;
+    // Company scope previews the layer merged over the tenant theme —
+    // the same effective theme the server validates on save.
+    const effective = companyId === null ? draft : (mergeThemeLayers(tenantLayer, draft) ?? draft);
     try {
-      const resolved = resolveTheme(BASE_THEME, draft);
+      const resolved = resolveTheme(BASE_THEME, effective);
       const failures = checkContrast(resolved, BASE_THEME.contrast);
       const css = themeToCss(resolved);
       return { resolved, failures, css, grammar: [] as ThemeIssue[] };
@@ -263,7 +320,7 @@ export function ThemeEditorPage(): JSX.Element {
       }
       throw error;
     }
-  }, [draft]);
+  }, [draft, companyId, tenantLayer]);
 
   // Draft CSS wins over the applied tenant theme while the editor is open.
   useEffect(() => {
@@ -287,14 +344,17 @@ export function ThemeEditorPage(): JSX.Element {
   const saveMutation = useMutation({
     // Spread: the request body must be a plain JSON record, and the draft
     // carries only JSON values (it round-trips through the API as such).
-    mutationFn: (override: ThemeOverride) => getApi().putTheme({ ...override }),
+    mutationFn: (override: ThemeOverride) =>
+      companyId === null
+        ? getApi().putTheme({ ...override })
+        : getApi().putCompanyTheme(companyId, { ...override }),
     onSuccess: (theme) => {
       setServerIssues([]);
       const brand = brandForTheme(theme);
       applyTenantTheme(theme.css, brand);
       if (tenantId !== null)
-        writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand });
-      queryClient.setQueryData(["tenant-theme", "editor"], {
+        writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand }, companyId);
+      queryClient.setQueryData(["tenant-theme", "editor", scopeKey], {
         data: theme,
         etag: theme.etag,
         notModified: false,
@@ -313,11 +373,12 @@ export function ThemeEditorPage(): JSX.Element {
   });
 
   const resetMutation = useMutation({
-    mutationFn: () => getApi().deleteTheme(),
+    mutationFn: () =>
+      companyId === null ? getApi().deleteTheme() : getApi().deleteCompanyTheme(companyId),
     onSuccess: () => {
       setServerIssues([]);
       setDraft(emptyDraft());
-      void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor"] });
+      void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor", scopeKey] });
       toast.success(t("theme.reset_done"));
     },
     onError: () => {
@@ -448,7 +509,18 @@ export function ThemeEditorPage(): JSX.Element {
     saveMutation.mutate(readyDraft);
   }
 
+  function onScopeChange(next: string): void {
+    setCompanyId(next === "" ? null : next);
+    setDraft(null);
+    setServerIssues([]);
+    setImportError(null);
+  }
+
   const previewBrand = readyDraft.id !== "" ? readyDraft.id : "preview";
+  const scopeCompanyName =
+    companyId === null
+      ? null
+      : (companies.find((company) => company.id === companyId)?.name ?? null);
 
   return (
     <div className="flex flex-col gap-6 p-4 md:p-6">
@@ -500,6 +572,30 @@ export function ThemeEditorPage(): JSX.Element {
         <p role="alert" className="text-sm text-destructive">
           {importError}
         </p>
+      )}
+
+      {companies.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="theme-scope">{t("theme.scope_label")}</Label>
+          <select
+            id="theme-scope"
+            className="h-11 min-w-44 rounded-md border border-input bg-background px-3 text-sm"
+            value={companyId ?? ""}
+            onChange={(event) => onScopeChange(event.target.value)}
+          >
+            <option value="">{t("theme.scope_tenant")}</option>
+            {companies.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name}
+              </option>
+            ))}
+          </select>
+          {scopeCompanyName !== null && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("theme.scope_company_hint", { name: scopeCompanyName })}
+            </p>
+          )}
+        </div>
       )}
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">

@@ -85,6 +85,74 @@ export function baseShadowKeys(theme: { shadow: Record<string, unknown> }): stri
   return Object.keys(theme.shadow);
 }
 
+const MERGE_GROUPS = [
+  "colors",
+  "radius",
+  "borderWidth",
+  "shadow",
+  "spacing",
+  "opacity",
+  "fonts",
+] as const;
+
+/** Token groups that vary per light/dark mode (mirrors the API merge). */
+const MODE_MERGE_GROUPS: ReadonlySet<string> = new Set(["colors", "shadow"]);
+
+/**
+ * Layer a company override over the tenant override (issue 109).
+ * TypeScript mirror of `erp_core.metadata.theme.merge_theme_overrides`:
+ * per-token merges (per mode for colors/shadows), identity falls back
+ * to the tenant brand. The editor previews the merged draft so the live
+ * preview shows what the company's users will actually see.
+ */
+export function mergeThemeLayers(
+  lower: ThemeOverride | null,
+  upper: ThemeOverride | null,
+): ThemeOverride | null {
+  if (lower === null) return upper === null ? null : { ...upper };
+  if (upper === null) return { ...lower };
+  const merged: Record<string, unknown> = {};
+  for (const key of ["id", "name", "description", "extends"]) {
+    const value =
+      (upper as Record<string, unknown>)[key] ?? (lower as Record<string, unknown>)[key];
+    if (value !== undefined && value !== null) merged[key] = value;
+  }
+  for (const group of MERGE_GROUPS) {
+    const lowSection = (lower as Record<string, unknown>)[group];
+    const highSection = (upper as Record<string, unknown>)[group];
+    if (typeof lowSection !== "object" || lowSection === null) {
+      if (typeof highSection !== "object" || highSection === null) continue;
+    }
+    const section: Record<string, unknown> = {};
+    if (typeof lowSection === "object" && lowSection !== null)
+      Object.assign(section, lowSection);
+    if (typeof highSection === "object" && highSection !== null) {
+      if (MODE_MERGE_GROUPS.has(group)) {
+        for (const [token, value] of Object.entries(highSection as Record<string, unknown>)) {
+          const baseValue = section[token];
+          if (
+            typeof baseValue === "object" &&
+            baseValue !== null &&
+            typeof value === "object" &&
+            value !== null
+          ) {
+            section[token] = {
+              ...(baseValue as Record<string, unknown>),
+              ...(value as Record<string, unknown>),
+            };
+          } else {
+            section[token] = value;
+          }
+        }
+      } else {
+        Object.assign(section, highSection);
+      }
+    }
+    if (Object.keys(section).length > 0) merged[group] = section;
+  }
+  return merged as ThemeOverride;
+}
+
 /** Replace the elevation tokens with a preset (`null` clears them to base). */
 export function applyShadowPreset(
   draft: ThemeOverride,
