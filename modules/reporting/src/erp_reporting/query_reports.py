@@ -48,14 +48,14 @@ from uuid import UUID
 
 import sqlglot
 import yaml
-from erp_api.resource.common import _check_identifier
-from erp_api.resource.compiled import (
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _read_spec,
-    _record_clause,
+from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.reporting import (
+    bundle_for,
+    check_identifier,
+    ensure_any_grant,
+    qualified,
+    read_spec,
+    record_clause,
 )
 from erp_core import errors
 from erp_core.permissions import record_filter
@@ -373,7 +373,7 @@ def validate_query_report(
     if scope == "rows":
         if not isinstance(record_id_column, str) or not record_id_column:
             raise _fail(f"{source}: row reports need 'record_id_column'")
-        _check_identifier("record_id_column", record_id_column)
+        check_identifier("record_id_column", record_id_column)
     elif record_id_column is not None:
         raise _fail(f"{source}: aggregate reports must not set 'record_id_column'")
     reads = data.get("reads", [entity])
@@ -902,11 +902,9 @@ async def run_query_report(
         await engine.tx.connection.execute("SET LOCAL transaction_read_only = ON")
         sql, bound = _bind_parameters(report, params)
         bound[0] = engine.tenant_id
-        entity_bundle, _ = await _read_spec(engine.tx, engine.tenant_id, report.entity)
-        entity_grants = await _bundle_for(engine, report.entity)
-        await _ensure_any_grant(
-            entity_grants, engine=engine, entity_key=report.entity, right="read"
-        )
+        entity_bundle, _ = await read_spec(engine.tx, engine.tenant_id, report.entity)
+        entity_grants = await bundle_for(engine, report.entity)
+        await ensure_any_grant(entity_grants, engine=engine, entity_key=report.entity, right="read")
         # NOTE: field permission levels are NOT applied to query reports —
         # columns are the author's responsibility — so the runnable-roles
         # list is the access gate (unknown roles read 404, never 403).
@@ -927,15 +925,15 @@ async def _run_rows_scope(
 ) -> dict[str, Any]:
     """Wrap the report SQL in the caller's record-rule predicate."""
     assert report.record_id_column is not None
-    column = _check_identifier("record_id_column", report.record_id_column)
+    column = check_identifier("record_id_column", report.record_id_column)
     # NOTE: positional placeholders do not care that the wrapper's tenant
     # predicate textually follows the report SQL: the inner tenant takes
     # the next position after the report's bound values, then the record
     # predicate, then the row cap.
     inner_tenant_pos = len(bound) + 1
-    record_clause, record_params = await _record_clause(
+    clause, record_params = await record_clause(
         engine,
-        await _bundle_for(engine, report.entity),
+        await bundle_for(engine, report.entity),
         entity_bundle.spec,
         report.entity,
         "read",
@@ -943,8 +941,8 @@ async def _run_rows_scope(
     )
     inner_where = f"tenant_id = ${inner_tenant_pos} AND deleted_at IS NULL"
     inner_params: list[Any] = [engine.tenant_id]
-    if record_clause is not None:
-        inner_where += f" AND {record_clause}"
+    if clause is not None:
+        inner_where += f" AND {clause}"
         inner_params.extend(record_params)
     limit_pos = len(bound) + len(inner_params) + 1
     # NOTE: the wrapper references only quoted identifiers from validated
@@ -953,7 +951,7 @@ async def _run_rows_scope(
     query = (
         f"SELECT r.* FROM ({sql}) r"
         f' WHERE r."{column}" IN ('
-        f"SELECT id FROM {_qualified(entity_bundle)}"
+        f"SELECT id FROM {qualified(entity_bundle)}"
         f" WHERE {inner_where}"
         f") LIMIT ${limit_pos}"
     )
@@ -974,8 +972,8 @@ async def _run_aggregate_scope(
 ) -> dict[str, Any]:
     """Run a pure-aggregate report: read grants everywhere, no record rules."""
     for entity_key in report.reads:
-        grants = await _bundle_for(engine, entity_key)
-        await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+        grants = await bundle_for(engine, entity_key)
+        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
         node = record_filter(
             grants,
             roles=engine.roles,

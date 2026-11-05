@@ -7,11 +7,11 @@ DSL, tree filters included), an optional ``group_by`` with ``measures``
 (count, sum, avg, min, max), ``sort`` and ``limit``.
 
 Execution compiles through the SAME engine path as the generic list and
-aggregate endpoints: metadata resolution (``_read_spec``), the read
-grant gate (``_ensure_any_grant``), the filter compiler
-(``_compile_list_filter``), the record-rule predicate
-(``_record_clause``), readable-field projection
-(``_readable_names``/``_strip_unreadable``) and the aggregate field
+aggregate endpoints via the ``erp_api.resource.reporting`` seam:
+metadata resolution (``read_spec``), the read grant gate
+(``ensure_any_grant``), the filter compiler (``compile_list_filter``),
+the record-rule predicate (``record_clause``), readable-field projection
+(``readable_names``/``strip_unreadable``) and the aggregate field
 resolvers. No raw SQL anywhere: field names are identifiers from
 compiled metadata, values travel as bound parameters. Bounds are
 server-side: at most ``BUILDER_MAX_ROWS`` table rows, ``BUILDER_MAX_GROUPS``
@@ -26,32 +26,29 @@ from decimal import Decimal
 from typing import Any
 
 from erp_api.models import READABLE_STANDARD_FIELDS
-from erp_api.resource.aggregate import (
-    _OTHER_KEY,
-    _aggregate_sql,
-    _date_groups,
-    _link_labels,
-    _resolve_group_field,
-    _resolve_measure_field,
-    _text_label,
+from erp_api.resource.compiled import EngineHandle
+from erp_api.resource.reporting import (
+    OTHER_KEY,
+    aggregate_sql,
+    bundle_for,
+    check_identifier,
+    compile_list_filter,
+    date_groups,
+    ensure_any_grant,
+    link_labels,
+    offset_placeholders,
+    qualified,
+    read_spec,
+    readable_names,
+    record_clause,
+    resolve_group_field,
+    resolve_measure_field,
+    resolve_sort,
+    row_to_document,
+    split_table,
+    strip_unreadable,
+    text_label,
 )
-from erp_api.resource.common import (
-    _check_identifier,
-    _offset_placeholders,
-    _row_to_document,
-    _split_table,
-)
-from erp_api.resource.compiled import (
-    EngineHandle,
-    _bundle_for,
-    _ensure_any_grant,
-    _qualified,
-    _read_spec,
-    _readable_names,
-    _record_clause,
-    _strip_unreadable,
-)
-from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 from erp_core import errors
 
 from erp_reporting.query_reports import _jsonable
@@ -150,21 +147,21 @@ async def _base_where(
     """Tenant scope, soft-delete guard, filters DSL and record rules."""
     params: list[Any] = [engine.tenant_id]
     clauses = ["tenant_id = $1", "deleted_at IS NULL"]
-    filter_sql, filter_params = await _compile_list_filter(
+    filter_sql, filter_params = await compile_list_filter(
         engine,
         bundle=bundle,
         grants=grants,
         filters=json.dumps(filters) if filters is not None else None,
     )
     if filter_sql is not None:
-        clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
+        clauses.append(f"({offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = await _record_clause(
+    clause, record_params = await record_clause(
         engine, grants, bundle.spec, entity_key, "read", offset=len(params)
     )
-    if record_clause is not None:
+    if clause is not None:
         params.extend(record_params)
-        clauses.append(record_clause)
+        clauses.append(clause)
     return clauses, params
 
 
@@ -172,14 +169,14 @@ async def _run_table(
     engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
 ) -> dict[str, Any]:
     """Select readable fields for the caller's visible rows (list path)."""
-    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
-    grants = await _bundle_for(engine, entity_key)
+    grants = await bundle_for(engine, entity_key)
     # NOTE: the grant gate runs before field validation (like the list
     # endpoint): callers without any read grant read 403, never a 400
     # that leaks which fields exist.
-    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    readable = _readable_names(
+    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
 
@@ -228,19 +225,19 @@ async def _run_table(
             )
         ),
     ]
-    select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
+    select_list = ", ".join(f'"{check_identifier("column", name)}"' for name in select_names)
     for alias, expr in joins.selects.items():
         select_list += f", {expr} AS {alias}"
 
     # NOTE: the base table is aliased so dot-path subqueries correlate
     # to the outer row; unqualified base predicates stay unambiguous
     # because no join adds a second table to the FROM clause.
-    from_clause = f'{_qualified(bundle)} AS "_base"{joins.sql}'
-    sort = await _resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
+    from_clause = f'{qualified(bundle)} AS "_base"{joins.sql}'
+    sort = await resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
     if sort.is_dot:
-        select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
+        select_list += f', ({offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
-        ordered = _offset_placeholders(sort.expr_sql, len(params))
+        ordered = offset_placeholders(sort.expr_sql, len(params))
         params.extend(sort.expr_params)
         order_clause = (
             f'{ordered} {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
@@ -261,7 +258,7 @@ async def _run_table(
     page = rows[: cleaned["limit"]]
     items = []
     for row in page:
-        document = _strip_unreadable(_row_to_document(dict(row)), readable=readable)
+        document = strip_unreadable(row_to_document(dict(row)), readable=readable)
         for alias, name in joins.aliases.items():
             document[name] = _jsonable(row[alias])
         items.append({key: _jsonable(value) for key, value in document.items()})
@@ -341,18 +338,18 @@ async def _dot_joins(
             target_compiled, _ = await get_compiled_entity(
                 engine.tx, tenant_id=engine.tenant_id, entity_key=target_key
             )
-            target_bundle, _ = await _read_spec(engine.tx, engine.tenant_id, target_key)
+            target_bundle, _ = await read_spec(engine.tx, engine.tenant_id, target_key)
         except errors.NotFound:
             raise errors.ValidationError(
                 f"Invalid field {link!r}: unknown link target",
                 field_errors=[{"field": link, "message": "unknown link target"}],
             ) from None
-        target_grants = await _bundle_for(engine, target_key)
+        target_grants = await bundle_for(engine, target_key)
         try:
-            await _ensure_any_grant(
+            await ensure_any_grant(
                 target_grants, engine=engine, entity_key=target_key, right="read"
             )
-            target_readable = _readable_names(
+            target_readable = readable_names(
                 target_grants,
                 engine=engine,
                 entity_key=target_key,
@@ -362,13 +359,13 @@ async def _dot_joins(
         except errors.PermissionDenied:
             target_readable = set()
         target_fields = {field.name: field for field in target_compiled.fields}
-        link_column = _check_identifier("column", link)
-        schema, table = _split_table(target_compiled.table)
+        link_column = check_identifier("column", link)
+        schema, table = split_table(target_compiled.table)
         # NOTE: the base table is aliased ``_base`` by the caller, so
         # the correlated reference binds to the outer row even for
         # self-joins (a bare table name would bind to the inner scan).
         where = f'"id" = "_base"."{link_column}" AND "tenant_id" = $1 AND "deleted_at" IS NULL'
-        target_clause, target_extra = await _record_clause(
+        target_clause, target_extra = await record_clause(
             engine,
             target_grants,
             target_bundle.spec,
@@ -401,10 +398,10 @@ async def _dot_joins(
                 )
             select_alias = f'"_c{len(result.selects)}"'
             if leaf in target_bundle.spec.custom_fields:
-                key = _check_identifier("custom key", leaf)
+                key = check_identifier("custom key", leaf)
                 leaf_expr = f"(custom ->> '{key}')"
             else:
-                column = _check_identifier("column", leaf)
+                column = check_identifier("column", leaf)
                 leaf_expr = f'"{column}"'
             result.selects[select_alias] = (
                 f'(SELECT {leaf_expr} FROM "{schema}"."{table}" WHERE {where})'
@@ -417,14 +414,14 @@ async def _run_grouped(
     engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
 ) -> dict[str, Any]:
     """Group visible rows and reduce each group (aggregate path)."""
-    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec
-    grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    readable = _readable_names(
+    grants = await bundle_for(engine, entity_key)
+    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
-    group_expr, group_type, is_date = _resolve_group_field(
+    group_expr, group_type, is_date = resolve_group_field(
         entity_key=entity_key,
         spec=spec,
         readable=readable,
@@ -433,7 +430,7 @@ async def _run_grouped(
     )
     resolved: list[tuple[str, str | None]] = []
     for item in cleaned["measures"] or [{"measure": "count"}]:
-        value = _resolve_measure_field(
+        value = resolve_measure_field(
             entity_key=entity_key,
             spec=spec,
             readable=readable,
@@ -445,7 +442,7 @@ async def _run_grouped(
     totals: list[str] = []
     having_parts: list[str] = []
     for measure, value_expr in resolved:
-        group_select, total_select, having = _aggregate_sql(measure, value_expr)
+        group_select, total_select, having = aggregate_sql(measure, value_expr)
         selects.append(group_select)
         totals.append(total_select)
         if having is not None:
@@ -460,7 +457,7 @@ async def _run_grouped(
     # from the aggregate resolver (quoted identifiers from metadata) and
     # every value travels as a bound parameter.
     rows = await engine.tx.connection.fetch(
-        f"SELECT {group_expr} AS gkey, {select_list} FROM {_qualified(bundle)}"
+        f"SELECT {group_expr} AS gkey, {select_list} FROM {qualified(bundle)}"
         f" WHERE {where} GROUP BY 1{having} ORDER BY 1 ASC NULLS LAST"
         f" LIMIT ${len(params) + 1}",
         *params,
@@ -477,12 +474,12 @@ async def _run_grouped(
                 target = field.target
                 break
         if target is not None:
-            link_names = await _link_labels(
+            link_names = await link_labels(
                 engine, target_key=target, keys=[key for key in keys if key is not None]
             )
     if is_date:
         dated = [{"gkey": row["gkey"], "gval": row["v0"]} for row in kept]
-        groups = _date_groups(rows=dated, bucket=str(cleaned.get("bucket") or "month"))
+        groups = date_groups(rows=dated, bucket=str(cleaned.get("bucket") or "month"))
         values = [
             [float(row[f"v{i}"]) if row[f"v{i}"] is not None else None for row in kept]
             for i in range(len(resolved))
@@ -506,9 +503,7 @@ async def _run_grouped(
             groups.append(
                 {
                     "key": key,
-                    "label": _text_label(
-                        field_type=str(group_type), key=key, link_names=link_names
-                    ),
+                    "label": text_label(field_type=str(group_type), key=key, link_names=link_names),
                     "value": _number_or_none(row["v0"]),
                     "values": [_number_or_none(row[f"v{i}"]) for i in range(len(resolved))],
                 }
@@ -516,7 +511,7 @@ async def _run_grouped(
         if overflow:
             groups.append(
                 {
-                    "key": _OTHER_KEY,
+                    "key": OTHER_KEY,
                     "label": "Other",
                     "value": None,
                     "values": [None for _ in resolved],
@@ -524,7 +519,7 @@ async def _run_grouped(
                 }
             )
     total_rows = await engine.tx.connection.fetchval(
-        f"SELECT COUNT(*) FROM {_qualified(bundle)} WHERE {where}", *params
+        f"SELECT COUNT(*) FROM {qualified(bundle)} WHERE {where}", *params
     )
     return {
         "entity": entity_key,
