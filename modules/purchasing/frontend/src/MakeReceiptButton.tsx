@@ -184,7 +184,9 @@ function ReceiptDialog({
         </DialogHeader>
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="purchasing-receipt-warehouse">{t("purchasing.receipt.warehouse")}</Label>
+            <Label htmlFor="purchasing-receipt-warehouse">
+              {t("purchasing.receipt.warehouse")}
+            </Label>
             <select
               id="purchasing-receipt-warehouse"
               className="rounded-md border border-input bg-background px-3 py-2 text-sm"
@@ -236,18 +238,13 @@ function ReceiptDialog({
                     id={`purchasing-receipt-line-${line.lineId}`}
                     checked={line.included}
                     disabled={busy}
-                    onCheckedChange={(checked) =>
-                      setLineIncluded(line.lineId, checked === true)
-                    }
+                    onCheckedChange={(checked) => setLineIncluded(line.lineId, checked === true)}
                     aria-label={`${t("purchasing.receipt.include")} ${index + 1}`}
                   />
                   <span className="min-w-0 flex-1 truncate text-sm" title={line.item}>
                     {line.item}
                   </span>
-                  <Label
-                    htmlFor={`purchasing-receipt-qty-${line.lineId}`}
-                    className="sr-only"
-                  >
+                  <Label htmlFor={`purchasing-receipt-qty-${line.lineId}`} className="sr-only">
                     {`${t("purchasing.receipt.quantity")} ${index + 1}`}
                   </Label>
                   <Input

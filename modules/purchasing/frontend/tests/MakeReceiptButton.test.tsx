@@ -110,9 +110,7 @@ describe("MakeReceiptButton", () => {
     expect(await screen.findByText("Main")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Warehouse"), { target: { value: "w1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create receipt" }));
-    await waitFor(() =>
-      expect(calls).toContain("POST /api/v1/purchasing/orders/o1/make-receipt"),
-    );
+    await waitFor(() => expect(calls).toContain("POST /api/v1/purchasing/orders/o1/make-receipt"));
     // Default mode receives everything: no explicit lines travel.
     expect(JSON.parse(String(bodies[bodies.length - 1]))).toEqual({ warehouse: "w1" });
     await waitFor(() =>

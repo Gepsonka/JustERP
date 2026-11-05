@@ -121,16 +121,12 @@ describe("MakeDeliveryButton", () => {
     expect(await screen.findByText("Main")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Warehouse"), { target: { value: "w1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create delivery note" }));
-    await waitFor(() =>
-      expect(calls).toContain("POST /api/v1/sales/orders/o1/make-delivery"),
-    );
+    await waitFor(() => expect(calls).toContain("POST /api/v1/sales/orders/o1/make-delivery"));
     // Default mode ships everything: no explicit lines travel.
     expect(JSON.parse(String(bodies[bodies.length - 1]))).toEqual({ warehouse: "w1" });
     expect(reloaded).toEqual(["reload"]);
     await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent(
-        "/app/sales.DeliveryNote/note-1",
-      ),
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/sales.DeliveryNote/note-1"),
     );
   });
 

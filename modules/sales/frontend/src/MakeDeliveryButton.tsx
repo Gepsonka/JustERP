@@ -78,12 +78,7 @@ export function MakeDeliveryButton(props: RecordActionSlotProps): JSX.Element | 
 
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        onClick={() => setOpen(true)}
-      >
+      <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
         <Truck className="size-4" aria-hidden="true" />
         {t("sales.delivery.create_action")}
       </Button>
@@ -180,7 +175,12 @@ function DeliveryDialog({
   }
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next) onClose(); }}>
+    <Dialog
+      open
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{t("sales.delivery.dialog_title")}</DialogTitle>
@@ -196,9 +196,7 @@ function DeliveryDialog({
               disabled={warehouses === null || busy}
               onChange={(event) => setWarehouse(event.target.value)}
             >
-              <option value="">
-                {warehouses === null ? "…" : t("sales.delivery.warehouse")}
-              </option>
+              <option value="">{warehouses === null ? "…" : t("sales.delivery.warehouse")}</option>
               {(warehouses ?? []).map((option) => (
                 <option key={option.id} value={option.id}>
                   {option.label}
@@ -240,18 +238,13 @@ function DeliveryDialog({
                     id={`sales-delivery-line-${line.lineId}`}
                     checked={line.included}
                     disabled={busy}
-                    onCheckedChange={(checked) =>
-                      setLineIncluded(line.lineId, checked === true)
-                    }
+                    onCheckedChange={(checked) => setLineIncluded(line.lineId, checked === true)}
                     aria-label={`${t("sales.delivery.include")} ${index + 1}`}
                   />
                   <span className="min-w-0 flex-1 truncate text-sm" title={line.item}>
                     {line.item}
                   </span>
-                  <Label
-                    htmlFor={`sales-delivery-qty-${line.lineId}`}
-                    className="sr-only"
-                  >
+                  <Label htmlFor={`sales-delivery-qty-${line.lineId}`} className="sr-only">
                     {`${t("sales.delivery.quantity")} ${index + 1}`}
                   </Label>
                   <Input

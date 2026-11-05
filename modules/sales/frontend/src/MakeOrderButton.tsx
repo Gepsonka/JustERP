@@ -2,11 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { ShoppingCart } from "lucide-react";
-import {
-  recordDocField,
-  useI18n,
-  type RecordActionSlotProps,
-} from "@justerp/engine";
+import { recordDocField, useI18n, type RecordActionSlotProps } from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { makeOrder } from "./salesApi.js";
 

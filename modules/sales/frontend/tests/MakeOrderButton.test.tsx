@@ -56,9 +56,7 @@ beforeEach(() => {
 describe("MakeOrderButton", () => {
   it("renders nothing for other entities", () => {
     mockFetch(() => ({}));
-    renderButton(
-      <MakeOrderButton entity="sales.SalesOrder" documentId="o1" doc={{}} />,
-    );
+    renderButton(<MakeOrderButton entity="sales.SalesOrder" documentId="o1" doc={{}} />);
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
@@ -73,12 +71,7 @@ describe("MakeOrderButton", () => {
   it("renders nothing without the write grant", () => {
     mockFetch(() => ({}));
     const { container } = renderButton(
-      <MakeOrderButton
-        entity="sales.Quotation"
-        documentId="q1"
-        doc={ACCEPTED}
-        canWrite={false}
-      />,
+      <MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} canWrite={false} />,
     );
     // Only the location probe renders: no button, no request.
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
@@ -88,25 +81,17 @@ describe("MakeOrderButton", () => {
     const calls = mockFetch((url, init) =>
       init?.method === "POST" ? { id: "order-1", name: "SAL-ORD-00001" } : {},
     );
-    renderButton(
-      <MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} />,
-    );
+    renderButton(<MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} />);
     fireEvent.click(await screen.findByText("Create Sales Order"));
+    await waitFor(() => expect(calls).toContain("POST /api/v1/sales/quotations/q1/make-order"));
     await waitFor(() =>
-      expect(calls).toContain("POST /api/v1/sales/quotations/q1/make-order"),
-    );
-    await waitFor(() =>
-      expect(screen.getByTestId("location")).toHaveTextContent(
-        "/app/sales.SalesOrder/order-1",
-      ),
+      expect(screen.getByTestId("location")).toHaveTextContent("/app/sales.SalesOrder/order-1"),
     );
   });
 
   it("reports a 409 reconversion without navigating", async () => {
     mockFetch(() => 409);
-    renderButton(
-      <MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} />,
-    );
+    renderButton(<MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} />);
     fireEvent.click(await screen.findByText("Create Sales Order"));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.getByTestId("location")).toHaveTextContent("/app/sales.Quotation/q1");

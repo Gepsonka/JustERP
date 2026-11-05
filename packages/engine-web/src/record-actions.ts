@@ -104,8 +104,11 @@ export function useModuleRoute(): <T = unknown>(
   path: string,
   init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
 ) => Promise<T> {
-  return useCallback(<T = unknown>(
-    path: string,
-    init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
-  ): Promise<T> => callModuleRoute<T>(path, init), []);
+  return useCallback(
+    <T = unknown>(
+      path: string,
+      init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
+    ): Promise<T> => callModuleRoute<T>(path, init),
+    [],
+  );
 }

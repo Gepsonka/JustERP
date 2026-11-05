@@ -15,11 +15,7 @@ registerModuleCatalogs(
 export { MakeDeliveryButton } from "./MakeDeliveryButton.js";
 export { MakeOrderButton } from "./MakeOrderButton.js";
 export { listWarehouses, makeDelivery, makeOrder } from "./salesApi.js";
-export type {
-  DeliveryLineRequest,
-  MadeDocument,
-  WarehouseOption,
-} from "./salesApi.js";
+export type { DeliveryLineRequest, MadeDocument, WarehouseOption } from "./salesApi.js";
 
 export default defineFrontendModule({
   name: "sales",
