@@ -229,9 +229,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
             for snapshot in chunk:
                 bodies.append(
-                    await _render_body(
-                        format_row, snapshot, tenant_id, tenant_name, ctx.connection
-                    )
+                    await _render_body(format_row, snapshot, tenant_id, tenant_name, ctx.connection)
                 )
             await update_batch_progress(
                 ctx.connection,

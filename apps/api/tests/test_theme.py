@@ -34,7 +34,7 @@ pytestmark = pytest.mark.db
 
 TARGET = "theme"
 
-_VALID_OVERRIDE = {
+_VALID_OVERRIDE: dict[str, Any] = {
     "id": "acme",
     "name": "Acme",
     "extends": "justerp",
@@ -372,20 +372,17 @@ async def test_theme_mode_is_caller_only(seed: dict[str, Any]) -> None:
 # into each other or into the tenant-level suite above.
 # ---------------------------------------------------------------------------
 
-_COMPANY_LAYER = {
+_COMPANY_LAYER: dict[str, Any] = {
     "extends": "justerp",
     "colors": {"sidebar": {"light": "#101010", "dark": "#0a0a0a"}},
     "radius": {"radius-md": "12px"},
 }
 
 
-async def _make_company(
-    admin: asyncpg.Connection, tenant_id: UUID, tag: str
-) -> dict[str, UUID]:
+async def _make_company(admin: asyncpg.Connection, tenant_id: UUID, tag: str) -> dict[str, UUID]:
     company_id = uuid.uuid4()
     await admin.execute(
-        "INSERT INTO core.company (id, tenant_id, name, company_name)"
-        " VALUES ($1, $2, $3, $4)",
+        "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
         company_id,
         tenant_id,
         f"th109co-{tag}-{company_id.hex[:8]}",
@@ -405,13 +402,10 @@ async def companies(seed: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
         try:
             for company in (company_a, company_b):
                 await admin.execute(
-                    "DELETE FROM meta.customization"
-                    " WHERE tenant_id = $1 AND target LIKE 'theme/%'",
+                    "DELETE FROM meta.customization WHERE tenant_id = $1 AND target LIKE 'theme/%'",
                     company["tenant_id"],
                 )
-                await admin.execute(
-                    "DELETE FROM core.company WHERE id = $1", company["company_id"]
-                )
+                await admin.execute("DELETE FROM core.company WHERE id = $1", company["company_id"])
         finally:
             await admin.close()
 

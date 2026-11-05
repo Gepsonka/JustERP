@@ -222,7 +222,7 @@
         "title": "Body_preview_import_file_api_v1_import_export_import__entity__post",
         "type": "object"
       },
-      "Body_write_company_favicon_api_v1_meta_branding_companies__company_id__favicon_put": {
+      "Body_write_asset_api_v1_meta_branding__kind__put": {
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
@@ -233,10 +233,10 @@
         "required": [
           "file"
         ],
-        "title": "Body_write_company_favicon_api_v1_meta_branding_companies__company_id__favicon_put",
+        "title": "Body_write_asset_api_v1_meta_branding__kind__put",
         "type": "object"
       },
-      "Body_write_company_logo_api_v1_meta_branding_companies__company_id__logo_put": {
+      "Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put": {
         "properties": {
           "file": {
             "contentMediaType": "application/octet-stream",
@@ -247,35 +247,7 @@
         "required": [
           "file"
         ],
-        "title": "Body_write_company_logo_api_v1_meta_branding_companies__company_id__logo_put",
-        "type": "object"
-      },
-      "Body_write_favicon_api_v1_meta_branding_favicon_put": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_write_favicon_api_v1_meta_branding_favicon_put",
-        "type": "object"
-      },
-      "Body_write_logo_api_v1_meta_branding_logo_put": {
-        "properties": {
-          "file": {
-            "contentMediaType": "application/octet-stream",
-            "title": "File",
-            "type": "string"
-          }
-        },
-        "required": [
-          "file"
-        ],
-        "title": "Body_write_logo_api_v1_meta_branding_logo_put",
+        "title": "Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put",
         "type": "object"
       },
       "BrandingResponse": {
@@ -8954,10 +8926,10 @@
         ]
       }
     },
-    "/api/v1/meta/branding/companies/{company_id}/favicon": {
+    "/api/v1/meta/branding/companies/{company_id}/{kind}": {
       "delete": {
-        "description": "Remove the company favicon; the tenant favicon applies again.",
-        "operationId": "delete_company_favicon_api_v1_meta_branding_companies__company_id__favicon_delete",
+        "description": "Remove one company brand file; the tenant file applies again.",
+        "operationId": "delete_company_asset_api_v1_meta_branding_companies__company_id___kind__delete",
         "parameters": [
           {
             "in": "path",
@@ -8967,6 +8939,15 @@
               "title": "Company Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8974,7 +8955,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown company or no favicon is stored."
+            "description": "Unknown company, kind, or nothing is stored."
           },
           "422": {
             "content": {
@@ -8992,14 +8973,14 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Remove a company's favicon (Tenant Admin only)",
+        "summary": "Remove a company's logo or favicon (Tenant Admin only)",
         "tags": [
           "branding"
         ]
       },
       "put": {
-        "description": "Validate and store the company favicon; it overrides the tenant one.",
-        "operationId": "write_company_favicon_api_v1_meta_branding_companies__company_id__favicon_put",
+        "description": "Validate and store one company brand file; it overrides the tenant one.",
+        "operationId": "write_company_asset_api_v1_meta_branding_companies__company_id___kind__put",
         "parameters": [
           {
             "in": "path",
@@ -9009,13 +8990,22 @@
               "title": "Company Id",
               "type": "string"
             }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_write_company_favicon_api_v1_meta_branding_companies__company_id__favicon_put"
+                "$ref": "#/components/schemas/Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put"
               }
             }
           },
@@ -9036,7 +9026,7 @@
             "description": "Not an accepted image, or too large."
           },
           "404": {
-            "description": "Unknown company."
+            "description": "Unknown company or asset kind."
           },
           "422": {
             "content": {
@@ -9054,16 +9044,16 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Upload a company's favicon (Tenant Admin only)",
+        "summary": "Upload a company's logo or favicon (Tenant Admin only)",
         "tags": [
           "branding"
         ]
       }
     },
-    "/api/v1/meta/branding/companies/{company_id}/favicon/content": {
+    "/api/v1/meta/branding/companies/{company_id}/{kind}/content": {
       "get": {
-        "description": "Serve the company favicon, falling back to the tenant favicon.",
-        "operationId": "read_company_favicon_content_api_v1_meta_branding_companies__company_id__favicon_content_get",
+        "description": "Serve the company brand file, falling back to the tenant file.",
+        "operationId": "read_company_asset_content_api_v1_meta_branding_companies__company_id___kind__content_get",
         "parameters": [
           {
             "in": "path",
@@ -9071,6 +9061,15 @@
             "required": true,
             "schema": {
               "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
               "type": "string"
             }
           }
@@ -9080,14 +9079,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Read Company Favicon Content Api V1 Meta Branding Companies  Company Id  Favicon Content Get"
+                  "title": "Response Read Company Asset Content Api V1 Meta Branding Companies  Company Id   Kind  Content Get"
                 }
               }
             },
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown company or no favicon is stored."
+            "description": "Unknown company, kind, or nothing is stored."
           },
           "422": {
             "content": {
@@ -9105,23 +9104,23 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Serve a company's effective favicon (company, else tenant)",
+        "summary": "Serve a company's effective brand file (company, else tenant)",
         "tags": [
           "branding"
         ]
       }
     },
-    "/api/v1/meta/branding/companies/{company_id}/logo": {
+    "/api/v1/meta/branding/{kind}": {
       "delete": {
-        "description": "Remove the company logo; the tenant logo applies again.",
-        "operationId": "delete_company_logo_api_v1_meta_branding_companies__company_id__logo_delete",
+        "description": "Remove one tenant brand file; the shell falls back to the default.",
+        "operationId": "delete_asset_api_v1_meta_branding__kind__delete",
         "parameters": [
           {
             "in": "path",
-            "name": "company_id",
+            "name": "kind",
             "required": true,
             "schema": {
-              "title": "Company Id",
+              "title": "Kind",
               "type": "string"
             }
           }
@@ -9131,7 +9130,7 @@
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown company or no logo is stored."
+            "description": "Unknown kind or nothing is stored."
           },
           "422": {
             "content": {
@@ -9149,21 +9148,21 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Remove a company's logo (Tenant Admin only)",
+        "summary": "Remove the tenant logo or favicon (Tenant Admin only)",
         "tags": [
           "branding"
         ]
       },
       "put": {
-        "description": "Validate and store the company logo; it overrides the tenant logo.",
-        "operationId": "write_company_logo_api_v1_meta_branding_companies__company_id__logo_put",
+        "description": "Validate and store one tenant brand file; replaces any previous upload.",
+        "operationId": "write_asset_api_v1_meta_branding__kind__put",
         "parameters": [
           {
             "in": "path",
-            "name": "company_id",
+            "name": "kind",
             "required": true,
             "schema": {
-              "title": "Company Id",
+              "title": "Kind",
               "type": "string"
             }
           }
@@ -9172,7 +9171,7 @@
           "content": {
             "multipart/form-data": {
               "schema": {
-                "$ref": "#/components/schemas/Body_write_company_logo_api_v1_meta_branding_companies__company_id__logo_put"
+                "$ref": "#/components/schemas/Body_write_asset_api_v1_meta_branding__kind__put"
               }
             }
           },
@@ -9193,7 +9192,7 @@
             "description": "Not an accepted image, or too large."
           },
           "404": {
-            "description": "Unknown company."
+            "description": "Unknown asset kind."
           },
           "422": {
             "content": {
@@ -9211,23 +9210,23 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Upload a company's logo (Tenant Admin only)",
+        "summary": "Upload the tenant logo or favicon (Tenant Admin only)",
         "tags": [
           "branding"
         ]
       }
     },
-    "/api/v1/meta/branding/companies/{company_id}/logo/content": {
+    "/api/v1/meta/branding/{kind}/content": {
       "get": {
-        "description": "Serve the company logo, falling back to the tenant logo.",
-        "operationId": "read_company_logo_content_api_v1_meta_branding_companies__company_id__logo_content_get",
+        "description": "Serve the stored brand file with its media type and an ETag.",
+        "operationId": "read_asset_content_api_v1_meta_branding__kind__content_get",
         "parameters": [
           {
             "in": "path",
-            "name": "company_id",
+            "name": "kind",
             "required": true,
             "schema": {
-              "title": "Company Id",
+              "title": "Kind",
               "type": "string"
             }
           }
@@ -9237,14 +9236,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Read Company Logo Content Api V1 Meta Branding Companies  Company Id  Logo Content Get"
+                  "title": "Response Read Asset Content Api V1 Meta Branding  Kind  Content Get"
                 }
               }
             },
             "description": "Successful Response"
           },
           "404": {
-            "description": "Unknown company or no logo is stored."
+            "description": "Unknown kind or nothing is stored."
           },
           "422": {
             "content": {
@@ -9262,209 +9261,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Serve a company's effective logo (company, else tenant)",
-        "tags": [
-          "branding"
-        ]
-      }
-    },
-    "/api/v1/meta/branding/favicon": {
-      "delete": {
-        "description": "Remove the tenant favicon; the browser default applies again.",
-        "operationId": "delete_favicon_api_v1_meta_branding_favicon_delete",
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "No favicon is stored."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Remove the tenant favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
-      },
-      "put": {
-        "description": "Validate and store the tenant favicon; replaces any previous upload.",
-        "operationId": "write_favicon_api_v1_meta_branding_favicon_put",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_write_favicon_api_v1_meta_branding_favicon_put"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AssetMeta"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "description": "Not an accepted image, or too large."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Upload the tenant favicon (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
-      }
-    },
-    "/api/v1/meta/branding/favicon/content": {
-      "get": {
-        "description": "Serve the stored favicon with its media type and an ETag.",
-        "operationId": "read_favicon_content_api_v1_meta_branding_favicon_content_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Read Favicon Content Api V1 Meta Branding Favicon Content Get"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "No favicon is stored."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Serve the tenant favicon bytes",
-        "tags": [
-          "branding"
-        ]
-      }
-    },
-    "/api/v1/meta/branding/logo": {
-      "delete": {
-        "description": "Remove the tenant logo; the shell falls back to the tenant name.",
-        "operationId": "delete_logo_api_v1_meta_branding_logo_delete",
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "No logo is stored."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Remove the tenant logo (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
-      },
-      "put": {
-        "description": "Validate and store the tenant logo; replaces any previous upload.",
-        "operationId": "write_logo_api_v1_meta_branding_logo_put",
-        "requestBody": {
-          "content": {
-            "multipart/form-data": {
-              "schema": {
-                "$ref": "#/components/schemas/Body_write_logo_api_v1_meta_branding_logo_put"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AssetMeta"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "400": {
-            "description": "Not an accepted image, or too large."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Upload the tenant logo (Tenant Admin only)",
-        "tags": [
-          "branding"
-        ]
-      }
-    },
-    "/api/v1/meta/branding/logo/content": {
-      "get": {
-        "description": "Serve the stored logo with its media type and an ETag.",
-        "operationId": "read_logo_content_api_v1_meta_branding_logo_content_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "title": "Response Read Logo Content Api V1 Meta Branding Logo Content Get"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "404": {
-            "description": "No logo is stored."
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Serve the tenant logo bytes",
+        "summary": "Serve the tenant logo or favicon bytes",
         "tags": [
           "branding"
         ]

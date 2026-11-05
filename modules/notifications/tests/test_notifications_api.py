@@ -671,9 +671,7 @@ async def test_notify_templates_see_theme_tokens(notify_seed: dict[str, Any]) ->
         await admin.execute(
             "DELETE FROM notifications.notification_template WHERE tenant_id = $1", tenant_id
         )
-        await admin.execute(
-            "DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id
-        )
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
 
 
 async def test_notify_subject_newline_rejected(notify_seed: dict[str, Any]) -> None:

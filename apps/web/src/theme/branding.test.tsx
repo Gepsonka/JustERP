@@ -82,12 +82,10 @@ describe("useBranding", () => {
     const { result } = renderHook(() => useBranding(null), { wrapper });
 
     await waitFor(() => expect(result.current.logoUrl).toBe(LOGO.url));
-    await waitFor(() =>
-      expect(document.getElementById(FAVICON_LINK_ID)).not.toBeNull(),
+    await waitFor(() => expect(document.getElementById(FAVICON_LINK_ID)).not.toBeNull());
+    expect((document.getElementById(FAVICON_LINK_ID) as HTMLLinkElement).href).toContain(
+      "/favicon.png",
     );
-    expect(
-      (document.getElementById(FAVICON_LINK_ID) as HTMLLinkElement).href,
-    ).toContain("/favicon.png");
   });
 
   it("resolves the company layer over the tenant file", async () => {

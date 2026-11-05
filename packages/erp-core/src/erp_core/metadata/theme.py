@@ -406,7 +406,7 @@ def company_id_for_target(target: str) -> str | None:
     """Company uuid for a company theme target, else ``None``."""
     if not target.startswith(COMPANY_THEME_PREFIX):
         return None
-    return target[len(COMPANY_THEME_PREFIX):] or None
+    return target[len(COMPANY_THEME_PREFIX) :] or None
 
 
 def merge_theme_overrides(
@@ -451,10 +451,7 @@ def merge_theme_overrides(
             if group in _MODE_GROUPS:
                 for token, value in high_section.items():
                     base_value = section.get(token)
-                    if (
-                        isinstance(base_value, dict)
-                        and isinstance(value, dict)
-                    ):
+                    if isinstance(base_value, dict) and isinstance(value, dict):
                         section[token] = {**base_value, **value}
                     else:
                         section[token] = value
@@ -518,9 +515,7 @@ def brand_tokens(
         except (ThemeValidationError, errors.ValidationError):
             logging.getLogger(__name__).warning("print theme layer invalid; using tenant theme")
             try:
-                resolved = (
-                    resolve_theme(load_base_theme(), tenant_layer) if tenant_layer else None
-                )
+                resolved = resolve_theme(load_base_theme(), tenant_layer) if tenant_layer else None
             except (ThemeValidationError, errors.ValidationError):
                 resolved = None
     if resolved is None:

@@ -754,20 +754,17 @@ export function createApiClient(opts: ApiClientOptions) {
       },
     ): Promise<EtagResult<TenantTheme>> => {
       const token = opts.getToken();
-      const res = await fetch(
-        `${opts.baseUrl}/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`,
-        {
-          signal: options?.signal,
-          headers: {
-            ...(token !== undefined && token !== null && token.length > 0
-              ? { authorization: `Bearer ${token}` }
-              : {}),
-            ...(options?.etag !== undefined && options?.etag !== null
-              ? { "if-none-match": options.etag }
-              : {}),
-          },
+      const res = await fetch(`${opts.baseUrl}/api/v1/meta/theme/companies/${companyId}`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+          ...(options?.etag !== undefined && options?.etag !== null
+            ? { "if-none-match": options.etag }
+            : {}),
         },
-      );
+      });
       if (res.status === 304) {
         return { data: null as never, etag: options?.etag ?? null, notModified: true };
       }
@@ -775,8 +772,7 @@ export function createApiClient(opts: ApiClientOptions) {
         opts.onUnauthorized?.();
         throw new ApiError(401, "Session expired — please sign in again");
       }
-      if (res.status === 404)
-        throw new ApiError(404, "Not found (may be another tenant's record)");
+      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
       if (res.status === 403) {
         const body = await parseBody(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
@@ -791,21 +787,15 @@ export function createApiClient(opts: ApiClientOptions) {
      * server validates the merged theme, so a 400 lists every grammar
      * and contrast issue on what the company's users would actually see.
      */
-    putCompanyTheme: (
-      companyId: string,
-      override: Record<string, unknown>,
-    ): Promise<TenantTheme> =>
-      request<TenantTheme>(
-        `/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`,
-        {
-          method: "PUT",
-          body: JSON.stringify(override),
-        },
-      ),
+    putCompanyTheme: (companyId: string, override: Record<string, unknown>): Promise<TenantTheme> =>
+      request<TenantTheme>(`/api/v1/meta/theme/companies/${companyId}`, {
+        method: "PUT",
+        body: JSON.stringify(override),
+      }),
 
     /** Reset a company to the tenant theme (Tenant Admin only). */
     deleteCompanyTheme: (companyId: string): Promise<void> =>
-      request<void>(`/api/v1/meta/theme/companies/${encodeURIComponent(companyId)}`, {
+      request<void>(`/api/v1/meta/theme/companies/${companyId}`, {
         method: "DELETE",
       }),
 
@@ -817,9 +807,7 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /** Company brand files over the tenant files they fall back to. */
     getCompanyBranding: (companyId: string): Promise<CompanyBranding> =>
-      request<CompanyBranding>(
-        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}`,
-      ),
+      request<CompanyBranding>(`/api/v1/meta/branding/companies/${companyId}`),
 
     /**
      * Upload a brand file (Tenant Admin only). `kind` is `logo` or
@@ -849,23 +837,17 @@ export function createApiClient(opts: ApiClientOptions) {
     ): Promise<BrandAsset> => {
       const form = new FormData();
       form.append("file", file);
-      return request<BrandAsset>(
-        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}/${kind}`,
-        {
-          method: "PUT",
-          body: form,
-        },
-      );
+      return request<BrandAsset>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
+        method: "PUT",
+        body: form,
+      });
     },
 
     /** Remove a company's brand file (Tenant Admin only). */
     deleteCompanyBrandAsset: (companyId: string, kind: "logo" | "favicon"): Promise<void> =>
-      request<void>(
-        `/api/v1/meta/branding/companies/${encodeURIComponent(companyId)}/${kind}`,
-        {
-          method: "DELETE",
-        },
-      ),
+      request<void>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
+        method: "DELETE",
+      }),
 
     /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>

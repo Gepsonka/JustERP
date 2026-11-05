@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from erp_api.access import router as access_router
+from erp_api.branding import router as branding_router
 from erp_api.customization import router as customization_router
 from erp_api.docs import router as docs_router
 from erp_api.features import router as features_router
@@ -52,7 +53,6 @@ from erp_api.resource import router as resource_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
-from erp_api.branding import router as branding_router
 from erp_api.shares import router as shares_router
 from erp_api.tenants import router as tenants_router
 from erp_api.theme import router as theme_router

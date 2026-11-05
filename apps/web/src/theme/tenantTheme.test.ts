@@ -204,10 +204,7 @@ describe("useTenantTheme", () => {
     writeCachedTheme(TENANT, { css: ":root-tenant{}", etag: '"t"', brand: null });
     server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 304 })));
     server.use(
-      http.get(
-        "/api/v1/meta/theme/companies/:id",
-        () => new HttpResponse(null, { status: 304 }),
-      ),
+      http.get("/api/v1/meta/theme/companies/:id", () => new HttpResponse(null, { status: 304 })),
     );
     signIn();
 

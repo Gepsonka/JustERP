@@ -39,14 +39,14 @@ __all__ = [
     "claim_job",
     "download_url_for_job",
     "emit_render_requested",
-    "load_theme_for_print",
-    "snapshot_company_id",
     "fail_job",
     "finish_job",
     "load_format_for_render",
+    "load_theme_for_print",
     "page_options_from_format",
     "pdf_storage_key",
     "render_job_html",
+    "snapshot_company_id",
     "snapshot_size_ok",
     "upload_pdf_bytes",
     "watermark_for_snapshot",
@@ -297,8 +297,7 @@ async def load_theme_for_print(
         company_id=company_id,
     )
     theme["logo"] = (
-        f"data:{logo['media_type']};base64,"
-        f"{base64.b64encode(logo['data']).decode('ascii')}"
+        f"data:{logo['media_type']};base64,{base64.b64encode(logo['data']).decode('ascii')}"
         if logo is not None
         else None
     )

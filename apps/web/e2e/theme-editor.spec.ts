@@ -199,4 +199,63 @@ test.describe("tenant theme editor", () => {
       .toContain("--e2e-saved:1");
     await expect(page.locator("html")).toHaveAttribute("data-brand", "custom");
   });
+
+  test("company: the default company's layer applies at boot and survives reload", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const state: ThemeState = { override: null, etag: '"e2e-default"' };
+    await installBackend(page, state);
+    // The caller's default company selects the company layer; the company
+    // theme endpoint serves the merged CSS the way the real API does.
+    await page.route("**/api/v1/profile", async (route) =>
+      json(route, 200, {
+        id: "user-1",
+        email: "test@example.com",
+        display_name: "Admin",
+        user_type: "admin",
+        roles: ["Tenant Admin"],
+        language: null,
+        time_zone: null,
+        default_company_id: "company-1",
+        last_sign_in_at: null,
+      }),
+    );
+    await page.route("**/api/v1/resource/core.Company**", async (route) =>
+      json(route, 200, {
+        items: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
+        next_cursor: null,
+      }),
+    );
+    await page.route(
+      (url) => url.pathname === "/api/v1/meta/theme/companies/company-1",
+      async (route) =>
+        json(route, 200, {
+          id: "berlin",
+          name: "Berlin",
+          override: { extends: "justerp", colors: { sidebar: "#101010" } },
+          company_layer: { extends: "justerp", colors: { sidebar: "#101010" } },
+          company_id: "company-1",
+          css: ":root{--e2e-company:1;}",
+          etag: '"e2e-company"',
+        }),
+    );
+    await signIn(page);
+
+    // The company layer paints and scopes data-brand to the company brand.
+    await expect
+      .poll(() => styleCss(page, "justerp-tenant-theme"), { timeout: 10000 })
+      .toContain("--e2e-company:1");
+    await expect(page.locator("html")).toHaveAttribute("data-brand", "berlin");
+
+    // The editor offers the company scope once the company list loads.
+    await expect(page.getByRole("combobox", { name: "Scope" })).toBeVisible();
+
+    // Reload: the company cache paints without a round trip.
+    await page.reload();
+    await expect
+      .poll(() => styleCss(page, "justerp-tenant-theme"), { timeout: 10000 })
+      .toContain("--e2e-company:1");
+    await expect(page.locator("html")).toHaveAttribute("data-brand", "berlin");
+  });
 });

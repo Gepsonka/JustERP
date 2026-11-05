@@ -1,11 +1,13 @@
 """Tenant and company brand assets (issue #109, ``ARCHITECTURE.md`` §17.7).
 
 ``GET /api/v1/meta/branding`` describes the tenant logo and favicon;
-``PUT/DELETE`` manage each file (Tenant Admin only); ``/content``
-serves the bytes with an ``ETag`` for the app shell's logo and the
-browser favicon. ``/companies/{company_id}`` mirrors the company theme
-layering: a company asset overrides the tenant one for that company's
-users, and removing it falls back to the tenant file.
+``PUT/DELETE /{kind}`` manage each file (Tenant Admin only);
+``/{kind}/content`` serves the bytes with an ``ETag`` for the app
+shell's logo and the browser favicon. ``/companies/{company_id}``
+reports the company files over the tenant files, and
+``/companies/{company_id}/{kind}`` (+ ``/content``) mirror the company
+theme layering: a company file overrides the tenant one for that
+company's users, and removing it falls back to the tenant file.
 
 Files live in ``core.tenant_asset`` (tenant-scoped RLS, audited like
 theme rows), not in the document attachment flow: brand assets belong
@@ -80,6 +82,26 @@ class CompanyBrandingResponse(BaseModel):
     tenant: BrandingResponse
 
 
+def _check_kind(kind: str) -> str:
+    """Brand asset kinds (logo, favicon); anything else is a 404."""
+    if kind not in _KINDS:
+        raise errors.NotFound(f"Unknown brand asset {kind!r}")
+    return kind
+
+
+def _asset_response(kind: str, row: Any) -> Response:
+    """Serve stored bytes with their media type, an ETag and a private cache."""
+    data = bytes(row["data"])
+    return Response(
+        content=data,
+        media_type=str(row["media_type"]),
+        headers={
+            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
+            "Cache-Control": "private, max-age=3600",
+        },
+    )
+
+
 def _require_admin(ctx: CurrentContext) -> None:
     if _ADMIN_ROLE not in ctx.roles:
         raise errors.PermissionDenied("Brand asset writes need the Tenant Admin role")
@@ -99,8 +121,7 @@ async def _require_live_company(
     company_id: UUID, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     exists = await tx.connection.fetchval(
-        "select 1 from core.company"
-        " where tenant_id = $1::uuid and id = $2 and deleted_at is null",
+        "select 1 from core.company where tenant_id = $1::uuid and id = $2 and deleted_at is null",
         ctx.tenant_id,
         company_id,
     )
@@ -269,107 +290,58 @@ async def read_branding(ctx: CurrentContext, tx: TransactionContext) -> Branding
 
 
 @router.put(
-    "/logo",
+    "/{kind}",
     response_model=AssetMeta,
-    summary="Upload the tenant logo (Tenant Admin only)",
-    responses={400: {"description": "Not an accepted image, or too large."}},
+    summary="Upload the tenant logo or favicon (Tenant Admin only)",
+    responses={
+        400: {"description": "Not an accepted image, or too large."},
+        404: {"description": "Unknown asset kind."},
+    },
 )
-async def write_logo(
-    file: Annotated[UploadFile, File(...)], ctx: CurrentContext, tx: TransactionContext
+async def write_asset(
+    kind: str,
+    file: Annotated[UploadFile, File(...)],
+    ctx: CurrentContext,
+    tx: TransactionContext,
 ) -> AssetMeta:
-    """Validate and store the tenant logo; replaces any previous upload."""
+    """Validate and store one tenant brand file; replaces any previous upload."""
     _require_admin(ctx)
-    data, media_type = await _read_upload("logo", file)
-    await _store_asset("logo", data, media_type, ctx, tx)
-    row = await _load_asset("logo", ctx, tx, None)
+    _check_kind(kind)
+    data, media_type = await _read_upload(kind, file)
+    await _store_asset(kind, data, media_type, ctx, tx)
+    row = await _load_asset(kind, ctx, tx, None)
     assert row is not None
-    return _meta("logo", row, company_id=None)
+    return _meta(kind, row, company_id=None)
 
 
 @router.delete(
-    "/logo",
+    "/{kind}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove the tenant logo (Tenant Admin only)",
-    responses={404: {"description": "No logo is stored."}},
+    summary="Remove the tenant logo or favicon (Tenant Admin only)",
+    responses={404: {"description": "Unknown kind or nothing is stored."}},
 )
-async def delete_logo(ctx: CurrentContext, tx: TransactionContext) -> None:
-    """Remove the tenant logo; the shell falls back to the tenant name."""
+async def delete_asset(kind: str, ctx: CurrentContext, tx: TransactionContext) -> None:
+    """Remove one tenant brand file; the shell falls back to the default."""
     _require_admin(ctx)
-    await _delete_asset("logo", ctx, tx, None)
-    return None
-
-
-@router.put(
-    "/favicon",
-    response_model=AssetMeta,
-    summary="Upload the tenant favicon (Tenant Admin only)",
-    responses={400: {"description": "Not an accepted image, or too large."}},
-)
-async def write_favicon(
-    file: Annotated[UploadFile, File(...)], ctx: CurrentContext, tx: TransactionContext
-) -> AssetMeta:
-    """Validate and store the tenant favicon; replaces any previous upload."""
-    _require_admin(ctx)
-    data, media_type = await _read_upload("favicon", file)
-    await _store_asset("favicon", data, media_type, ctx, tx)
-    row = await _load_asset("favicon", ctx, tx, None)
-    assert row is not None
-    return _meta("favicon", row, company_id=None)
-
-
-@router.delete(
-    "/favicon",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove the tenant favicon (Tenant Admin only)",
-    responses={404: {"description": "No favicon is stored."}},
-)
-async def delete_favicon(ctx: CurrentContext, tx: TransactionContext) -> None:
-    """Remove the tenant favicon; the browser default applies again."""
-    _require_admin(ctx)
-    await _delete_asset("favicon", ctx, tx, None)
+    _check_kind(kind)
+    await _delete_asset(kind, ctx, tx, None)
     return None
 
 
 @router.get(
-    "/logo/content",
-    summary="Serve the tenant logo bytes",
-    responses={404: {"description": "No logo is stored."}},
+    "/{kind}/content",
+    summary="Serve the tenant logo or favicon bytes",
+    responses={
+        404: {"description": "Unknown kind or nothing is stored."},
+    },
 )
-async def read_logo_content(ctx: CurrentContext, tx: TransactionContext) -> Any:
-    """Serve the stored logo with its media type and an ETag."""
-    row = await _load_asset("logo", ctx, tx, None)
+async def read_asset_content(kind: str, ctx: CurrentContext, tx: TransactionContext) -> Any:
+    """Serve the stored brand file with its media type and an ETag."""
+    _check_kind(kind)
+    row = await _load_asset(kind, ctx, tx, None)
     if row is None:
-        raise errors.NotFound("No logo is stored")
-    data = bytes(row["data"])
-    return Response(
-        content=data,
-        media_type=str(row["media_type"]),
-        headers={
-            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
-            "Cache-Control": "private, max-age=3600",
-        },
-    )
-
-
-@router.get(
-    "/favicon/content",
-    summary="Serve the tenant favicon bytes",
-    responses={404: {"description": "No favicon is stored."}},
-)
-async def read_favicon_content(ctx: CurrentContext, tx: TransactionContext) -> Any:
-    """Serve the stored favicon with its media type and an ETag."""
-    row = await _load_asset("favicon", ctx, tx, None)
-    if row is None:
-        raise errors.NotFound("No favicon is stored")
-    data = bytes(row["data"])
-    return Response(
-        content=data,
-        media_type=str(row["media_type"]),
-        headers={
-            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
-            "Cache-Control": "private, max-age=3600",
-        },
-    )
+        raise errors.NotFound(f"No {kind} is stored")
+    return _asset_response(kind, row)
 
 
 @router.get(
@@ -401,140 +373,66 @@ async def read_company_branding(
 
 
 @router.put(
-    "/companies/{company_id}/logo",
+    "/companies/{company_id}/{kind}",
     response_model=AssetMeta,
-    summary="Upload a company's logo (Tenant Admin only)",
+    summary="Upload a company's logo or favicon (Tenant Admin only)",
     responses={
         400: {"description": "Not an accepted image, or too large."},
-        404: {"description": "Unknown company."},
+        404: {"description": "Unknown company or asset kind."},
     },
 )
-async def write_company_logo(
+async def write_company_asset(
     company_id: str,
+    kind: str,
     file: Annotated[UploadFile, File(...)],
     ctx: CurrentContext,
     tx: TransactionContext,
 ) -> AssetMeta:
-    """Validate and store the company logo; it overrides the tenant logo."""
+    """Validate and store one company brand file; it overrides the tenant one."""
     _require_admin(ctx)
+    _check_kind(kind)
     parsed = _parse_company_id(company_id)
     await _require_live_company(parsed, ctx, tx)
-    data, media_type = await _read_upload("logo", file)
-    await _store_company_asset("logo", data, media_type, parsed, ctx, tx)
-    row = await _load_asset("logo", ctx, tx, parsed)
+    data, media_type = await _read_upload(kind, file)
+    await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
+    row = await _load_asset(kind, ctx, tx, parsed)
     assert row is not None
-    return _meta("logo", row, company_id=parsed)
+    return _meta(kind, row, company_id=parsed)
 
 
 @router.delete(
-    "/companies/{company_id}/logo",
+    "/companies/{company_id}/{kind}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove a company's logo (Tenant Admin only)",
-    responses={404: {"description": "Unknown company or no logo is stored."}},
+    summary="Remove a company's logo or favicon (Tenant Admin only)",
+    responses={404: {"description": "Unknown company, kind, or nothing is stored."}},
 )
-async def delete_company_logo(
-    company_id: str, ctx: CurrentContext, tx: TransactionContext
+async def delete_company_asset(
+    company_id: str, kind: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
-    """Remove the company logo; the tenant logo applies again."""
+    """Remove one company brand file; the tenant file applies again."""
     _require_admin(ctx)
+    _check_kind(kind)
     parsed = _parse_company_id(company_id)
     await _require_live_company(parsed, ctx, tx)
-    await _delete_asset("logo", ctx, tx, parsed)
-    return None
-
-
-@router.put(
-    "/companies/{company_id}/favicon",
-    response_model=AssetMeta,
-    summary="Upload a company's favicon (Tenant Admin only)",
-    responses={
-        400: {"description": "Not an accepted image, or too large."},
-        404: {"description": "Unknown company."},
-    },
-)
-async def write_company_favicon(
-    company_id: str,
-    file: Annotated[UploadFile, File(...)],
-    ctx: CurrentContext,
-    tx: TransactionContext,
-) -> AssetMeta:
-    """Validate and store the company favicon; it overrides the tenant one."""
-    _require_admin(ctx)
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
-    data, media_type = await _read_upload("favicon", file)
-    await _store_company_asset("favicon", data, media_type, parsed, ctx, tx)
-    row = await _load_asset("favicon", ctx, tx, parsed)
-    assert row is not None
-    return _meta("favicon", row, company_id=parsed)
-
-
-@router.delete(
-    "/companies/{company_id}/favicon",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Remove a company's favicon (Tenant Admin only)",
-    responses={404: {"description": "Unknown company or no favicon is stored."}},
-)
-async def delete_company_favicon(
-    company_id: str, ctx: CurrentContext, tx: TransactionContext
-) -> None:
-    """Remove the company favicon; the tenant favicon applies again."""
-    _require_admin(ctx)
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
-    await _delete_asset("favicon", ctx, tx, parsed)
+    await _delete_asset(kind, ctx, tx, parsed)
     return None
 
 
 @router.get(
-    "/companies/{company_id}/logo/content",
-    summary="Serve a company's effective logo (company, else tenant)",
-    responses={404: {"description": "Unknown company or no logo is stored."}},
+    "/companies/{company_id}/{kind}/content",
+    summary="Serve a company's effective brand file (company, else tenant)",
+    responses={404: {"description": "Unknown company, kind, or nothing is stored."}},
 )
-async def read_company_logo_content(
-    company_id: str, ctx: CurrentContext, tx: TransactionContext
+async def read_company_asset_content(
+    company_id: str, kind: str, ctx: CurrentContext, tx: TransactionContext
 ) -> Any:
-    """Serve the company logo, falling back to the tenant logo."""
+    """Serve the company brand file, falling back to the tenant file."""
+    _check_kind(kind)
     parsed = _parse_company_id(company_id)
     await _require_live_company(parsed, ctx, tx)
-    row = await _load_asset("logo", ctx, tx, parsed)
+    row = await _load_asset(kind, ctx, tx, parsed)
     if row is None:
-        row = await _load_asset("logo", ctx, tx, None)
+        row = await _load_asset(kind, ctx, tx, None)
     if row is None:
-        raise errors.NotFound("No logo is stored")
-    data = bytes(row["data"])
-    return Response(
-        content=data,
-        media_type=str(row["media_type"]),
-        headers={
-            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
-            "Cache-Control": "private, max-age=3600",
-        },
-    )
-
-
-@router.get(
-    "/companies/{company_id}/favicon/content",
-    summary="Serve a company's effective favicon (company, else tenant)",
-    responses={404: {"description": "Unknown company or no favicon is stored."}},
-)
-async def read_company_favicon_content(
-    company_id: str, ctx: CurrentContext, tx: TransactionContext
-) -> Any:
-    """Serve the company favicon, falling back to the tenant favicon."""
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
-    row = await _load_asset("favicon", ctx, tx, parsed)
-    if row is None:
-        row = await _load_asset("favicon", ctx, tx, None)
-    if row is None:
-        raise errors.NotFound("No favicon is stored")
-    data = bytes(row["data"])
-    return Response(
-        content=data,
-        media_type=str(row["media_type"]),
-        headers={
-            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
-            "Cache-Control": "private, max-age=3600",
-        },
-    )
+        raise errors.NotFound(f"No {kind} is stored")
+    return _asset_response(kind, row)

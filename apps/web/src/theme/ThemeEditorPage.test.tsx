@@ -36,9 +36,7 @@ function stubThemeBackend(handlers?: {
     http.get("/api/v1/resource/core.Company", () =>
       HttpResponse.json({ items: handlers?.companies ?? [], next_cursor: null }),
     ),
-    http.get("/api/v1/meta/branding", () =>
-      HttpResponse.json({ logo: storedLogo, favicon: null }),
-    ),
+    http.get("/api/v1/meta/branding", () => HttpResponse.json({ logo: storedLogo, favicon: null })),
     http.get("/api/v1/meta/branding/companies/:id", ({ params }) =>
       HttpResponse.json({
         company_id: params.id,
@@ -368,9 +366,7 @@ describe("ThemeEditorPage", () => {
 
     await user.click(screen.getByRole("button", { name: /Reset logo/ }));
     await waitFor(() =>
-      expect(
-        document.querySelector('img[src="/api/v1/meta/branding/logo/content"]'),
-      ).toBeNull(),
+      expect(document.querySelector('img[src="/api/v1/meta/branding/logo/content"]')).toBeNull(),
     );
   });
 });

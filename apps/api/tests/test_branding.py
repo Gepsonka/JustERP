@@ -18,7 +18,6 @@ from uuid import UUID
 
 import asyncpg
 import httpx
-import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_core.deps import RequestContext, get_request_context
@@ -33,7 +32,7 @@ _PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
 _JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 100
 _GIF = b"GIF89a" + b"\x00" * 100
 _SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
-_EVIL_SVG = b'<svg xmlns="http://www.w3.org/2000/svg\" onload=\"alert(1)\"><rect/></svg>'
+_EVIL_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect/></svg>'
 _SCRIPT_SVG = b"<svg><script>alert(1)</script></svg>"
 
 
@@ -71,9 +70,7 @@ async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
     return {"tenant_id": tenant_id, "user_id": user_id}
 
 
-async def _make_company(
-    admin: asyncpg.Connection, tenant_id: UUID, tag: str
-) -> dict[str, UUID]:
+async def _make_company(admin: asyncpg.Connection, tenant_id: UUID, tag: str) -> dict[str, UUID]:
     company_id = uuid.uuid4()
     await admin.execute(
         "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
@@ -213,9 +210,7 @@ async def test_branding_accepts_jpeg_svg_and_favicon_png(seed: dict[str, Any]) -
         app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.jpg", _JPEG)}
     )
     assert jpeg.json()["media_type"] == "image/jpeg"
-    svg = await _request(
-        app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.svg", _SVG)}
-    )
+    svg = await _request(app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.svg", _SVG)})
     assert svg.json()["media_type"] == "image/svg+xml"
     favicon = await _request(
         app,
@@ -282,9 +277,7 @@ async def test_company_branding_overrides_tenant(seed: dict[str, Any]) -> None:
     assert empty.json()["company"] == {"logo": None, "favicon": None}
     assert empty.json()["tenant"]["logo"]["media_type"] == "image/png"
 
-    put = await _request(
-        app, "PUT", f"{company_path}/logo", files={"file": ("l.jpg", _JPEG)}
-    )
+    put = await _request(app, "PUT", f"{company_path}/logo", files={"file": ("l.jpg", _JPEG)})
     assert put.status_code == 200
     assert put.json()["media_type"] == "image/jpeg"
     assert (

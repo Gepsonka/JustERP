@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
+import type { Branding, CompanyBranding } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -241,8 +242,7 @@ export function ThemeEditorPage(): JSX.Element {
   const scopeKey = companyId ?? "tenant";
   const themeQuery = useQuery({
     queryKey: ["tenant-theme", "editor", scopeKey],
-    queryFn: () =>
-      companyId === null ? getApi().getTheme() : getApi().getCompanyTheme(companyId),
+    queryFn: () => (companyId === null ? getApi().getTheme() : getApi().getCompanyTheme(companyId)),
     retry: false,
   });
   // Companies the admin can scope a layer to (Tenant Admins hold the
@@ -280,31 +280,33 @@ export function ThemeEditorPage(): JSX.Element {
     retry: false,
     staleTime: 30_000,
   });
-  const tenantLayer =
-    companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
+  const tenantLayer = companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
   // Brand assets (issue 109, §20): logo and favicon per scope, with the
   // tenant file as the company fallback. Uploads replace the previous
   // file; removing a company file restores the tenant one.
-  const brandingQuery = useQuery({
+  const brandingQuery = useQuery<Branding | CompanyBranding>({
     queryKey: ["tenant-theme", "editor-branding", scopeKey],
-    queryFn: () =>
+    queryFn: (): Promise<Branding | CompanyBranding> =>
       companyId === null ? getApi().getBranding() : getApi().getCompanyBranding(companyId),
     enabled: isAdmin,
     retry: false,
     staleTime: 30_000,
   });
+  const brandingData = brandingQuery.data ?? null;
   const companyBranding =
-    companyId !== null && brandingQuery.data !== undefined && "company_id" in brandingQuery.data
-      ? brandingQuery.data
+    companyId !== null && brandingData !== null && "company_id" in brandingData
+      ? brandingData
       : null;
+  const tenantBranding =
+    brandingData !== null && !("company_id" in brandingData) ? brandingData : null;
   const effectiveLogo =
     companyBranding !== null
       ? (companyBranding.company.logo ?? companyBranding.tenant.logo)
-      : (brandingQuery.data?.logo ?? null);
+      : (tenantBranding?.logo ?? null);
   const effectiveFavicon =
     companyBranding !== null
       ? (companyBranding.company.favicon ?? companyBranding.tenant.favicon)
-      : (brandingQuery.data?.favicon ?? null);
+      : (tenantBranding?.favicon ?? null);
   const assetMutation = useMutation({
     mutationFn: ({ kind, file }: { kind: "logo" | "favicon"; file: File }) =>
       companyId === null
@@ -691,10 +693,7 @@ export function ThemeEditorPage(): JSX.Element {
                 asset !== null &&
                 companyBranding.company[kind] === null;
               return (
-                <div
-                  key={kind}
-                  className="flex flex-wrap items-center gap-3 rounded-lg border p-3"
-                >
+                <div key={kind} className="flex flex-wrap items-center gap-3 rounded-lg border p-3">
                   {asset?.url != null ? (
                     <img
                       src={asset.url}
@@ -866,7 +865,11 @@ export function ThemeEditorPage(): JSX.Element {
             <h2 id="theme-elevation" className="text-sm font-semibold">
               Shadows
             </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.elevation_label")}>
+            <div
+              className="flex flex-wrap gap-2"
+              role="group"
+              aria-label={t("theme.elevation_label")}
+            >
               {SHADOW_PRESETS.map((preset) => (
                 <Button
                   key={preset.label}

@@ -46,8 +46,8 @@ describe("mergeThemeLayers", () => {
   });
 
   it("never mutates its inputs", () => {
-    const tenant: ThemeOverride = { colors: { primary: { light: "#1d4f91", dark: "#7fb0f0" } } };
-    const company: ThemeOverride = { colors: { primary: { dark: "#9cc3f5" } } };
+    const tenant = { colors: { primary: { light: "#1d4f91", dark: "#7fb0f0" } } };
+    const company = { colors: { primary: { dark: "#9cc3f5" } } };
     mergeThemeLayers(tenant, company);
     expect(tenant).toEqual({ colors: { primary: { light: "#1d4f91", dark: "#7fb0f0" } } });
     expect(company).toEqual({ colors: { primary: { dark: "#9cc3f5" } } });

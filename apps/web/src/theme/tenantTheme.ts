@@ -62,7 +62,10 @@ export function writeLastCompany(tenantId: string, companyId: string | null): vo
 }
 
 /** Cached CSS for a tenant (and company), or null when nothing (valid) was stored. */
-export function readCachedTheme(tenantId: string, companyId?: string | null): CachedTenantTheme | null {
+export function readCachedTheme(
+  tenantId: string,
+  companyId?: string | null,
+): CachedTenantTheme | null {
   try {
     const raw = window.localStorage.getItem(cacheKey(tenantId, companyId));
     if (raw === null) return null;

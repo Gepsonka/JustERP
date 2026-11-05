@@ -23,7 +23,7 @@ from erp_core.metadata.theme import (
     validate_theme_override,
 )
 
-_TENANT = {
+_TENANT: dict[str, Any] = {
     "id": "acme",
     "name": "Acme",
     "extends": "justerp",
@@ -178,11 +178,7 @@ async def test_fetch_brand_asset_prefers_company() -> None:
     asset = await fetch_brand_asset(connection, tenant_id="t", kind="logo")
     assert asset is not None and asset["data"] == b"tenant"
     assert asset["company_id"] is None
-    asset = await fetch_brand_asset(
-        connection, tenant_id="t", kind="logo", company_id="company-1"
-    )
+    asset = await fetch_brand_asset(connection, tenant_id="t", kind="logo", company_id="company-1")
     assert asset is not None and asset["data"] == b"company"
     assert asset["company_id"] == "company-1"
-    assert (
-        await fetch_brand_asset(connection, tenant_id="t", kind="favicon") is None
-    )
+    assert await fetch_brand_asset(connection, tenant_id="t", kind="favicon") is None

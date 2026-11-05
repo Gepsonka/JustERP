@@ -76,16 +76,16 @@ All routes live in `apps/api/src/erp_api/theme.py` and are registered
 before the generic `meta` router so the exact path wins. Reads need any
 signed-in tenant member; writes need the Tenant Admin role.
 
-| Method   | Path                                          | Notes                                              |
-| -------- | --------------------------------------------- | -------------------------------------------------- |
-| `GET`    | `/api/v1/meta/theme`                          | Compiled CSS plus override JSON; `ETag`, `304`     |
-| `PUT`    | `/api/v1/meta/theme`                          | Validate (all issues at once) and upsert; `ETag`   |
-| `DELETE` | `/api/v1/meta/theme`                          | Reset to the built-in default (`204`; `404` empty) |
-| `GET`    | `/api/v1/meta/theme/companies/{company_id}`   | Effective theme: company layer over tenant        |
-| `PUT`    | `/api/v1/meta/theme/companies/{company_id}`   | Validate merged, upsert layer (empty clears); `ETag` |
-| `DELETE` | `/api/v1/meta/theme/companies/{company_id}`   | Drop the layer; inherit tenant (`204`; `404` empty) |
-| `GET`    | `/api/v1/meta/theme/mode`                     | Caller's `light` / `dark` / `system` (default)     |
-| `PUT`    | `/api/v1/meta/theme/mode`                     | Persist the caller's mode; caller-only             |
+| Method   | Path                                        | Notes                                                |
+| -------- | ------------------------------------------- | ---------------------------------------------------- |
+| `GET`    | `/api/v1/meta/theme`                        | Compiled CSS plus override JSON; `ETag`, `304`       |
+| `PUT`    | `/api/v1/meta/theme`                        | Validate (all issues at once) and upsert; `ETag`     |
+| `DELETE` | `/api/v1/meta/theme`                        | Reset to the built-in default (`204`; `404` empty)   |
+| `GET`    | `/api/v1/meta/theme/companies/{company_id}` | Effective theme: company layer over tenant           |
+| `PUT`    | `/api/v1/meta/theme/companies/{company_id}` | Validate merged, upsert layer (empty clears); `ETag` |
+| `DELETE` | `/api/v1/meta/theme/companies/{company_id}` | Drop the layer; inherit tenant (`204`; `404` empty)  |
+| `GET`    | `/api/v1/meta/theme/mode`                   | Caller's `light` / `dark` / `system` (default)       |
+| `PUT`    | `/api/v1/meta/theme/mode`                   | Persist the caller's mode; caller-only               |
 
 `GET` response shape:
 

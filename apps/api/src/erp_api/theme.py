@@ -265,8 +265,7 @@ async def _require_live_company(
     company_id: UUID, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
     exists = await tx.connection.fetchval(
-        "select 1 from core.company"
-        " where tenant_id = $1::uuid and id = $2 and deleted_at is null",
+        "select 1 from core.company where tenant_id = $1::uuid and id = $2 and deleted_at is null",
         ctx.tenant_id,
         company_id,
     )

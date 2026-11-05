@@ -99,6 +99,27 @@ const MERGE_GROUPS = [
 const MODE_MERGE_GROUPS: ReadonlySet<string> = new Set(["colors", "shadow"]);
 
 /**
+ * JSON shape of a theme override layer, full or partial (issue 109).
+ * A structural interface — unlike `ThemeOverride` it carries no
+ * required fields, so both stored layers and editor drafts fit, and
+ * unlike `Record<string, unknown>` it needs no casts (interfaces have
+ * no implicit index signature).
+ */
+export interface ThemeLayer {
+  id?: unknown;
+  name?: unknown;
+  description?: unknown;
+  extends?: unknown;
+  colors?: unknown;
+  radius?: unknown;
+  borderWidth?: unknown;
+  shadow?: unknown;
+  spacing?: unknown;
+  opacity?: unknown;
+  fonts?: unknown;
+}
+
+/**
  * Layer a company override over the tenant override (issue 109).
  * TypeScript mirror of `erp_core.metadata.theme.merge_theme_overrides`:
  * per-token merges (per mode for colors/shadows), identity falls back
@@ -106,30 +127,28 @@ const MODE_MERGE_GROUPS: ReadonlySet<string> = new Set(["colors", "shadow"]);
  * preview shows what the company's users will actually see.
  */
 export function mergeThemeLayers(
-  lower: ThemeOverride | null,
-  upper: ThemeOverride | null,
+  lower: ThemeLayer | null,
+  upper: ThemeLayer | null,
 ): ThemeOverride | null {
-  if (lower === null) return upper === null ? null : { ...upper };
-  if (upper === null) return { ...lower };
-  const merged: Record<string, unknown> = {};
-  for (const key of ["id", "name", "description", "extends"]) {
-    const value =
-      (upper as Record<string, unknown>)[key] ?? (lower as Record<string, unknown>)[key];
+  if (lower === null) return upper === null ? null : { ...(upper as ThemeOverride) };
+  if (upper === null) return { ...(lower as ThemeOverride) };
+  const merged: ThemeLayer = {};
+  for (const key of ["id", "name", "description", "extends"] as const) {
+    const value = upper[key] ?? lower[key];
     if (value !== undefined && value !== null) merged[key] = value;
   }
   for (const group of MERGE_GROUPS) {
-    const lowSection = (lower as Record<string, unknown>)[group];
-    const highSection = (upper as Record<string, unknown>)[group];
+    const lowSection: unknown = lower[group];
+    const highSection: unknown = upper[group];
     if (typeof lowSection !== "object" || lowSection === null) {
       if (typeof highSection !== "object" || highSection === null) continue;
     }
     const section: Record<string, unknown> = {};
-    if (typeof lowSection === "object" && lowSection !== null)
-      Object.assign(section, lowSection);
+    if (typeof lowSection === "object" && lowSection !== null) Object.assign(section, lowSection);
     if (typeof highSection === "object" && highSection !== null) {
       if (MODE_MERGE_GROUPS.has(group)) {
-        for (const [token, value] of Object.entries(highSection as Record<string, unknown>)) {
-          const baseValue = section[token];
+        for (const [token, value] of Object.entries(highSection)) {
+          const baseValue: unknown = section[token];
           if (
             typeof baseValue === "object" &&
             baseValue !== null &&
@@ -148,7 +167,9 @@ export function mergeThemeLayers(
         Object.assign(section, highSection);
       }
     }
-    if (Object.keys(section).length > 0) merged[group] = section;
+    if (Object.keys(section).length > 0) {
+      (merged as Record<string, Record<string, unknown>>)[group] = section;
+    }
   }
   return merged as ThemeOverride;
 }

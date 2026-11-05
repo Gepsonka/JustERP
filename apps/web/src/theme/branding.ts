@@ -15,7 +15,7 @@ import { getApi } from "../app/api.js";
 export const FAVICON_LINK_ID = "justerp-favicon";
 
 /** A branding response for either scope (tenant file or company-over-tenant). */
-type BrandingData = Branding | CompanyBranding;
+export type BrandingData = Branding | CompanyBranding;
 
 function isCompanyBranding(data: BrandingData): data is CompanyBranding {
   return "company_id" in data;
@@ -30,10 +30,7 @@ export function effectiveBrandLogo(data: BrandingData, companyId: string | null)
 }
 
 /** Effective favicon, same fallback as the logo. */
-export function effectiveBrandFavicon(
-  data: BrandingData,
-  companyId: string | null,
-): string | null {
+export function effectiveBrandFavicon(data: BrandingData, companyId: string | null): string | null {
   if (companyId !== null && isCompanyBranding(data)) {
     return data.company.favicon?.url ?? data.tenant.favicon?.url ?? null;
   }
@@ -65,9 +62,9 @@ export function applyFavicon(url: string | null): void {
 export function useBranding(companyId?: string | null): { logoUrl: string | null } {
   const tenantId = useSessionStore((state) => state.tenantId);
   const company = companyId ?? null;
-  const brandingQuery = useQuery({
+  const brandingQuery = useQuery<BrandingData>({
     queryKey: ["branding", tenantId, company ?? "tenant"],
-    queryFn: () =>
+    queryFn: (): Promise<BrandingData> =>
       company === null ? getApi().getBranding() : getApi().getCompanyBranding(company),
     enabled: tenantId !== null,
     retry: false,
