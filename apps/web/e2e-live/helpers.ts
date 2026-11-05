@@ -1,19 +1,18 @@
 /**
- * Shared helpers for the live-stack pilot specs (issue #58).
+ * Shared helpers for the live-stack pilot specs (issue #58, #273).
  *
  * The specs drive the flows through the real UI (metadata-driven lists
- * and forms, stable `getByRole`/label selectors, no fixed sleeps) and
- * use the real HTTP API only for the steps that have no UI yet
- * (`make-order`, `make-delivery`, `make-receipt`): no module contributes
- * the conversion panels. Document submits go through the generic form's
- * own Submit button. Auth tokens for the API leg come from the Supabase
- * Auth API, never from logs.
+ * and forms, stable `getByRole`/label selectors, no fixed sleeps):
+ * status changes, flow-action buttons, submits and approvals all run
+ * through buttons in the form — no direct API call. Stock assertions
+ * read the Bin list in the UI (`binQty`), so the specs never mint an
+ * Auth token or touch the HTTP API. Auth password travels via
+ * `process.env.PILOT_PASSWORD` only.
  */
-import { expect, type APIRequestContext, type Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stackEnv } from "./stack-env.js";
 
 const thisDir = dirname(fileURLToPath(import.meta.url));
 const outFile = resolve(thisDir, "..", "test-results", "pilot-live.json");
@@ -76,46 +75,40 @@ export async function submitThroughUi(page: Page): Promise<void> {
   await expect(page.getByTitle("Document state: Submitted")).toBeVisible();
 }
 
-/** Supabase Auth token for one pilot user (API leg only, never logged). */
-export async function authToken(
-  request: APIRequestContext,
-  email: string,
-  password: string,
-): Promise<string> {
-  const url = stackEnv("SUPABASE_URL");
-  const anonKey = stackEnv("SUPABASE_ANON_KEY");
-  if (url === "" || anonKey === "") throw new Error("Supabase stack env absent");
-  const response = await request.post(`${url}/auth/v1/token?grant_type=password`, {
-    headers: { apikey: anonKey, "Content-Type": "application/json" },
-    data: { email, password },
-  });
-  if (!response.ok()) throw new Error(`auth token failed: ${response.status()}`);
-  const body = (await response.json()) as { access_token?: string };
-  if (typeof body.access_token !== "string" || body.access_token === "") {
-    throw new Error("auth token missing access_token");
-  }
-  return body.access_token;
+/**
+ * Change a select field (e.g. the quotation `Status`) through the form
+ * and save. The option click only sets the widget value; the Save
+ * persists it, and the retried assertion waits for the refetched
+ * document to render the new state.
+ */
+export async function setSelectThroughUi(page: Page, field: string, option: string): Promise<void> {
+  await page.getByRole("combobox", { name: field, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("combobox", { name: field, exact: true })).toContainText(option);
 }
 
-/** Authenticated API call against the live API (same origin proxy `/api`). */
-export async function apiCall(
-  request: APIRequestContext,
-  token: string,
-  method: "GET" | "POST" | "PATCH" | "DELETE",
-  path: string,
-  body?: Record<string, unknown>,
-): Promise<{ status: number; json: unknown; text: string }> {
-  const response = await request.fetch(path, {
-    method,
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    data: body,
-  });
-  const text = await response.text();
-  let json: unknown = null;
-  try {
-    json = text === "" ? null : (JSON.parse(text) as unknown);
-  } catch {
-    json = null;
-  }
-  return { status: response.status(), json, text };
+/**
+ * Bin balance for one item in the pilot warehouse, read from the Bin
+ * list in the UI. The list columns are warehouse, item, quantity, so
+ * the last cell of the item's row carries the balance.
+ */
+export async function binQty(page: Page, itemId: string): Promise<number> {
+  await page.goto("/app/inventory.Bin");
+  await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
+  const row = page.getByRole("row", { name: new RegExp(itemId) });
+  // No row yet (e.g. an item never received): the balance is zero.
+  if ((await row.count()) === 0) return 0;
+  await expect(row).toBeVisible();
+  const cells = await row.getByRole("cell").allTextContents();
+  // Warehouse and item render as raw ids (dashes), so the numeric
+  // balance cell is unambiguous; commas match the currency-style
+  // grouping the list may apply.
+  const numeric = cells
+    .map((cell) => cell.trim())
+    .filter((cell) => cell !== "" && /^[\d,.\s]+$/.test(cell));
+  expect(numeric.length).toBeGreaterThan(0);
+  const qty = Number(numeric[numeric.length - 1]?.replace(/,/g, ""));
+  expect(Number.isFinite(qty)).toBe(true);
+  return qty;
 }

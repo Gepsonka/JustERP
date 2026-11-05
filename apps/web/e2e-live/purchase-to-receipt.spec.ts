@@ -1,21 +1,21 @@
 /**
- * Live purchase-to-receipt flow (issue #58).
+ * Live purchase-to-receipt flow (issues #58, #273).
  *
  * Pilot tenant seeded by the global setup. The purchase order is
  * created in the real form, submitted for approval and approved as the
  * second user (Purchase Manager) through the workflow buttons in the
- * form — proving the multi-user approval in the UI. `make-receipt`
- * goes through the real HTTP API (no receive UI exists); the drafted
- * receipt submits through the form's own Submit button, and the
- * completed order and the raised bin are verified back in the UI. Stock
- * assertions are relative (`after == before + 10`) so a CI retry
- * against already received stock still passes. Skipped cleanly when the
- * stack is absent.
+ * form — proving the multi-user approval in the UI. `Create Receipt`
+ * goes through the module button in the `{entity}.form.actions` slot;
+ * the drafted receipt submits through the form's own Submit button, and
+ * the completed order and the raised bin are verified back in the UI.
+ * Stock assertions are relative (`after == before + 10`, read from the
+ * Bin list) so a CI retry against already received stock still passes.
+ * Skipped cleanly when the stack is absent. No direct API call anywhere
+ * in the flow.
  */
 import { expect, test } from "@playwright/test";
 import {
-  apiCall,
-  authToken,
+  binQty,
   pilotEmail,
   pilotPassword,
   readPilot,
@@ -39,7 +39,7 @@ async function signInAs(
   await signIn(page, email, password);
 }
 
-test("pilot purchase to receipt", async ({ page, request }) => {
+test("pilot purchase to receipt", async ({ page }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live Supabase stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
@@ -50,7 +50,6 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   const password = pilotPassword();
   const buyerEmail = pilotEmail(pilot, "Purchase User");
   const managerEmail = pilotEmail(pilot, "Purchase Manager");
-  const managerToken = await authToken(request, managerEmail, password);
 
   // Sign in as the Purchase User and create the order in the form.
   await signIn(page, buyerEmail, password);
@@ -90,27 +89,19 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   await approveButton.click();
   await expect(page.getByTitle("Status: Approved")).toBeVisible();
 
-  // Draft the receipt through the API (no make-receipt UI), then
-  // submit it through the form's own Submit button.
-  const made = await apiCall(
-    request,
-    managerToken,
-    "POST",
-    `/api/v1/purchasing/orders/${orderId}/make-receipt`,
-    { warehouse: pilot.warehouse_id },
-  );
-  expect(made.status, made.text).toBe(201);
-  const receipt = (made.json as { receipt: { id: string } }).receipt;
+  // Draft the receipt through the module button (no receive API call):
+  // creation navigates to the new draft receipt.
+  await page.getByRole("button", { name: "Create Receipt", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel("Warehouse").selectOption(pilot.warehouse_id);
+  await dialog.getByRole("button", { name: "Create receipt", exact: true }).click();
+  await page.waitForURL(/\/app\/purchasing\.PurchaseReceipt\/[^/]+$/);
+  const receiptId = recordIdFromUrl(page.url());
   // Relative stock assertion so a retry against received stock passes.
-  const before = await apiCall(
-    request,
-    managerToken,
-    "GET",
-    `/api/v1/inventory/stock?item=${pilot.item_b_id}&warehouse=${pilot.warehouse_id}`,
-  );
-  expect(before.status, before.text).toBe(200);
-  const beforeQty = Number((before.json as { qty: string }).qty);
-  await page.goto(`/app/purchasing.PurchaseReceipt/${receipt.id}`);
+  const beforeQty = await binQty(page, pilot.item_b_id);
+  // Submit the receipt through the form's own Submit button.
+  await page.goto(`/app/purchasing.PurchaseReceipt/${receiptId}`);
   await submitThroughUi(page);
 
   // The order reads Completed back in the UI and the Bin row for the
@@ -119,18 +110,6 @@ test("pilot purchase to receipt", async ({ page, request }) => {
   await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
     "Completed",
   );
-  await page.goto("/app/inventory.Bin");
-  await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
-  const binRow = page.getByRole("row", { name: new RegExp(pilot.item_b_id) });
-  await expect(
-    binRow.getByRole("cell", { name: String(beforeQty + 10), exact: true }),
-  ).toBeVisible();
-  const after = await apiCall(
-    request,
-    managerToken,
-    "GET",
-    `/api/v1/inventory/stock?item=${pilot.item_b_id}&warehouse=${pilot.warehouse_id}`,
-  );
-  expect(after.status, after.text).toBe(200);
-  expect(Number((after.json as { qty: string }).qty)).toBe(beforeQty + 10);
+  const afterQty = await binQty(page, pilot.item_b_id);
+  expect(afterQty).toBe(beforeQty + 10);
 });

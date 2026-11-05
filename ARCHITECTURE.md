@@ -1615,7 +1615,7 @@ export default defineFrontendModule({
 
 **Icons:** `icon` values are [Lucide](https://lucide.dev) icon names (PascalCase, as exported by `lucide-react`). `@justerp/ui` resolves a name to a component and falls back to a neutral icon for an unknown name, so a typo never breaks a page. `lucide-react` is the only icon set in the codebase (ISC license, allowed by `license-policy.toml`).
 
-**Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
+**Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.actions`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
 
 ### 17.5 Loading frontend modules
 
