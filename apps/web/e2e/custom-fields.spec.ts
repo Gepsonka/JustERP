@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerListView,
@@ -6,6 +7,7 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubSharesGranted, stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -211,6 +213,13 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // The Activity panel mounts on every record form; feed it the
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints probed on boot plus the share probe
+  // behind the form's More menu (issue #306). Granted with zero shares
+  // (not denied): a 403 fetch logs "Failed to load resource" in Chromium
+  // and this spec asserts zero console errors.
+  await stubShellBoot(page);
+  await stubSharesGranted(page);
+  await stubThemeMode(page);
 }
 
 function freshState(overrides?: Partial<FakeState>): FakeState {
@@ -231,6 +240,9 @@ async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Customer" })).toBeVisible();
+  // Wait for the sign-in to finish: a navigation right after the click would abort the
+  // request, the session would never be stored and the app would bounce back to /login.
+  await page.waitForURL(/\/app\//);
 }
 
 /** Fail on any console error except a refused realtime connection (no stack). */

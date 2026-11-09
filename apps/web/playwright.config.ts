@@ -16,9 +16,16 @@ export default defineConfig({
     reuseExistingServer: !process.env.CI,
     // Hermetic e2e: specs mock Supabase Auth at the network layer, but the
     // client still needs a URL + key at build time. These are dummies.
+    // `VITE_API_URL` points at a closed loopback port (issue #306): any
+    // `/api` request a spec forgot to stub must fail fast with a refused
+    // connection (500 from the proxy) instead of reaching a developer's
+    // real API, which would 401 the fake token and bounce the app to
+    // `/login`. The shared `hermetic` test object additionally fails any
+    // test that leaves an `/api` request unmocked, with the exact URL.
     env: {
       VITE_SUPABASE_URL: "http://127.0.0.1:54321",
       VITE_SUPABASE_ANON_KEY: "e2e-fake-anon-key",
+      VITE_API_URL: "http://127.0.0.1:9",
     },
   },
 });

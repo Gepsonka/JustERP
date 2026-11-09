@@ -45,3 +45,153 @@ export async function stubFeatureVerdicts(
     });
   });
 }
+
+/**
+ * Stub the document-share probe (`GET /api/v1/shares`, issue #92 slice 2)
+ * as "no share right" (403). Form specs that never exercise sharing
+ * need this so the probe does not fall through to a real server, where
+ * the fake e2e token 401s and the shell bounces back to `/login`.
+ * Specs that exercise sharing register their own handler afterwards.
+ */
+export async function stubSharesDenied(page: Page): Promise<void> {
+  await page.route("**/api/v1/shares**", async (route: Route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 403,
+        contentType: "application/json",
+        body: JSON.stringify({ title: "'share' not allowed" }),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+}
+
+/**
+ * Stub the document-share probe (`GET /api/v1/shares`, issue #92 slice 2)
+ * as granted with zero shares. Unlike `stubSharesDenied` this answers 200,
+ * so specs that assert zero console errors stay quiet — a 403 fetch logs
+ * "Failed to load resource" in Chromium even though the app handles it
+ * by hiding the Share entry.
+ */
+export async function stubSharesGranted(page: Page): Promise<void> {
+  await page.route("**/api/v1/shares**", async (route: Route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+}
+/**
+ * Stub the tenant-theme fetch (`GET /api/v1/meta/theme`, issue #109) with
+ * the built-in theme (empty CSS, no brand). Without this an unmocked
+ * request falls through to a real server, 401s on the fake token and
+ * signs the session out mid-spec. Answered 200 (not 404) so specs that
+ * assert zero console errors stay quiet — a 404 fetch logs
+ * "Failed to load resource" in Chromium.
+ */
+export async function stubTenantThemeDefault(page: Page): Promise<void> {
+  await page.route("**/api/v1/meta/theme", async (route: Route) => {
+    const url = new URL(route.request().url());
+    // `/meta/theme/mode` has its own stub; only the bare theme endpoint
+    // (with or without query params) answers here.
+    if (url.pathname !== "/api/v1/meta/theme") return route.fallback();
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        id: "justerp",
+        name: "JustERP",
+        override: null,
+        css: "",
+        etag: '"default"',
+      }),
+    });
+  });
+}
+
+/**
+ * Stub the tenant theme-mode preference (`GET /api/v1/meta/theme/mode`).
+ */
+export async function stubThemeMode(page: Page, mode = "light"): Promise<void> {
+  await page.route("**/api/v1/meta/theme/mode", async (route: Route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ mode }),
+    });
+  });
+}
+
+/**
+ * Stub runtime frontend modules (`GET /api/v1/meta/frontend-modules`,
+ * ARCHITECTURE.md §17.5) as none enabled. An unmocked request would
+ * fall through and 401; a 404 resolves to an empty module list.
+ */
+export async function stubFrontendModulesEmpty(page: Page): Promise<void> {
+  await page.route("**/api/v1/meta/frontend-modules", async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        modules: [],
+        signing: { required: false, key_id: null, public_key: null },
+      }),
+    });
+  });
+}
+
+/**
+ * Stub the kernel language registry (`GET /api/v1/meta/languages`,
+ * issue #254) with English resolved. Specs that test other languages
+ * register their own handler afterwards (later registrations win).
+ */
+export async function stubLanguagesEnglish(page: Page): Promise<void> {
+  await page.route("**/api/v1/meta/languages", async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        languages: [{ code: "en", name: "English", english_name: "English", direction: "ltr" }],
+        default_language: null,
+        allowed_languages: ["en"],
+        current: "en",
+      }),
+    });
+  });
+}
+
+/**
+ * Stub tenant string overrides (`GET /api/v1/meta/strings`) as empty.
+ */
+export async function stubStringsEmpty(page: Page): Promise<void> {
+  await page.route("**/api/v1/meta/strings**", async (route: Route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ language: "en", strings: {} }),
+    });
+  });
+}
+
+/**
+ * One call for every cross-cutting shell boot endpoint (issue #306).
+ * Register AFTER any `**`-catch-all route so these specific stubs win.
+ * Theme mode is deliberately excluded: specs that vary it (dark mode,
+ * system) register their own `stubThemeMode` with the mode they need.
+ */
+export async function stubShellBoot(page: Page): Promise<void> {
+  await stubFeatureVerdicts(page);
+  await stubSharesDenied(page);
+  await stubTenantThemeDefault(page);
+  await stubFrontendModulesEmpty(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+}
