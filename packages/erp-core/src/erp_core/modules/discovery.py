@@ -37,6 +37,14 @@ def discover_modules(group: str = ENTRY_POINT_GROUP) -> dict[str, Module]:
     :raises ModuleLoadError: An entry point fails to import or does not
         expose a ``Module`` instance with a matching name.
     """
+    # Runtime-installed module libraries live in the shared module store
+    # (``$JUSTERP_MODULE_STORE/*/lib``) and are importable only after the
+    # store joins ``sys.path`` — which must happen *before* entry points
+    # are scanned, in every process (API and worker alike reload by
+    # restarting, so discovery is the choke point that guarantees the order).
+    from erp_core.modules.runtime import ensure_module_store_on_sys_path
+
+    ensure_module_store_on_sys_path()
     found: dict[str, Module] = {}
     for entry_point in entry_points(group=group):
         try:

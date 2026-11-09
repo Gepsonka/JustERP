@@ -864,12 +864,13 @@ async def platform_install_module(
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
-    # Issue #253: preview refuses when system libraries are missing (precise
-    # message, no job queued); the job re-validates before migrating.
-    _refuse_missing_system_libraries(ordered, manifests)
+    # The preview refuses when system libraries are missing (precise
+    # message, no job queued); queuing stays async and the job re-validates
+    # before migrating, so the failure lands on the job row with its log.
     conn = await asyncpg.connect(_owner_dsn())
     try:
         if preview:
+            _refuse_missing_system_libraries(ordered, manifests)
             pending = await _pending_migrations(conn, ordered, modules_dir)
             installed = await fetch_installed_names(conn)
             if response is not None:
@@ -933,11 +934,13 @@ async def platform_upgrade_module(
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
-    # Issue #253: same system-library refusal as install (preview and job).
-    _refuse_missing_system_libraries(ordered, manifests)
+    # The preview refuses when system libraries are missing (precise
+    # message, no job queued); queuing stays async and the job re-validates
+    # before migrating, so the failure lands on the job row with its log.
     conn = await asyncpg.connect(_owner_dsn())
     try:
         if preview:
+            _refuse_missing_system_libraries(ordered, manifests)
             pending = await _pending_migrations(conn, ordered, modules_dir)
             installed = await fetch_installed_names(conn)
             if response is not None:
@@ -1172,6 +1175,25 @@ async def _run_module_job(
         await conn.close()
 
 
+def _module_system_requirements(
+    manifest: ModuleManifest,
+) -> tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+    """System-level needs for one manifest: ``(debian, shared libs, python imports)``.
+
+    Debian packages and shared libraries cannot be installed at runtime, so
+    the preview and the job refuse upfront when they are missing. Python
+    imports are installable: they are verified only after the pip step.
+    """
+    debian = tuple(manifest.system_dependencies)
+    system_libraries = tuple(
+        check.name for check in manifest.available_when if check.kind == "system_library"
+    )
+    python_imports = tuple(
+        check.name for check in manifest.available_when if check.kind == "python_import"
+    )
+    return debian, system_libraries, python_imports
+
+
 async def _validate_runtime_system_dependencies(
     conn: asyncpg.Connection,
     job_id: UUID,
@@ -1185,21 +1207,12 @@ async def _validate_runtime_system_dependencies(
         manifest = manifests.get(target)
         if manifest is None:
             continue
-        debian = tuple(manifest.system_dependencies)
-        python_imports = tuple(
-            check.name for check in manifest.available_when if check.kind == "python_import"
-        )
-        system_libraries = tuple(
-            check.name for check in manifest.available_when if check.kind == "system_library"
-        )
-        if not debian and not python_imports and not system_libraries:
+        debian, system_libraries, _ = _module_system_requirements(manifest)
+        if not debian and not system_libraries:
             continue
         try:
             validate_runtime_install(
-                module=target,
-                debian=debian,
-                python_imports=python_imports,
-                system_libraries=system_libraries,
+                module=target, debian=debian, system_libraries=system_libraries
             )
         except ValueError as exc:
             await _append_log(conn, job_id, f"refused: {exc}"[:500])
@@ -1212,58 +1225,80 @@ async def _install_runtime_python_requirements(
     ordered: list[str],
     modules_dir: Path,
 ) -> None:
-    """Install missing Python requirements into the module store (issue #253)."""
+    """Install missing Python requirements into the module store."""
+    from erp_core.modules.pydeps import parse_uv_lock
     from erp_core.modules.runtime import (
         install_python_requirements,
         missing_python_packages,
         python_requirements_for_module,
+        verify_python_imports,
     )
 
+    lock = parse_uv_lock(modules_dir.parent / "uv.lock")
+    manifests = _load_manifests(modules_dir)
     for target in ordered:
-        requirements = python_requirements_for_module(modules_dir, target)
+        try:
+            requirements = python_requirements_for_module(modules_dir, target)
+        except ValueError as exc:
+            await _append_log(conn, job_id, f"refused: {exc}"[:500])
+            raise PlatformModuleError(str(exc)) from exc
         if not requirements:
             continue
         missing = missing_python_packages(requirements)
-        if not missing:
-            continue
-        await _append_log(
-            conn, job_id, f"{target}: installing Python requirements {', '.join(missing)}"
-        )
-        try:
-            installed = await asyncio.to_thread(install_python_requirements, target, requirements)
-        except RuntimeError as exc:
-            await _append_log(conn, job_id, f"refused: {exc}"[:500])
-            raise PlatformModuleError(str(exc)) from exc
-        if installed:
+        if missing:
             await _append_log(
                 conn,
                 job_id,
-                f"{target}: installed {', '.join(installed)} into the module store "
-                "(takes effect at the next rolling reload)",
+                f"{target}: installing Python requirements {', '.join(str(r) for r in missing)}",
             )
+            try:
+                installed = await asyncio.to_thread(
+                    install_python_requirements, target, requirements, lock=lock
+                )
+            except RuntimeError as exc:
+                await _append_log(conn, job_id, f"refused: {exc}"[:500])
+                raise PlatformModuleError(str(exc)) from exc
+            if installed:
+                await _append_log(
+                    conn,
+                    job_id,
+                    f"{target}: installed {', '.join(installed)} into the module store "
+                    "(takes effect at the next rolling reload)",
+                )
+        # Post-install check: declared Python imports must import now. A
+        # failure here means a system library is missing (pip cannot fix
+        # that), so refuse with the rebuild message instead of migrating.
+        manifest = manifests.get(target)
+        if manifest is not None:
+            _, _, python_imports = _module_system_requirements(manifest)
+            if python_imports:
+                try:
+                    verify_python_imports(target, python_imports)
+                except ValueError as exc:
+                    await _append_log(conn, job_id, f"refused: {exc}"[:500])
+                    raise PlatformModuleError(str(exc)) from exc
 
 
 def _refuse_missing_system_libraries(
     ordered: list[str],
     manifests: dict[str, ModuleManifest],
 ) -> None:
-    """Preview-time refusal when system libraries are missing (issue #253)."""
+    """Preview-time refusal when system libraries are missing.
+
+    Python imports are installable at job time, so only Debian packages
+    and shared libraries refuse the preview."""
     from erp_core.modules.runtime import validate_runtime_install
 
     for target in ordered:
         manifest = manifests.get(target)
         if manifest is None:
             continue
+        debian, system_libraries, _ = _module_system_requirements(manifest)
+        if not debian and not system_libraries:
+            continue
         try:
             validate_runtime_install(
-                module=target,
-                debian=tuple(manifest.system_dependencies),
-                python_imports=tuple(
-                    c.name for c in manifest.available_when if c.kind == "python_import"
-                ),
-                system_libraries=tuple(
-                    c.name for c in manifest.available_when if c.kind == "system_library"
-                ),
+                module=target, debian=debian, system_libraries=system_libraries
             )
         except ValueError as exc:
             raise errors.ValidationError(str(exc)) from exc
@@ -1536,6 +1571,12 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     # File removal is best-effort (missing files are fine); the catalog
     # row delete runs inside the job so a stale bundle can never linger.
     await _append_log(conn, job_id, await _remove_frontend_bundle(conn, module))
+    # Runtime-installed Python libraries are per-module, so uninstalling
+    # drops the module's store directory (shared platform libs untouched).
+    from erp_core.modules.runtime import remove_module_store_dir
+
+    if remove_module_store_dir(module):
+        await _append_log(conn, job_id, f"{module}: module store directory removed")
     await _set_job(
         conn,
         job_id,

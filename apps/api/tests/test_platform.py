@@ -60,19 +60,41 @@ def _write_scratch_module(modules_dir: Any, name: str, *, depends: str = "") -> 
 
 
 def _write_scratch_module_with_system(
-    modules_dir: Any, name: str, *, python_import: str = ""
+    modules_dir: Any,
+    name: str,
+    *,
+    system_library: str = "",
+    python_import: str = "",
 ) -> None:
-    """Scratch module whose feature needs a missing system-backed import (issue #253)."""
+    """Scratch module with undeployable system needs and/or Python imports."""
     module_dir = modules_dir / name
     (module_dir / "migrations").mkdir(parents=True, exist_ok=True)
+    checks = ""
+    if system_library:
+        checks += f"  - system_library: {system_library}\n"
+    if python_import:
+        checks += f"  - python_import: {python_import}\n"
+    provides = (
+        "provides:\n  features: [scratch.render]\n" if checks else ""
+    )
     manifest = (
         f"name: {name}\ntitle: {name}\nversion: 1.0.0\napplication: true\n"
-        "category: Technical\nsummary: scratch\n"
-        "provides:\n  features: [scratch.render]\n"
-        f"available_when:\n  - python_import: {python_import}\n"
+        f"category: Technical\nsummary: scratch\n{provides}"
+        f"{'available_when:\n' if checks else ''}{checks}"
     )
     (module_dir / "module.yaml").write_text(manifest)
     (module_dir / "migrations" / "0001_init.sql").write_text(_MIGRATION_1.format(mod=name))
+
+
+def _write_scratch_pyproject(modules_dir: Any, name: str, dependencies: list[str]) -> None:
+    """Give a scratch module a Python package with third-party deps."""
+    module_dir = modules_dir / name
+    quoted = ", ".join(f'"{dep}"' for dep in dependencies)
+    (module_dir / "pyproject.toml").write_text(
+        f'[project]\nname = "scratch-{name}"\nversion = "0.1.0"\n'
+        f"dependencies = [{quoted}]\n",
+        encoding="utf-8",
+    )
 
 
 @pytest_asyncio.fixture
@@ -135,9 +157,10 @@ async def platform_env(
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', row["id"])
                 await admin.execute("DELETE FROM core.tenant WHERE id = $1", tid)
             await admin.execute(
-                "DELETE FROM core.platform_job WHERE module IN ('plat_widget', 'plat_gadget')"
+                "DELETE FROM core.platform_job WHERE module IN "
+                "('plat_widget', 'plat_gadget', 'plat_sysdep', 'plat_pydep', 'plat_broken')"
             )
-            for name in ("plat_gadget", "plat_widget"):
+            for name in ("plat_gadget", "plat_widget", "plat_sysdep", "plat_pydep", "plat_broken"):
                 await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", name)
                 await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
                 await admin.execute(f"DROP SCHEMA IF EXISTS {name} CASCADE")
@@ -435,10 +458,10 @@ async def test_platform_modules_catalog(platform_env: dict[str, Any]) -> None:
 async def test_platform_install_preview_refuses_missing_system_library(
     platform_env: dict[str, Any],
 ) -> None:
-    """Issue #253: runtime installs validate system libs and refuse precisely."""
+    """System libraries refuse the preview; Python imports do not (installed later)."""
     modules_dir = Path(platform_env["modules_dir"])
     _write_scratch_module_with_system(
-        modules_dir, "plat_sysdep", python_import="definitely_not_a_real_module_xyz"
+        modules_dir, "plat_sysdep", system_library="definitely-not-a-real-lib-xyz"
     )
     app = _platform_app()
     preview = await _request(
@@ -446,7 +469,132 @@ async def test_platform_install_preview_refuses_missing_system_library(
     )
     assert preview.status_code == 400, preview.text
     assert "rebuild the backend image" in preview.text
-    assert "definitely_not_a_real_module_xyz" in preview.text
+    assert "definitely-not-a-real-lib-xyz" in preview.text
+    # A missing Python import is installable, so the preview still plans.
+    _write_scratch_module_with_system(
+        modules_dir, "plat_pydep", python_import="definitely_not_a_real_module_xyz"
+    )
+    planned = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_pydep/install?preview=true", json={}
+    )
+    assert planned.status_code == 200, planned.text
+    assert planned.json()["to_install"] == ["plat_pydep"]
+
+
+async def test_platform_install_job_refuses_missing_system_library(
+    platform_env: dict[str, Any],
+) -> None:
+    """The job re-validates system libraries and fails naming them."""
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(
+        modules_dir, "plat_sysdep", system_library="definitely-not-a-real-lib-xyz"
+    )
+    app = _platform_app()
+    posted = await _request(app, "POST", "/api/v1/platform/modules/plat_sysdep/install", json={})
+    assert posted.status_code == 202, posted.text
+    final = await _wait_job(app, posted.json()["id"])
+    assert final["state"] == "failed", final
+    assert "rebuild the backend image" in final["error"]
+    assert "definitely-not-a-real-lib-xyz" in final["error"]
+
+
+async def test_platform_upgrade_preview_refuses_missing_system_library(
+    platform_env: dict[str, Any],
+) -> None:
+    """Upgrade validates system libraries exactly like install does."""
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(
+        modules_dir, "plat_sysdep", system_library="definitely-not-a-real-lib-xyz"
+    )
+    app = _platform_app()
+    preview = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_sysdep/upgrade?preview=true", json={}
+    )
+    assert preview.status_code == 400, preview.text
+    assert "rebuild the backend image" in preview.text
+
+
+async def test_platform_install_job_installs_python_requirements(
+    platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job installs missing Python requirements through the stubbed installer."""
+    import erp_core.modules.runtime as runtime_module
+
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(
+        modules_dir, "plat_pydep", python_import="sys"
+    )
+    _write_scratch_pyproject(modules_dir, "plat_pydep", ["definitely-not-installed-xyz>=1"])
+    calls: list[tuple[str, list[str]]] = []
+
+    def fake_install(
+        module: str, requirements: list[object], **kwargs: object
+    ) -> list[str]:
+        calls.append((module, [str(requirement) for requirement in requirements]))
+        assert kwargs.get("lock") is not None
+        return ["definitely-not-installed-xyz"]
+
+    monkeypatch.setattr(runtime_module, "install_python_requirements", fake_install)
+    app = _platform_app()
+    posted = await _request(app, "POST", "/api/v1/platform/modules/plat_pydep/install", json={})
+    assert posted.status_code == 202, posted.text
+    final = await _wait_job(app, posted.json()["id"])
+    assert final["state"] == "succeeded", final
+    assert calls and calls[0][0] == "plat_pydep"
+    assert any("definitely-not-installed-xyz" in name for name in calls[0][1])
+
+
+async def test_platform_install_job_fails_when_import_still_missing(
+    platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Post-install import verification fails precisely when the import still fails."""
+    import erp_core.modules.runtime as runtime_module
+
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(
+        modules_dir, "plat_broken", python_import="definitely_not_a_real_module_xyz"
+    )
+    _write_scratch_pyproject(modules_dir, "plat_broken", ["definitely-not-installed-xyz>=1"])
+    monkeypatch.setattr(
+        runtime_module,
+        "install_python_requirements",
+        lambda module, requirements, **kwargs: ["definitely-not-installed-xyz"],
+    )
+    app = _platform_app()
+    posted = await _request(app, "POST", "/api/v1/platform/modules/plat_broken/install", json={})
+    assert posted.status_code == 202, posted.text
+    final = await _wait_job(app, posted.json()["id"])
+    assert final["state"] == "failed", final
+    assert "still fails" in final["error"]
+    assert "definitely_not_a_real_module_xyz" in final["error"]
+
+
+async def test_platform_uninstall_cleans_module_store(
+    platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Uninstall drops the module's runtime store directory."""
+    from erp_core.modules import runtime as runtime_module
+
+    store = tmp_path / "uninstall-store"
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(store))
+    lib = runtime_module.module_lib_dir("plat_widget")
+    lib.mkdir(parents=True)
+    (lib / "stale.py").write_text("x = 1\n", encoding="utf-8")
+    app = _platform_app()
+    install = await _request(app, "POST", "/api/v1/platform/modules/plat_widget/install", json={})
+    assert install.status_code == 202, install.text
+    assert (await _wait_job(app, install.json()["id"]))["state"] == "succeeded"
+    preview = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall?preview=true", json={}
+    )
+    assert preview.status_code == 200, preview.text
+    uninstall = await _request(
+        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall", json={"confirm": "plat_widget"}
+    )
+    assert uninstall.status_code == 202, uninstall.text
+    final = await _wait_job(app, uninstall.json()["id"])
+    assert final["state"] == "succeeded", final
+    assert not (store / "plat_widget").exists()
 
 
 async def test_platform_install_preview_then_job(platform_env: dict[str, Any]) -> None:

@@ -65,14 +65,6 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Warm up the ``erp_engine`` pool; listen for metadata invalidation."""
     del app  # the pool is process-wide (see ``erp_core.db``).
-    # Issue #253: runtime-installed module libs live in <store>/*/lib;
-    # a rolling reload (restart) picks them up via sys.path before discovery.
-    try:
-        from erp_core.modules.runtime import ensure_module_store_on_sys_path
-
-        ensure_module_store_on_sys_path()
-    except Exception:
-        logging.getLogger(__name__).warning("module store sys.path setup skipped", exc_info=True)
     await db.get_pool()
     await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
