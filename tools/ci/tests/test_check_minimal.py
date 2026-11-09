@@ -201,9 +201,7 @@ def test_jinja_in_minimal_thirdparty_is_reported(tmp_path: Path) -> None:
         "jinja2==3.1.6\n    --hash=sha256:aaa\n", encoding="utf-8"
     )
     failures = check.check_build(build)
-    assert any(
-        "jinja2" in failure and "python dependency" in failure for failure in failures
-    )
+    assert any("jinja2" in failure and "python dependency" in failure for failure in failures)
 
 
 def test_nonempty_thirdparty_in_minimal_is_reported(tmp_path: Path) -> None:

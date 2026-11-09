@@ -174,9 +174,10 @@ def python_requirements_for_module(modules_dir: Path, module: str) -> list[Requi
     naming the file for anything invalid.
     """
     base = modules_dir / module
-    if not (base / "pyproject.toml").is_file() and not (
-        base / "backend" / "pyproject.toml"
-    ).is_file():
+    if (
+        not (base / "pyproject.toml").is_file()
+        and not (base / "backend" / "pyproject.toml").is_file()
+    ):
         return []
     try:
         reqs = read_module_requirements(base)
@@ -437,25 +438,17 @@ def install_python_requirements(
     if no_index:
         cmd.append("--no-index")
     try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=600, env=installer_env()
-        )
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=installer_env())
     except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(
-            f"cannot install Python requirements for {module!r}: {exc}"
-        ) from exc
+        raise RuntimeError(f"cannot install Python requirements for {module!r}: {exc}") from exc
     if proc.returncode != 0:
         detail = (proc.stderr or proc.stdout or "uv pip install failed")[:2000]
-        raise RuntimeError(
-            f"cannot install Python requirements for {module!r}: {detail}"
-        )
+        raise RuntimeError(f"cannot install Python requirements for {module!r}: {detail}")
     _verify_target(target, to_install, module=module)
     return sorted(to_install)
 
 
-def _verify_target(
-    target: Path, installed: Mapping[str, LockPackage], *, module: str
-) -> None:
+def _verify_target(target: Path, installed: Mapping[str, LockPackage], *, module: str) -> None:
     """Check every installed distribution's ``dist-info`` in ``target``."""
     for canonical, entry in installed.items():
         found = False

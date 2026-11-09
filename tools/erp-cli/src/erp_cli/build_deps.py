@@ -145,9 +145,7 @@ def _package_roots(
             # First specifier wins; duplicates across artifacts are AND-ed by
             # resolve order (the lock is single-version, so any conflict fails).
             existing = specifiers.get(canonical)
-            combined = (
-                f"{existing},{req.specifier}" if existing else str(req.specifier)
-            )
+            combined = f"{existing},{req.specifier}" if existing else str(req.specifier)
             try:
                 SpecifierSet(combined)
             except Exception as exc:
@@ -185,9 +183,7 @@ def package_artifact_requirements(source_dir: Path, *, where: str) -> list[Requi
             try:
                 req = Requirement(raw)
             except Exception as exc:
-                raise ValueError(
-                    f"{where}: unparsable package dependency {raw!r}: {exc}"
-                ) from exc
+                raise ValueError(f"{where}: unparsable package dependency {raw!r}: {exc}") from exc
             _reject_non_index(req, where=where)
             reqs.append(req)
     for egg_info in sorted(source_dir.rglob("*.egg-info/requires.txt")):
@@ -202,9 +198,7 @@ def package_artifact_requirements(source_dir: Path, *, where: str) -> list[Requi
             try:
                 req = Requirement(line)
             except Exception as exc:
-                raise ValueError(
-                    f"{where}: unparsable package dependency {line!r}: {exc}"
-                ) from exc
+                raise ValueError(f"{where}: unparsable package dependency {line!r}: {exc}") from exc
             _reject_non_index(req, where=where)
             reqs.append(req)
     return reqs
@@ -313,4 +307,3 @@ def collect_system_dependencies(
         for package in getattr(manifest, "system_dependencies", ()):
             seen.setdefault(package)
     return sorted(seen)
-

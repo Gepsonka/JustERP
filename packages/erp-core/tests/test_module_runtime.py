@@ -15,8 +15,6 @@ import zipfile
 from pathlib import Path
 
 import pytest
-from packaging.requirements import Requirement
-
 from erp_core.modules.pydeps import LockPackage
 from erp_core.modules.runtime import (
     ensure_module_store_on_sys_path,
@@ -31,6 +29,7 @@ from erp_core.modules.runtime import (
     validate_runtime_install,
     verify_python_imports,
 )
+from packaging.requirements import Requirement
 
 
 def _module_dir(tmp_path: Path, name: str, dependencies: list[str]) -> Path:
@@ -67,12 +66,10 @@ def test_python_requirements_rejects_url_vcs_and_path(tmp_path: Path) -> None:
 def test_missing_python_packages_checks_specifier() -> None:
     # `packaging` ships with the platform: satisfied, missing, and drifted.
     assert missing_python_packages([Requirement("packaging>=1")]) == []
-    assert [r.name for r in missing_python_packages([Requirement("packaging<0")])] == [
-        "packaging"
-    ]
-    assert [r.name for r in missing_python_packages([Requirement("definitely-not-installed-xyz>=1")])] == [
-        "definitely-not-installed-xyz"
-    ]
+    assert [r.name for r in missing_python_packages([Requirement("packaging<0")])] == ["packaging"]
+    assert [
+        r.name for r in missing_python_packages([Requirement("definitely-not-installed-xyz>=1")])
+    ] == ["definitely-not-installed-xyz"]
 
 
 def test_missing_system_libraries_ignores_python_imports() -> None:
@@ -85,15 +82,12 @@ def test_missing_system_libraries_shared_library() -> None:
     from erp_core.modules import sysdeps
 
     assert sysdeps.system_library_available("definitely-not-a-real-lib-xyz") is False
-    assert (
-        missing_system_libraries(system_libraries=("definitely-not-a-real-lib-xyz",))
-        == {"system_libraries": ["definitely-not-a-real-lib-xyz"]}
-    )
+    assert missing_system_libraries(system_libraries=("definitely-not-a-real-lib-xyz",)) == {
+        "system_libraries": ["definitely-not-a-real-lib-xyz"]
+    }
 
 
-def test_debian_check_without_dpkg_skips(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_debian_check_without_dpkg_skips(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("PATH", str(tmp_path))
     assert missing_system_libraries(debian=("libpango-1.0-0",)) == {}
 
@@ -112,7 +106,7 @@ def test_validate_runtime_install_refuses_system_only() -> None:
 def test_verify_python_imports() -> None:
     verify_python_imports("printing", ("sys",))
     verify_python_imports("printing", ())
-    with pytest.raises(ValueError, match="import .* still fails"):
+    with pytest.raises(ValueError, match=r"import .* still fails"):
         verify_python_imports("printing", ("definitely_not_a_real_module_xyz",))
 
 
@@ -141,8 +135,7 @@ def _make_wheel(links_dir: Path, name: str = "probelib", version: str = "0.1") -
         )
         bundle.writestr(
             f"{dist_info}/WHEEL",
-            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
-            "Tag: py3-none-any\n",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         )
         bundle.writestr(f"{dist_info}/RECORD", "")
     return wheel
@@ -150,9 +143,7 @@ def _make_wheel(links_dir: Path, name: str = "probelib", version: str = "0.1") -
 
 def _lock_for(wheel: Path, name: str = "probelib", version: str = "0.1") -> dict[str, LockPackage]:
     digest = hashlib.sha256(wheel.read_bytes()).hexdigest()
-    return {
-        name: LockPackage(name=name, version=version, hashes=(f"sha256:{digest}",), deps=())
-    }
+    return {name: LockPackage(name=name, version=version, hashes=(f"sha256:{digest}",), deps=())}
 
 
 def test_install_python_requirements_hermetic(
@@ -202,7 +193,7 @@ def test_install_python_requirements_failure_branch(
 
 
 def test_install_python_requirements_missing_uv(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("JUSTERP_MODULE_STORE", str("/tmp/never-used-store-xyz"))
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", "/tmp/never-used-store-xyz")
     monkeypatch.setattr("shutil.which", lambda _name: None)
     lock = {
         "probelib": LockPackage(name="probelib", version="0.1", hashes=("sha256:aaa",), deps=())
@@ -241,9 +232,7 @@ def test_module_lib_dir_validates_name() -> None:
         module_lib_dir("")
 
 
-def test_remove_module_store_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_remove_module_store_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
     assert remove_module_store_dir("ghost") is False
     assert remove_module_store_dir("../evil") is False

@@ -57,7 +57,7 @@ def _run_main(root: Path) -> int:
     old_argv = sys.argv
     sys.argv = ["check_platform_deps.py", "--root", str(root)]
     try:
-        return check.main()
+        return int(check.main())
     finally:
         sys.argv = old_argv
 
@@ -65,16 +65,12 @@ def _run_main(root: Path) -> int:
 def test_clean_platform_passes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A platform dep imported by platform code is clean, via ``main()``."""
     root = _fixture_root(tmp_path)
-    _write_pyproject(
-        root / "packages" / "erp-core" / "pyproject.toml", "erp-core", ["httpx>=0.27"]
-    )
+    _write_pyproject(root / "packages" / "erp-core" / "pyproject.toml", "erp-core", ["httpx>=0.27"])
     (root / "packages" / "erp-core" / "src" / "core.py").write_text(
         "import httpx\n", encoding="utf-8"
     )
     (root / "apps" / "api" / "src" / "api.py").write_text("x = 1\n", encoding="utf-8")
-    (root / "modules" / "printing" / "src" / "sandbox.py").write_text(
-        "x = 1\n", encoding="utf-8"
-    )
+    (root / "modules" / "printing" / "src" / "sandbox.py").write_text("x = 1\n", encoding="utf-8")
     assert _run_main(root) == 0
     out = capsys.readouterr().out
     assert "0 violation(s)" in out
@@ -126,9 +122,7 @@ def test_alias_path_uses_installed_metadata() -> None:
 def test_alias_leak_is_flagged(tmp_path: Path) -> None:
     """A module-only lib whose import differs from its dist is still caught."""
     root = _fixture_root(tmp_path)
-    _write_pyproject(
-        root / "apps" / "api" / "pyproject.toml", "erp-api", ["python-barcode>=0.15"]
-    )
+    _write_pyproject(root / "apps" / "api" / "pyproject.toml", "erp-api", ["python-barcode>=0.15"])
     (root / "apps" / "api" / "src" / "api.py").write_text("x = 1\n", encoding="utf-8")
     (root / "modules" / "printing" / "src" / "filters.py").write_text(
         "from barcode import Code128\n", encoding="utf-8"
@@ -142,9 +136,7 @@ def test_tests_only_import_is_ignored(tmp_path: Path) -> None:
     """A module test client does not make a platform dep module-only."""
     root = _fixture_root(tmp_path)
     _write_pyproject(root / "packages" / "erp-core" / "pyproject.toml", "erp-core", ["httpx>=0.27"])
-    (root / "packages" / "erp-core" / "src" / "core.py").write_text(
-        "x = 1\n", encoding="utf-8"
-    )
+    (root / "packages" / "erp-core" / "src" / "core.py").write_text("x = 1\n", encoding="utf-8")
     tests_dir = root / "modules" / "printing" / "src" / "tests"
     tests_dir.mkdir(parents=True)
     (tests_dir / "test_client.py").write_text("import httpx\n", encoding="utf-8")

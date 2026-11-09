@@ -181,6 +181,7 @@ def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
         for dep in entry.get("dependencies", []) or []:
             if isinstance(dep, dict) and isinstance(dep.get("name"), str):
                 raw_extra = dep.get("extra", ())
+                extras: tuple[str, ...]
                 if isinstance(raw_extra, str):
                     extras = (raw_extra,)
                 elif isinstance(raw_extra, list):

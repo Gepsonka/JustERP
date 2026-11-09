@@ -74,9 +74,7 @@ def _write_scratch_module_with_system(
         checks += f"  - system_library: {system_library}\n"
     if python_import:
         checks += f"  - python_import: {python_import}\n"
-    provides = (
-        "provides:\n  features: [scratch.render]\n" if checks else ""
-    )
+    provides = "provides:\n  features: [scratch.render]\n" if checks else ""
     manifest = (
         f"name: {name}\ntitle: {name}\nversion: 1.0.0\napplication: true\n"
         f"category: Technical\nsummary: scratch\n{provides}"
@@ -91,8 +89,7 @@ def _write_scratch_pyproject(modules_dir: Any, name: str, dependencies: list[str
     module_dir = modules_dir / name
     quoted = ", ".join(f'"{dep}"' for dep in dependencies)
     (module_dir / "pyproject.toml").write_text(
-        f'[project]\nname = "scratch-{name}"\nversion = "0.1.0"\n'
-        f"dependencies = [{quoted}]\n",
+        f'[project]\nname = "scratch-{name}"\nversion = "0.1.0"\ndependencies = [{quoted}]\n',
         encoding="utf-8",
     )
 
@@ -521,15 +518,11 @@ async def test_platform_install_job_installs_python_requirements(
     import erp_core.modules.runtime as runtime_module
 
     modules_dir = Path(platform_env["modules_dir"])
-    _write_scratch_module_with_system(
-        modules_dir, "plat_pydep", python_import="sys"
-    )
+    _write_scratch_module_with_system(modules_dir, "plat_pydep", python_import="sys")
     _write_scratch_pyproject(modules_dir, "plat_pydep", ["definitely-not-installed-xyz>=1"])
     calls: list[tuple[str, list[str]]] = []
 
-    def fake_install(
-        module: str, requirements: list[object], **kwargs: object
-    ) -> list[str]:
+    def fake_install(module: str, requirements: list[object], **kwargs: object) -> list[str]:
         calls.append((module, [str(requirement) for requirement in requirements]))
         assert kwargs.get("lock") is not None
         return ["definitely-not-installed-xyz"]
@@ -589,7 +582,10 @@ async def test_platform_uninstall_cleans_module_store(
     )
     assert preview.status_code == 200, preview.text
     uninstall = await _request(
-        app, "POST", "/api/v1/platform/modules/plat_widget/uninstall", json={"confirm": "plat_widget"}
+        app,
+        "POST",
+        "/api/v1/platform/modules/plat_widget/uninstall",
+        json={"confirm": "plat_widget"},
     )
     assert uninstall.status_code == 202, uninstall.text
     final = await _wait_job(app, uninstall.json()["id"])

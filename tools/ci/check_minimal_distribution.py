@@ -219,7 +219,9 @@ def _module_debian(module_yaml: Path) -> list[str]:
         return []
     match = re.search(r"^system_dependencies:\s*$", text, re.MULTILINE)
     if match is None:
-        inline = re.search(r"^system_dependencies:\s*\{[^}]*debian:\s*\[(.*?)\]", text, re.MULTILINE)
+        inline = re.search(
+            r"^system_dependencies:\s*\{[^}]*debian:\s*\[(.*?)\]", text, re.MULTILINE
+        )
         if inline is None:
             return []
         return sorted(
@@ -330,15 +332,11 @@ def _module_trace_patterns(
     python_deps = facts.get("python_deps")
     if isinstance(python_deps, list):
         for dep in sorted({str(item) for item in python_deps if isinstance(item, str)}):
-            patterns.append(
-                ("python dependency", re.compile(rf"(?i)\b{re.escape(dep)}\b"))
-            )
+            patterns.append(("python dependency", re.compile(rf"(?i)\b{re.escape(dep)}\b")))
     debian = facts.get("debian")
     if isinstance(debian, list):
         for package in sorted({str(item) for item in debian if isinstance(item, str)}):
-            patterns.append(
-                ("system package", re.compile(re.escape(package) + r"(?![\w.+-])"))
-            )
+            patterns.append(("system package", re.compile(re.escape(package) + r"(?![\w.+-])")))
     entities = facts.get("entities")
     if isinstance(entities, list):
         for entity in sorted({str(item) for item in entities if isinstance(item, str)}):

@@ -1478,9 +1478,7 @@ def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
     }
     per, pinned = collect_module_python_requirements(["printing"], fetched, repo)
     # Full closure: direct deps plus the transitive markupsafe.
-    assert per == {
-        "printing": {"jinja2": "3.1.6", "markupsafe": "2.1.5", "weasyprint": "70.0"}
-    }
+    assert per == {"printing": {"jinja2": "3.1.6", "markupsafe": "2.1.5", "weasyprint": "70.0"}}
     assert set(pinned) == {"jinja2", "markupsafe", "weasyprint"}
     thirdparty = render_backend_thirdparty_requirements(["printing"], fetched, repo)
     assert thirdparty is not None
@@ -1521,8 +1519,7 @@ def test_thirdparty_missing_lock_entry_fails_the_build(tmp_path: Path) -> None:
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
     )
-    with pytest.raises(BuildError, match="printing.*not-in-the-lock.*uv lock"):
-
+    with pytest.raises(BuildError, match=r"printing.*not-in-the-lock.*uv lock"):
         run_build(
             manifest=manifest,
             out=tmp_path / "build",
@@ -1550,7 +1547,7 @@ def test_thirdparty_specifier_conflict_fails(tmp_path: Path) -> None:
         pyproject_dependencies=("jinja2>=99",),
     )
     fetched = {"printing": _fetched_stub("printing", repo / "modules" / "printing")}
-    with pytest.raises(ValueError, match="locked version '3.1.6' for 'jinja2'"):
+    with pytest.raises(ValueError, match=r"locked version '3.1.6' for 'jinja2'"):
         collect_module_python_requirements(["printing"], fetched, repo)
 
 
@@ -1570,7 +1567,7 @@ def test_thirdparty_unparsable_and_url_requirements_fail(tmp_path: Path) -> None
         pyproject_dependencies=("!!!not-a-requirement",),
     )
     fetched = {"badreq": _fetched_stub("badreq", repo / "modules" / "badreq")}
-    with pytest.raises(ValueError, match="badreq.*unparsable"):
+    with pytest.raises(ValueError, match=r"badreq.*unparsable"):
         collect_module_python_requirements(["badreq"], fetched, repo)
     write_module(
         repo / "modules",
@@ -1580,13 +1577,12 @@ def test_thirdparty_unparsable_and_url_requirements_fail(tmp_path: Path) -> None
         pyproject_dependencies=("pwn @ https://example.com/pwn.tar.gz",),
     )
     fetched_url = {"urlreq": _fetched_stub("urlreq", repo / "modules" / "urlreq")}
-    with pytest.raises(ValueError, match="urlreq.*not a plain index"):
+    with pytest.raises(ValueError, match=r"urlreq.*not a plain index"):
         collect_module_python_requirements(["urlreq"], fetched_url, repo)
 
 
 def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
     """Package-kind modules pin their artifact metadata deps against the lock."""
-    import zipfile
 
     from erp_cli.build_deps import collect_module_python_requirements
 
@@ -1605,8 +1601,7 @@ def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
     dist_info = artifact_dir / "pay-0.3.0.dist-info"
     dist_info.mkdir()
     (dist_info / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\n"
-        "Requires-Dist: jinja2>=3.1\n",
+        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\nRequires-Dist: jinja2>=3.1\n",
         encoding="utf-8",
     )
     fetched = {
@@ -1638,8 +1633,7 @@ def test_package_artifact_unknown_metadata_dep_fails(tmp_path: Path) -> None:
     dist_info = artifact_dir / "pay-0.3.0.dist-info"
     dist_info.mkdir()
     (dist_info / "METADATA").write_text(
-        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\n"
-        "Requires-Dist: mystery-lib>=2\n",
+        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\nRequires-Dist: mystery-lib>=2\n",
         encoding="utf-8",
     )
     fetched = {
@@ -1653,7 +1647,7 @@ def test_package_artifact_unknown_metadata_dep_fails(tmp_path: Path) -> None:
             has_backend=True,
         )
     }
-    with pytest.raises(ValueError, match="pay.*mystery-lib"):
+    with pytest.raises(ValueError, match=r"pay.*mystery-lib"):
         collect_module_python_requirements(["pay"], fetched, repo)
 
 
@@ -1670,8 +1664,7 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
     import sys
     import tomllib
 
-    from erp_cli.build import FetchedModule
-    from erp_cli.build import render_backend_thirdparty_requirements
+    from erp_cli.build import FetchedModule, render_backend_thirdparty_requirements
     from erp_cli.common import repo_root
 
     root = repo_root()
@@ -1694,9 +1687,7 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
                         for dep in extra_deps
                         if isinstance(dep, dict) and isinstance(dep.get("name"), str)
                     )
-        locked_deps[
-            str(entry["name"]).lower().replace("_", "-").replace(".", "-")
-        ] = names
+        locked_deps[str(entry["name"]).lower().replace("_", "-").replace(".", "-")] = names
 
     def fetched(name: str) -> FetchedModule:
         return FetchedModule(
@@ -1729,7 +1720,6 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
             assert dep in pinned, f"transitive dep {dep!r} of {name!r} is not pinned"
     if shutil.which("uv") is None:
         pytest.skip("uv is not on PATH here")
-    scratch = Path(str(root)) / ".venv"
     proc = subprocess.run(
         [
             "uv",

@@ -39,12 +39,16 @@ from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
 from erp_cli.build_deps import (
-    collect_module_python_requirements,
-    render_backend_package_requirements,
-    render_backend_thirdparty_requirements,
+    collect_module_python_requirements as collect_module_python_requirements,
 )
 from erp_cli.build_deps import (
     render_backend_local_requirements as render_backend_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_package_requirements as render_backend_package_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_thirdparty_requirements as render_backend_thirdparty_requirements,
 )
 from erp_cli.common import repo_root as default_repo_root
 
@@ -1431,14 +1435,11 @@ resolves the same closure from the same lock.
 """
 
 
-def collect_system_dependencies(
-    order: list[str], fetched: dict[str, FetchedModule]
-) -> list[str]:
+def collect_system_dependencies(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
     """Sorted Debian packages for the selected modules."""
     from erp_cli.build_deps import collect_system_dependencies as _collect
 
     return _collect(order, _load_fetched_manifests(fetched))
-
 
 
 def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
@@ -1598,7 +1599,8 @@ COPY tools/erp-cli ./tools/erp-cli
 {builtins}
 {staged}RUN --mount=type=cache,target=/root/.cache/uv \\
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
-{thirdparty_block}{requirements_block}{package_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+{thirdparty_block}{requirements_block}{package_block}
+FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
 # uv ships in the runtime stage too so Platform API install jobs can
 # ``uv pip install --target`` a runtime module's Python requirements into
 # the shared module store (system libraries still need a rebuild).
@@ -2064,9 +2066,7 @@ def run_build(
             merged, order, fetched, out_prefix, staging_prefix, repo_root
         )
         thirdparty = render_backend_thirdparty_requirements(order, fetched, repo_root)
-        package_requirements = render_backend_package_requirements(
-            order, fetched, staging_prefix
-        )
+        package_requirements = render_backend_package_requirements(order, fetched, staging_prefix)
     except ValueError as exc:
         raise BuildError(str(exc)) from exc
     written = {
