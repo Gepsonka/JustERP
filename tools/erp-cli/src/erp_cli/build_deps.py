@@ -92,13 +92,10 @@ def collect_module_python_requirements(
     """
     if repo_root is None:
         return {}, {}
-    lock = parse_uv_lock(repo_root / "uv.lock")
-    if not lock:
-        raise ValueError(
-            f"cannot resolve module requirements: {repo_root / 'uv.lock'} is missing "
-            "or has no registry packages (run `uv lock`)"
-        )
     workspace = workspace_python_names(repo_root)
+    # Parsed lazily: modules without third-party dependencies never need it.
+    lock: dict[str, LockPackage] = {}
+    lock_loaded = False
     per_module: dict[str, dict[str, str]] = {}
     pinned: dict[str, LockPackage] = {}
     for name in order:
@@ -116,6 +113,14 @@ def collect_module_python_requirements(
             specifiers = spec_strs
         if not roots:
             continue
+        if not lock_loaded:
+            lock = parse_uv_lock(repo_root / "uv.lock")
+            lock_loaded = True
+            if not lock:
+                raise ValueError(
+                    f"cannot resolve module requirements: {repo_root / 'uv.lock'} is "
+                    "missing or has no registry packages (run `uv lock`)"
+                )
         spec_map = {str(canonicalize_name(k)): SpecifierSet(v) for k, v in specifiers.items()}
         closure = resolve_closure(roots, lock, where=where, specifiers=spec_map)
         if closure:

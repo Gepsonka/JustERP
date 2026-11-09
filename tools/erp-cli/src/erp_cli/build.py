@@ -38,6 +38,14 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
+from erp_cli.build_deps import (
+    collect_module_python_requirements,
+    render_backend_package_requirements,
+    render_backend_thirdparty_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_local_requirements as render_backend_requirements,
+)
 from erp_cli.common import repo_root as default_repo_root
 
 DEPLOY_SCHEMA_FILENAME = "justerp.deploy.schema.json"
@@ -1285,11 +1293,14 @@ def write_lock(
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
     """Write ``justerp.lock`` and return the lock data (issue #253 records deps)."""
-    per_module, _ = (
-        collect_module_python_requirements(order, fetched, repo_root)
-        if repo_root is not None
-        else ({}, {})
-    )
+    try:
+        per_module, _ = (
+            collect_module_python_requirements(order, fetched, repo_root)
+            if repo_root is not None
+            else ({}, {})
+        )
+    except ValueError as exc:
+        raise BuildError(str(exc)) from exc
     manifests = _load_fetched_manifests(fetched)
     modules: dict[str, dict[str, Any]] = {}
     for name in order:
@@ -1411,236 +1422,23 @@ def _copy_lines(
     ]
 
 
-def _normalize_python_name(name: str) -> str:
-    """Normalize a Python distribution name (PEP 503)."""
-    return name.strip().lower().replace("_", "-").replace(".", "-")
+"""Module dependency resolution lives in ``erp_cli.build_deps`` (imported above).
 
-
-def _module_pyproject_dependencies(source_dir: Path) -> list[str]:
-    """Third-party ``project.dependencies`` from a module's pyproject (issue #253).
-
-    Looks for ``backend/pyproject.toml`` then ``pyproject.toml``; returns []
-    when the module ships no Python package. Workspace siblings (``erp-core``
-    and friends, provided by the platform) are filtered by the caller.
-    """
-    for candidate in (source_dir / "backend" / "pyproject.toml", source_dir / "pyproject.toml"):
-        if not candidate.is_file():
-            continue
-        try:
-            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError):
-            return []
-        project = data.get("project")
-        if not isinstance(project, dict):
-            return []
-        raw = project.get("dependencies", [])
-        if not isinstance(raw, list):
-            return []
-        return [str(item) for item in raw if isinstance(item, str) and str(item).strip()]
-    return []
-
-
-def _workspace_python_names(repo_root: Path) -> set[str]:
-    """Distribution names of every workspace member (provided by the platform)."""
-    names: set[str] = set()
-    try:
-        root = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
-        members = root["tool"]["uv"]["workspace"]["members"]
-    except (OSError, KeyError, tomllib.TOMLDecodeError):
-        return names
-    candidates: list[str] = []
-    for member in members:
-        if not isinstance(member, str):
-            continue
-        if member.endswith("/*"):
-            for path in sorted((repo_root / member[:-2]).glob("*")):
-                if path.is_dir() and (path / "pyproject.toml").is_file():
-                    candidates.append(str(path.relative_to(repo_root)))
-        else:
-            candidates.append(member)
-    for candidate in candidates:
-        pyproject = repo_root / candidate / "pyproject.toml"
-        # ``backend/pyproject.toml`` layout (custom modules) holds the name one level down.
-        backend_pyproject = repo_root / candidate / "backend" / "pyproject.toml"
-        for path in (pyproject, backend_pyproject):
-            if not path.is_file():
-                continue
-            try:
-                data = tomllib.loads(path.read_text(encoding="utf-8"))
-            except (OSError, tomllib.TOMLDecodeError):
-                continue
-            project = data.get("project")
-            if isinstance(project, dict) and isinstance(project.get("name"), str):
-                names.add(_normalize_python_name(str(project["name"])))
-    return names
-
-
-def _uv_lock_packages(repo_root: Path) -> dict[str, dict[str, Any]]:
-    """``uv.lock`` packages by normalized name: ``{version, hashes}`` (issue #253)."""
-    lock = repo_root / "uv.lock"
-    try:
-        text = lock.read_text(encoding="utf-8")
-    except OSError:
-        return {}
-    try:
-        import tomllib as _tomllib
-
-        data = _tomllib.loads(text)
-    except Exception:
-        return {}
-    packages: dict[str, dict[str, Any]] = {}
-    raw = data.get("package")
-    if not isinstance(raw, list):
-        return {}
-    for entry in raw:
-        if not isinstance(entry, dict):
-            continue
-        name = entry.get("name")
-        version = entry.get("version")
-        if not isinstance(name, str) or not isinstance(version, str):
-            continue
-        hashes: list[str] = []
-        sdist = entry.get("sdist")
-        if isinstance(sdist, dict) and isinstance(sdist.get("hash"), str):
-            hashes.append(str(sdist["hash"]))
-        wheels = entry.get("wheels")
-        if isinstance(wheels, list):
-            for wheel in wheels:
-                if isinstance(wheel, dict) and isinstance(wheel.get("hash"), str):
-                    hashes.append(str(wheel["hash"]))
-        packages[_normalize_python_name(name)] = {"version": version, "hashes": hashes}
-    return packages
-
-
-def collect_module_python_requirements(
-    order: list[str],
-    fetched: dict[str, FetchedModule],
-    repo_root: Path | None,
-) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, Any]]]:
-    """Per-module pinned third-party requirements, resolved against ``uv.lock``.
-
-    Returns ``(per_module, pinned)``: ``per_module[module]`` maps distribution
-    name to the locked version, ``pinned[name]`` carries ``version`` + ``hashes``
-    for Dockerfile generation. Workspace siblings are excluded (provided by
-    the platform); modules without a pyproject contribute nothing. Package-kind
-    modules (fetched wheels) are installed as artifacts with their own hash
-    (see ``render_backend_requirements``) and contribute no third-party pins here.
-    """
-    if repo_root is None:
-        return {}, {}
-    provided = _workspace_python_names(repo_root)
-    locked = _uv_lock_packages(repo_root)
-    per_module: dict[str, dict[str, str]] = {}
-    pinned: dict[str, dict[str, Any]] = {}
-    for name in order:
-        fetched_module = fetched[name]
-        if fetched_module.kind == "package":
-            continue
-        raw_deps = _module_pyproject_dependencies(fetched_module.source_dir)
-        resolved: dict[str, str] = {}
-        for raw in raw_deps:
-            try:
-                req = Requirement(raw)
-            except Exception:
-                continue
-            normalized = _normalize_python_name(req.name)
-            if normalized in provided:
-                continue
-            entry = locked.get(normalized)
-            if entry is None:
-                continue
-            resolved[req.name] = str(entry["version"])
-            if normalized not in pinned:
-                pinned[normalized] = {
-                    "name": req.name,
-                    "version": str(entry["version"]),
-                    "hashes": list(entry["hashes"]),
-                }
-        if resolved:
-            per_module[name] = resolved
-    return per_module, pinned
-
-
-def render_backend_thirdparty_requirements(
-    order: list[str],
-    fetched: dict[str, FetchedModule],
-    repo_root: Path | None,
-) -> str | None:
-    """Pinned third-party requirements for selected modules (issue #253).
-
-    Every line is ``name==locked-version`` with the ``uv.lock`` hashes, so
-    ``erp build`` installs exactly what the platform lock resolved — versions
-    cannot drift, and an unselected module's libraries never appear. Returns
-    ``None`` when no selected module needs a third-party library.
-    """
-    _, pinned = collect_module_python_requirements(order, fetched, repo_root)
-    if not pinned:
-        return None
-    lines: list[str] = []
-    for normalized in sorted(pinned):
-        entry = pinned[normalized]
-        lines.append(f"{entry['name']}=={entry['version']} \\")
-        for digest in sorted(set(entry["hashes"])):
-            lines.append(f"    --hash={digest}")
-    if not lines:
-        return None
-    return "".join(f"{line}\n" for line in lines)
+The renderers are re-exported here under their historic names so tests and
+CI scripts keep importing them from ``erp_cli.build``; the logic lives in
+``build_deps`` so the runtime installer (``erp_core.modules.runtime``)
+resolves the same closure from the same lock.
+"""
 
 
 def collect_system_dependencies(
-    order: list[str],
-    fetched: dict[str, FetchedModule],
+    order: list[str], fetched: dict[str, FetchedModule]
 ) -> list[str]:
-    """Sorted Debian packages for the selected modules (issue #253)."""
-    manifests = _load_fetched_manifests(fetched)
-    seen: dict[str, None] = {}
-    for name in order:
-        manifest = manifests.get(name)
-        if manifest is None:
-            continue
-        for package in manifest.system_dependencies:
-            seen.setdefault(package)
-    return sorted(seen)
+    """Sorted Debian packages for the selected modules."""
+    from erp_cli.build_deps import collect_system_dependencies as _collect
 
+    return _collect(order, _load_fetched_manifests(fetched))
 
-def render_backend_requirements(
-    order: list[str], fetched: dict[str, FetchedModule], staging_prefix: str
-) -> str | None:
-    """Pip requirements for module backends the image sync does not install.
-
-    ``uv sync --package erp-api ...`` installs only the platform packages
-    and their dependencies, so a listed module that ships its own Python
-    package is installed here from the module path (a wheel is built from
-    that path during the image build, exactly like ``path`` sources).
-    Builtins without a ``pyproject.toml`` need nothing: their code is the
-    platform itself.
-    """
-    lines: list[str] = []
-    for name in order:
-        fetched_module = fetched[name]
-        if not fetched_module.has_backend:
-            continue
-        if fetched_module.kind == "builtin":
-            source_dir = fetched_module.source_dir
-            if (source_dir / "backend" / "pyproject.toml").is_file():
-                lines.append(f"./modules/{name}/backend")
-            elif (source_dir / "pyproject.toml").is_file():
-                lines.append(f"./modules/{name}")
-            # else: platform-provided backend.
-            continue
-        if fetched_module.kind == "package":
-            artifact = fetched_module.pin.get("artifact", "")
-            sha256 = fetched_module.pin.get("sha256", "")
-            if artifact and sha256:
-                lines.append(f"./{staging_prefix}/artifacts/{artifact} \\")
-                lines.append(f"    --hash=sha256:{sha256}")
-            else:
-                lines.append(fetched_module.pin.get("spec", name))
-        else:
-            lines.append(f"./modules/{name}/backend")
-    if not lines:
-        return None
-    return "".join(f"{line}\n" for line in lines)
 
 
 def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
@@ -1739,18 +1537,21 @@ def render_backend_dockerfile(
     runtime_modules = "".join(
         f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
     )
-    # Issue #253: third-party Python deps live in each module's own pyproject
-    # and are pinned against uv.lock (no drift, none of an unselected module's).
-    # They install first with hashes; the module backends themselves install
-    # afterwards without --require-hashes (local paths carry no hash, and their
-    # deps are already pinned above so pip reuses them instead of resolving fresh).
+    # Third-party Python deps live in each module's own pyproject and are
+    # pinned against uv.lock (no drift, none of an unselected module's).
+    # Each file installs into the build venv (``/app/.venv``, which the
+    # runtime stage copies): the full locked closure with hashes first,
+    # then the module backends themselves with ``--no-deps`` (their
+    # dependencies are already pinned above, so uv reuses them instead of
+    # resolving fresh from the index).
     thirdparty_block = ""
     if render_backend_thirdparty_requirements(order, fetched, repo_root) is not None:
         third_req = _ctx_path(out_prefix, "backend-thirdparty-requirements.txt")
         thirdparty_block = (
             f"COPY {third_req} ./{third_req}\n"
             "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
-            f"  uv pip install --system --require-hashes -r {third_req}\n"
+            "  uv pip install --python /app/.venv/bin/python "
+            f"--require-hashes -r {third_req}\n"
         )
     requirements_block = ""
     if render_backend_requirements(order, fetched, staging_prefix) is not None:
@@ -1758,7 +1559,17 @@ def render_backend_dockerfile(
         requirements_block = (
             f"COPY {req} ./{req}\n"
             "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
-            f"  uv pip install --system -r {req}\n"
+            "  uv pip install --python /app/.venv/bin/python --no-deps "
+            f"-r {req}\n"
+        )
+    package_block = ""
+    if render_backend_package_requirements(order, fetched, staging_prefix) is not None:
+        pkg_req = _ctx_path(out_prefix, "backend-package-requirements.txt")
+        package_block = (
+            f"COPY {pkg_req} ./{pkg_req}\n"
+            "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
+            "  uv pip install --python /app/.venv/bin/python --no-deps "
+            f"--require-hashes -r {pkg_req}\n"
         )
     # Issue #253: system libraries from selected modules' manifests only.
     system_packages = collect_system_dependencies(order, fetched)
@@ -1787,7 +1598,11 @@ COPY tools/erp-cli ./tools/erp-cli
 {builtins}
 {staged}RUN --mount=type=cache,target=/root/.cache/uv \\
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
-{thirdparty_block}{requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+{thirdparty_block}{requirements_block}{package_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+# uv ships in the runtime stage too so Platform API install jobs can
+# ``uv pip install --target`` a runtime module's Python requirements into
+# the shared module store (system libraries still need a rebuild).
+COPY --from=uv /uv /bin/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
 {apt_block}RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
 WORKDIR /app
@@ -2221,6 +2036,16 @@ def run_build(
     staging_prefix = _ctx_path(out_prefix, "staging")
     staging = out / "staging"
     _stage_sources(order, fetched, staging=staging)
+    try:
+        docker_backend = render_backend_dockerfile(
+            merged, order, fetched, out_prefix, staging_prefix, repo_root
+        )
+        thirdparty = render_backend_thirdparty_requirements(order, fetched, repo_root)
+        package_requirements = render_backend_package_requirements(
+            order, fetched, staging_prefix
+        )
+    except ValueError as exc:
+        raise BuildError(str(exc)) from exc
     written = {
         "backend_dockerfile": out / "Dockerfile.backend",
         "web_dockerfile": out / "Dockerfile.web",
@@ -2230,9 +2055,7 @@ def run_build(
         "helm_values": out / "helm-values.yaml",
     }
     contents = {
-        "backend_dockerfile": render_backend_dockerfile(
-            merged, order, fetched, out_prefix, staging_prefix, repo_root
-        ),
+        "backend_dockerfile": docker_backend,
         "web_dockerfile": render_web_dockerfile(
             merged, order, fetched, out_prefix, staging_prefix, repo_root
         ),
@@ -2245,10 +2068,12 @@ def run_build(
     if requirements is not None:
         written["backend_requirements"] = out / "backend-requirements.txt"
         contents["backend_requirements"] = requirements
-    thirdparty = render_backend_thirdparty_requirements(order, fetched, repo_root)
     if thirdparty is not None:
         written["backend_thirdparty_requirements"] = out / "backend-thirdparty-requirements.txt"
         contents["backend_thirdparty_requirements"] = thirdparty
+    if package_requirements is not None:
+        written["backend_package_requirements"] = out / "backend-package-requirements.txt"
+        contents["backend_package_requirements"] = package_requirements
     for key, target in written.items():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(contents[key], encoding="utf-8", newline="\n")
@@ -2379,6 +2204,7 @@ def build(
         "helm_values",
         "backend_requirements",
         "backend_thirdparty_requirements",
+        "backend_package_requirements",
     ):
         if key in written:
             typer.echo(f"wrote {written[key]}")

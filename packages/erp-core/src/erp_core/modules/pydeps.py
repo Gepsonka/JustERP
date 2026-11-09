@@ -288,10 +288,10 @@ def render_requirements_txt(pinned: Mapping[str, LockPackage]) -> str:
         block = [f"{entry.name}=={entry.version}"]
         block.extend(f"    --hash={digest}" for digest in sorted(set(entry.hashes)))
         logical.append(block)
-    lines: list[str] = []
-    for block in logical:
-        lines.extend(block)
+    # Continuations join lines *within* one requirement: the last line of
+    # every block stands alone, so pip reads one requirement per block.
     out: list[str] = []
-    for index, line in enumerate(lines):
-        out.append(f"{line} \\" if index < len(lines) - 1 else line)
+    for block in logical:
+        for index, line in enumerate(block):
+            out.append(f"{line} \\" if index < len(block) - 1 else line)
     return "".join(f"{line}\n" for line in out)
