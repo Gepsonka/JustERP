@@ -1,0 +1,256 @@
+"""Third-party Python requirement and lock helpers shared by build and runtime.
+
+``erp build`` (``erp_cli.build_deps``) and the Platform API runtime install
+(``erp_core.modules.runtime``) resolve a module's ``project.dependencies``
+against the platform ``uv.lock`` the same way: parse with
+:mod:`packaging`, reject anything that is not a plain index requirement
+(URL, VCS, path, option lines), walk the lock's transitive closure, check
+specifiers, and fail loudly naming the module and requirement instead of
+shipping without the library. All distribution names use PEP 503
+(:func:`packaging.utils.canonicalize_name`).
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Iterable, Mapping
+
+from packaging.requirements import InvalidRequirement, Requirement  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+from packaging.specifiers import SpecifierSet  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+from packaging.utils import canonicalize_name  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+from packaging.version import Version  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+
+__all__ = [
+    "LockPackage",
+    "check_requirement_supported",
+    "parse_requirement",
+    "parse_uv_lock",
+    "read_module_requirements",
+    "render_requirements_txt",
+    "resolve_closure",
+    "workspace_python_names",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class LockPackage:
+    """One ``[[package]]`` entry of ``uv.lock`` (registry packages only)."""
+
+    name: str
+    version: str
+    hashes: tuple[str, ...] = ()
+    deps: tuple[str, ...] = ()
+
+
+def parse_requirement(raw: str, *, where: str) -> Requirement:
+    """Parse one requirement string, failing loudly with ``where`` context.
+
+    :raises ValueError: The string is not a requirement (option lines such
+        as ``--index-url``, ``-r`` includes and paths fail here).
+    """
+    try:
+        return Requirement(raw)
+    except InvalidRequirement as exc:
+        raise ValueError(f"{where}: unparsable Python requirement {raw!r}: {exc}") from exc
+
+
+def check_requirement_supported(req: Requirement, *, where: str) -> None:
+    """Reject requirements pip would fetch outside the package index.
+
+    Direct URL references (``name @ https://...``), VCS (``@ git+https://``)
+    and local paths (``@ file://``) run arbitrary code at install time, so
+    runtime installs refuse them; builds resolve them against the lock
+    instead (which cannot represent them, and fail there too).
+
+    :raises ValueError: ``req`` names anything but a plain index requirement.
+    """
+    if req.url is not None:
+        raise ValueError(
+            f"{where}: Python requirement {str(req)!r} is not a plain index "
+            "requirement (URL, VCS and path references are refused; publish "
+            "the library to the package index instead)"
+        )
+
+
+def read_module_requirements(source_dir: Path) -> list[Requirement]:
+    """Validated ``project.dependencies`` for one module source directory.
+
+    Reads ``backend/pyproject.toml`` then ``pyproject.toml``; returns [] when
+    the module ships no Python package. Raises :class:`ValueError` naming
+    the file for unparsable entries or unsupported (URL/VCS/path) ones —
+    callers add their module context.
+    """
+    for candidate in (source_dir / "backend" / "pyproject.toml", source_dir / "pyproject.toml"):
+        if not candidate.is_file():
+            continue
+        try:
+            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return []
+        project = data.get("project")
+        if not isinstance(project, dict):
+            return []
+        raw = project.get("dependencies", [])
+        if not isinstance(raw, list):
+            return []
+        reqs: list[Requirement] = []
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            req = parse_requirement(item.strip(), where=str(candidate))
+            check_requirement_supported(req, where=str(candidate))
+            reqs.append(req)
+        return reqs
+    return []
+
+
+def workspace_python_names(repo_root: Path) -> set[str]:
+    """Canonical distribution names of every uv workspace member."""
+    names: set[str] = set()
+    try:
+        root = tomllib.loads((repo_root / "pyproject.toml").read_text(encoding="utf-8"))
+        members = root["tool"]["uv"]["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return names
+    candidates: list[str] = []
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        if member.endswith("/*"):
+            for path in sorted((repo_root / member[:-2]).glob("*")):
+                if path.is_dir() and (path / "pyproject.toml").is_file():
+                    candidates.append(str(path.relative_to(repo_root)))
+        else:
+            candidates.append(member)
+    for candidate in candidates:
+        for rel in (f"{candidate}/pyproject.toml", f"{candidate}/backend/pyproject.toml"):
+            path = repo_root / rel
+            if not path.is_file():
+                continue
+            try:
+                data = tomllib.loads(path.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError):
+                continue
+            project = data.get("project")
+            if isinstance(project, dict) and isinstance(project.get("name"), str):
+                names.add(canonicalize_name(str(project["name"])))
+    return names
+
+
+def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
+    """``uv.lock`` registry packages by canonical name (workspace entries skipped).
+
+    Editable/workspace ``[[package]]`` entries have no hashes and are never
+    installed from an index, so they are excluded: the closure only ever
+    contains registry distributions.
+    """
+    try:
+        data = tomllib.loads(lock_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+    raw = data.get("package")
+    if not isinstance(raw, list):
+        return {}
+    packages: dict[str, LockPackage] = {}
+    for entry in raw:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("name")
+        version = entry.get("version")
+        source = entry.get("source", {})
+        if not isinstance(name, str) or not isinstance(version, str):
+            continue
+        if not isinstance(source, dict) or "registry" not in source:
+            continue  # editable/path/git: provided by the platform checkout, not the index.
+        hashes: list[str] = []
+        sdist = entry.get("sdist")
+        if isinstance(sdist, dict) and isinstance(sdist.get("hash"), str):
+            hashes.append(str(sdist["hash"]))
+        wheels = entry.get("wheels")
+        if isinstance(wheels, list):
+            for wheel in wheels:
+                if isinstance(wheel, dict) and isinstance(wheel.get("hash"), str):
+                    hashes.append(str(wheel["hash"]))
+        deps: list[str] = []
+        for dep in entry.get("dependencies", []) or []:
+            if isinstance(dep, dict) and isinstance(dep.get("name"), str):
+                deps.append(canonicalize_name(str(dep["name"])))
+        canonical = canonicalize_name(name)
+        packages[canonical] = LockPackage(
+            name=name, version=version, hashes=tuple(hashes), deps=tuple(deps)
+        )
+    return packages
+
+
+def resolve_closure(
+    roots: Iterable[str],
+    locked: Mapping[str, LockPackage],
+    *,
+    where: str,
+    specifiers: Mapping[str, SpecifierSet] | None = None,
+) -> dict[str, LockPackage]:
+    """Transitive locked closure for ``roots`` (canonical names or Requirement names).
+
+    Every node must exist in the lock and every given specifier must accept
+    the locked version; anything else fails loudly naming the module and
+    requirement (run ``uv lock`` after adding the dependency) instead of
+    shipping without the library.
+
+    :param specifiers: Optional ``{canonical name: SpecifierSet}`` checked
+        against each locked version (direct requirements always checked by
+        the caller through ``Requirement``).
+    :raises ValueError: With the module context and the offending requirement.
+    """
+    specifiers = specifiers or {}
+    closure: dict[str, LockPackage] = {}
+    stack = [canonicalize_name(root) for root in roots]
+    while stack:
+        name = stack.pop()
+        if name in closure:
+            continue
+        entry = locked.get(name)
+        if entry is None:
+            raise ValueError(
+                f"{where}: Python requirement {name!r} is not in the platform lock "
+                "(run `uv lock` after adding the dependency)"
+            )
+        try:
+            locked_version = Version(entry.version)
+        except Exception as exc:
+            raise ValueError(
+                f"{where}: locked version {entry.version!r} for {name!r} is not "
+                f"a valid version: {exc}"
+            ) from exc
+        spec = specifiers.get(name)
+        if spec is not None and locked_version not in spec:
+            raise ValueError(
+                f"{where}: locked version {entry.version!r} for {name!r} does not satisfy {spec}"
+            )
+        closure[name] = entry
+        stack.extend(dep for dep in entry.deps if dep not in closure)
+    return closure
+
+
+def render_requirements_txt(pinned: Mapping[str, LockPackage]) -> str:
+    """``name==version`` + ``--hash=`` lines with valid ``\\`` continuations.
+
+    Every line but the last ends with a backslash, so the file parses as
+    one requirement per logical line under ``--require-hashes``.
+    """
+    if not pinned:
+        return ""
+    logical: list[list[str]] = []
+    for canonical in sorted(pinned):
+        entry = pinned[canonical]
+        block = [f"{entry.name}=={entry.version}"]
+        block.extend(f"    --hash={digest}" for digest in sorted(set(entry.hashes)))
+        logical.append(block)
+    lines: list[str] = []
+    for block in logical:
+        lines.extend(block)
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        out.append(f"{line} \\" if index < len(lines) - 1 else line)
+    return "".join(f"{line}\n" for line in out)

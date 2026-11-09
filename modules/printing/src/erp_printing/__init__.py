@@ -24,20 +24,26 @@ from erp_printing.fixtures import ensure_default_formats
 __all__ = ["PrintingModule", "ensure_default_formats", "module"]
 
 
-def _storage_configured(_tenant_id: str) -> bool:
-    """Availability probe for ``printing.render`` (issue #253).
+def _storage_configured(_tenant_id: str) -> bool | str:
+    """Availability probe for ``printing.render``: S3 plus a working PDF backend.
 
-    Finished PDFs need S3 (somewhere to put them) and a working PDF backend:
-    WeasyPrint with Pango in production, or the test double in development
-    (`PRINTING_PDF_BACKEND=test-double`, which needs neither). A Pango-less
-    bare-metal host therefore degrades instead of queueing unrenderable jobs.
+    Finished PDFs need S3 (somewhere to put them) and a backend that can
+    actually render: WeasyPrint with Pango in production, or the test
+    double in development (``PRINTING_PDF_BACKEND=test-double``, which
+    needs neither). Returns ``True`` when rendering can proceed, otherwise
+    the precise reason (a Pango-less bare-metal host degrades with the
+    backend's actionable message instead of queueing unrenderable jobs).
     """
-    from erp_printing.pdf import pdf_backend_available
+    from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
 
-    if not pdf_backend_available():
-        return False
+    try:
+        get_pdf_renderer()
+    except PdfUnavailableError as exc:
+        return str(exc)
     settings = s3_settings_from_env()
-    return bool(settings.endpoint_url and settings.bucket)
+    if not (settings.endpoint_url and settings.bucket):
+        return "file storage (S3) is not configured"
+    return True
 
 
 class PrintingModule(Module):

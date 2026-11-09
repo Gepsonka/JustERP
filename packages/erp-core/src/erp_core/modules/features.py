@@ -102,8 +102,12 @@ _cache_generation: int = 0
 #: availability-only flags such as the kernel's view renderers).
 FeatureFn = Callable[..., Any]
 
-#: Optional Python availability probe: ``tenant_id`` in, truthy out.
-AvailabilityProbe = Callable[[str], bool | Awaitable[bool]]
+#: Optional Python availability probe: ``tenant_id`` in, reason out.
+#:
+#: ``False`` (or an exception) means unavailable with the generic reason;
+#: a ``str`` means unavailable with that reason (the module's chance to
+#: name the missing library and the fix); anything else means available.
+AvailabilityProbe = Callable[[str], bool | str | None | Awaitable[bool | str | None]]
 
 #: Reads one tenant setting by name (``available_when: [{setting: ...}]``).
 SettingsReader = Callable[[str, str], Any | Awaitable[Any]]
@@ -397,97 +401,34 @@ async def resolve_feature_status(
             )
     get_config = config_getter if config_getter is not None else os.environ.get
     for check in record.available_when:
-        if check.kind == "config":
-            try:
-                configured = get_config(check.name)
-            except Exception:
-                configured = None
-            if not configured:
-                return _store(
-                    cache_key,
-                    enabled is None,
-                    FeatureStatus(
-                        feature=feature,
-                        available=False,
-                        provider=record.module,
-                        reason=(
-                            f"feature {feature!r} needs configuration {check.name!r} to be set"
-                        ),
-                    ),
-                )
-        elif check.kind == "python_import":
-            # Issue #253: a missing Python import (e.g. weasyprint without
-            # Pango) degrades instead of failing, with an actionable reason.
-            try:
-                import importlib.util as _importlib_util
-
-                found = _importlib_util.find_spec(check.name) is not None
-            except Exception:
-                found = False
-            if not found:
-                return _store(
-                    cache_key,
-                    enabled is None,
-                    FeatureStatus(
-                        feature=feature,
-                        available=False,
-                        provider=record.module,
-                        reason=(
-                            f"feature {feature!r} needs Python package "
-                            f"{check.name!r} to be installed (a system library "
-                            f"it needs, e.g. Pango, may be missing; rebuild "
-                            f"the image with the module included or set "
-                            f"PRINTING_PDF_BACKEND=test-double for development)"
-                        ),
-                    ),
-                )
-        elif check.kind == "system_library":
-            try:
-                import ctypes.util as _ctypes_util
-
-                found_lib = _ctypes_util.find_library(check.name) is not None
-            except Exception:
-                found_lib = False
-            if not found_lib:
-                return _store(
-                    cache_key,
-                    enabled is None,
-                    FeatureStatus(
-                        feature=feature,
-                        available=False,
-                        provider=record.module,
-                        reason=(
-                            f"feature {feature!r} needs system library "
-                            f"{check.name!r} to be installed (rebuild the "
-                            f"image with the module included; system "
-                            f"libraries cannot be installed at runtime)"
-                        ),
-                    ),
-                )
-        else:
-            value: Any = None
-            if settings_reader is not None:
-                try:
-                    value = await _maybe_await(settings_reader(tenant_id, check.name))
-                except Exception:
-                    value = None
-            if not value:
-                return _store(
-                    cache_key,
-                    enabled is None,
-                    FeatureStatus(
-                        feature=feature,
-                        available=False,
-                        provider=record.module,
-                        reason=(f"feature {feature!r} needs setting {check.name!r} to be set"),
-                    ),
-                )
+        reason = await _eval_available_when(
+            check,
+            feature=feature,
+            tenant_id=tenant_id,
+            settings_reader=settings_reader,
+            get_config=get_config,
+        )
+        if reason is not None:
+            return _store(
+                cache_key,
+                enabled is None,
+                FeatureStatus(
+                    feature=feature, available=False, provider=record.module, reason=reason
+                ),
+            )
     if record.probe is not None:
         try:
-            passed = await _maybe_await(record.probe(tenant_id))
+            outcome = await _maybe_await(record.probe(tenant_id))
         except Exception:
-            passed = False
-        if not passed:
+            outcome = False
+        probe_reason: str | None = None
+        if outcome is False:
+            probe_reason = f"module {record.module!r} reports feature {feature!r} unavailable"
+        elif isinstance(outcome, str):
+            probe_reason = outcome or (
+                f"module {record.module!r} reports feature {feature!r} unavailable"
+            )
+        if probe_reason is not None:
             return _store(
                 cache_key,
                 enabled is None,
@@ -495,7 +436,7 @@ async def resolve_feature_status(
                     feature=feature,
                     available=False,
                     provider=record.module,
-                    reason=(f"module {record.module!r} reports feature {feature!r} unavailable"),
+                    reason=probe_reason,
                 ),
             )
     return _store(
@@ -503,6 +444,52 @@ async def resolve_feature_status(
         enabled is None,
         FeatureStatus(feature=feature, available=True, provider=record.module),
     )
+
+
+async def _eval_available_when(
+    check: AvailableWhen,
+    *,
+    feature: str,
+    tenant_id: str,
+    settings_reader: SettingsReader | None,
+    get_config: Callable[[str], str | None],
+) -> str | None:
+    """Evaluate one declarative check, returning the unavailability reason or ``None``.
+
+    ``python_import`` does a real import (``find_spec`` is not enough:
+    binding packages raise ``OSError`` at import when their system library
+    is missing). Reasons stay generic here — module knowledge (which
+    library, which backend flag) belongs in the module's own probe.
+    """
+    if check.kind == "config":
+        try:
+            configured = get_config(check.name)
+        except Exception:
+            configured = None
+        if not configured:
+            return f"feature {feature!r} needs configuration {check.name!r} to be set"
+        return None
+    if check.kind == "python_import":
+        from erp_core.modules.sysdeps import python_import_available
+
+        if not python_import_available(check.name):
+            return f"feature {feature!r} needs Python package {check.name!r} to be installed"
+        return None
+    if check.kind == "system_library":
+        from erp_core.modules.sysdeps import system_library_available
+
+        if not system_library_available(check.name):
+            return f"feature {feature!r} needs system library {check.name!r} to be installed"
+        return None
+    value: Any = None
+    if settings_reader is not None:
+        try:
+            value = await _maybe_await(settings_reader(tenant_id, check.name))
+        except Exception:
+            value = None
+    if not value:
+        return f"feature {feature!r} needs setting {check.name!r} to be set"
+    return None
 
 
 def _store(key: tuple[str, str], cacheable: bool, status: FeatureStatus) -> FeatureStatus:

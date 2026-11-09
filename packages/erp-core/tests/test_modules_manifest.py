@@ -360,20 +360,38 @@ def test_bad_system_dependencies_fails(tmp_path: Path) -> None:
         "printing",
         "version: 1.0.0\nsystem_dependencies:\n  debian: [NOT-A-PACKAGE!!]\n",
     )
-    import pytest as _pytest
-
-    with _pytest.raises(Exception, match="system_dependencies"):
+    with pytest.raises(ManifestError, match="system_dependencies"):
         load_manifest(path)
 
 
 def test_bad_new_available_when_kind_fails(tmp_path: Path) -> None:
-    import pytest as _pytest
-
     path = write_manifest(
         tmp_path, "sender", "version: 1.0.0\navailable_when:\n  - env: SMTP_HOST\n"
     )
-    with _pytest.raises(Exception, match="available_when"):
+    with pytest.raises(ManifestError, match="available_when"):
         load_manifest(path)
+
+
+def test_system_dependencies_branches(tmp_path: Path) -> None:
+    """Non-mapping, non-debian key and duplicates are rejected or deduped."""
+    non_mapping = write_manifest(
+        tmp_path, "badmap", "version: 1.0.0\nsystem_dependencies: [libpango-1.0-0]\n"
+    )
+    with pytest.raises(ManifestError, match="system_dependencies"):
+        load_manifest(non_mapping)
+    non_debian = write_manifest(
+        tmp_path,
+        "baddistro",
+        "version: 1.0.0\nsystem_dependencies:\n  rpm: [pango]\n",
+    )
+    with pytest.raises(ManifestError, match="debian"):
+        load_manifest(non_debian)
+    dupes = write_manifest(
+        tmp_path,
+        "dupes",
+        "version: 1.0.0\nsystem_dependencies:\n  debian: [libpango-1.0-0, libpango-1.0-0]\n",
+    )
+    assert load_manifest(dupes).system_dependencies == ("libpango-1.0-0",)
 
 
 def test_legacy_core_dependency_warns_but_loads(tmp_path: Path) -> None:

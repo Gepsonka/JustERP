@@ -414,12 +414,10 @@ def _system_dependencies(value: object, source: Path) -> tuple[str, ...]:
             f"non-empty package names."
         )
     # Debian package names are lowercase alphanumerics plus + - . : _ ~.
-    import re as _re
-
-    pattern = _re.compile(r"^[a-z0-9][a-z0-9+\-.~:]*$")
+    pattern = re.compile(r"[a-z0-9][a-z0-9+\-.~:]*")
     for item in raw:
         assert isinstance(item, str)
-        if not pattern.match(item):
+        if pattern.fullmatch(item) is None:
             raise ManifestError(
                 f"Manifest {source}: 'system_dependencies.debian' has an invalid "
                 f"Debian package name {item!r}."
