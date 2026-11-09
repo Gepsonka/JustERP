@@ -68,12 +68,14 @@ export async function stubSharesDenied(page: Page): Promise<void> {
 }
 
 /**
- * Stub the tenant-theme fetch (`GET /api/v1/meta/theme`, issue #109) as
- * absent (404) so the shell keeps the built-in theme. Without this an
- * unmocked request falls through to a real server, 401s on the fake
- * token and signs the session out mid-spec.
+ * Stub the tenant-theme fetch (`GET /api/v1/meta/theme`, issue #109) with
+ * the built-in theme (empty CSS, no brand). Without this an unmocked
+ * request falls through to a real server, 401s on the fake token and
+ * signs the session out mid-spec. Answered 200 (not 404) so specs that
+ * assert zero console errors stay quiet — a 404 fetch logs
+ * "Failed to load resource" in Chromium.
  */
-export async function stubTenantThemeAbsent(page: Page): Promise<void> {
+export async function stubTenantThemeDefault(page: Page): Promise<void> {
   await page.route("**/api/v1/meta/theme", async (route: Route) => {
     const url = new URL(route.request().url());
     // `/meta/theme/mode` has its own stub; only the bare theme endpoint
@@ -81,9 +83,15 @@ export async function stubTenantThemeAbsent(page: Page): Promise<void> {
     if (url.pathname !== "/api/v1/meta/theme") return route.fallback();
     if (route.request().method() !== "GET") return route.fallback();
     await route.fulfill({
-      status: 404,
+      status: 200,
       contentType: "application/json",
-      body: JSON.stringify({ title: "not found" }),
+      body: JSON.stringify({
+        id: "justerp",
+        name: "JustERP",
+        override: null,
+        css: "",
+        etag: '"default"',
+      }),
     });
   });
 }
@@ -151,4 +159,19 @@ export async function stubStringsEmpty(page: Page): Promise<void> {
       body: JSON.stringify({ language: "en", strings: {} }),
     });
   });
+}
+
+/**
+ * One call for every cross-cutting shell boot endpoint (issue #306).
+ * Register AFTER any `**`-catch-all route so these specific stubs win.
+ * Theme mode is deliberately excluded: specs that vary it (dark mode,
+ * system) register their own `stubThemeMode` with the mode they need.
+ */
+export async function stubShellBoot(page: Page): Promise<void> {
+  await stubFeatureVerdicts(page);
+  await stubSharesDenied(page);
+  await stubTenantThemeDefault(page);
+  await stubFrontendModulesEmpty(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
 }

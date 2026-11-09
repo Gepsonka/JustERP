@@ -1,13 +1,9 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { settingsFormView, settingsMeta, settingsRecord } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
-  stubFeatureVerdicts,
-  stubFrontendModulesEmpty,
-  stubLanguagesEnglish,
-  stubSharesDenied,
-  stubStringsEmpty,
-  stubTenantThemeAbsent,
+  stubShellBoot,
   stubThemeMode,
 } from "./fixtures.js";
 
@@ -102,23 +98,25 @@ async function installBackend(page: Page, state: SettingsState): Promise<void> {
   // The Activity panel mounts on the settings form too; feed it the
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
-  // Cross-cutting shell endpoints probed on boot (issue #306). The
-  // settings form also probes the share right (via its document id),
-  // so deny it here like the record specs do.
-  await stubFeatureVerdicts(page);
-  await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
+  // Cross-cutting shell endpoints probed on boot (issue #306). Settings
+  // forms pass no document id to the record-actions menu, so they never
+  // probe the share right (see the `settingsMode` branch in FormView) and
+  // need no shares stub; the hermetic guard below fails the test if one
+  // ever appears.
+  await stubShellBoot(page);
   await stubThemeMode(page);
-  await stubLanguagesEnglish(page);
-  await stubStringsEmpty(page);
-  await stubSharesDenied(page);
 }
 
 async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  // Land on the stubbed settings form (issue #306): the default landing
+  // has no hermetic backend here and would fall through to a real server.
+  await page.goto("/login?next=%2Fapp%2Fsettings%2Ftest.Settings");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
+  // Wait for the sign-in to finish: a navigation right after the click would abort the
+  // request, the session would never be stored and the app would bounce back to /login.
+  await page.waitForURL(/\/app\//);
 }
 
 /** Open the Settings entry: desktop rail, or the Apps sheet on small screens. */

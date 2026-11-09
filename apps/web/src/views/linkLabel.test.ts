@@ -3,7 +3,7 @@ import type { EntityMeta } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { customerMeta, customerRecords } from "../test/fixtures.js";
-import { loadLinkLabel } from "./FormView.js";
+import { loadLinkLabel } from "./linkLabel.js";
 
 const ENTITY = "test.Customer";
 

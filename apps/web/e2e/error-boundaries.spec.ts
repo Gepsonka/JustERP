@@ -6,16 +6,12 @@
  * `role="alert"` fallback with Retry while the rest of the page keeps
  * working, at desktop and mobile widths.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
-  stubFeatureVerdicts,
-  stubFrontendModulesEmpty,
-  stubLanguagesEnglish,
-  stubSharesDenied,
-  stubStringsEmpty,
-  stubTenantThemeAbsent,
+  stubShellBoot,
   stubThemeMode,
 } from "./fixtures.js";
 
@@ -45,15 +41,18 @@ function json(route: Route, status: number, body: unknown): Promise<void> {
   });
 }
 
-async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+async function signIn(page: Page, next = "/app/crm.Customer", heading = "Customer"): Promise<void> {
+  // Land on the first stubbed page each flow visits (issue #306): the
+  // default landing has no hermetic backend here and would fall through
+  // to a real server and 401 the fake token.
+  await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("heading", { name: "Customer" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: heading })).toBeVisible();
   // Wait for the sign-in to finish: a navigation right after the click would abort the
   // request, the session would never be stored and the app would bounce back to /login.
-  await page.waitForURL(/\/app\//);
+  await page.waitForURL(`**${next}`);
 }
 
 /** Auth, metadata and document routes shared by the form-page scenarios. */
@@ -114,18 +113,7 @@ async function installFormBackend(page: Page): Promise<void> {
   });
   await stubEmptyActivity(page);
   await stubShellBoot(page);
-}
-
-async function stubShellBoot(page: Page): Promise<void> {
-  // Cross-cutting endpoints probed on boot (issue #306): without these
-  // the requests fall through to a real server and 401 the fake token.
-  await stubFeatureVerdicts(page);
-  await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
   await stubThemeMode(page);
-  await stubLanguagesEnglish(page);
-  await stubStringsEmpty(page);
-  await stubSharesDenied(page);
 }
 
 async function runMalformedTimeline(page: Page, width: number): Promise<void> {
@@ -248,8 +236,9 @@ async function runFailedChunk(page: Page, width: number): Promise<void> {
   });
   await stubEmptyActivity(page);
   await stubShellBoot(page);
+  await stubThemeMode(page);
 
-  await signIn(page);
+  await signIn(page, "/", "Home");
   // `?throwChunk` is honoured in dev builds only: the lazy chart import
   // rejects with a chunk-shaped error instead of loading.
   await page.goto("/?throwChunk=1");

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
+import { http, HttpResponse } from "msw";
 import { useUiStore } from "@justerp/engine";
 import { server } from "../test/msw/server.js";
 import { fakeBackend } from "../test/msw/handlers.js";
@@ -114,6 +115,30 @@ describe("<SettingsPage>", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("never probes the share right in settings mode", async () => {
+    // Settings forms have no shareable row (FormView passes no document id
+    // to the record-actions menu), so mounting one must not touch the
+    // shares endpoint. The MSW default answers 403, which the probe treats
+    // as "no right" — indistinguishable from no probe — so override it
+    // with a recorder that keeps the same answer.
+    const probed: string[] = [];
+    server.use(
+      http.get("/api/v1/shares", ({ request }) => {
+        probed.push(new URL(request.url).pathname);
+        return HttpResponse.json({ title: "share not allowed" }, { status: 403 });
+      }),
+    );
+    useSettingsBackend();
+    renderRoutes(SETTINGS_PATH, []);
+
+    // The form loads (a mount-fired probe would have gone out long before
+    // the document below resolves), plus a small settle window, then the
+    // recorder must still be empty.
+    expect(await screen.findByDisplayValue("ops@example.com")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(probed).toEqual([]);
   });
 
   it("redirects the list route of a singleton to its settings form", async () => {

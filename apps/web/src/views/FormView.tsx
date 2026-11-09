@@ -47,7 +47,6 @@ import {
   AttachmentWidget,
   HideFieldLabels,
   Label,
-  LINK_LABEL_TTL_MS,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -58,6 +57,7 @@ import {
   type StatusTone,
 } from "@justerp/ui";
 import { getApi } from "../app/api.js";
+import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
 import {
   useDocument,
   useEntityMeta,
@@ -1268,18 +1268,6 @@ function targetList(def: FieldDef): string[] {
   return raw.filter((item): item is string => typeof item === "string");
 }
 
-async function cachedTargetMeta(
-  cache: Map<string, EntityMeta>,
-  target: string,
-  signal: AbortSignal,
-): Promise<EntityMeta> {
-  const hit = cache.get(target);
-  if (hit !== undefined) return hit;
-  const result = await getApi().getMeta(target, { signal });
-  cache.set(target, result.data);
-  return result.data;
-}
-
 /** Display title for one search hit: the target title field, else `name`, else the id. */
 function toLinkOption(
   item: Record<string, unknown>,
@@ -1305,47 +1293,6 @@ async function searchTarget(
   const titleField = targetMeta.title_field ?? targetMeta.search_fields?.[0];
   const result = await getApi().searchLinks(target, query, { signal });
   return result.items.map((item) => toLinkOption(item, titleField));
-}
-
-/**
- * Title of a stored link id for the combobox trigger, resolved with a plain
- * get and shared across fields so one form fires one request per id.
- * Records the caller cannot read resolve to `null` (raw id stays visible)
- * instead of failing the form. Entries carry the same 60-second TTL as the
- * widget cache so a mounted form picks up renames and tenant switches.
- * Exported for the abort regression test: an aborted lookup must never
- * poison the cache.
- */
-export async function loadLinkLabel(
-  target: string,
-  metaCache: Map<string, EntityMeta>,
-  labelCache: Map<string, { label: string | null; at: number }>,
-  id: string,
-  signal: AbortSignal,
-): Promise<string | null> {
-  const hit = labelCache.get(id);
-  if (hit !== undefined) {
-    if (Date.now() - hit.at < LINK_LABEL_TTL_MS) return hit.label;
-    labelCache.delete(id);
-  }
-  const now = Date.now();
-  try {
-    const targetMeta = await cachedTargetMeta(metaCache, target, signal);
-    const doc = await getApi().getDocument(target, id, { signal });
-    const title = recordTitle(targetMeta, doc) ?? id;
-    // An aborted lookup must never poison the cache (StrictMode's
-    // simulated unmount aborts the first load; the retry hits the cache
-    // and would otherwise resolve the poisoned null forever).
-    if (signal.aborted) return null;
-    labelCache.set(id, { label: title, at: now });
-    return title;
-  } catch {
-    // Aborts stay uncached so the retry refetches; only a genuine
-    // unreadable record (403/404) caches null and keeps the raw id.
-    if (signal.aborted) return null;
-    labelCache.set(id, { label: null, at: now });
-    return null;
-  }
 }
 
 /**

@@ -9,9 +9,10 @@
  * navigation, theme mode and features are stubbed per language; the
  * catalogs under test are the real bundled JSON files.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
-import { stubFeatureVerdicts } from "./fixtures.js";
-import { stubFrontendModulesEmpty, stubTenantThemeAbsent } from "./fixtures.js";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
+import { companyMeta, companyRecords } from "../src/test/fixtures.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty, stubTenantThemeDefault } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -92,9 +93,24 @@ async function installBackend(page: Page, { language, themeMode = "light" }: Lan
       ],
     }),
   );
+  // Default post-sign-in landing (`/app/core.Company`, issue #306):
+  // stubbed so the first German test lands here and proves the
+  // user-menu navigation to the profile. Other tests skip it via
+  // `?next=/app/profile`. The list falls back to synthesized columns;
+  // kanban/calendar 404s resolve to "list only" in the view switcher.
+  await page.route("**/api/v1/meta/core.Company", async (route) =>
+    json(route, 200, companyMeta),
+  );
+  await page.route("**/api/v1/meta/core.Company/views/**", async (route) =>
+    json(route, 404, { title: "not found" }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/v1/resource/core.Company",
+    async (route) => json(route, 200, { items: companyRecords, next_cursor: null }),
+  );
   await stubFeatureVerdicts(page);
   await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
+  await stubTenantThemeDefault(page);
 }
 
 function profile(language: string, patch: Record<string, unknown> = {}): Record<string, unknown> {
@@ -113,14 +129,16 @@ function profile(language: string, patch: Record<string, unknown> = {}): Record<
 }
 
 /** Seed the cached (pre-auth) language, then open the sign-in page. */
-async function gotoLogin(page: Page, language: string): Promise<void> {
+async function gotoLogin(page: Page, language: string, next: string | null = "/app/profile"): Promise<void> {
   await page.addInitScript((cached) => {
     window.localStorage.setItem("justerp-language", cached);
   }, language);
-  // Land on the stubbed profile page after sign-in (issue #306): the
-  // default landing (`/app/core.Company`) has no hermetic backend here
-  // and would fall through to a real server and 401 the fake token.
-  await page.goto("/login?next=%2Fapp%2Fprofile");
+  // Most tests land on the stubbed profile page after sign-in (issue
+  // #306): the default landing (`/app/core.Company`) has no hermetic
+  // backend here and would fall through to a real server and 401 the
+  // fake token. The first German test lands on the default instead so
+  // the user-menu navigation to the profile stays proven.
+  await page.goto(next === null ? "/login" : `/login?next=${encodeURIComponent(next)}`);
 }
 
 async function signIn(page: Page, submitName?: string | RegExp): Promise<void> {
@@ -140,7 +158,7 @@ test.describe("german shell and profile", () => {
 
   test("sign-in, navigation chrome and profile render in German", async ({ page }) => {
     await installBackend(page, { language: "de" });
-    await gotoLogin(page, "de");
+    await gotoLogin(page, "de", null);
 
     // The cached pre-auth language paints the sign-in page immediately.
     await expect(page.getByRole("heading", { name: "Bei JustERP anmelden" })).toBeVisible();

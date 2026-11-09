@@ -1,12 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
-  stubFeatureVerdicts,
-  stubFrontendModulesEmpty,
-  stubLanguagesEnglish,
-  stubSharesDenied,
-  stubStringsEmpty,
-  stubTenantThemeAbsent,
+  stubShellBoot,
   stubThemeMode,
 } from "./fixtures.js";
 
@@ -185,18 +180,10 @@ export async function installBackend(page: Page): Promise<void> {
   // timeline, so answer the documented empty shapes instead of falling
   // through to a real server.
   await stubEmptyActivity(page);
-  // Cross-cutting shell endpoints the form probes on boot: without these
-  // the requests fall through to a real server, 401 on the fake token
-  // and bounce back to `/login` (issue #306).
-  await stubFeatureVerdicts(page);
-  await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
+  // Cross-cutting shell endpoints the form probes on boot (issue #306):
+  // stub them so no request falls through to a real server and 401s.
+  await stubShellBoot(page);
   await stubThemeMode(page);
-  await stubLanguagesEnglish(page);
-  await stubStringsEmpty(page);
-  // The form probes the share right for the More menu; this backend
-  // grants none, so the Share entry stays hidden.
-  await stubSharesDenied(page);
 }
 
 export async function signIn(page: Page): Promise<void> {

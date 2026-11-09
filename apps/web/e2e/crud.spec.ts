@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerListView,
@@ -7,12 +8,7 @@ import {
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import {
-  stubFeatureVerdicts,
-  stubFrontendModulesEmpty,
-  stubLanguagesEnglish,
-  stubSharesDenied,
-  stubStringsEmpty,
-  stubTenantThemeAbsent,
+  stubShellBoot,
   stubThemeMode,
 } from "./fixtures.js";
 
@@ -197,14 +193,8 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
   // Cross-cutting shell endpoints probed on boot (issue #306).
-  await stubFeatureVerdicts(page);
-  await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
+  await stubShellBoot(page);
   await stubThemeMode(page);
-  await stubLanguagesEnglish(page);
-  await stubStringsEmpty(page);
-  // Record forms probe the share right for the More menu; none granted here.
-  await stubSharesDenied(page);
 }
 
 function freshState(): FakeState {
@@ -216,7 +206,9 @@ function freshState(): FakeState {
 }
 
 async function signIn(page: Page, password: string): Promise<void> {
-  await page.goto("/login");
+  // Land on the stubbed list (issue #306): the default landing has no
+  // hermetic backend here and would fall through to a real server.
+  await page.goto("/login?next=%2Fapp%2Ftest.Customer");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();

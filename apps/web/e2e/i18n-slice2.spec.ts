@@ -10,9 +10,9 @@
  * only their own data stubs (roles, modules, users); the shell stubs are
  * shared.
  */
-import { expect, test, type Page, type Route } from "@playwright/test";
-import { stubFeatureVerdicts } from "./fixtures.js";
-import { stubFrontendModulesEmpty, stubTenantThemeAbsent } from "./fixtures.js";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
+import { stubFeatureVerdicts, stubFrontendModulesEmpty, stubTenantThemeDefault } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -94,7 +94,27 @@ async function installBackend(page: Page, { language }: SliceBackend): Promise<v
   );
   await stubFeatureVerdicts(page);
   await stubFrontendModulesEmpty(page);
-  await stubTenantThemeAbsent(page);
+  await stubTenantThemeDefault(page);
+  // Home-page chart candidates resolve metadata per navigation entry
+  // (issue #306): the aggregate endpoint feeds the chart cards, so answer
+  // it empty like the record specs' backends do.
+  await page.route("**/api/v1/meta/crm.Customer", async (route) =>
+    json(route, 200, {
+      key: "crm.Customer",
+      module: "crm",
+      table: "crm.customer",
+      label: "Customers",
+      title_field: "name",
+      search_fields: ["name"],
+      metadata_version: 1,
+      fields: [{ name: "name", type: "data", label: "Name" }],
+      views: {},
+    }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/v1/resource/crm.Customer/aggregate",
+    async (route) => json(route, 200, { groups: [], total: 0 }),
+  );
   // Family 1 (access): roles list for the roles page, matrix cells for
   // the German spot check.
   await page.route("**/api/v1/access/roles", async (route) =>
