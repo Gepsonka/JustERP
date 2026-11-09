@@ -1,4 +1,12 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubStringsEmpty,
+  stubTenantThemeDefault,
+} from "./fixtures.js";
 
 /** Hermetic user-management flows (issue 215): admin directory, invite, profile, accept. */
 
@@ -120,9 +128,13 @@ async function installBackend(
       accepted_at: null,
     }),
   );
-  await page.route("**/api/v1/invitations", async (route) =>
-    json(route, 200, { invitations: [], total: 0 }),
-  );
+  await page.route("**/api/v1/invitations**", async (route) => {
+    const url = new URL(route.request().url());
+    // Specific invitation routes below win (later registrations take
+    // precedence); only the bare list endpoint answers here.
+    if (url.pathname !== "/api/v1/invitations") return route.fallback();
+    return json(route, 200, { invitations: [], total: 0 });
+  });
   await page.route("**/api/v1/users/user-2/sessions", async (route) =>
     json(route, 200, { user_id: "user-2", last_sign_in_at: null, sessions: [] }),
   );
@@ -179,24 +191,36 @@ async function installBackend(
   await page.route("**/api/v1/invitations/accept", async (route) =>
     json(route, 200, { tenant_id: "tenant-1" }),
   );
+  // Cross-cutting shell endpoints probed on boot (issue #306): without
+  // these the requests fall through to a real server and 401 the token.
+  // Theme mode already has a specific stub above; the rest are absent here.
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeDefault(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
 }
 
-async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+async function signIn(page: Page, next: string): Promise<void> {
+  // Land on the first page each flow visits (issue #306): the default
+  // landing (`/app/core.Company`) has no hermetic backend here, so those
+  // requests would fall through to a real server and 401 the fake token,
+  // racing the flow's next navigation back to `/login`.
+  await page.goto(`/login?next=${encodeURIComponent(next)}`);
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
   // The sign-in navigates away from /login once the session syncs;
   // later gotos must wait for it or they race RequireAuth back to /login.
   await expect(page).not.toHaveURL(/\/login/, { timeout: 10000 });
+  await page.waitForURL(`**${next}`);
 }
 
 async function runAdminFlow(page: Page, width: number, scheme: "light" | "dark") {
   await page.emulateMedia({ colorScheme: scheme });
   await page.setViewportSize({ width, height: 800 });
   await installBackend(page, { patchBodies: [], deactivated: false });
-  await signIn(page);
-  await page.goto("/app/admin/users");
+  await signIn(page, "/app/admin/users");
   await expect(page.getByRole("heading", { name: "Users" })).toBeVisible();
   await expect(page.getByText("member@test.example")).toBeVisible();
   await expect(page.getByRole("table").first().getByText("Active").first()).toBeVisible();
@@ -244,8 +268,7 @@ async function runProfileFlow(page: Page, width: number, scheme: "light" | "dark
   await page.setViewportSize({ width, height: 800 });
   const seen: { patchBodies: unknown[] } = { patchBodies: [] };
   await installBackend(page, seen);
-  await signIn(page);
-  await page.goto("/app/profile");
+  await signIn(page, "/app/profile");
   await expect(page.getByRole("heading", { name: "Your profile" })).toBeVisible();
   await page.getByLabel("Display name").fill("Renamed");
   await page.getByRole("button", { name: "Save profile" }).click();
@@ -266,8 +289,7 @@ async function runAcceptFlow(page: Page, width: number, scheme: "light" | "dark"
   await page.emulateMedia({ colorScheme: scheme });
   await page.setViewportSize({ width, height: 800 });
   await installBackend(page);
-  await signIn(page);
-  await page.goto("/accept-invitation");
+  await signIn(page, "/accept-invitation");
   await expect(page.getByRole("heading", { name: "Accept your invitation" })).toBeVisible();
   await expect(page.getByText("Acme")).toBeVisible();
   await page.getByRole("button", { name: "Accept and join" }).click();

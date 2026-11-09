@@ -1,6 +1,8 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -72,6 +74,9 @@ async function installBackend(page: Page): Promise<void> {
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerFormView);
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
+    // Kanban/calendar views are not part of this backend: 404 so the view
+    // hook falls back instead of parsing entity metadata as a view.
+    if (url.pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
   await page.route("**/api/v1/resource/**", async (route) => {
@@ -86,10 +91,16 @@ async function installBackend(page: Page): Promise<void> {
   });
   // The panel feeds on the documented empty shapes, not document lists.
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints probed on boot (issue #306): stub them
+  // so no request falls through to a real server and 401s the fake token.
+  await stubShellBoot(page);
+  await stubThemeMode(page);
 }
 
 async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  // Land on the stubbed list (issue #306): the default landing has no
+  // hermetic backend here and would fall through to a real server.
+  await page.goto("/login?next=%2Fapp%2Ftest.Customer");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
@@ -101,6 +112,10 @@ async function signIn(page: Page): Promise<void> {
 
 /** No page-level horizontal overflow at the given viewport. */
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  // Wait for the translated chrome (cf84301): a raw message key (e.g. the
+  // mobile tab's `shell.nav.mobile_me`) is far wider than its translation
+  // and would fail the overflow check on a slow first paint.
+  await expect(page.locator("body")).not.toContainText("shell.nav.");
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );

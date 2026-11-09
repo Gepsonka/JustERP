@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import {
   customerFormView,
   customerKanbanView,
@@ -9,7 +10,7 @@ import {
   taskMeta,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const CUSTOMER = "test.Customer";
 const TASK = "test.Task";
@@ -214,7 +215,9 @@ export async function installBackend(
   // Calendar switcher buttons render for entities that offer them.
   // Registered after the meta catch-all, which would otherwise answer
   // `/features` with a metadata shape the parser rejects.
-  await stubFeatureVerdicts(page);
+  // Plus the share probe behind the form's More menu (issue #306).
+  await stubShellBoot(page);
+  await stubThemeMode(page);
 }
 
 export function freshState(): { customer: FakeState; task: FakeState } {
@@ -225,7 +228,9 @@ export function freshState(): { customer: FakeState; task: FakeState } {
 }
 
 export async function signIn(page: Page): Promise<void> {
-  await page.goto("/login");
+  // Land on the stubbed list (issue #306): the default landing has no
+  // hermetic backend here and would fall through to a real server.
+  await page.goto("/login?next=%2Fapp%2Ftest.Customer");
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
