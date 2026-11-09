@@ -39,8 +39,9 @@ required; everything else unlocks a capability:
 | `provides`                 | string[]                   | Capabilities this module satisfies                                     |
 | `provides.features`        | string[]                   | Feature ids offered (`<owner>.<capability>`), one provider each        |
 | `uses`                     | object[]                   | Feature dependencies: `{feature, fallback: skip\|log\|error, reason?}` |
-| `available_when`           | object[]                   | `{config: NAME}` / `{setting: NAME}` gates for provided features       |
-| `trust`                    | `first_party` \| `remote`  | First-party code vs. remote module                                     |
+| `available_when`           | object[]                 | Gates for provided features: `{config: NAME}` (env var set), `{setting: NAME}` (truthy tenant setting), `{python_import: MODULE}` (real import succeeds; generic reason, the module's probe adds the hint), `{system_library: LIB}` (resolves via the loader) |
+| `system_dependencies`      | object                   | System libraries: `{debian: [...]}` apt packages installed by `erp build` for selected modules only; runtime installs validate and refuse when missing (system libraries need a rebuild) |
+| `trust`                    | `first_party` \| `remote` | First-party code vs. remote module                                     |
 | `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav        |
 | `platform`                 | string                     | Platform version range this module supports                            |
 

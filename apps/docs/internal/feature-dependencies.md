@@ -20,6 +20,15 @@ flags (`comments`) but module features are `<owner>.<capability>`.
 the point of the mechanism — so validation rejects malformed ids,
 unknown fallbacks and duplicate claims, never unknown providers.
 
+`available_when` entries are `{config: NAME}` (non-empty environment
+variable), `{setting: NAME}` (truthy tenant setting),
+`{python_import: MODULE}` (a real import succeeds — `find_spec` is not
+enough, since binding packages raise at import when their system library
+is missing) and `{system_library: LIB}` (resolves via
+`ctypes.util.find_library`). Kernel reasons stay generic (no module
+knowledge): the module's Python probe adds the precise hint by returning
+a reason string.
+
 `resolve_feature_providers` maps every id to its single owner and raises
 `DuplicateFeatureError` naming both modules. It runs in `register_modules`
 (before any code), in `resolve_distribution` (so `erp build` fails), and
@@ -50,7 +59,10 @@ Python probe passes. `resolve_feature_status` computes this;
   `FeatureUnavailable` (a `DomainError`, mapped to 503
   `feature_unavailable` problem+json) for `error`. The fallback defaults
   to the calling module's `uses` entry, then `skip`. Provider bugs
-  propagate — only absence degrades.
+  propagate — only absence degrades. A probe may return a reason string
+  instead of a bare boolean: that string becomes the status reason, so
+  modules name the missing library and the fix (the printing probe
+  returns WeasyPrint's Pango message; the kernel itself never does).
 - `ctx.services.optional(name)` (backed by `ServiceRegistry.optional`)
   returns `None` for an absent provider, even before the registry
   freezes.

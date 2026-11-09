@@ -23,7 +23,7 @@ OpenAPI, and sample data. (Docker builder stages still see the full
 workspace so `uv`/`pnpm` can verify their lockfiles, but the builder is
 discarded: the runtime stage copies exactly the selected modules.)
 
-The same strict absence applies to dependencies (issue #253): a module's
+The same strict absence applies to dependencies: a module's
 third-party Python requirements (`pyproject.toml` `dependencies`) and
 Debian system libraries (`module.yaml` `system_dependencies`) install for
 the selected modules only. A kernel-only image has no `jinja2` or WeasyPrint

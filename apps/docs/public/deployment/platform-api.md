@@ -97,29 +97,42 @@ names are rejected before they reach the filesystem or SQL.
 
 Build-time (`erp build`) decides what a process can load; runtime (this API)
 decides what is installed in the database and enabled per tenant
-(ARCHITECTURE.md §9.15). Installing a module artifact at runtime works in two
-layers (issue #253):
+(ARCHITECTURE.md §9.15). Installing a module at runtime works in two layers:
 
 - **Python requirements** install into a module-specific directory on the
-  module store (`$JUSTERP_MODULE_STORE/<module>/lib`, defaulting to a temp
-  dir). The API/worker processes add every `<store>/*/lib` to `sys.path` at
-  startup, so the next rolling reload (restart the `api`/`worker` replicas
-  one by one) makes the new code importable with no rebuild. Only missing
-  distributions install; already-installed platform libraries are reused.
+  module store (`$JUSTERP_MODULE_STORE/<module>/lib`). API and worker
+  processes must share the store through a persistent volume (the generated
+  compose file mounts a shared `module-store` volume into both; the same
+  applies to any Helm/Kubernetes deployment) — the API installs there, the
+  worker reads from there, and a container replacement must not lose it.
+  Both processes add every trusted `<store>/*/lib` to `sys.path` during
+  discovery, before any module code loads, so the next rolling reload
+  (restart the `api`/`worker` replicas one by one) picks the new code up
+  with no rebuild. Installs resolve the module's full locked closure from
+  the platform lock (same versions and hashes the image build used),
+  already-installed platform libraries are reused, binaries only
+  (`--only-binary`, so no setup scripts run), and the installer runs with
+  a scrubbed environment (no database URLs or secrets). A version drift
+  between the environment and the lock fails loudly instead of shadowing
+  the platform's libraries.
 - **System libraries cannot be installed at runtime.** The preview
   (`?preview=true`) and the job both validate `system_dependencies`
-  (`debian`) plus `available_when: [{python_import: ...} /
-{system_library: ...}]` and refuse with a precise message naming the
-  missing Debian packages / imports / libraries when they are absent.
-  Rebuild the backend image with the module included (`erp build` installs
-  system packages for the selected modules only) and roll out the new image.
+  (`debian`) and `available_when: [{system_library: ...}]` and refuse
+  with a precise message naming the missing Debian packages or shared
+  libraries when they are absent. Python imports declared via
+  `available_when: [{python_import: ...}]` are verified after the pip
+  step instead: a still-failing import fails the job with the rebuild
+  hint. Rebuild the backend image with the module included (`erp build`
+  installs system packages for the selected modules only) and roll out
+  the new image.
 
 Limits: runtime Python installs are per-module (no shared upgrade) and need
 a rolling restart to take effect (entry points are discovered from
 `sys.path`); system libraries always need a rebuild. The hosted service
 grows by adding vetted modules at runtime within these limits; self-hosted
 installs normally choose modules at build time and may add trusted modules
-at runtime the same way.
+at runtime the same way. Uninstalling a module also removes its directory
+from the module store.
 
 When the module ships a frontend bundle (`frontend/dist/bundle.json`,
 built with `pnpm --filter <pkg> build:bundle`), the install/upgrade

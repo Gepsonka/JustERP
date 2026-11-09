@@ -141,7 +141,7 @@ is the whole mechanism.
   is missing, printing reports itself unavailable instead of queueing
   jobs that can never finish.
 - PDF typesetting needs the Pango system library plus the `weasyprint`
-  Python package (issue #253): `erp build` installs both for selected
+  Python package: `erp build` installs both for selected
   modules only (`system_dependencies: {debian: [libpango-...]}` plus the
   pinned `weasyprint` requirement). A machine without Pango degrades
   `printing.render` to unavailable with a clear reason (the API answers

@@ -85,14 +85,15 @@ the lock. The build generates, under the out directory:
 
 ## Module Python and system dependencies
 
-Third-party Python libraries live in each module's own `pyproject.toml`
-(issue #253): `erp build` installs each selected module's requirements
-into the backend image, pinned against the platform lock (no drift), and
-none of an unselected module's. A kernel-only (`minimal`) image therefore
-carries no `jinja2` or WeasyPrint beyond the kernel's own needs; adding
-`printing` adds exactly its `jinja2`, `segno`, `python-barcode` and
-`weasyprint` pins (recorded in `justerp.lock`, covered by the license
-check).
+Third-party Python libraries live in each module's own `pyproject.toml`:
+`erp build` installs each selected module's full locked closure —
+transitive dependencies included, pinned with hashes from the platform
+lock (no drift) — into the backend image, and none of an unselected
+module's. A kernel-only (`minimal`) image therefore carries no `jinja2`
+or WeasyPrint beyond the kernel's own needs; adding `printing` adds its
+whole closure (`jinja2` plus `markupsafe`, `segno`, `python-barcode` and
+the WeasyPrint chain), recorded in `justerp.lock` and covered by the
+license check.
 
 System libraries work the same way at build time. A module declares them
 in `module.yaml`:
@@ -133,6 +134,7 @@ The names match the settings classes exactly:
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES`, `WORKER_CONCURRENCY_PER_QUEUE` | `worker`           | Outbox dispatcher tuning.                                                                                        |
 | `S3_ENDPOINT_URL`, `S3_BUCKET`                                                                                               | `api`, `worker`    | S3-compatible file storage (RustFS in the dev compose file) and bucket name. The API creates the bucket at boot. |
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                                                | `api`, `worker`    | Storage credentials and region. Override every secret from your secrets manager and never commit them.           |
+| `JUSTERP_MODULE_STORE`                                                                                                         | `api`, `worker`    | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed. |
 
 Local-dev defaults for all of these live in `.env.example`. Two details
 matter when pointing at a real stack:

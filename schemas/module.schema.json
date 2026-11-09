@@ -133,7 +133,7 @@
     },
     "available_when": {
       "type": "array",
-      "description": "Declarative availability checks for every feature this module provides (issue #253 adds python_import/system_library for system-library degradation).",
+      "description": "Declarative availability checks for every feature this module provides: config names a required environment variable, setting a required tenant setting, python_import a module that must import cleanly, system_library a shared library that must resolve.",
       "items": {
         "type": "object",
         "properties": {
@@ -163,7 +163,7 @@
     },
     "system_dependencies": {
       "type": "object",
-      "description": "System libraries the module needs (issue #253): installed by `erp build` for selected modules only; runtime installs validate and refuse when missing.",
+      "description": "System libraries the module needs: installed by `erp build` for selected modules only; runtime installs validate and refuse when missing.",
       "properties": {
         "debian": {
           "type": "array",
