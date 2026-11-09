@@ -63,6 +63,10 @@ ignore_missing_imports = true  # pyyaml ships no stubs; metadata readers are ful
 module = "jsonschema.*"
 ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema validation is fully annotated at our boundary
 
+[[tool.mypy.overrides]]
+module = "weasyprint.*"
+ignore_missing_imports = true  # weasyprint ships no stubs/py.typed and is an optional module dep (issue #253); the import is lazy with a clear PdfUnavailableError
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["packages/erp-core/tests", "apps/api/tests", "apps/worker/tests", "apps/mcp/tests", "tools/erp-cli/tests", "tools/bench/tests"]

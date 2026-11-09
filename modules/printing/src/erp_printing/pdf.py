@@ -238,7 +238,7 @@ class WeasyPrintPdfRenderer:
 
     def __init__(self) -> None:
         try:
-            import weasyprint  # type: ignore[import-not-found]  # noqa: F401
+            import weasyprint  # noqa: F401
         except Exception as exc:
             raise PdfUnavailableError(
                 "WeasyPrint is unavailable (it needs the Pango system library):"
