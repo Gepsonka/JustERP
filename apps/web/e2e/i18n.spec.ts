@@ -12,7 +12,11 @@
 import { type Page, type Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import { companyMeta, companyRecords } from "../src/test/fixtures.js";
-import { stubFeatureVerdicts, stubFrontendModulesEmpty, stubTenantThemeDefault } from "./fixtures.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubTenantThemeDefault,
+} from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -98,9 +102,7 @@ async function installBackend(page: Page, { language, themeMode = "light" }: Lan
   // user-menu navigation to the profile. Other tests skip it via
   // `?next=/app/profile`. The list falls back to synthesized columns;
   // kanban/calendar 404s resolve to "list only" in the view switcher.
-  await page.route("**/api/v1/meta/core.Company", async (route) =>
-    json(route, 200, companyMeta),
-  );
+  await page.route("**/api/v1/meta/core.Company", async (route) => json(route, 200, companyMeta));
   await page.route("**/api/v1/meta/core.Company/views/**", async (route) =>
     json(route, 404, { title: "not found" }),
   );
@@ -129,7 +131,11 @@ function profile(language: string, patch: Record<string, unknown> = {}): Record<
 }
 
 /** Seed the cached (pre-auth) language, then open the sign-in page. */
-async function gotoLogin(page: Page, language: string, next: string | null = "/app/profile"): Promise<void> {
+async function gotoLogin(
+  page: Page,
+  language: string,
+  next: string | null = "/app/profile",
+): Promise<void> {
   await page.addInitScript((cached) => {
     window.localStorage.setItem("justerp-language", cached);
   }, language);

@@ -12,7 +12,11 @@
  */
 import { type Page, type Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
-import { stubFeatureVerdicts, stubFrontendModulesEmpty, stubTenantThemeDefault } from "./fixtures.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubTenantThemeDefault,
+} from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",

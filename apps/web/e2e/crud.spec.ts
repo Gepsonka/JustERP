@@ -7,10 +7,7 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import {
-  stubShellBoot,
-  stubThemeMode,
-} from "./fixtures.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {

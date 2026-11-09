@@ -1,9 +1,6 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import {
-  stubShellBoot,
-  stubThemeMode,
-} from "./fixtures.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",

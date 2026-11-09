@@ -2,10 +2,7 @@ import { type Page, type Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import { settingsFormView, settingsMeta, settingsRecord } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import {
-  stubShellBoot,
-  stubThemeMode,
-} from "./fixtures.js";
+import { stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const ENTITY = "test.Settings";
 const SETTINGS_PATH = `/app/settings/${ENTITY}`;
