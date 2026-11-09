@@ -22,6 +22,8 @@ from erp_cli.build import (
     fetch_modules,
     load_distribution,
     load_lock,
+    render_backend_dockerfile,
+    render_backend_package_requirements,
     resolve_distribution,
     run_build,
 )
@@ -1496,6 +1498,9 @@ def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
     )
     assert "backend-thirdparty-requirements.txt" in docker
     assert "uv pip install --python /app/.venv/bin/python --require-hashes -r" in docker
+    # The runtime stage ships uv so Platform API install jobs can
+    # ``uv pip install --target`` into the shared module store.
+    assert "COPY --from=uv /uv /bin/" in docker
     kernel_docker = render_backend_dockerfile(
         _demo_distribution(), [], fetched, "build", "build/staging", repo
     )
@@ -1598,6 +1603,7 @@ def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
     )
     artifact_dir = repo / "pkg"
     artifact_dir.mkdir()
+    (artifact_dir / "module.yaml").write_text("name: pay\nversion: 0.3.0\n", encoding="utf-8")
     dist_info = artifact_dir / "pay-0.3.0.dist-info"
     dist_info.mkdir()
     (dist_info / "METADATA").write_text(
@@ -1618,6 +1624,27 @@ def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
     per, pinned = collect_module_python_requirements(["pay"], fetched, repo)
     assert per == {"pay": {"jinja2": "3.1.6", "markupsafe": "2.1.5"}}
     assert set(pinned) == {"jinja2", "markupsafe"}
+    package_reqs = render_backend_package_requirements(["pay"], fetched, "build/staging")
+    assert package_reqs == "pay==0.3.0\n"  # no artifact hash on the pin: plain spec line
+    pinned_artifact = dict(fetched["pay"].pin, artifact="pay-0.3.0.zip", sha256="ab" * 32)
+    fetched_pkg = {
+        "pay": FetchedModule(
+            name="pay",
+            version="0.3.0",
+            kind="package",
+            source_dir=artifact_dir,
+            pin=pinned_artifact,
+            frontend_package=None,
+            has_backend=True,
+        )
+    }
+    hashed = render_backend_package_requirements(["pay"], fetched_pkg, "build/staging")
+    assert hashed is not None and "--hash=sha256:" in hashed
+    docker = render_backend_dockerfile(
+        _demo_distribution(), ["pay"], fetched_pkg, "build", "build/staging", repo
+    )
+    assert "backend-package-requirements.txt" in docker
+    assert "--no-deps --require-hashes -r" in docker
 
 
 def test_package_artifact_unknown_metadata_dep_fails(tmp_path: Path) -> None:
@@ -1630,6 +1657,7 @@ def test_package_artifact_unknown_metadata_dep_fails(tmp_path: Path) -> None:
     _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
     artifact_dir = repo / "pkg"
     artifact_dir.mkdir()
+    (artifact_dir / "module.yaml").write_text("name: pay\nversion: 0.3.0\n", encoding="utf-8")
     dist_info = artifact_dir / "pay-0.3.0.dist-info"
     dist_info.mkdir()
     (dist_info / "METADATA").write_text(
