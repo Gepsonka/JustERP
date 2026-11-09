@@ -127,9 +127,13 @@ async function installBackend(
       accepted_at: null,
     }),
   );
-  await page.route("**/api/v1/invitations", async (route) =>
-    json(route, 200, { invitations: [], total: 0 }),
-  );
+  await page.route("**/api/v1/invitations**", async (route) => {
+    const url = new URL(route.request().url());
+    // Specific invitation routes below win (later registrations take
+    // precedence); only the bare list endpoint answers here.
+    if (url.pathname !== "/api/v1/invitations") return route.fallback();
+    return json(route, 200, { invitations: [], total: 0 });
+  });
   await page.route("**/api/v1/users/user-2/sessions", async (route) =>
     json(route, 200, { user_id: "user-2", last_sign_in_at: null, sessions: [] }),
   );
