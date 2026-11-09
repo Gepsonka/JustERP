@@ -107,7 +107,7 @@ FeatureFn = Callable[..., Any]
 #: ``False`` (or an exception) means unavailable with the generic reason;
 #: a ``str`` means unavailable with that reason (the module's chance to
 #: name the missing library and the fix); anything else means available.
-AvailabilityProbe = Callable[[str], bool | str | None | Awaitable[bool | str | None]]
+AvailabilityProbe = Callable[[str], bool | str | Awaitable[bool | str | None] | None]
 
 #: Reads one tenant setting by name (``available_when: [{setting: ...}]``).
 SettingsReader = Callable[[str, str], Any | Awaitable[Any]]

@@ -251,7 +251,7 @@ class BoundFeatures:
         fn: Callable[..., object] | None = None,
         *,
         available_when: tuple[AvailableWhen, ...] = (),
-        check: Callable[[str], bool | str | None | Awaitable[bool | str | None]] | None = None,
+        check: Callable[[str], bool | str | Awaitable[bool | str | None] | None] | None = None,
     ) -> None:
         """Offer ``feature`` from this module (``ARCHITECTURE.md`` §9.12).
 

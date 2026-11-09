@@ -13,9 +13,9 @@ shipping without the library. All distribution names use PEP 503
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, Mapping
 
 from packaging.requirements import InvalidRequirement, Requirement  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 from packaging.specifiers import SpecifierSet  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
@@ -41,7 +41,11 @@ class LockPackage:
     name: str
     version: str
     hashes: tuple[str, ...] = ()
-    deps: tuple[str, ...] = ()
+    #: ``(dependency, extras to activate on it)`` from ``dependencies``.
+    deps: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: ``extra -> dependency names`` from ``[package.optional-dependencies]``
+    #: (e.g. fonttools' ``woff`` extra pulls brotli/brotlicffi/zopfli).
+    optional_deps: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
 
 def parse_requirement(raw: str, *, where: str) -> Requirement:
@@ -173,13 +177,36 @@ def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
             for wheel in wheels:
                 if isinstance(wheel, dict) and isinstance(wheel.get("hash"), str):
                     hashes.append(str(wheel["hash"]))
-        deps: list[str] = []
+        deps: list[tuple[str, tuple[str, ...]]] = []
         for dep in entry.get("dependencies", []) or []:
             if isinstance(dep, dict) and isinstance(dep.get("name"), str):
-                deps.append(canonicalize_name(str(dep["name"])))
-        canonical = canonicalize_name(name)
+                raw_extra = dep.get("extra", ())
+                if isinstance(raw_extra, str):
+                    extras = (raw_extra,)
+                elif isinstance(raw_extra, list):
+                    extras = tuple(str(e) for e in raw_extra if isinstance(e, str))
+                else:
+                    extras = ()
+                deps.append((canonicalize_name(str(dep["name"])), extras))
+        optional: list[tuple[str, tuple[str, ...]]] = []
+        raw_optional = entry.get("optional-dependencies")
+        if isinstance(raw_optional, dict):
+            for extra_name, extra_deps in raw_optional.items():
+                if not isinstance(extra_name, str) or not isinstance(extra_deps, list):
+                    continue
+                names = tuple(
+                    canonicalize_name(str(d["name"]))
+                    for d in extra_deps
+                    if isinstance(d, dict) and isinstance(d.get("name"), str)
+                )
+                optional.append((extra_name, names))
+        canonical = str(canonicalize_name(name))
         packages[canonical] = LockPackage(
-            name=name, version=version, hashes=tuple(hashes), deps=tuple(deps)
+            name=name,
+            version=version,
+            hashes=tuple(hashes),
+            deps=tuple(deps),
+            optional_deps=tuple(optional),
         )
     return packages
 
@@ -205,11 +232,16 @@ def resolve_closure(
     """
     specifiers = specifiers or {}
     closure: dict[str, LockPackage] = {}
-    stack = [canonicalize_name(root) for root in roots]
+    # Work items are (package, extras to activate on it): ``uv.lock``
+    # records extra-gated edges (``extra = ["woff"]``) with the optional
+    # dependencies in ``[package.optional-dependencies]``. Markers are
+    # ignored on purpose — the file is a portable superset and pip skips
+    # by marker while every line stays pinned and hashed.
+    stack: list[tuple[str, tuple[str, ...]]] = [
+        (str(canonicalize_name(root)), ()) for root in roots
+    ]
     while stack:
-        name = stack.pop()
-        if name in closure:
-            continue
+        name, want_extras = stack.pop()
         entry = locked.get(name)
         if entry is None:
             raise ValueError(
@@ -228,8 +260,17 @@ def resolve_closure(
             raise ValueError(
                 f"{where}: locked version {entry.version!r} for {name!r} does not satisfy {spec}"
             )
+        if name in closure:
+            continue
         closure[name] = entry
-        stack.extend(dep for dep in entry.deps if dep not in closure)
+        optional: dict[str, tuple[str, ...]] = dict(entry.optional_deps)
+        for dep_name, dep_extras in entry.deps:
+            if dep_name not in closure:
+                stack.append((dep_name, dep_extras))
+        for extra in want_extras:
+            for gated in optional.get(extra, ()):
+                if gated not in closure:
+                    stack.append((gated, ()))
     return closure
 
 
