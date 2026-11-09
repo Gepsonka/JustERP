@@ -51,9 +51,15 @@ def test_manifest_shape() -> None:
 def test_manifest_system_dependencies_and_degradation() -> None:
     """Issue #253: Pango system libs + python_import degradation for bare metal."""
     manifest = load_manifest(MODULE_DIR / "module.yaml")
-    assert "libpango-1.0-0" in manifest.system_dependencies
-    kinds = {check.kind: check.name for check in manifest.available_when}
-    assert kinds.get("python_import") == "weasyprint"
+    assert manifest.system_dependencies == (
+        "libpango-1.0-0",
+        "libpangoft2-1.0-0",
+        "libharfbuzz-subset0",
+    )
+    # No manifest `available_when`: the feature probe imports the configured
+    # backend, so `test-double` needs nothing while WeasyPrint degrades with
+    # its precise reason on Pango-less hosts.
+    assert manifest.available_when == ()
 
 
 def test_print_format_entity_shape() -> None:

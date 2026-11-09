@@ -1750,6 +1750,7 @@ def render_compose(
         else ""
     )
     modules_comment = ", ".join(order)
+    store_default = "/data/module-store"
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack against a local `supabase start` (Postgres 54322,
@@ -1760,6 +1761,10 @@ def render_compose(
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Run the database upgrade once with
 # `docker compose run --rm migrate` (never against a shared database).
+# Runtime module installs (Python requirements only — system libraries need
+# a rebuild) land in the shared `module-store` volume both `api` and the
+# `worker` mount (`$JUSTERP_MODULE_STORE`, default /data/module-store):
+# without the shared volume the worker never sees what the API installed.
 name: {dist.name}
 services:
   api:
@@ -1771,18 +1776,24 @@ services:
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
+      JUSTERP_MODULE_STORE: ${{JUSTERP_MODULE_STORE:-{store_default}}}
     ports:
       - "8000:8000"
     depends_on:
       - rustfs
+    volumes:
+      - module-store:{store_default}
   worker:
     image: {backend_tag(dist)}
     environment:
       ERP_ROLE: worker
       WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
+      JUSTERP_MODULE_STORE: ${{JUSTERP_MODULE_STORE:-{store_default}}}
     depends_on:
       - api
+    volumes:
+      - module-store:{store_default}
   web:
     image: {web_tag(dist)}
 {web_build}    ports:
@@ -1804,6 +1815,7 @@ services:
       - rustfs-data:/data
 volumes:
   rustfs-data:
+  module-store:
 """
 
 
@@ -1835,6 +1847,17 @@ def render_helm_values(
         "remoteModules": [{"url": url} for url in dist.remote_modules],
         "supabase": {"url": "", "jwtSecretRef": "supabase-jwt"},
         "rustfs": {"enabled": False},
+        "moduleStore": {
+            "mountPath": "/data/module-store",
+            "volumeSize": "1Gi",
+            "description": (
+                "Shared persistent volume both backend replicas mount: the API "
+                "installs runtime module Python requirements here and the "
+                "worker imports them after a rolling restart. The chart must "
+                "mount the same ReadWriteMany (or per-replica ReadWriteOnce "
+                "with a shared backend) volume at mountPath for api and worker."
+            ),
+        },
     }
     header = f"# {_header(dist)}\n"
     dumped: str = yaml.safe_dump(values, sort_keys=True)
