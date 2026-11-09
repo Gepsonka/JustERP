@@ -1,4 +1,4 @@
-"""Fail when a platform package depends on a library only a module imports (issue #253).
+"""Fail when a platform package depends on a library only a module imports.
 
 ``ARCHITECTURE.md`` §9.11: the kernel never carries a module's libraries.
 Third-party Python dependencies live in the module's own ``pyproject.toml``;
@@ -8,102 +8,108 @@ A platform dependency whose import appears only under ``modules/*/src`` is a
 leak: a kernel-only build would ship it, and a runtime-installed module could
 not add what is missing.
 
-Standard library only, so it runs before any dependency is installed.
+Standard library plus ``importlib.metadata`` (which is stdlib): the import
+to distribution map comes from installed package metadata
+(``packages_distributions``), with a normalized-name fallback for
+distributions that are not installed here.
+
+The platform package and source lists are derived from the uv workspace
+members minus ``modules/*`` (``modules/*/src`` counts as module usage),
+so new platform packages are covered without editing this script.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import importlib.metadata
+import re
 import tomllib
 from pathlib import Path
 
-#: Platform packages whose ``project.dependencies`` are checked (issue #253).
-PLATFORM_PYPROJECTS = [
-    "packages/erp-core/pyproject.toml",
-    "packages/erp-remote-sdk/pyproject.toml",
-    "apps/api/pyproject.toml",
-    "apps/worker/pyproject.toml",
-    "apps/mcp/pyproject.toml",
-    "tools/erp-cli/pyproject.toml",
-    "tools/bench/pyproject.toml",
-]
-
-#: Source roots that count as platform usage (kernel + apps + tools).
-PLATFORM_SRCS = [
-    "packages/erp-core/src",
-    "packages/erp-remote-sdk/src",
-    "apps/api/src",
-    "apps/worker/src",
-    "apps/mcp/src",
-    "tools/erp-cli/src",
-    "tools/bench/src",
-]
+#: ``modules/<name>`` workspace members never count as platform code.
+_MODULES_PREFIX = "modules/"
 
 
 def _normalize(name: str) -> str:
-    return name.strip().lower().replace("_", "-").replace(".", "-")
+    """Lowercase with runs of ``-_.`` collapsed, PEP 503 style."""
+    return re.sub(r"[-_.]+", "-", name.strip().lower())
 
 
 def _dist_name(raw: str) -> str:
     """Distribution name from a PEP 508 requirement (stdlib-only)."""
-    import re as _re
-
     base = raw.strip().split(";")[0].strip().split()[0].split("[")[0]
-    match = _re.match(r"^[A-Za-z0-9_.-]+", base)
+    match = re.match(r"^[A-Za-z0-9_.-]+", base)
     return _normalize(match.group(0)) if match else ""
+
+
+def _workspace_members(root: Path) -> list[str]:
+    """Member paths from the uv workspace (``modules/*`` globs expanded)."""
+    try:
+        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        members = data["tool"]["uv"]["workspace"]["members"]
+    except (OSError, KeyError, tomllib.TOMLDecodeError):
+        return []
+    expanded: list[str] = []
+    for member in members:
+        if not isinstance(member, str):
+            continue
+        if member.endswith("/*"):
+            for path in sorted((root / member[:-2]).glob("*")):
+                if path.is_dir() and (path / "pyproject.toml").is_file():
+                    expanded.append(str(path.relative_to(root)))
+        else:
+            expanded.append(member)
+    return expanded
+
+
+def _workspace_names(root: Path, members: list[str]) -> set[str]:
+    """Canonical distribution names of every workspace member."""
+    names: set[str] = set()
+    for member in members:
+        for rel in (f"{member}/pyproject.toml", f"{member}/backend/pyproject.toml"):
+            path = root / rel
+            if not path.is_file():
+                continue
+            try:
+                project = tomllib.loads(path.read_text(encoding="utf-8")).get("project", {})
+            except (OSError, tomllib.TOMLDecodeError):
+                continue
+            if isinstance(project, dict) and isinstance(project.get("name"), str):
+                names.add(_normalize(str(project["name"])))
+    return names
+
+
+def _platform_entries(root: Path) -> tuple[list[str], list[str]]:
+    """``(pyproject relpaths, source roots)`` for non-module workspace members."""
+    members = [m for m in _workspace_members(root) if not m.startswith(_MODULES_PREFIX)]
+    pyprojects = [f"{member}/pyproject.toml" for member in members]
+    sources = [
+        f"{member}/src" if (root / member / "src").is_dir() else member for member in members
+    ]
+    return pyprojects, sources
 
 
 def _platform_deps(root: Path) -> dict[str, list[str]]:
     """Third-party deps per platform package: ``{dist: [pyproject...]}``."""
+    members = _workspace_members(root)
+    workspace = _workspace_names(root, members)
+    platform_pyprojects, _ = _platform_entries(root)
     deps: dict[str, list[str]] = {}
-    workspace: set[str] = set()
-    # Workspace siblings are provided by the platform, never third-party.
-    try:
-        data = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-        for member in data.get("tool", {}).get("uv", {}).get("workspace", {}).get("members", []):
-            if not isinstance(member, str):
-                continue
-            if member.endswith("/*"):
-                for path in sorted((root / member[:-2]).glob("*")):
-                    pyproject = path / "pyproject.toml"
-                    if not path.is_dir() or not pyproject.is_file():
-                        continue
-                    try:
-                        proj = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-                        pname = proj.get("project", {}).get("name")
-                    except (OSError, tomllib.TOMLDecodeError):
-                        continue
-                    if isinstance(pname, str):
-                        workspace.add(_normalize(pname))
-            else:
-                pyproject = root / member / "pyproject.toml"
-                if not pyproject.is_file():
-                    continue
-                try:
-                    proj = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-                    pname = proj.get("project", {}).get("name")
-                except (OSError, tomllib.TOMLDecodeError):
-                    continue
-                if isinstance(pname, str):
-                    workspace.add(_normalize(pname))
-    except (OSError, tomllib.TOMLDecodeError):
-        pass
-    for rel in PLATFORM_PYPROJECTS:
+    for rel in platform_pyprojects:
         pyproject = root / rel
         if not pyproject.is_file():
             continue
         try:
-            proj = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            project = tomllib.loads(pyproject.read_text(encoding="utf-8")).get("project", {})
         except (OSError, tomllib.TOMLDecodeError):
             continue
-        raw = proj.get("project", {}).get("dependencies", [])
+        raw = project.get("dependencies", []) if isinstance(project, dict) else []
         if not isinstance(raw, list):
             continue
         for item in raw:
             if not isinstance(item, str) or not item.strip():
                 continue
-            # Strip markers/extras/version: `name; marker`, `name[extra]>=1`.
             normalized = _dist_name(item)
             if not normalized or normalized in workspace:
                 continue
@@ -141,28 +147,50 @@ def _collect_imports(roots: list[Path]) -> set[str]:
     return imports
 
 
-def _import_to_dist_map() -> dict[str, str]:
-    """Best-effort ``import name -> distribution`` via common normalizations.
+def _import_to_dists() -> dict[str, set[str]]:
+    """Import name to providing distributions from installed metadata."""
+    mapping: dict[str, set[str]] = {}
+    try:
+        table = importlib.metadata.packages_distributions()
+    except Exception:
+        return mapping
+    for import_name, dists in table.items():
+        mapping.setdefault(_normalize(import_name), set()).update(
+            _normalize(dist) for dist in dists
+        )
+    return mapping
 
-    Without installed metadata (this runs stdlib-only), map by normalizing
-    both sides: ``python-barcode`` provides ``barcode``, ``pyyaml`` provides
-    ``yaml``, etc. Known aliases are hardcoded; everything else matches when
-    the normalized import equals the normalized distribution name.
-    """
-    aliases = {
-        "barcode": "python-barcode",
-        "yaml": "pyyaml",
-        "PIL": "pillow",
-        "cffi": "cffi",
-        "jinja2": "jinja2",
-        "weasyprint": "weasyprint",
-        "segno": "segno",
-        "openpyxl": "openpyxl",
-        "sqlglot": "sqlglot",
-        "cryptography": "cryptography",
-        "httpx": "httpx",
-    }
-    return aliases
+
+def _provides(import_name: str, dist: str, import_map: dict[str, set[str]]) -> bool:
+    """Whether ``import_name`` is provided by distribution ``dist``."""
+    normalized_import = _normalize(import_name)
+    if normalized_import == dist:
+        return True
+    return dist in import_map.get(normalized_import, set())
+
+
+def run_check(root: Path, import_map: dict[str, set[str]] | None = None) -> list[str]:
+    """Platform deps imported only by modules: violation strings (empty when clean)."""
+    platform_deps = _platform_deps(root)
+    _, platform_srcs = _platform_entries(root)
+    platform_imports = _collect_imports([root / rel for rel in platform_srcs])
+    modules_root = root / "modules"
+    module_imports: set[str] = set()
+    if modules_root.is_dir():
+        for src in modules_root.glob("*/src"):
+            module_imports.update(_collect_imports([src]))
+    mapping = import_map if import_map is not None else _import_to_dists()
+    violations: list[str] = []
+    for dist, owners in sorted(platform_deps.items()):
+        if any(_provides(name, dist, mapping) for name in platform_imports):
+            continue
+        if any(_provides(name, dist, mapping) for name in module_imports):
+            violations.append(
+                f"platform dependency {dist!r} (from {', '.join(sorted(set(owners)))}) "
+                "is imported only by modules: move it to the importing module's "
+                "pyproject.toml (ARCHITECTURE.md §9.11)"
+            )
+    return violations
 
 
 def main() -> int:
@@ -171,43 +199,7 @@ def main() -> int:
     args = parser.parse_args()
     root = Path(args.root).resolve()
     platform_deps = _platform_deps(root)
-    if not platform_deps:
-        print("no platform dependencies found")
-        return 0
-    platform_imports = _collect_imports([root / rel for rel in PLATFORM_SRCS])
-    modules_root = root / "modules"
-    module_imports: set[str] = set()
-    if modules_root.is_dir():
-        for src in modules_root.glob("*/src"):
-            module_imports.update(_collect_imports([src]))
-    aliases = _import_to_dist_map()
-    # Normalized platform imports for comparison (lowercase).
-    normalized_platform = {_normalize(name) for name in platform_imports}
-    normalized_modules = {_normalize(name) for name in module_imports}
-    violations: list[str] = []
-    for dist, owners in sorted(platform_deps.items()):
-        # Does platform code import it (directly or via known alias)?
-        imported_by_platform = dist in normalized_platform
-        if not imported_by_platform:
-            for imp, owner_dist in aliases.items():
-                if _normalize(owner_dist) == dist and _normalize(imp) in normalized_platform:
-                    imported_by_platform = True
-                    break
-        if imported_by_platform:
-            continue
-        # Does any module import it?
-        imported_by_module = dist in normalized_modules
-        if not imported_by_module:
-            for imp, owner_dist in aliases.items():
-                if _normalize(owner_dist) == dist and _normalize(imp) in normalized_modules:
-                    imported_by_module = True
-                    break
-        if imported_by_module:
-            violations.append(
-                f"platform dependency {dist!r} (from {', '.join(sorted(set(owners)))}) "
-                "is imported only by modules: move it to the importing module's "
-                "pyproject.toml (issue #253, ARCHITECTURE.md §9.11)"
-            )
+    violations = run_check(root)
     for violation in violations:
         print(f"NOT ALLOWED  {violation}")
     print(f"{len(platform_deps)} platform dependencies checked, {len(violations)} violation(s).")
