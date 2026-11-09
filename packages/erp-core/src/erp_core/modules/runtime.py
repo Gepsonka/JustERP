@@ -1,50 +1,80 @@
-"""Runtime module installs: Python requirements and system-library validation (issue #253).
+"""Runtime module installs: Python requirements and system-library validation.
 
-Build-time (``erp build``) installs a selected module's third-party Python
-requirements (pinned from ``uv.lock``) and its Debian system libraries
-(``system_dependencies: {debian: [...]}``) into the backend image. Runtime
-(Platform API install jobs, ``ARCHITECTURE.md`` §9.15) cannot install system
-libraries, so the job validates they are present and refuses with a precise
-message otherwise; Python requirements are installed into a module-specific
-directory on the module store that API/worker processes add to ``sys.path``
-at the next rolling reload.
+Build-time (``erp build``) installs a selected module's full locked closure
+and its Debian system libraries into the backend image. Runtime (Platform
+API install jobs) cannot install system libraries, so the job refuses with
+a precise message when they are missing; pure-Python requirements are
+installed into a module-specific directory on the module store that API and
+worker processes add to ``sys.path`` during discovery (before any module
+code loads), so the next rolling reload picks them up.
 
-Limits (documented in ``apps/docs``): system libraries need a rebuild;
-Python installs are per-module (no shared upgrade) and require a rolling
-restart to take effect (entry points are discovered from ``sys.path``).
+Safety rules for the child installer: only plain index requirements
+(URL/VCS/path references are refused when read), ``--only-binary=:all:``
+(no sdist build scripts run as the API user), ``--no-deps`` against the
+locked closure (nothing resolves fresh from the index), ``--require-hashes``
+from ``uv.lock``, a scrubbed environment (no ``DATABASE_URL``, tokens or
+secrets), and ``sys.path.append`` (a module's transitive copy can never
+shadow the platform's libraries).
 """
 
 from __future__ import annotations
 
-import ctypes.util
 import importlib.metadata
-import importlib.util
+import logging
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
+
+from packaging.requirements import Requirement  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+from packaging.utils import canonicalize_name  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+
+from erp_core.modules.pydeps import (
+    LockPackage,
+    read_module_requirements,
+    render_requirements_txt,
+    resolve_closure,
+    workspace_python_names,
+)
+from erp_core.modules.sysdeps import python_import_available
+from erp_core.platform import is_valid_module_name
 
 __all__ = [
     "ensure_module_store_on_sys_path",
     "install_python_requirements",
+    "installer_env",
     "missing_python_packages",
     "missing_system_libraries",
     "module_lib_dir",
     "module_store_dir",
     "python_requirements_for_module",
+    "remove_module_store_dir",
     "validate_runtime_install",
+    "verify_python_imports",
 ]
+
+logger = logging.getLogger(__name__)
+
+#: Workspace distribution prefixes provided by the platform image. Used
+#: only when no workspace root is determinable (scratch dirs in tests);
+#: otherwise the exact workspace member set wins. ``erp-*`` are platform
+#: packages, ``justerp-module-*`` are fellow modules (wired via ``depends``,
+#: never via pip), and ``justerp`` is the workspace root itself.
+_PLATFORM_PREFIXES = ("erp-", "justerp-module-")
 
 
 def module_store_dir() -> Path:
-    """Directory holding runtime-installed module Python libs (issue #253).
+    """Directory holding runtime-installed module Python libs.
 
-    ``JUSTERP_MODULE_STORE`` names the directory; the default is a
-    ``justerp-module-store`` directory in the platform temp dir (mirrors
-    ``erp_core.frontend.bundle_store_dir``). Each module gets
-    ``<store>/<module>/lib`` on ``sys.path`` after a rolling reload.
+    ``JUSTERP_MODULE_STORE`` names the directory. API and worker must share
+    it through a persistent volume (see the generated compose file and
+    ``platform-api.md``): the API installs here, both processes read here,
+    and a container replacement must not lose it. The default is a
+    ``justerp-module-store`` directory in the platform temp dir, which is
+    only suitable for single-process development.
     """
     override = os.environ.get("JUSTERP_MODULE_STORE")
     if override:
@@ -53,109 +83,131 @@ def module_store_dir() -> Path:
 
 
 def module_lib_dir(module: str) -> Path:
-    """Per-module ``lib`` directory inside the module store (issue #253)."""
+    """Per-module ``lib`` directory inside the module store.
+
+    :raises ValueError: ``module`` is not a valid module name (checked
+        before the name ever reaches the filesystem).
+    """
+    if not is_valid_module_name(module):
+        raise ValueError(f"invalid module name: {module!r}")
     return module_store_dir() / module / "lib"
 
 
-def ensure_module_store_on_sys_path() -> list[str]:
-    """Add every ``<store>/*/lib`` to ``sys.path`` (rolling reload picks it up).
+def _is_trusted_dir(path: Path) -> bool:
+    """Whether ``path`` is safe to put on ``sys.path``.
 
-    Returns the added directories (as strings). Idempotent: existing entries
-    are skipped. API/worker processes call this at startup so a runtime
-    install (which pip-installs into ``module_lib_dir``) is importable after
-    the next rolling restart — no rebuild needed for pure-Python requirements.
+    Never trust a world-writable ``/tmp`` (or any directory another user
+    can write to): the store root and every module ``lib`` must be owned
+    by this process's uid and closed to group/other writers.
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    if stat.st_uid != os.geteuid():
+        return False
+    return not stat.st_mode & 0o022
+
+
+def ensure_module_store_on_sys_path() -> list[str]:
+    """Append every trusted ``<store>/*/lib`` to ``sys.path``.
+
+    Appends (never inserts): a module's transitive copy of a library can
+    never shadow the platform's own. Directories that are missing, not
+    owned by this uid, or group/world-writable are skipped with a warning.
+    Returns the added directories. Idempotent.
     """
     store = module_store_dir()
     if not store.is_dir():
         return []
+    if not _is_trusted_dir(store):
+        logger.warning(
+            "module store %s is not trusted (owner/permissions): skipping runtime libs",
+            store,
+        )
+        return []
     added: list[str] = []
     for lib in sorted(store.glob("*/lib")):
-        if not lib.is_dir():
+        if not lib.is_dir() or not _is_trusted_dir(lib):
+            logger.warning("skipping untrusted module store entry %s", lib)
             continue
         entry = str(lib)
         if entry not in sys.path:
-            sys.path.insert(0, entry)
+            sys.path.append(entry)
             added.append(entry)
     return added
 
 
-def python_requirements_for_module(modules_dir: Path, module: str) -> list[str]:
-    """Third-party ``project.dependencies`` for a runtime-installed module.
+def remove_module_store_dir(module: str) -> bool:
+    """Drop a module's runtime-installed libraries (uninstall cleanup).
+
+    Returns ``True`` when something was removed. Best-effort: missing
+    directories are fine.
+    """
+    try:
+        target = module_lib_dir(module)
+    except ValueError:
+        return False
+    parent = target.parent
+    if not parent.is_dir():
+        return False
+    shutil.rmtree(parent, ignore_errors=True)
+    return True
+
+
+def _platform_provided(name: str, workspace: set[str]) -> bool:
+    """Whether distribution ``name`` ships with the platform image."""
+    canonical = canonicalize_name(name)
+    if canonical in workspace:
+        return True
+    return canonical == "justerp" or canonical.startswith(_PLATFORM_PREFIXES)
+
+
+def python_requirements_for_module(modules_dir: Path, module: str) -> list[Requirement]:
+    """Validated third-party ``project.dependencies`` for one module.
 
     Reads ``<modules_dir>/<module>/pyproject.toml`` (or
     ``backend/pyproject.toml``); returns [] when the module ships no Python
-    package. Workspace siblings (``erp-core`` and friends, provided by the
-    platform) are excluded — they are never installed at runtime.
+    package. Entries are parsed with :mod:`packaging` and URL/VCS/path
+    references are refused; workspace siblings (``erp-core`` and friends,
+    provided by the platform) are excluded. Raises :class:`ValueError`
+    naming the file for anything invalid.
     """
-    import tomllib
-
     base = modules_dir / module
-    for candidate in (base / "backend" / "pyproject.toml", base / "pyproject.toml"):
-        if not candidate.is_file():
-            continue
+    if not (base / "pyproject.toml").is_file() and not (
+        base / "backend" / "pyproject.toml"
+    ).is_file():
+        return []
+    try:
+        reqs = read_module_requirements(base)
+    except ValueError as exc:
+        raise ValueError(f"Module '{module}': {exc}") from exc
+    root = modules_dir.parent
+    workspace: set[str] = set()
+    if (root / "pyproject.toml").is_file():
         try:
-            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError):
-            return []
-        project = data.get("project")
-        if not isinstance(project, dict):
-            return []
-        raw = project.get("dependencies", [])
-        if not isinstance(raw, list):
-            return []
-        reqs = [str(item) for item in raw if isinstance(item, str) and str(item).strip()]
-        # Workspace siblings are provided by the platform (issue #253).
-        workspace = {
-            "erp-core",
-            "erp-api",
-            "erp-worker",
-            "erp-mcp",
-            "erp-remote-sdk",
-            "erp-bench",
-            "erp-cli",
-            "justerp",
-        }
-        filtered: list[str] = []
-        for req in reqs:
-            name = (
-                req.strip()
-                .split(";")[0]
-                .strip()
-                .split()[0]
-                .split("[")[0]
-                .strip()
-                .lower()
-                .replace("_", "-")
-            )
-            if name in workspace or name.startswith("justerp-module-") or name == "justerp":
-                continue
-            # erp-* workspace packages are platform-provided.
-            if name.startswith("erp-"):
-                continue
-            filtered.append(req)
-        return filtered
-    return []
-
-
-def missing_python_packages(requirements: list[str]) -> list[str]:
-    """Requirements whose distribution is not installed (needs ``pip install``).
-
-    Checks ``importlib.metadata.version`` (distribution installed), not imports:
-    ``python-barcode`` provides ``barcode``, so import-name guessing would miss.
-    Returns the requirement strings that are missing.
-    """
-    from packaging.requirements import Requirement
-
-    missing: list[str] = []
-    for raw in requirements:
-        try:
-            req = Requirement(raw)
+            workspace = workspace_python_names(root)
         except Exception:
-            continue
+            workspace = set()
+    return [req for req in reqs if not _platform_provided(req.name, workspace)]
+
+
+def missing_python_packages(requirements: list[Requirement]) -> list[Requirement]:
+    """Requirements whose distribution is missing or violates its specifier.
+
+    Checks the installed distribution (``python-barcode`` provides
+    ``barcode``, so import-name guessing would miss) and the version
+    specifier — presence alone is not enough.
+    """
+    missing: list[Requirement] = []
+    for req in requirements:
         try:
-            importlib.metadata.version(req.name)
+            installed = importlib.metadata.version(req.name)
         except importlib.metadata.PackageNotFoundError:
-            missing.append(raw)
+            missing.append(req)
+            continue
+        if req.specifier and not req.specifier.contains(installed, prereleases=True):
+            missing.append(req)
     return missing
 
 
@@ -163,8 +215,8 @@ def _debian_package_installed(package: str) -> bool | None:
     """Whether a Debian package is installed, or ``None`` when dpkg is absent.
 
     Uses ``dpkg-query -W`` (present on Debian/Ubuntu images, absent on macOS
-    dev machines and non-apt runtimes — callers then rely on the
-    ``python_import``/``system_library`` probes instead of refusing).
+    dev machines and non-apt runtimes — callers then rely on the import and
+    shared-library probes instead of refusing).
     """
     dpkg = shutil.which("dpkg-query")
     if dpkg is None:
@@ -184,45 +236,30 @@ def _debian_package_installed(package: str) -> bool | None:
 def missing_system_libraries(
     *,
     debian: tuple[str, ...] = (),
-    python_imports: tuple[str, ...] = (),
     system_libraries: tuple[str, ...] = (),
 ) -> dict[str, list[str]]:
-    """Missing system-level prerequisites for a runtime install (issue #253).
+    """Missing system-level prerequisites for a runtime install.
 
-    Returns ``{"debian": [...], "python_imports": [...], "system_libraries": [...]}``
-    with only the missing entries (empty lists omitted). Debian checks use
-    ``dpkg-query`` when available; ``python_import`` uses ``find_spec``
-    (e.g. ``weasyprint`` fails without Pango); ``system_library`` uses
-    ``ctypes.util.find_library`` (e.g. ``pango-1.0``).
+    Returns ``{"debian": [...], "system_libraries": [...]}`` with only the
+    missing entries (empty lists omitted). Debian checks use ``dpkg-query``
+    when available; ``system_libraries`` uses ``ctypes.util.find_library``.
+    Python imports are deliberately NOT checked here: they are installable,
+    so they are a post-install verification (see :func:`verify_python_imports`),
+    not a precondition — otherwise no runtime install with Python
+    requirements could ever proceed.
     """
+    from erp_core.modules.sysdeps import system_library_available
+
     missing_debian: list[str] = []
     for package in debian:
-        installed = _debian_package_installed(package)
-        if installed is False:
+        if _debian_package_installed(package) is False:
             missing_debian.append(package)
-        # ``None`` (no dpkg): cannot verify — the python_import probe below
+        # ``None`` (no dpkg): cannot verify — the shared-library probe below
         # is the actionable signal on non-apt hosts.
-    missing_imports: list[str] = []
-    for name in python_imports:
-        try:
-            found = importlib.util.find_spec(name) is not None
-        except Exception:
-            found = False
-        if not found:
-            missing_imports.append(name)
-    missing_libs: list[str] = []
-    for name in system_libraries:
-        try:
-            found_lib = ctypes.util.find_library(name) is not None
-        except Exception:
-            found_lib = False
-        if not found_lib:
-            missing_libs.append(name)
+    missing_libs = [name for name in system_libraries if not system_library_available(name)]
     result: dict[str, list[str]] = {}
     if missing_debian:
         result["debian"] = missing_debian
-    if missing_imports:
-        result["python_imports"] = missing_imports
     if missing_libs:
         result["system_libraries"] = missing_libs
     return result
@@ -232,31 +269,21 @@ def validate_runtime_install(
     *,
     module: str,
     debian: tuple[str, ...] = (),
-    python_imports: tuple[str, ...] = (),
     system_libraries: tuple[str, ...] = (),
 ) -> None:
-    """Refuse a runtime install when system libraries are missing (issue #253).
+    """Refuse a runtime install when system libraries are missing.
 
     Raises :class:`ValueError` with a precise, actionable message naming the
-    missing Debian packages / imports / libraries and explaining that system
+    missing Debian packages / shared libraries and explaining that system
     libraries need a rebuild (``erp build`` with the module included).
-    Python-only gaps are installable and do not raise here — the job installs
-    them into ``module_lib_dir``; this validates only what runtime cannot do.
+    Python-only gaps are installable and do not raise here.
     """
-    # Deferred import: erp_core.platform.modules owns the job error type, and
-    # importing it here would cycle at module load.
-    missing = missing_system_libraries(
-        debian=debian, python_imports=python_imports, system_libraries=system_libraries
-    )
+    missing = missing_system_libraries(debian=debian, system_libraries=system_libraries)
     if not missing:
         return
     parts: list[str] = []
     if "debian" in missing:
         parts.append(f"Debian packages: {', '.join(missing['debian'])}")
-    if "python_imports" in missing:
-        parts.append(
-            f"Python packages needing system libraries: {', '.join(missing['python_imports'])}"
-        )
     if "system_libraries" in missing:
         parts.append(f"shared libraries: {', '.join(missing['system_libraries'])}")
     detail = "; ".join(parts)
@@ -268,29 +295,188 @@ def validate_runtime_install(
     )
 
 
-def install_python_requirements(module: str, requirements: list[str]) -> list[str]:
-    """Pip-install missing Python requirements into ``module_lib_dir`` (issue #253).
+def verify_python_imports(module: str, names: tuple[str, ...]) -> None:
+    """Fail when a declared Python import still does not import after install.
 
-    Returns the installed requirement strings (empty when nothing was missing).
-    Each module gets its own ``<store>/<module>/lib`` so runtime installs never
-    change the shared platform environment; API/worker processes add the store
-    to ``sys.path`` at the next rolling reload (see
-    :func:`ensure_module_store_on_sys_path`). Raises :class:`RuntimeError` with
-    the pip output when installation fails.
+    Runs a real import (``find_spec`` is not enough: bindings raise at
+    import when their system library is missing). Raises :class:`ValueError`
+    naming the import and pointing at the system-library rebuild.
     """
+    for name in names:
+        if not python_import_available(name):
+            raise ValueError(
+                f"module {module!r} installed its Python requirements but import "
+                f"{name!r} still fails (it likely needs a system library): rebuild "
+                "the backend image with the module included (`erp build` installs "
+                "system libraries for selected modules only) and roll out the "
+                "new image."
+            )
+
+
+def installer_env() -> dict[str, str]:
+    """Scrubbed environment for the child ``uv pip install`` process.
+
+    Starts from ``os.environ`` and drops owner secrets and database
+    credentials (``DATABASE_URL``, tokens, passwords, signing keys). Index
+    configuration (``UV_*``/``PIP_*``) and locale/PATH are kept so private
+    indexes keep working. Combined with ``--only-binary=:all:`` (no sdist
+    build scripts ever execute), installer code can neither see nor exfiltrate
+    platform secrets.
+    """
+    sensitive = (
+        "DATABASE_URL",
+        "ENGINE_DATABASE_URL",
+        "WORKER_DATABASE_URL",
+        "WORKER_ENGINE_DATABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "S3_SECRET_KEY",
+        "S3_ACCESS_KEY",
+        "SECRET",
+        "PASSWORD",
+        "TOKEN",
+        "PRIVATE",
+        "CREDENTIAL",
+        "SIGNING",
+        "AUTH",
+        "JWT",
+    )
+    env = dict(os.environ)
+    for key in list(env):
+        upper = key.upper()
+        if any(token in upper for token in sensitive):
+            del env[key]
+    return env
+
+
+def _installed_version(dist: str) -> str | None:
+    """Installed version of ``dist``, or ``None`` when absent."""
+    try:
+        return importlib.metadata.version(dist)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
+def install_python_requirements(
+    module: str,
+    requirements: list[Requirement],
+    *,
+    lock: Mapping[str, LockPackage],
+    python: str | None = None,
+    uv_bin: str | None = None,
+    find_links: tuple[str, ...] = (),
+    no_index: bool = False,
+) -> list[str]:
+    """Install missing Python requirements into ``module_lib_dir``.
+
+    Resolves the full locked closure of ``requirements`` (minus
+    distributions already installed at the locked version, which the
+    platform provides), then installs the remainder with ``uv pip install
+    --target <lib> --python <venv> --only-binary=:all: --no-deps
+    --require-hashes`` and a scrubbed environment. Verifies every
+    installed distribution's ``dist-info`` afterwards.
+
+    :param lock: Registry packages from the platform ``uv.lock``
+        (see :func:`erp_core.modules.pydeps.parse_uv_lock`).
+    :raises RuntimeError: uv is unavailable, the environment drifted from
+        the lock, resolution fails, or verification fails.
+    :returns: Canonical names of the installed distributions.
+    """
+    target = module_lib_dir(module)
+    if not requirements:
+        return []
+    # Satisfied requirements never touch the lock or the network: the
+    # platform already provides them. Only missing or specifier-violating
+    # distributions resolve against the lock below.
     pending = missing_python_packages(requirements)
     if not pending:
         return []
-    target = module_lib_dir(module)
-    target.mkdir(parents=True, exist_ok=True)
-    cmd = [sys.executable, "-m", "pip", "install", "--target", str(target), *pending]
+    specifiers = {str(canonicalize_name(r.name)): r.specifier for r in pending}
+    roots = [str(canonicalize_name(r.name)) for r in pending]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f"cannot install Python requirements for {module!r}: {exc}") from exc
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "pip failed")[:2000]
+        closure = resolve_closure(roots, lock, where=f"Module '{module}'", specifiers=specifiers)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    to_install: dict[str, LockPackage] = {}
+    for canonical, entry in closure.items():
+        installed = _installed_version(entry.name)
+        if installed is None:
+            to_install[canonical] = entry
+        elif installed != entry.version:
+            raise RuntimeError(
+                f"module {module!r} needs {canonical}=={entry.version} but the "
+                f"environment provides {installed}: rebuild the backend image "
+                "(or re-sync the dev virtualenv) so it matches the platform lock"
+            )
+    if not to_install:
+        return []
+    uv = uv_bin or shutil.which("uv")
+    if uv is None:
         raise RuntimeError(
-            f"cannot install Python requirements for {module!r} ({', '.join(pending)}): {detail}"
+            f"cannot install Python requirements for {module!r}: the 'uv' binary "
+            "is not available in this environment"
         )
-    return pending
+    target.mkdir(parents=True, exist_ok=True)
+    req_file = target / "requirements.txt"
+    req_file.write_text(render_requirements_txt(to_install), encoding="utf-8")
+    cmd = [
+        uv,
+        "pip",
+        "install",
+        "--python",
+        python or sys.executable,
+        "--target",
+        str(target),
+        "--only-binary=:all:",
+        "--no-deps",
+        "--require-hashes",
+        "-r",
+        str(req_file),
+    ]
+    for link in find_links:
+        cmd.extend(["--find-links", link])
+    if no_index:
+        cmd.append("--no-index")
+    try:
+        proc = subprocess.run(
+            cmd, capture_output=True, text=True, timeout=600, env=installer_env()
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise RuntimeError(
+            f"cannot install Python requirements for {module!r}: {exc}"
+        ) from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "uv pip install failed")[:2000]
+        raise RuntimeError(
+            f"cannot install Python requirements for {module!r}: {detail}"
+        )
+    _verify_target(target, to_install, module=module)
+    return sorted(to_install)
+
+
+def _verify_target(
+    target: Path, installed: Mapping[str, LockPackage], *, module: str
+) -> None:
+    """Check every installed distribution's ``dist-info`` in ``target``."""
+    for canonical, entry in installed.items():
+        found = False
+        for dist_info in target.glob("*.dist-info"):
+            try:
+                text = (dist_info / "METADATA").read_text(encoding="utf-8")
+            except OSError:
+                continue
+            name = version = ""
+            for line in text.splitlines():
+                if line.startswith("Name: "):
+                    name = line[len("Name: ") :].strip()
+                elif line.startswith("Version: "):
+                    version = line[len("Version: ") :].strip()
+                if name and version:
+                    break
+            if canonicalize_name(name) == canonical and version == entry.version:
+                found = True
+                break
+        if not found:
+            raise RuntimeError(
+                f"module {module!r}: {canonical}=={entry.version} was not verified "
+                f"in {target} after install"
+            )
