@@ -1518,6 +1518,7 @@ version = "0.1.0"
 source = { editable = "modules/printing" }
 dependencies = [
     { name = "jinja2" },
+    { name = "markupsafe" },
     { name = "python-barcode" },
     { name = "segno" },
     { name = "weasyprint" },
@@ -1531,6 +1532,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "jinja2", specifier = ">=3.1" },
+    { name = "markupsafe", specifier = ">=2.1" },
     { name = "python-barcode", specifier = ">=0.15" },
     { name = "segno", specifier = ">=1.6" },
     { name = "weasyprint", specifier = ">=62" },

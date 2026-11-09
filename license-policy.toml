@@ -55,7 +55,7 @@ ignore_packages = [
 [[exceptions]]
 package = "pillow"
 license = "MIT-CMU"
-reason = "Permissive (OSI-approved, MIT-like) imaging library pulled in via weasyprint (printing module, issue #253); not shipped as code, only used at PDF render time."
+reason = "Permissive (OSI-approved, MIT-like) imaging library pulled in via weasyprint (printing module); installed in the backend image, never shipped as standalone code."
 
 [[exceptions]]
 package = "caniuse-lite"

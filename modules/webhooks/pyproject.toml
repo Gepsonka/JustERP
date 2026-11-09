@@ -3,10 +3,10 @@ name = "justerp-module-webhooks"
 version = "0.1.0"
 description = "JustERP webhooks module: signed outbound deliveries with an SSRF guard"
 requires-python = ">=3.12"
-# No runtime dependencies: a module backend always runs inside the
-# platform virtualenv (installed after `uv sync --package erp-api`, which
-# provides erp-core and fastapi), and `uv pip install <module path>`
-# during image builds cannot resolve workspace packages from an index.
+# No third-party runtime dependencies of its own: `cryptography` (Fernet)
+# is used by the kernel itself (erp_core.auth, erp_core.frontend), so the
+# platform always provides it (ARCHITECTURE.md §9.11). A library only this
+# module imports would be declared in `dependencies` so `erp build` pins it.
 dependencies = []
 
 [project.entry-points."erp.modules"]

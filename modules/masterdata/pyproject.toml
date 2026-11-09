@@ -3,10 +3,10 @@ name = "justerp-module-masterdata"
 version = "0.1.0"
 description = "JustERP master data module: currencies, exchange rates, units of measure, countries"
 requires-python = ">=3.12"
-# No runtime dependencies: a module backend always runs inside the
-# platform virtualenv (installed after `uv sync --package erp-api`, which
-# provides erp-core and fastapi), and `uv pip install <module path>`
-# during image builds cannot resolve workspace packages from an index.
+# No third-party runtime dependencies: every import here is the standard
+# library or comes from the platform (erp-core and friends are always
+# installed). A library only this module imports must be declared in
+# `dependencies` below so `erp build` pins it (ARCHITECTURE.md §9.11).
 dependencies = []
 
 [project.entry-points."erp.modules"]
