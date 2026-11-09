@@ -7,7 +7,7 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
-import { stubShellBoot, stubThemeMode } from "./fixtures.js";
+import { stubSharesGranted, stubShellBoot, stubThemeMode } from "./fixtures.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -214,8 +214,11 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
   // Cross-cutting shell endpoints probed on boot plus the share probe
-  // behind the form's More menu (issue #306).
+  // behind the form's More menu (issue #306). Granted with zero shares
+  // (not denied): a 403 fetch logs "Failed to load resource" in Chromium
+  // and this spec asserts zero console errors.
   await stubShellBoot(page);
+  await stubSharesGranted(page);
   await stubThemeMode(page);
 }
 

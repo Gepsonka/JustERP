@@ -68,6 +68,26 @@ export async function stubSharesDenied(page: Page): Promise<void> {
 }
 
 /**
+ * Stub the document-share probe (`GET /api/v1/shares`, issue #92 slice 2)
+ * as granted with zero shares. Unlike `stubSharesDenied` this answers 200,
+ * so specs that assert zero console errors stay quiet — a 403 fetch logs
+ * "Failed to load resource" in Chromium even though the app handles it
+ * by hiding the Share entry.
+ */
+export async function stubSharesGranted(page: Page): Promise<void> {
+  await page.route("**/api/v1/shares**", async (route: Route) => {
+    if (route.request().method() === "GET") {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify([]),
+      });
+      return;
+    }
+    await route.fallback();
+  });
+}
+/**
  * Stub the tenant-theme fetch (`GET /api/v1/meta/theme`, issue #109) with
  * the built-in theme (empty CSS, no brand). Without this an unmocked
  * request falls through to a real server, 401s on the fake token and
