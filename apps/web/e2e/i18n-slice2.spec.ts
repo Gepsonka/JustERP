@@ -12,6 +12,7 @@
  */
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubTenantThemeAbsent } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -92,6 +93,8 @@ async function installBackend(page: Page, { language }: SliceBackend): Promise<v
     }),
   );
   await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
   // Family 1 (access): roles list for the roles page, matrix cells for
   // the German spot check.
   await page.route("**/api/v1/access/roles", async (route) =>
@@ -207,7 +210,9 @@ async function gotoLogin(page: Page, language: string): Promise<void> {
   await page.addInitScript((cached) => {
     window.localStorage.setItem("justerp-language", cached);
   }, language);
-  await page.goto("/login");
+  // Land on the stubbed profile page (issue #306): the default landing
+  // has no hermetic backend here and would 401 the fake token.
+  await page.goto("/login?next=%2Fapp%2Fprofile");
 }
 
 async function signIn(page: Page): Promise<void> {

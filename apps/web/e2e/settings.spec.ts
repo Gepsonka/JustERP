@@ -1,6 +1,15 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { settingsFormView, settingsMeta, settingsRecord } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubSharesDenied,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+  stubThemeMode,
+} from "./fixtures.js";
 
 const ENTITY = "test.Settings";
 const SETTINGS_PATH = `/app/settings/${ENTITY}`;
@@ -93,6 +102,16 @@ async function installBackend(page: Page, state: SettingsState): Promise<void> {
   // The Activity panel mounts on the settings form too; feed it the
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints probed on boot (issue #306). The
+  // settings form also probes the share right (via its document id),
+  // so deny it here like the record specs do.
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubThemeMode(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+  await stubSharesDenied(page);
 }
 
 async function signIn(page: Page): Promise<void> {

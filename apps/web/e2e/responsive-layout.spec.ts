@@ -1,6 +1,15 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubSharesDenied,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+  stubThemeMode,
+} from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -72,6 +81,9 @@ async function installBackend(page: Page): Promise<void> {
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerFormView);
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
+    // Kanban/calendar views are not part of this backend: 404 so the view
+    // hook falls back instead of parsing entity metadata as a view.
+    if (url.pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
   await page.route("**/api/v1/resource/**", async (route) => {
@@ -86,6 +98,16 @@ async function installBackend(page: Page): Promise<void> {
   });
   // The panel feeds on the documented empty shapes, not document lists.
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints probed on boot (issue #306): stub them
+  // so no request falls through to a real server and 401s the fake token.
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubThemeMode(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+  // Record forms probe the share right for the More menu; none granted here.
+  await stubSharesDenied(page);
 }
 
 async function signIn(page: Page): Promise<void> {
@@ -101,6 +123,10 @@ async function signIn(page: Page): Promise<void> {
 
 /** No page-level horizontal overflow at the given viewport. */
 async function expectNoHorizontalOverflow(page: Page): Promise<void> {
+  // Wait for the translated chrome (cf84301): a raw message key (e.g. the
+  // mobile tab's `shell.nav.mobile_me`) is far wider than its translation
+  // and would fail the overflow check on a slow first paint.
+  await expect(page.locator("body")).not.toContainText("shell.nav.");
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - window.innerWidth,
   );

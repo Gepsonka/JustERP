@@ -11,6 +11,7 @@
  */
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { stubFeatureVerdicts } from "./fixtures.js";
+import { stubFrontendModulesEmpty, stubTenantThemeAbsent } from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -92,6 +93,8 @@ async function installBackend(page: Page, { language, themeMode = "light" }: Lan
     }),
   );
   await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
 }
 
 function profile(language: string, patch: Record<string, unknown> = {}): Record<string, unknown> {
@@ -114,7 +117,10 @@ async function gotoLogin(page: Page, language: string): Promise<void> {
   await page.addInitScript((cached) => {
     window.localStorage.setItem("justerp-language", cached);
   }, language);
-  await page.goto("/login");
+  // Land on the stubbed profile page after sign-in (issue #306): the
+  // default landing (`/app/core.Company`) has no hermetic backend here
+  // and would fall through to a real server and 401 the fake token.
+  await page.goto("/login?next=%2Fapp%2Fprofile");
 }
 
 async function signIn(page: Page, submitName?: string | RegExp): Promise<void> {

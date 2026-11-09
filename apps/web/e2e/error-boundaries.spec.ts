@@ -9,6 +9,15 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubSharesDenied,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+  stubThemeMode,
+} from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -72,6 +81,7 @@ async function installFormBackend(page: Page): Promise<void> {
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerFormView);
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
+    if (url.pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
   await page.route("**/api/v1/resource/**", async (route) =>
@@ -103,6 +113,19 @@ async function installFormBackend(page: Page): Promise<void> {
     });
   });
   await stubEmptyActivity(page);
+  await stubShellBoot(page);
+}
+
+async function stubShellBoot(page: Page): Promise<void> {
+  // Cross-cutting endpoints probed on boot (issue #306): without these
+  // the requests fall through to a real server and 401 the fake token.
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubThemeMode(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+  await stubSharesDenied(page);
 }
 
 async function runMalformedTimeline(page: Page, width: number): Promise<void> {
@@ -206,6 +229,7 @@ async function runFailedChunk(page: Page, width: number): Promise<void> {
     }
     if (url.pathname.endsWith("/views/form")) return json(route, 200, customerListView);
     if (url.pathname.endsWith("/views/list")) return json(route, 200, customerListView);
+    if (url.pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, customerMeta);
   });
   const groups: HomeGroups[] = [
@@ -223,6 +247,7 @@ async function runFailedChunk(page: Page, width: number): Promise<void> {
     return json(route, 200, { items: [], next_cursor: null });
   });
   await stubEmptyActivity(page);
+  await stubShellBoot(page);
 
   await signIn(page);
   // `?throwChunk` is honoured in dev builds only: the lazy chart import

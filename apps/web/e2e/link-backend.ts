@@ -1,5 +1,14 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubSharesDenied,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+  stubThemeMode,
+} from "./fixtures.js";
 
 const SUPABASE_USER = {
   id: "user-1",
@@ -105,6 +114,9 @@ export async function installBackend(page: Page): Promise<void> {
     }
     if (pathname.endsWith("/views/form")) return json(route, 200, FORM_VIEW);
     if (pathname.endsWith("/views/list")) return json(route, 200, LIST_VIEW);
+    // Kanban/calendar views are not part of this backend: 404 so the
+    // view hook falls back instead of parsing entity metadata as a view.
+    if (pathname.includes("/views/")) return json(route, 404, { title: "not found" });
     return json(route, 200, META);
   });
   // Collection + search + document routes use pathname predicates: a plain
@@ -173,6 +185,18 @@ export async function installBackend(page: Page): Promise<void> {
   // timeline, so answer the documented empty shapes instead of falling
   // through to a real server.
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints the form probes on boot: without these
+  // the requests fall through to a real server, 401 on the fake token
+  // and bounce back to `/login` (issue #306).
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubThemeMode(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+  // The form probes the share right for the More menu; this backend
+  // grants none, so the Share entry stays hidden.
+  await stubSharesDenied(page);
 }
 
 export async function signIn(page: Page): Promise<void> {
@@ -181,4 +205,7 @@ export async function signIn(page: Page): Promise<void> {
   await page.getByLabel(/password/i).fill("secret");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Customer" })).toBeVisible();
+  // Wait for the sign-in to finish: a navigation right after the click would abort the
+  // request, the session would never be stored and the app would bounce back to /login.
+  await page.waitForURL(/\/app\//);
 }

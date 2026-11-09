@@ -777,7 +777,7 @@ function FormBody({
             >
               <CustomizeButton entity={entity} entityLabel={meta.label} />
             </ErrorBoundary>
-            <RecordActionsMenu entity={entity} documentId={documentId} />
+            <RecordActionsMenu entity={entity} documentId={settingsMode ? null : documentId} />
             <Button
               type="button"
               variant="ghost"
@@ -1313,8 +1313,10 @@ async function searchTarget(
  * Records the caller cannot read resolve to `null` (raw id stays visible)
  * instead of failing the form. Entries carry the same 60-second TTL as the
  * widget cache so a mounted form picks up renames and tenant switches.
+ * Exported for the abort regression test: an aborted lookup must never
+ * poison the cache.
  */
-async function loadLinkLabel(
+export async function loadLinkLabel(
   target: string,
   metaCache: Map<string, EntityMeta>,
   labelCache: Map<string, { label: string | null; at: number }>,
@@ -1331,9 +1333,16 @@ async function loadLinkLabel(
     const targetMeta = await cachedTargetMeta(metaCache, target, signal);
     const doc = await getApi().getDocument(target, id, { signal });
     const title = recordTitle(targetMeta, doc) ?? id;
+    // An aborted lookup must never poison the cache (StrictMode's
+    // simulated unmount aborts the first load; the retry hits the cache
+    // and would otherwise resolve the poisoned null forever).
+    if (signal.aborted) return null;
     labelCache.set(id, { label: title, at: now });
     return title;
   } catch {
+    // Aborts stay uncached so the retry refetches; only a genuine
+    // unreadable record (403/404) caches null and keeps the raw id.
+    if (signal.aborted) return null;
     labelCache.set(id, { label: null, at: now });
     return null;
   }

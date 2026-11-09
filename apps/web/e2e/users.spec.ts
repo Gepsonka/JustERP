@@ -1,4 +1,11 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+} from "./fixtures.js";
 
 /** Hermetic user-management flows (issue 215): admin directory, invite, profile, accept. */
 
@@ -179,6 +186,14 @@ async function installBackend(
   await page.route("**/api/v1/invitations/accept", async (route) =>
     json(route, 200, { tenant_id: "tenant-1" }),
   );
+  // Cross-cutting shell endpoints probed on boot (issue #306): without
+  // these the requests fall through to a real server and 401 the token.
+  // Theme mode already has a specific stub above; the rest are absent here.
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
 }
 
 async function signIn(page: Page): Promise<void> {
@@ -189,6 +204,7 @@ async function signIn(page: Page): Promise<void> {
   // The sign-in navigates away from /login once the session syncs;
   // later gotos must wait for it or they race RequireAuth back to /login.
   await expect(page).not.toHaveURL(/\/login/, { timeout: 10000 });
+  await page.waitForURL(/\/app\//);
 }
 
 async function runAdminFlow(page: Page, width: number, scheme: "light" | "dark") {

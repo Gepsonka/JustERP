@@ -6,6 +6,15 @@ import {
   customerRecords,
 } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
+import {
+  stubFeatureVerdicts,
+  stubFrontendModulesEmpty,
+  stubLanguagesEnglish,
+  stubSharesDenied,
+  stubStringsEmpty,
+  stubTenantThemeAbsent,
+  stubThemeMode,
+} from "./fixtures.js";
 
 const ENTITY = "test.Customer";
 const SUPABASE_USER = {
@@ -45,6 +54,11 @@ function json(
 
 /** Fully mocked backend: Supabase Auth + compiled metadata + resource API. */
 async function installBackend(page: Page, state: FakeState): Promise<void> {
+  // No Supabase stack in CI: stub the realtime channel so the client
+  // never attempts a real connection.
+  await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
+    ws.close();
+  });
   await page.route("**/auth/v1/token**", async (route) => {
     const posted = route.request().postDataJSON() as { password?: string } | null;
     if (posted?.password === "secret") {
@@ -73,10 +87,20 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
 
   await page.route("**/api/v1/meta/**", async (route) => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/meta/navigation")) {
+      return json(route, 200, {
+        navigation: [{ section: "Entities", label: "Customer", path: "/app/test.Customer" }],
+      });
+    }
     const match = url.pathname.match(/\/api\/v1\/meta\/(.+?)(?:\/views\/(.+))?$/);
     const viewType = match?.[2] ?? null;
     if (viewType === null) {
       return json(route, 200, customerMeta, { ETag: '"1:abc"' });
+    }
+    // Kanban/calendar views are not part of this backend: 404 so the view
+    // hook falls back instead of parsing the wrong view shape.
+    if (viewType !== "form" && viewType !== "list") {
+      return json(route, 404, { title: "not found" });
     }
     const view = viewType === "form" ? customerFormView : customerListView;
     if (view === undefined) return json(route, 404, { title: "not found" });
@@ -172,6 +196,15 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
   // The Activity panel mounts on every record form; feed it the
   // documented empty shapes (later registrations win over the catch-all).
   await stubEmptyActivity(page);
+  // Cross-cutting shell endpoints probed on boot (issue #306).
+  await stubFeatureVerdicts(page);
+  await stubFrontendModulesEmpty(page);
+  await stubTenantThemeAbsent(page);
+  await stubThemeMode(page);
+  await stubLanguagesEnglish(page);
+  await stubStringsEmpty(page);
+  // Record forms probe the share right for the More menu; none granted here.
+  await stubSharesDenied(page);
 }
 
 function freshState(): FakeState {
@@ -187,6 +220,11 @@ async function signIn(page: Page, password: string): Promise<void> {
   await page.getByLabel(/email/i).fill("test@example.com");
   await page.getByLabel(/password/i).fill(password);
   await page.getByRole("button", { name: "Sign in" }).click();
+  if (password === "secret") {
+    // Wait for the sign-in to finish: a navigation right after the click would abort the
+    // request, the session would never be stored and the app would bounce back to /login.
+    await page.waitForURL(/\/app\//);
+  }
 }
 
 test.describe("customer CRUD from metadata", () => {
