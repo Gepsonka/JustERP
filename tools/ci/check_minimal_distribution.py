@@ -178,7 +178,90 @@ def _module_facts(module_yaml: Path) -> dict[str, object]:
         if ref_path is not None and ref_path.group(1).startswith("/api/"):
             nav_refs.append(ref_path.group(1))
     facts["nav_refs"] = nav_refs
+    facts["python_deps"] = _pyproject_deps(module_yaml.parent)
+    facts["debian"] = _module_debian(module_yaml)
     return facts
+
+
+def _pyproject_deps(module_dir: Path) -> list[str]:
+    """Third-party distribution names from a module's pyproject (stdlib skim)."""
+    for candidate in (module_dir / "pyproject.toml", module_dir / "backend" / "pyproject.toml"):
+        if not candidate.is_file():
+            continue
+        try:
+            import tomllib as _tomllib
+
+            project = _tomllib.loads(candidate.read_text(encoding="utf-8")).get("project", {})
+        except (OSError, ValueError):
+            return []
+        if not isinstance(project, dict):
+            return []
+        raw = project.get("dependencies", [])
+        if not isinstance(raw, list):
+            return []
+        names: list[str] = []
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            base = item.strip().split(";")[0].strip().split()[0].split("[")[0]
+            match = re.match(r"^[A-Za-z0-9_.-]+", base)
+            if match:
+                names.append(match.group(0).lower().replace("_", "-").replace(".", "-"))
+        return sorted(set(names))
+    return []
+
+
+def _module_debian(module_yaml: Path) -> list[str]:
+    """Debian packages from ``system_dependencies: {debian: [...]}`` (stdlib skim)."""
+    try:
+        text = module_yaml.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    match = re.search(r"^system_dependencies:\s*$", text, re.MULTILINE)
+    if match is None:
+        inline = re.search(r"^system_dependencies:\s*\{[^}]*debian:\s*\[(.*?)\]", text, re.MULTILINE)
+        if inline is None:
+            return []
+        return sorted(
+            {
+                item.strip().strip("'\"")
+                for item in inline.group(1).split(",")
+                if item.strip().strip("'\"")
+            }
+        )
+    names: list[str] = []
+    base_indent = len(match.group(0)) - len(match.group(0).lstrip())
+    in_debian = False
+    debian_indent = 0
+    for line in text[match.end() :].splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        if indent <= base_indent and not stripped.startswith("-"):
+            if in_debian:
+                break
+            if re.match(r"[a-z_]+:", stripped):
+                continue
+            break
+        if re.match(r"debian:\s*(\[.*\])?\s*$", stripped):
+            flow = re.search(r"\[(.*?)\]", stripped)
+            if flow is not None:
+                names.extend(
+                    item.strip().strip("'\"")
+                    for item in flow.group(1).split(",")
+                    if item.strip().strip("'\"")
+                )
+                break
+            in_debian, debian_indent = True, indent
+            continue
+        if in_debian:
+            if indent <= debian_indent:
+                break
+            item = re.match(r"-\s*(\S+)\s*$", stripped)
+            if item is not None:
+                names.append(item.group(1))
+    return sorted(set(names))
 
 
 def _module_has_routers(module_dir: Path) -> bool:
@@ -244,6 +327,18 @@ def _module_trace_patterns(
         patterns.append(
             ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
         )
+    python_deps = facts.get("python_deps")
+    if isinstance(python_deps, list):
+        for dep in sorted({str(item) for item in python_deps if isinstance(item, str)}):
+            patterns.append(
+                ("python dependency", re.compile(rf"(?i)\b{re.escape(dep)}\b"))
+            )
+    debian = facts.get("debian")
+    if isinstance(debian, list):
+        for package in sorted({str(item) for item in debian if isinstance(item, str)}):
+            patterns.append(
+                ("system package", re.compile(re.escape(package) + r"(?![\w.+-])"))
+            )
     entities = facts.get("entities")
     if isinstance(entities, list):
         for entity in sorted({str(item) for item in entities if isinstance(item, str)}):
@@ -512,31 +607,20 @@ def check_build(
                 "backend requirements mention openpyxl: the XLSX dependency is"
                 " module-level (issue #223) and must not ship in a minimal build"
             )
-        # Issue #253: kernel-only images carry no module libraries (jinja2/WeasyPrint)
-        # and no system packages: third-party pins and apt installs are selected-only.
-        for label, text in (
-            ("backend third-party requirements", thirdparty_text),
-            ("Dockerfile.backend", backend_text),
-        ):
-            for pattern, hint in (
-                (r"(?i)jinja2", "jinja2 is a printing-module library (issue #253)"),
-                (r"(?i)weasyprint", "WeasyPrint is a printing-module library (issue #253)"),
-                (r"(?i)segno|python-barcode", "barcode helpers are printing-module libraries"),
-                (r"(?i)openpyxl", "openpyxl is module-level (issue #223)"),
-                (r"(?i)sqlglot", "sqlglot is module-level (reporting)"),
-            ):
-                if re.search(pattern, text):
-                    failures.append(f"{label} mentions {hint} in a minimal build")
-                    break
-        if re.search(r"(?i)libpango|apt-get install", backend_text):
+        # Kernel-only images carry no module libraries and no system
+        # packages: third-party pins and apt installs are selected-only.
+        # Per-module leak dimensions come from the generic repo-derived
+        # loop below (`python dependency` / `system package` trace
+        # patterns); the two checks here are distribution-level invariants.
+        if re.search(r"(?i)apt-get install", backend_text):
             failures.append(
                 "Dockerfile.backend installs system libraries in a minimal build:"
-                " system packages ship for selected modules only (issue #253)"
+                " system packages ship for selected modules only"
             )
         if thirdparty_text.strip():
             failures.append(
                 "backend third-party requirements are non-empty in a minimal build:"
-                " kernel-only images carry no module libraries (issue #253)"
+                " kernel-only images carry no module libraries"
             )
     elif req_text:
         for forbidden in forbidden_mods:

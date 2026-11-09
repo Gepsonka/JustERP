@@ -195,13 +195,25 @@ def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
 
 
 def test_jinja_in_minimal_thirdparty_is_reported(tmp_path: Path) -> None:
-    """jinja2/WeasyPrint are printing-module libraries (issue #253)."""
+    """A printing-module library in a minimal build names the module and dimension."""
     build = _clean_build(tmp_path)
     (build / "backend-thirdparty-requirements.txt").write_text(
         "jinja2==3.1.6\n    --hash=sha256:aaa\n", encoding="utf-8"
     )
     failures = check.check_build(build)
-    assert any("jinja2" in failure for failure in failures)
+    assert any(
+        "jinja2" in failure and "python dependency" in failure for failure in failures
+    )
+
+
+def test_nonempty_thirdparty_in_minimal_is_reported(tmp_path: Path) -> None:
+    """Any third-party content at all fails a minimal build, even unknown libs."""
+    build = _clean_build(tmp_path)
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "someotherlib==1.0\n    --hash=sha256:aaa\n", encoding="utf-8"
+    )
+    failures = check.check_build(build)
+    assert any("non-empty" in failure for failure in failures)
 
 
 def test_apt_install_in_minimal_is_reported(tmp_path: Path) -> None:
