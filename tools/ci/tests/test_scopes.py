@@ -36,7 +36,12 @@ def test_glob_matching() -> None:
 
 
 def test_leaf_change_runs_only_that_scope() -> None:
-    assert run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py") == {"erp-remote-sdk"}
+    # Python sources also run the licenses job: it hosts the
+    # platform-dependency gate, which must see every first-party change.
+    assert run("packages/erp-remote-sdk/src/erp_remote_sdk/security.py") == {
+        "erp-remote-sdk",
+        "licenses",
+    }
     # API changes also run the db job (it runs pytest -m db for the API),
     # the bench scope (its unit tests import erp_api), the api-reference
     # scope (its drift test regenerates the OpenAPI reference from the API),
@@ -47,12 +52,18 @@ def test_leaf_change_runs_only_that_scope() -> None:
         "bench",
         "e2e",
         "db",
+        "licenses",
         "openapi-contract",
         "pilot",
     }
     # Worker changes also run the db job (it runs pytest -m db for the worker),
     # which pulls the pilot flows (issue #58).
-    assert run("apps/worker/src/erp_worker/dispatcher.py") == {"worker", "db", "pilot"}
+    assert run("apps/worker/src/erp_worker/dispatcher.py") == {
+        "worker",
+        "db",
+        "licenses",
+        "pilot",
+    }
 
 
 def test_core_change_retests_dependents() -> None:
@@ -97,7 +108,8 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
     # The lockfile feeds every frontend build, the docs build and the license check.
     assert run("pnpm-lock.yaml") == {"docs", "e2e", "engine", "licenses", "pilot", "ui", "web"}
     # Docs plus code: both run (bench, api-reference and openapi-contract
-    # follow the API change).
+    # follow the API change; licenses follows the Python change for the
+    # platform-dependency gate).
     assert run("apps/docs/internal/runbooks/migrations.md", "apps/api/src/erp_api/main.py") == {
         "api",
         "api-reference",
@@ -105,15 +117,17 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "e2e",
         "db",
         "docs",
+        "licenses",
         "openapi-contract",
         "pilot",
     }
 
 
 def test_bench_scope_selection() -> None:
-    # A change inside tools/bench/ runs only the bench scope: nothing
-    # depends on it, and the benchmark run itself is never CI.
-    assert run("tools/bench/src/erp_bench/stats.py") == {"bench"}
+    # A change inside tools/bench/ runs the bench scope plus the licenses
+    # job (platform-dependency gate): nothing depends on it, and the
+    # benchmark run itself is never CI.
+    assert run("tools/bench/src/erp_bench/stats.py") == {"bench", "licenses"}
     assert run("tools/bench/tests/test_stats.py") == {"bench"}
 
 
@@ -225,11 +239,15 @@ def test_business_module_change_skips_platform_scopes() -> None:
     # Issue #177: a business-module change runs only module scopes (its own
     # and those of the modules that depend on it, such as sales) plus db for
     # its migrations, never the platform test scopes. Issue #42 adds the
-    # upgrade suite: module metadata/migrations feed it.
+    # upgrade suite: module metadata/migrations feed it. The licenses job
+    # still runs: it hosts the platform-dependency gate, which must see
+    # module code changes too (a refactor can orphan a platform dependency
+    # without touching a manifest).
     selected = run("modules/crm/backend/src/erp_crm/service.py")
-    assert {"module-crm", "db", "pilot", "upgrade"} <= selected
+    assert {"module-crm", "db", "pilot", "upgrade", "licenses"} <= selected
     assert {scope for scope in selected if not scope.startswith("module-")} == {
         "db",
+        "licenses",
         "pilot",
         "upgrade",
     }

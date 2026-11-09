@@ -240,5 +240,19 @@ deps = ["db", "e2e"]
 
 [scopes.licenses]
 kind = "licenses"
-paths = ["**/pyproject.toml", "uv.lock", "**/package.json", "pnpm-lock.yaml", "license-policy.toml"]
+# Python sources trigger the license job too: the platform-dependency gate
+# (tools/ci/check_platform_deps.py, wired into that job) must run when a
+# refactor moves code between the kernel and a module without touching a
+# manifest — the platform dependency would otherwise go quietly module-only.
+paths = [
+  "**/pyproject.toml",
+  "uv.lock",
+  "**/package.json",
+  "pnpm-lock.yaml",
+  "license-policy.toml",
+  "packages/**/src/**/*.py",
+  "apps/**/src/**/*.py",
+  "tools/**/src/**/*.py",
+  "modules/**/*.py",
+]
 deps = ["license-check"]
