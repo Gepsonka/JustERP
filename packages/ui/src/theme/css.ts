@@ -19,8 +19,16 @@ function block(selector: string, vars: Record<string, string>, colorScheme: Mode
  * the same rule the Python server port applies, so both compile one
  * input to one stylesheet.
  */
-export function themeToCss(theme: ResolvedTheme, { isDefault = theme.id === "justerp" } = {}): string {
-  if (typeof theme.id !== "string" || theme.id.includes("\n") || theme.id.includes("\r") || !ID.test(theme.id))
+export function themeToCss(
+  theme: ResolvedTheme,
+  { isDefault = theme.id === "justerp" } = {},
+): string {
+  if (
+    typeof theme.id !== "string" ||
+    theme.id.includes("\n") ||
+    theme.id.includes("\r") ||
+    !ID.test(theme.id)
+  )
     throw new Error(`theme id "${theme.id}" must be lowercase letters, digits and hyphens`);
   const root = isDefault ? ":root" : `:root[data-brand="${theme.id}"]`;
   const fonts = Object.fromEntries(Object.entries(theme.fonts).map(([k, v]) => [`font-${k}`, v]));

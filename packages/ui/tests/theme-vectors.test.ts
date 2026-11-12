@@ -24,7 +24,12 @@ const vectors = JSON.parse(readFileSync(resolve(here, "../themes/vectors.json"),
     override: ThemeOverride;
     failures: { mode: string; text: string; on: string; min: number }[];
   }[];
-  merge: { id: string; lower: ThemeOverride | null; upper: ThemeOverride | null; expected: ThemeOverride | null }[];
+  merge: {
+    id: string;
+    lower: ThemeOverride | null;
+    upper: ThemeOverride | null;
+    expected: ThemeOverride | null;
+  }[];
   css: { id: string; override: ThemeOverride | null; css: string }[];
   injections: string[];
 };

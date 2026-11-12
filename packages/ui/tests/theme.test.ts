@@ -169,7 +169,7 @@ describe("themeToCss", () => {
       ["#ffffff"],
       { light: 1 },
     ];
-    const pick = <T,>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
+    const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
     const tokens: [string, string][] = [
       ["colors", "primary"],
       ["radius", "radius-md"],

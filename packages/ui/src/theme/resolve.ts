@@ -114,8 +114,7 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
     if (!THEME_KEYS.has(key)) issues.push({ path: key, message: `unknown theme key "${key}"` });
   }
   const rawId = layer["id"];
-  const id =
-    typeof rawId === "string" && full(ID, rawId) ? rawId : base.id;
+  const id = typeof rawId === "string" && full(ID, rawId) ? rawId : base.id;
   if (rawId !== undefined && rawId !== null && id === base.id && rawId !== base.id)
     issues.push({
       path: "id",
@@ -242,7 +241,10 @@ export function resolveTheme(base: ThemeConfig, override?: ThemeOverride): Resol
         path: `fonts.${name}`,
         message: "font stack may only hold names, quotes and commas",
       });
-    else if ((stack.match(/"/g) ?? []).length % 2 !== 0 || (stack.match(/'/g) ?? []).length % 2 !== 0)
+    else if (
+      (stack.match(/"/g) ?? []).length % 2 !== 0 ||
+      (stack.match(/'/g) ?? []).length % 2 !== 0
+    )
       issues.push({
         path: `fonts.${name}`,
         message: "font stack quotes must pair up",
