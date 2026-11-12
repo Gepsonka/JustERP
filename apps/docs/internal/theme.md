@@ -76,24 +76,24 @@ All routes live in `apps/api/src/erp_api/theme.py` and are registered
 before the generic `meta` router so the exact path wins. Reads need any
 signed-in tenant member; writes need the Tenant Admin role.
 
-| Method   | Path                                        | Notes                                                |
-| -------- | ------------------------------------------- | ---------------------------------------------------- |
-| `GET`    | `/api/v1/meta/theme`                        | Compiled CSS plus override JSON; `ETag`, `304`       |
-| `PUT`    | `/api/v1/meta/theme`                        | Validate (all issues at once) and upsert; `ETag`     |
-| `DELETE` | `/api/v1/meta/theme`                        | Reset to the built-in default (`204`; `404` empty)   |
-| `GET`    | `/api/v1/meta/theme/companies/{company_id}` | Effective theme: company layer over tenant           |
-| `PUT`    | `/api/v1/meta/theme/companies/{company_id}` | Validate merged, upsert layer (empty clears); `ETag` |
-| `DELETE` | `/api/v1/meta/theme/companies/{company_id}` | Drop the layer; inherit tenant (`204`; `404` empty)  |
-| `GET`    | `/api/v1/meta/theme/mode`                   | Caller's `light` / `dark` / `system` (default)       |
-| `PUT`    | `/api/v1/meta/theme/mode`                   | Persist the caller's mode; caller-only               |
-| `GET`    | `/api/v1/meta/branding`                     | Logo/favicon metadata (`null` where empty)         |
-| `PUT`    | `/api/v1/meta/branding/{kind}`              | Upload one file (raster only, capped); `ETag`       |
-| `DELETE` | `/api/v1/meta/branding/{kind}`              | Remove one file (`204`; `404` empty)                |
-| `GET`    | `/api/v1/meta/branding/{kind}/content`      | Serve bytes (ETag, 304, hardened headers)           |
-| `GET`    | `/api/v1/meta/branding/companies/{id}`      | Company files over the tenant files                 |
-| `PUT`    | `/api/v1/meta/branding/companies/{id}/{k}`  | Company file (overrides tenant)                     |
-| `DELETE` | `/api/v1/meta/branding/companies/{id}/{k}`  | Drop the layer; tenant file applies                 |
-| `GET`    | `/api/v1/meta/branding/companies/{id}/{k}/content` | Effective bytes + `X-Brand-Scope`            |
+| Method   | Path                                               | Notes                                                |
+| -------- | -------------------------------------------------- | ---------------------------------------------------- |
+| `GET`    | `/api/v1/meta/theme`                               | Compiled CSS plus override JSON; `ETag`, `304`       |
+| `PUT`    | `/api/v1/meta/theme`                               | Validate (all issues at once) and upsert; `ETag`     |
+| `DELETE` | `/api/v1/meta/theme`                               | Reset to the built-in default (`204`; `404` empty)   |
+| `GET`    | `/api/v1/meta/theme/companies/{company_id}`        | Effective theme: company layer over tenant           |
+| `PUT`    | `/api/v1/meta/theme/companies/{company_id}`        | Validate merged, upsert layer (empty clears); `ETag` |
+| `DELETE` | `/api/v1/meta/theme/companies/{company_id}`        | Drop the layer; inherit tenant (`204`; `404` empty)  |
+| `GET`    | `/api/v1/meta/theme/mode`                          | Caller's `light` / `dark` / `system` (default)       |
+| `PUT`    | `/api/v1/meta/theme/mode`                          | Persist the caller's mode; caller-only               |
+| `GET`    | `/api/v1/meta/branding`                            | Logo/favicon metadata (`null` where empty)           |
+| `PUT`    | `/api/v1/meta/branding/{kind}`                     | Upload one file (raster only, capped); `ETag`        |
+| `DELETE` | `/api/v1/meta/branding/{kind}`                     | Remove one file (`204`; `404` empty)                 |
+| `GET`    | `/api/v1/meta/branding/{kind}/content`             | Serve bytes (ETag, 304, hardened headers)            |
+| `GET`    | `/api/v1/meta/branding/companies/{id}`             | Company files over the tenant files                  |
+| `PUT`    | `/api/v1/meta/branding/companies/{id}/{k}`         | Company file (overrides tenant)                      |
+| `DELETE` | `/api/v1/meta/branding/companies/{id}/{k}`         | Drop the layer; tenant file applies                  |
+| `GET`    | `/api/v1/meta/branding/companies/{id}/{k}/content` | Effective bytes + `X-Brand-Scope`                    |
 
 `GET` response shape:
 
@@ -141,7 +141,11 @@ carries every issue together:
   passes the caller's default company from the switcher's shared
   `["session", "tenants"]` memberships (the `default_company_id` rides
   on `GET /api/v1/session/tenants`, so company resolution adds no boot
-  request), so every user lands on their company's layer. Exactly one `<style id="justerp-tenant-theme">` holds the
+  request), so every user lands on their company's layer. An unknown
+  company (`undefined`, memberships still loading) skips the effect
+  instead of flashing the tenant theme first; a stale or deleted
+  company answers 404 and falls back to the tenant theme, never the
+  built-in one. Exactly one `<style id="justerp-tenant-theme">` holds the
   CSS and `data-brand` on `<html>` scopes it; switching tenants or
   companies repaints from that scope's cache.
 - `data-theme` on `<html>` carries the mode preference (`light`, `dark`;

@@ -6305,9 +6305,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "title": "Response Read Company Asset Content Api V1 Meta Branding Companies  Company Id   Kind  Content Get"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -6462,9 +6460,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "title": "Response Read Asset Content Api V1 Meta Branding  Kind  Content Get"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"
@@ -6884,7 +6880,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Invalid tokens or a failing contrast pair (all listed)."
+            "description": "Invalid tokens, a failing pair, or a broken company layer (listed)."
           },
           "403": {
             "description": "Missing the Tenant Admin role."
@@ -9513,10 +9509,13 @@
             "description": "The updated profile."
           },
           "400": {
-            "description": "Invalid language, time zone or company."
+            "description": "Invalid language or time zone."
           },
           "401": {
             "description": "Missing or invalid token."
+          },
+          "404": {
+            "description": "Unknown default company."
           },
           "422": {
             "content": {

@@ -223,9 +223,7 @@ describe("useBranding", () => {
       http.get("/api/v1/meta/branding/companies/:id", () =>
         HttpResponse.json({ title: "not found" }, { status: 404 }),
       ),
-      http.get("/api/v1/meta/branding", () =>
-        HttpResponse.json({ logo: LOGO, favicon: null }),
-      ),
+      http.get("/api/v1/meta/branding", () => HttpResponse.json({ logo: LOGO, favicon: null })),
       http.get("/api/v1/meta/branding/logo/content", () =>
         HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
           headers: { "content-type": "image/png" },

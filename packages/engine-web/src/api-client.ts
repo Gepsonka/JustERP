@@ -581,53 +581,52 @@ export function createApiClient(opts: ApiClientOptions) {
     return text.length > 0 ? `?${text}` : "";
   }
 
-/**
- * Shared ETag theme fetch (issue 109): one implementation behind
- * `getTheme` and `getCompanyTheme` so the two can never drift.
- * `silentUnauthorized` (uniform with branding) skips the global
- * sign-out redirect on 401; loud by default.
- */
+  /**
+   * Shared ETag theme fetch (issue 109): one implementation behind
+   * `getTheme` and `getCompanyTheme` so the two can never drift.
+   * `silentUnauthorized` (uniform with branding) skips the global
+   * sign-out redirect on 401; loud by default.
+   */
   const fetchTheme = async (
-  path: string,
-  options?: {
-    etag?: string | null;
-    signal?: AbortSignal;
-    silentUnauthorized?: boolean;
-  },
-): Promise<EtagResult<TenantTheme>> => {
-  const token = opts.getToken();
-  const res = await fetch(`${opts.baseUrl}${path}`, {
-    signal: options?.signal,
-    headers: {
-      ...(token !== undefined && token !== null && token.length > 0
-        ? { authorization: `Bearer ${token}` }
-        : {}),
-      ...(options?.etag !== undefined && options?.etag !== null
-        ? { "if-none-match": options.etag }
-        : {}),
+    path: string,
+    options?: {
+      etag?: string | null;
+      signal?: AbortSignal;
+      silentUnauthorized?: boolean;
     },
-  });
-  if (res.status === 304) {
-    return { data: null as never, etag: options?.etag ?? null, notModified: true };
-  }
-  if (res.status === 401) {
-    if (options?.silentUnauthorized === true) {
-      const body = await parseBody(res);
-      throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
+  ): Promise<EtagResult<TenantTheme>> => {
+    const token = opts.getToken();
+    const res = await fetch(`${opts.baseUrl}${path}`, {
+      signal: options?.signal,
+      headers: {
+        ...(token !== undefined && token !== null && token.length > 0
+          ? { authorization: `Bearer ${token}` }
+          : {}),
+        ...(options?.etag !== undefined && options?.etag !== null
+          ? { "if-none-match": options.etag }
+          : {}),
+      },
+    });
+    if (res.status === 304) {
+      return { data: null as never, etag: options?.etag ?? null, notModified: true };
     }
-    opts.onUnauthorized?.();
-    throw new ApiError(401, "Session expired — please sign in again");
-  }
-  if (res.status === 404)
-    throw new ApiError(404, "Not found (may be another tenant's record)");
-  if (res.status === 403) {
-    const body = await parseBody(res);
-    throw new ApiError(403, errorMessage(body, "Request failed: 403"));
-  }
-  if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-  const data = (await parseBody(res)) as TenantTheme;
-  return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
-};
+    if (res.status === 401) {
+      if (options?.silentUnauthorized === true) {
+        const body = await parseBody(res);
+        throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
+      }
+      opts.onUnauthorized?.();
+      throw new ApiError(401, "Session expired — please sign in again");
+    }
+    if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+    if (res.status === 403) {
+      const body = await parseBody(res);
+      throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+    }
+    if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+    const data = (await parseBody(res)) as TenantTheme;
+    return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
+  };
 
   return {
     getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
@@ -760,8 +759,7 @@ export function createApiClient(opts: ApiClientOptions) {
       etag?: string | null;
       signal?: AbortSignal;
       silentUnauthorized?: boolean;
-    }): Promise<EtagResult<TenantTheme>> =>
-      fetchTheme("/api/v1/meta/theme", options),
+    }): Promise<EtagResult<TenantTheme>> => fetchTheme("/api/v1/meta/theme", options),
 
     /**
      * Save the tenant theme override (issue 109, Tenant Admin only).

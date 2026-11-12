@@ -18,7 +18,7 @@ or open `/app/admin/theme` directly.
 
 The **Scope** picker at the top of the editor switches between the
 **tenant theme** (every company) and one **company layer** (that
-company only). A company layer stores only the tokens you change: the
+company only, first 100 shown). A company layer stores only the tokens you change: the
 preview merges your layer over the tenant theme, and saving validates
 that merged result, so both agree on what the company's users will
 see. Tokens you leave empty inherit the tenant theme; **Reset to
