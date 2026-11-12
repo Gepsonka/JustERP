@@ -86,6 +86,14 @@ signed-in tenant member; writes need the Tenant Admin role.
 | `DELETE` | `/api/v1/meta/theme/companies/{company_id}` | Drop the layer; inherit tenant (`204`; `404` empty)  |
 | `GET`    | `/api/v1/meta/theme/mode`                   | Caller's `light` / `dark` / `system` (default)       |
 | `PUT`    | `/api/v1/meta/theme/mode`                   | Persist the caller's mode; caller-only               |
+| `GET`    | `/api/v1/meta/branding`                     | Logo/favicon metadata (`null` where empty)         |
+| `PUT`    | `/api/v1/meta/branding/{kind}`              | Upload one file (raster only, capped); `ETag`       |
+| `DELETE` | `/api/v1/meta/branding/{kind}`              | Remove one file (`204`; `404` empty)                |
+| `GET`    | `/api/v1/meta/branding/{kind}/content`      | Serve bytes (ETag, 304, hardened headers)           |
+| `GET`    | `/api/v1/meta/branding/companies/{id}`      | Company files over the tenant files                 |
+| `PUT`    | `/api/v1/meta/branding/companies/{id}/{k}`  | Company file (overrides tenant)                     |
+| `DELETE` | `/api/v1/meta/branding/companies/{id}/{k}`  | Drop the layer; tenant file applies                 |
+| `GET`    | `/api/v1/meta/branding/companies/{id}/{k}/content` | Effective bytes + `X-Brand-Scope`            |
 
 `GET` response shape:
 
@@ -117,7 +125,14 @@ carries every issue together:
 - `packages/engine-web/src/api-client.ts`: `getTheme` (ETag +
   `If-None-Match`, `304` reuses the cache), `putTheme`, `deleteTheme`,
   `getCompanyTheme` / `putCompanyTheme` / `deleteCompanyTheme` (company
-  layer over the same ETag protocol), `getThemeMode`, `putThemeMode`.
+  layer over the same ETag protocol), `getThemeMode`, `putThemeMode`,
+  `getBranding` / `putBrandAsset` / `deleteBrandAsset` and the company
+  variants, plus `fetchBrandAssetBytes` (bearer-authenticated bytes for
+  blob URLs). Auxiliary boot reads (theme, branding) take
+  `silentUnauthorized`: a 401 rejects without the global sign-out
+  redirect so the shell degrades to cached/built-in instead of bouncing
+  to `/login`. Loud by default everywhere else, so a truly dead token
+  still signs out through the session-owning queries.
 - `apps/web/src/theme/tenantTheme.ts`: `useTenantTheme(companyId?)`
   paints the cached copy synchronously (no flash of the default theme)
   and reconciles with the server; the cache key and the pre-paint
@@ -138,8 +153,8 @@ carries every issue together:
   companies) switches between the tenant override and one company
   layer; drafts are always the layer being edited, while the live
   preview merges them over the tenant theme
-  (`mergeThemeLayers` in `themeDraft.ts`, the TypeScript mirror of the
-  server merge, unit-tested to the same semantics). Its preview
+  (`mergeThemeLayers` in `@justerp/ui`, the TypeScript mirror of the
+  server merge, pinned by the same vectors). Its preview
   `<style id="justerp-theme-preview">` carries the draft only; saving
   applies the server CSS to the tenant style tag and reseeds the
   scope's cache.
@@ -155,13 +170,55 @@ Print templates render with a `theme` variable (issue #109, §17.7):
 `load_theme_for_print` merges the snapshot company's layer over the
 tenant theme and returns the light-mode letterhead tokens plus the
 brand identity (`id`, `name`, `company_id`, `colors` with `primary`,
-`primary-foreground`, `highlight`, `highlight-foreground`). Letterhead
-colors should come from `theme.colors` so print and screen stay
-consistent. A corrupt stored layer degrades to the tenant (then
-built-in) theme instead of failing the render; batch renders load the
-theme per body so mixed-company batches keep each document's letterhead.
+`primary-foreground`, `highlight`, `highlight-foreground`, and the
+logo as a `theme.logo` data URI). Letterhead colors should come from
+`theme.colors` so print and screen stay consistent. A corrupt stored
+layer degrades to the tenant (then built-in) theme instead of failing
+the render; batch renders memoize the theme per company so
+mixed-company batches load each scope once.
+
+## Brand assets
+
+Logo and favicon uploads live in `core.tenant_asset`, one row per
+(tenant, kind) plus one per (tenant, company, kind) (migrations 0060
+and 0063), served by `apps/api/src/erp_api/branding.py`:
+`GET /api/v1/meta/branding` describes the files, `PUT/DELETE /{kind}`
+manage them (Tenant Admin only), `/{kind}/content` serves the bytes,
+and `/companies/{id}` (+ `/{kind}`, `/{kind}/content`) mirror the
+company theme layering with tenant fallback.
+
+Why a bytea table instead of the document attachment flow (§20):
+brand assets belong to the tenant or company, not to a document —
+there is no parent record to claim an attachment against, and the
+shell, print letterheads and notification emails all read the tenant
+or company scope directly. The trade-off is bounded deliberately:
+raster images only (PNG, JPEG, WebP, ICO; SVG is refused), 256 KiB
+per logo and 64 KiB per favicon, decoded-pixel caps, and the audit
+trigger records metadata only (media type, size, sha256) — never the
+bytes (migration 0063 redacts the `data` key from `audit.log_change`).
+Content responses carry `nosniff`, a sandboxed CSP, an explicit inline
+disposition, a real ETag with 304 handling, `private, no-cache`, and
+`X-Brand-Scope` naming which scope served the bytes (company URLs
+fall back to the tenant file explicitly).
+
+`<img>` and `<link rel="icon">` cannot send an Authorization
+header, and the content endpoints are bearer-only, so elements never
+point at `/api/...` URLs: the web client fetches the bytes with the
+token (`fetchBrandAssetBytes`) and shows blob URLs (one per scope,
+kind and file version; superseded versions revoked). No public
+unauthenticated brand route exists.
+
+## Notifications
+
+Notification templates render with the same tenant `theme` variable
+(print colors plus the brand identity); an explicit `theme` key in the
+notify `context` wins, otherwise the tenant theme fills it in. A
+corrupt stored theme degrades to the built-in tokens with a warning
+instead of failing the send; infrastructure errors propagate.
 
 ## What is intentionally missing
 
-Logo and favicon upload (needs attachments), and theme tokens in
-notification emails, are out of scope and tracked separately.
+Per-company notification branding (the notify call has no company
+context today; emails use the tenant theme) and a company switcher in
+the shell (the company layer follows the user's default company) are
+out of scope and tracked separately.

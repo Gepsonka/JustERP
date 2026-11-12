@@ -67,6 +67,21 @@ unknown keys survive the round trip and the live validator flags
 whatever the engine rejects. **Export** downloads the current draft so
 you can keep it in version control or move it between tenants.
 
+## Brand assets
+
+The **Brand assets** section on the same page uploads the tenant **logo**
+(shown in the app shell next to the tenant name) and **favicon** (the
+browser tab icon). Both accept PNG, JPEG, WebP or ICO files only — SVG
+is refused with an explanation — and both are size-capped (logo 256
+KiB, favicon 64 KiB) and dimension-capped (2048 px per side). Uploading
+replaces the previous file; removing it restores the default (tenant
+name, browser icon).
+
+With a company scope selected the uploads apply to that company only:
+a company logo overrides the tenant logo for that company's users, and
+removing it falls back to the tenant file (the editor marks inherited
+files as such). Letterheads pick the same layering automatically.
+
 ## Light, dark, and system
 
 The mode switcher in the app header cycles **light**, **dark**, and
@@ -88,6 +103,6 @@ else's view.
   travel with [config-as-code exports](../modules/config-as-code.md) so
   a tenant's brand moves between environments with everything else.
 - Print formats can use the brand in letterheads through the `theme`
-  template variable (`theme.colors.primary` and friends).
-- Logo and favicon upload, and theme tokens in notification emails, are
-  not part of this release.
+  template variable (`theme.colors.primary` and friends, plus the logo
+  as a `theme.logo` data URI). Notification emails render the tenant
+  brand through the same `theme` variable automatically.

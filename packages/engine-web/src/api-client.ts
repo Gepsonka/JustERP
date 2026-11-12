@@ -111,9 +111,9 @@ export interface RequestOptions {
   signal?: AbortSignal;
   /**
    * A 401 still rejects, but skips the global sign-out redirect (issue
-   * #109): auxiliary boot reads (profile, branding, theme) degrade to
-   * tenant defaults instead of bouncing the shell. The session-owning
-   * queries keep the loud default, so a truly dead token still signs out.
+   * #109): auxiliary boot reads (theme, branding) degrade to tenant
+   * defaults instead of bouncing the shell. The session-owning queries
+   * keep the loud default, so a truly dead token still signs out.
    */
   silentUnauthorized?: boolean;
 }
@@ -477,12 +477,18 @@ function detailsFrom(body: unknown): ConflictDetails | null {
  * Typed client for the generic metadata and resource APIs
  * (`ARCHITECTURE.md` §12). The access token is attached per request;
  * a 401 notifies `onUnauthorized` once so the auth shell can sign out.
- * A 409 carries version-conflict `details` (`current_version`), a
- * duplicate-violation `errors: [{ field, code: "duplicate", message }]`
- * (plus `details.field`), or both shapes at once — `fieldErrors` is
- * populated whenever the `errors[]` envelope is present so forms can map
- * duplicates onto fields and reserve the "changed by someone else"
- * banner for version conflicts only.
+ * Calls that degrade instead — auxiliary boot reads like the tenant
+ * theme or brand files (issue #109) — pass `silentUnauthorized` (on
+ * `RequestOptions` for `request()`-based calls, on the call options for
+ * the raw ETag `fetch` calls) to skip the sign-out while still rejecting
+ * with an `ApiError`, so a stale or foreign token never bounces the
+ * shell. The session-owning queries keep the loud default, so a truly
+ * dead token still signs out. A 409 carries version-conflict `details`
+ * (`current_version`), a duplicate-violation `errors: [{ field, code:
+ * "duplicate", message }]` (plus `details.field`), or both shapes at
+ * once — `fieldErrors` is populated whenever the `errors[]` envelope is
+ * present so forms can map duplicates onto fields and reserve the
+ * "changed by someone else" banner for version conflicts only.
  */
 export function createApiClient(opts: ApiClientOptions) {
   async function parseBody(res: Response): Promise<unknown> {
@@ -515,12 +521,13 @@ export function createApiClient(opts: ApiClientOptions) {
       },
     });
     if (res.status === 401) {
-      // A 401 from tenant switching means "not a member of that tenant",
-      // not an expired session: surface the server message without
-      // signing the user out of a session that is still valid.
+      // `silentUnauthorized` (issue #109) skips the global sign-out for
+      // calls that degrade instead (auxiliary boot reads); every other
+      // 401 signs the shell out. The server message wins when present so
+      // tenant switching still explains itself.
       if (options?.silentUnauthorized === true) {
         const body = await parseBody(res);
-        throw new ApiError(401, errorMessage(body, "Not a member of the requested tenant"));
+        throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
       throw new ApiError(401, "Session expired — please sign in again");
@@ -573,6 +580,54 @@ export function createApiClient(opts: ApiClientOptions) {
     const text = query.toString();
     return text.length > 0 ? `?${text}` : "";
   }
+
+/**
+ * Shared ETag theme fetch (issue 109): one implementation behind
+ * `getTheme` and `getCompanyTheme` so the two can never drift.
+ * `silentUnauthorized` (uniform with branding) skips the global
+ * sign-out redirect on 401; loud by default.
+ */
+  const fetchTheme = async (
+  path: string,
+  options?: {
+    etag?: string | null;
+    signal?: AbortSignal;
+    silentUnauthorized?: boolean;
+  },
+): Promise<EtagResult<TenantTheme>> => {
+  const token = opts.getToken();
+  const res = await fetch(`${opts.baseUrl}${path}`, {
+    signal: options?.signal,
+    headers: {
+      ...(token !== undefined && token !== null && token.length > 0
+        ? { authorization: `Bearer ${token}` }
+        : {}),
+      ...(options?.etag !== undefined && options?.etag !== null
+        ? { "if-none-match": options.etag }
+        : {}),
+    },
+  });
+  if (res.status === 304) {
+    return { data: null as never, etag: options?.etag ?? null, notModified: true };
+  }
+  if (res.status === 401) {
+    if (options?.silentUnauthorized === true) {
+      const body = await parseBody(res);
+      throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
+    }
+    opts.onUnauthorized?.();
+    throw new ApiError(401, "Session expired — please sign in again");
+  }
+  if (res.status === 404)
+    throw new ApiError(404, "Not found (may be another tenant's record)");
+  if (res.status === 403) {
+    const body = await parseBody(res);
+    throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+  }
+  if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+  const data = (await parseBody(res)) as TenantTheme;
+  return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
+};
 
   return {
     getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
@@ -695,44 +750,18 @@ export function createApiClient(opts: ApiClientOptions) {
      * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
-     * body so the loader can key its `localStorage` cache on it. A 401
-     * rejects without the sign-out redirect (the loader degrades to the
-     * cached or built-in theme); the session-owning reads keep the loud
-     * default, so a truly dead token still signs out.
+     * body so the loader can key its `localStorage` cache on it. Pass
+     * `silentUnauthorized` (like branding) and a 401 rejects without
+     * the sign-out redirect; the loader degrades to the cached or
+     * built-in theme. Loud by default: an expired token still signs out
+     * through the session-owning reads.
      */
-    getTheme: async (options?: {
+    getTheme: (options?: {
       etag?: string | null;
       signal?: AbortSignal;
-    }): Promise<EtagResult<TenantTheme>> => {
-      const token = opts.getToken();
-      const res = await fetch(`${opts.baseUrl}/api/v1/meta/theme`, {
-        signal: options?.signal,
-        headers: {
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
-          ...(options?.etag !== undefined && options?.etag !== null
-            ? { "if-none-match": options.etag }
-            : {}),
-        },
-      });
-      if (res.status === 304) {
-        return { data: null as never, etag: options?.etag ?? null, notModified: true };
-      }
-      if (res.status === 401) {
-        // Degrade, never redirect (issue #109): the loader catches
-        // the failure and keeps the cached or built-in theme.
-        throw new ApiError(401, "Session expired — please sign in again");
-      }
-      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
-      if (res.status === 403) {
-        const body = await parseBody(res);
-        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
-      }
-      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-      const data = (await parseBody(res)) as TenantTheme;
-      return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
-    },
+      silentUnauthorized?: boolean;
+    }): Promise<EtagResult<TenantTheme>> =>
+      fetchTheme("/api/v1/meta/theme", options),
 
     /**
      * Save the tenant theme override (issue 109, Tenant Admin only).
@@ -756,44 +785,17 @@ export function createApiClient(opts: ApiClientOptions) {
      * over the tenant theme, with the same CSS the loader injects. A 304
      * reuses the cached copy. `company_layer` is the stored layer the
      * editor edits (null when the company inherits the tenant theme).
-     * A 401 rejects without the sign-out redirect, like getTheme.
+     * Same `silentUnauthorized` contract as getTheme.
      */
-    getCompanyTheme: async (
+    getCompanyTheme: (
       companyId: string,
       options?: {
         etag?: string | null;
         signal?: AbortSignal;
+        silentUnauthorized?: boolean;
       },
-    ): Promise<EtagResult<TenantTheme>> => {
-      const token = opts.getToken();
-      const res = await fetch(`${opts.baseUrl}/api/v1/meta/theme/companies/${companyId}`, {
-        signal: options?.signal,
-        headers: {
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
-          ...(options?.etag !== undefined && options?.etag !== null
-            ? { "if-none-match": options.etag }
-            : {}),
-        },
-      });
-      if (res.status === 304) {
-        return { data: null as never, etag: options?.etag ?? null, notModified: true };
-      }
-      if (res.status === 401) {
-        // Degrade, never redirect (issue #109): the loader catches
-        // the failure and keeps the cached or built-in theme.
-        throw new ApiError(401, "Session expired — please sign in again");
-      }
-      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
-      if (res.status === 403) {
-        const body = await parseBody(res);
-        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
-      }
-      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-      const data = (await parseBody(res)) as TenantTheme;
-      return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
-    },
+    ): Promise<EtagResult<TenantTheme>> =>
+      fetchTheme(`/api/v1/meta/theme/companies/${companyId}`, options),
 
     /**
      * Save a company's theme layer (issue 109, Tenant Admin only). The

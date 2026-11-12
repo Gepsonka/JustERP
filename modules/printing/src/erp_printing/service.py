@@ -49,6 +49,7 @@ __all__ = [
     "render_job_html",
     "snapshot_company_id",
     "snapshot_size_ok",
+    "theme_for_snapshot",
     "upload_pdf_bytes",
     "watermark_for_snapshot",
     "wrap_document_html",
@@ -344,6 +345,28 @@ def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
     )
 
 
+async def theme_for_snapshot(
+    connection: Any,
+    tenant_id: UUID,
+    snapshot: Mapping[str, Any],
+    cache: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Brand theme for one snapshot, memoized per company (issue #109).
+
+    Batch renders pin many documents; without the cache every body would
+    repeat the layer + asset reads and the logo base64. The cache maps
+    the company id (or "" for the tenant theme) to the loaded theme, so
+    a mixed-company batch reads each scope once.
+    """
+    company_id = snapshot_company_id(snapshot)
+    key = str(company_id) if company_id is not None else ""
+    if key not in cache:
+        cache[key] = await load_theme_for_print(
+            connection, tenant_id=tenant_id, company_id=company_id
+        )
+    return cache[key]
+
+
 async def render_job_html(
     format_row: Mapping[str, Any],
     snapshot: Mapping[str, Any],
@@ -352,21 +375,17 @@ async def render_job_html(
     tenant_name: str,
     document_version: int = 1,
     timeout: float | None = None,
-    connection: Any = None,
+    theme: Mapping[str, Any] | None,
 ) -> str:
     """Render a pinned snapshot through the format into a full HTML page.
 
-    With a ``connection`` the template also sees the tenant (or snapshot
-    company) brand tokens (issue #109); without one — unit previews —
-    ``theme`` renders as ``{}``.
+    ``theme`` is explicit (issue #109): callers with a database load it
+    with :func:`load_theme_for_print` (memoized per company inside
+    batches); unit previews pass ``None`` and ``theme`` renders as
+    ``{}``.
     """
     from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS
 
-    theme: dict[str, Any] | None = None
-    if connection is not None:
-        theme = await load_theme_for_print(
-            connection, tenant_id=tenant_id, company_id=snapshot_company_id(snapshot)
-        )
     context = build_template_context(
         snapshot,
         format_title=str(format_row.get("title") or ""),

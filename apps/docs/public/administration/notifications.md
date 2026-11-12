@@ -37,7 +37,9 @@ conditionals, loops, function calls or file access, and the HTML body
 is HTML-escaped — template text is tenant-editable, so anything
 else would be server-side template injection. Unknown names render as
 empty strings; a notification sent with an unknown template key is
-rejected outright.
+rejected outright. Every template also sees `theme.*` — the tenant
+brand colors (`{{ theme.colors.primary }}` and friends, see
+[tenant themes](themes.md)) — for letterheads that match the screen.
 
 ## The email channel
 

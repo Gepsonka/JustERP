@@ -174,7 +174,7 @@ describe("createApiClient", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps auxiliary boot reads silent on 401 so they degrade instead of signing out", async () => {
+  it("keeps auxiliary boot reads silent on 401 when asked, so they degrade", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 401 })),
@@ -182,8 +182,12 @@ describe("createApiClient", () => {
     const onUnauthorized = vi.fn();
     const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
 
-    await expect(api.getTheme()).rejects.toMatchObject({ status: 401 });
-    await expect(api.getCompanyTheme("company-1")).rejects.toMatchObject({ status: 401 });
+    await expect(api.getTheme({ silentUnauthorized: true })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      api.getCompanyTheme("company-1", { silentUnauthorized: true }),
+    ).rejects.toMatchObject({ status: 401 });
     await expect(api.getBranding({ silentUnauthorized: true })).rejects.toMatchObject({
       status: 401,
     });
@@ -193,7 +197,7 @@ describe("createApiClient", () => {
     expect(onUnauthorized).not.toHaveBeenCalled();
   });
 
-  it("keeps the branding loud by default so a dead token signs out", async () => {
+  it("keeps theme and branding loud by default so a dead token signs out", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("", { status: 401 })),
@@ -201,8 +205,11 @@ describe("createApiClient", () => {
     const onUnauthorized = vi.fn();
     const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
 
+    await expect(api.getTheme()).rejects.toMatchObject({ status: 401 });
+    await expect(api.getCompanyTheme("company-1")).rejects.toMatchObject({ status: 401 });
     await expect(api.getBranding()).rejects.toMatchObject({ status: 401 });
-    expect(onUnauthorized).toHaveBeenCalledTimes(1);
+    await expect(api.getCompanyBranding("company-1")).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(4);
   });
 
   it("returns the cached copy on 304", async () => {

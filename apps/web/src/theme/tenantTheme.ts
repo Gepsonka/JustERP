@@ -150,11 +150,15 @@ export function useTenantTheme(companyId?: string | null): void {
     } else {
       applyTenantTheme("", null);
     }
+    // Silent 401s (issue #109): a stale token here must degrade to the
+    // cached or built-in theme, never bounce the shell. The
+    // session-owning queries keep the loud default.
+    const silent = { silentUnauthorized: true } as const;
     const fetched =
       company === null
-        ? getApi().getTheme({ etag: cached?.etag ?? null })
+        ? getApi().getTheme({ etag: cached?.etag ?? null, ...silent })
         : getApi()
-            .getCompanyTheme(company, { etag: cached?.etag ?? null })
+            .getCompanyTheme(company, { etag: cached?.etag ?? null, ...silent })
             .catch((caught: unknown) => {
               if (caught instanceof ApiError && caught.status === 404) {
                 // Stale or deleted company: resolve the tenant theme

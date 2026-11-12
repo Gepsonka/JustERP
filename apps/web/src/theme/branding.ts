@@ -127,12 +127,13 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
     // Silent on 401 (issue #109): branding degrades to no logo or
     // favicon instead of bouncing the shell.
     queryFn: async (): Promise<BrandingData> => {
-      if (company === null) return getApi().getBranding({ silentUnauthorized: true });
+      const silent = { silentUnauthorized: true } as const;
+      if (company === null) return getApi().getBranding(silent);
       try {
-        return await getApi().getCompanyBranding(company, { silentUnauthorized: true });
+        return await getApi().getCompanyBranding(company, silent);
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 404) {
-          return getApi().getBranding({ silentUnauthorized: true });
+          return getApi().getBranding(silent);
         }
         throw caught;
       }

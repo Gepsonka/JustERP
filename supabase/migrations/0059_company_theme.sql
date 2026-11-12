@@ -7,8 +7,9 @@
 -- below backs the company ``PUT`` upsert the same way, so two concurrent
 -- writes cannot fork a company's row. Additive only: no existing object
 -- is touched. Tenant isolation still comes from RLS on
--- ``meta.customization`` plus the API's company-membership check, and the
--- existing ``audit_change`` trigger covers company rows unchanged.
+-- ``meta.customization`` plus the API's live-company-in-tenant check;
+-- any tenant member may read any company's theme (writes need Tenant
+-- Admin), which is intended: a company's brand is tenant-internal.
 
 create unique index if not exists uq_customization_theme_company
   on meta.customization (tenant_id, target)

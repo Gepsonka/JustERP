@@ -18,6 +18,7 @@ from erp_printing.service import (
     pdf_storage_key,
     snapshot_company_id,
     snapshot_size_ok,
+    theme_for_snapshot,
     wrap_document_html,
 )
 
@@ -242,3 +243,34 @@ def test_upload_without_storage_is_actionable() -> None:
     )
     with pytest.raises(Exception, match="not configured"):
         upload_pdf_bytes(settings, "k", b"pdf")
+
+
+class _CountingConnection(_FakeConnection):
+    """Counts theme-layer reads to prove per-company memoization."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.layer_reads = 0
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        if "meta.customization" in query:
+            self.layer_reads += 1
+        return await super().fetchrow(query, *args)
+
+
+async def test_theme_for_snapshot_reads_each_scope_once() -> None:
+    company = uuid.uuid4()
+    connection = _CountingConnection({_tenant_target(): {"extends": "justerp"}}, assets={})
+    cache: dict[str, dict[str, Any]] = {}
+    tenant_id = uuid.uuid4()
+    first = await theme_for_snapshot(
+        connection, tenant_id, {"company_id": str(company)}, cache
+    )
+    again = await theme_for_snapshot(
+        connection, tenant_id, {"company_id": str(company)}, cache
+    )
+    plain = await theme_for_snapshot(connection, tenant_id, {"name": "X"}, cache)
+    assert first is again
+    assert plain is not first
+    # Company scope: tenant + company layer rows; tenant scope: one row.
+    assert connection.layer_reads == 3

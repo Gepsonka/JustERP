@@ -82,8 +82,9 @@ offers — click one to insert it at the caret. Besides `doc`, templates
 see `format` (title, entity, template version), `tenant` (id, name),
 and `theme`: the tenant — or the document company's — brand tokens
 (`theme.colors.primary`, `theme.colors.primary-foreground`,
-`theme.colors.highlight`, `theme.colors.highlight-foreground`), so
-letterheads stay consistent with the screen. Useful filters:
+`theme.colors.highlight`, `theme.colors.highlight-foreground`) plus
+the logo as a `theme.logo` data URI (`null` when no logo is uploaded),
+so letterheads stay consistent with the screen. Useful filters:
 
 - `{{ doc.posting_date|format_date }}` — dates in `YYYY-MM-DD` (pass a
   second argument for another shape, for example `"%d.%m.%Y"`).
@@ -120,8 +121,8 @@ letterhead: set them once per format and every later page falls back to
 the running header/footer. Draft documents watermark `DRAFT` and
 cancelled ones `CANCELLED` from `docstatus` (toggle per format).
 Letterhead colours should come from the tenant
-[theme](../administration/themes.md) tokens so print and screen stay
-consistent.
+[theme](../administration/themes.md) tokens (and `theme.logo` for the
+mark) so print and screen stay consistent.
 
 ## What the renderer may load
 

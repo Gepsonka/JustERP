@@ -16,6 +16,7 @@ the id (never the reason's details).
 from __future__ import annotations
 
 import json
+import logging
 import re as _re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
@@ -185,15 +186,26 @@ async def resolve_template(connection: Any, *, tenant_id: UUID, key: str) -> dic
 async def _theme_for_email(connection: Any, tenant_id: UUID) -> dict[str, Any]:
     """Tenant brand tokens for notification templates (issue #109).
 
-    Never raises: a missing or corrupt theme row yields the built-in
-    tokens so template rendering cannot fail for branding reasons.
+    A corrupt stored theme row degrades to the built-in tokens (logged)
+    instead of failing the send. Infrastructure errors propagate: after
+    a Postgres error the transaction is already aborted, so swallowing
+    them would only hide the real failure.
     """
-    from erp_core.metadata.theme import brand_tokens, fetch_theme_layers
+    from erp_core.metadata.theme import (
+        ThemeValidationError,
+        brand_tokens,
+        fetch_theme_layers,
+    )
 
+    tenant_layer, _ = await fetch_theme_layers(connection, tenant_id=tenant_id)
     try:
-        tenant_layer, _ = await fetch_theme_layers(connection, tenant_id=tenant_id)
         return brand_tokens(tenant_layer, None)
-    except Exception:
+    except (ThemeValidationError, errors.ValidationError) as exc:
+        logging.getLogger(__name__).warning(
+            "notification theme layer invalid for tenant %s; using built-in: %s",
+            tenant_id,
+            exc,
+        )
         return {"id": "justerp", "name": "JustERP", "company_id": None, "colors": {}}
 
 

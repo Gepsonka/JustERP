@@ -13,6 +13,7 @@ twice.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -39,11 +40,10 @@ from erp_printing.service import (
     fail_job,
     finish_job,
     load_format_for_render,
-    load_theme_for_print,
     page_options_from_format,
     pdf_storage_key,
     render_job_html,
-    snapshot_company_id,
+    theme_for_snapshot,
     upload_pdf_bytes,
     watermark_for_snapshot,
     wrap_document_html,
@@ -91,13 +91,14 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     except LookupError as exc:
         raise RuntimeError(f"print format is gone: {exc}") from exc
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
+    theme = await theme_for_snapshot(ctx.connection, tenant_id, claimed.snapshot, {})
     html = await render_job_html(
         format_row,
         claimed.snapshot,
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         document_version=claimed.document_version,
-        connection=ctx.connection,
+        theme=theme,
     )
     renderer = get_pdf_renderer()
     try:
@@ -222,6 +223,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     options = page_options_from_format(format_row)
     renderer = get_pdf_renderer()
+    theme_cache: dict[str, dict[str, Any]] = {}
     if claimed.mode == "combined":
         bodies: list[str] = []
         total = len(claimed.snapshots)
@@ -229,7 +231,15 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
             for snapshot in chunk:
                 bodies.append(
-                    await _render_body(format_row, snapshot, tenant_id, tenant_name, ctx.connection)
+                    await _render_body(
+                        format_row,
+                        snapshot,
+                        tenant_id,
+                        tenant_name,
+                        theme=await theme_for_snapshot(
+                            ctx.connection, tenant_id, snapshot, theme_cache
+                        ),
+                    )
                 )
             await update_batch_progress(
                 ctx.connection,
@@ -249,10 +259,8 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             template_version=int(format_row.get("template_version") or 1),
             tenant_id=tenant_id,
             tenant_name=tenant_name,
-            theme=await load_theme_for_print(
-                ctx.connection,
-                tenant_id=tenant_id,
-                company_id=snapshot_company_id(first_ctx_doc),
+            theme=await theme_for_snapshot(
+                ctx.connection, tenant_id, first_ctx_doc, theme_cache
             ),
         )
         header_html = str(format_row.get("header_html") or "")
@@ -302,7 +310,15 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
         chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
         for index, snapshot in enumerate(chunk, start=start):
-            body = await _render_body(format_row, snapshot, tenant_id, tenant_name, ctx.connection)
+            body = await _render_body(
+                format_row,
+                snapshot,
+                tenant_id,
+                tenant_name,
+                theme=await theme_for_snapshot(
+                    ctx.connection, tenant_id, snapshot, theme_cache
+                ),
+            )
             page = wrap_document_html(
                 body,
                 header_html="",
@@ -350,13 +366,9 @@ async def _render_body(
     snapshot: dict[str, Any],
     tenant_id: UUID,
     tenant_name: str,
-    connection: Any = None,
+    *,
+    theme: Mapping[str, Any] | None,
 ) -> str:
-    theme: dict[str, Any] | None = None
-    if connection is not None:
-        theme = await load_theme_for_print(
-            connection, tenant_id=tenant_id, company_id=snapshot_company_id(snapshot)
-        )
     context = build_template_context(
         snapshot,
         format_title=str(format_row.get("title") or ""),

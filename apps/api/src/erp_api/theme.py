@@ -396,7 +396,8 @@ async def write_company_theme(
         return effective
     # Every issue at once, on the merged theme users actually see.
     merged = merge_theme_overrides(tenant_layer, body)
-    assert merged is not None
+    if merged is None:  # pragma: no cover - body is always a mapping here
+        merged = dict(body)
     validate_theme_override(merged)
     await tx.connection.execute(
         "insert into meta.customization (tenant_id, target, kind, payload, created_by)"

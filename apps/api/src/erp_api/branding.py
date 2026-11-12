@@ -304,7 +304,7 @@ async def _store_asset(
         " on conflict (tenant_id, kind) where company_id is null do update"
         " set media_type = excluded.media_type, data = excluded.data,"
         " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning id",
+        " returning media_type, data, byte_size, sha256, updated_at",
         ctx.tenant_id,
         kind,
         media_type,
@@ -312,7 +312,9 @@ async def _store_asset(
         len(data),
         hashlib.sha256(data).hexdigest(),
     )
-    assert row is not None
+    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+        raise errors.IntegrationError("Brand upload did not persist")
+    return row
 
 
 async def _store_company_asset(
@@ -330,7 +332,7 @@ async def _store_company_asset(
         " on conflict (tenant_id, company_id, kind) where company_id is not null do update"
         " set media_type = excluded.media_type, data = excluded.data,"
         " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
-        " returning id",
+        " returning media_type, data, byte_size, sha256, updated_at",
         ctx.tenant_id,
         company_id,
         kind,
@@ -339,7 +341,9 @@ async def _store_company_asset(
         len(data),
         hashlib.sha256(data).hexdigest(),
     )
-    assert row is not None
+    if row is None:  # pragma: no cover - INSERT ... RETURNING always yields a row
+        raise errors.IntegrationError("Brand upload did not persist")
+    return row
 
 
 async def _delete_asset(
@@ -389,9 +393,7 @@ async def write_asset(
     _require_admin(ctx)
     _check_kind(kind)
     data, media_type = await _read_upload(kind, file)
-    await _store_asset(kind, data, media_type, ctx, tx)
-    row = await _load_asset(kind, ctx, tx, None)
-    assert row is not None
+    row = await _store_asset(kind, data, media_type, ctx, tx)
     return _meta(kind, row, company_id=None)
 
 
@@ -477,9 +479,7 @@ async def write_company_asset(
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
     data, media_type = await _read_upload(kind, file)
-    await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
-    row = await _load_asset(kind, ctx, tx, parsed)
-    assert row is not None
+    row = await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
     return _meta(kind, row, company_id=parsed)
 
 
