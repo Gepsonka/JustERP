@@ -137,4 +137,63 @@ describe("themeToCss", () => {
     const theme = { ...resolveTheme(base), id: 'x"] , body { color: red } [a="' };
     expect(() => themeToCss(theme)).toThrow(/theme id/);
   });
+
+  it("never throws a bare error on hostile mutations", () => {
+    // Seeded fuzz (issue 109): hostile values at every token position
+    // must throw ThemeError (all issues at once) or resolve — never a
+    // TypeError/RangeError from deep in the resolver.
+    let seed = 109;
+    const random = (): number => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed / 2147483648;
+    };
+    const evils = [
+      "#fff\n",
+      "acme\n",
+      "8px\n",
+      "none\n",
+      'Arial"',
+      "url(x)",
+      ";",
+      "{",
+      "}",
+      ":root{--x:1}",
+      "</style>",
+      "\0",
+      "A".repeat(10000),
+      "#",
+      "#gggggg",
+      "expression(alert(1))",
+      123,
+      null,
+      ["#ffffff"],
+      { light: 1 },
+    ];
+    const pick = <T,>(items: T[]): T => items[Math.floor(random() * items.length)] as T;
+    const tokens: [string, string][] = [
+      ["colors", "primary"],
+      ["radius", "radius-md"],
+      ["shadow", "shadow-sm"],
+      ["fonts", "sans"],
+      ["spacing", "space-2"],
+      ["opacity", "opacity-disabled"],
+      ["borderWidth", "border-width"],
+    ];
+    for (let round = 0; round < 300; round++) {
+      const payload: Record<string, unknown> = { id: "t", name: "T", extends: "justerp" };
+      const count = 1 + Math.floor(random() * 4);
+      for (let i = 0; i < count; i++) {
+        const [group, token] = pick(tokens);
+        const section = (payload[group] ?? {}) as Record<string, unknown>;
+        section[token] = pick(evils);
+        payload[group] = section;
+      }
+      try {
+        resolveTheme(base, payload as unknown as ThemeOverride);
+      } catch (error) {
+        expect(error).toBeInstanceOf(ThemeError);
+        expect((error as ThemeError).issues.length).toBeGreaterThan(0);
+      }
+    }
+  });
 });
