@@ -403,17 +403,10 @@ export function ThemeEditorPage(): JSX.Element {
     );
   }
 
-  if (draft === null || live === null) {
-    return (
-      <div className="p-6">
-        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
-        <p role="status" className="mt-2 text-sm text-muted-foreground">
-          {t("theme.loading")}
-        </p>
-      </div>
-    );
-  }
-  if (themeQuery.isError) {
+  // A hard first-load failure must reach the error branch: with no draft
+  // there is nothing to render, and the loading branch would hide the
+  // Retry forever.
+  if (themeQuery.isError && draft === null) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
@@ -422,6 +415,16 @@ export function ThemeEditorPage(): JSX.Element {
           <Button variant="outline" size="sm" onClick={() => void themeQuery.refetch()}>
             {t("access.common.retry")}
           </Button>
+        </p>
+      </div>
+    );
+  }
+  if (draft === null || live === null) {
+    return (
+      <div className="p-6">
+        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {t("theme.loading")}
         </p>
       </div>
     );
@@ -468,7 +471,9 @@ export function ThemeEditorPage(): JSX.Element {
   function onImportFile(event: ChangeEvent<HTMLInputElement>): void {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file === undefined) return;
+    // An imported draft would be discarded when the new scope's document
+    // reseeds the draft, so imports wait for the switch to finish.
+    if (scopeSwitching || file === undefined) return;
     const reader = new FileReader();
     reader.onerror = () => {
       setImportError(t("theme.import_read_failed"));
@@ -500,6 +505,11 @@ export function ThemeEditorPage(): JSX.Element {
   }
 
   function onSave(): void {
+    // A scope switch keeps the previous draft mounted while the new
+    // document loads; saving then would write that draft into the new
+    // scope. The toolbar is disabled meanwhile — this guard covers
+    // programmatic calls too.
+    if (scopeSwitching) return;
     setServerIssues([]);
     saveMutation.mutate(readyDraft);
   }
@@ -513,7 +523,7 @@ export function ThemeEditorPage(): JSX.Element {
           <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
           <p className="mt-1 max-w-prose text-sm text-muted-foreground">{t("theme.description")}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <fieldset className="flex flex-wrap gap-2" disabled={scopeSwitching}>
           <input
             ref={importRef}
             id="theme-import-file"
@@ -540,8 +550,9 @@ export function ThemeEditorPage(): JSX.Element {
           <Button
             variant="outline"
             size="sm"
-            disabled={resetMutation.isPending}
+            disabled={resetMutation.isPending || scopeSwitching}
             onClick={() => {
+              if (scopeSwitching) return;
               setServerIssues([]);
               resetMutation.mutate();
             }}
@@ -549,11 +560,15 @@ export function ThemeEditorPage(): JSX.Element {
             <RotateCcw className="size-4" aria-hidden="true" />
             {t("theme.reset_btn")}
           </Button>
-          <Button size="sm" disabled={blocking || saveMutation.isPending} onClick={onSave}>
+          <Button
+            size="sm"
+            disabled={blocking || saveMutation.isPending || scopeSwitching}
+            onClick={onSave}
+          >
             <Save className="size-4" aria-hidden="true" />
             {saveMutation.isPending ? t("access.common.saving") : t("theme.save")}
           </Button>
-        </div>
+        </fieldset>
       </div>
 
       {importError !== null && (
@@ -567,6 +582,7 @@ export function ThemeEditorPage(): JSX.Element {
           <Label htmlFor="theme-scope">{t("theme.scope_label")}</Label>
           <Select
             value={companyId ?? "tenant"}
+            disabled={scopeSwitching}
             onValueChange={(value) => scope.requestScopeChange(value === "tenant" ? null : value)}
           >
             <SelectTrigger

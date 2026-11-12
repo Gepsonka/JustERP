@@ -386,6 +386,96 @@ describe("ThemeEditorPage", () => {
     }
   });
 
+  it("shows the load error with a retry when the first fetch fails", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend();
+    server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 500 })));
+    renderEditor();
+
+    expect(await screen.findByText("Could not load the tenant theme.")).toBeInTheDocument();
+    expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("never saves the previous scope's draft into the new scope during a switch", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend({
+      companies: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
+    });
+    const writes: { scope: "tenant" | "company"; body: Record<string, unknown> }[] = [];
+    server.use(
+      // Slow company document: the switch stays in its loading window
+      // long enough to attempt the wrong-scope saves below.
+      http.get("/api/v1/meta/theme/companies/:id", async () => {
+        await delay(80);
+        return HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: null,
+          company_layer: null,
+          company_id: "company-1",
+          css: ":root-company{}",
+          etag: '"company-v1"',
+        });
+      }),
+      http.put("/api/v1/meta/theme", async ({ request }) => {
+        writes.push({ scope: "tenant", body: (await request.json()) as Record<string, unknown> });
+        return HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: {},
+          css: ":root-tenant-saved{}",
+          etag: '"tenant-v2"',
+        });
+      }),
+      http.put("/api/v1/meta/theme/companies/:id", async ({ request }) => {
+        writes.push({ scope: "company", body: (await request.json()) as Record<string, unknown> });
+        return HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: {},
+          company_layer: {} as Record<string, unknown>,
+          company_id: "company-1",
+          css: ":root-company-saved{}",
+          etag: '"company-v2"',
+        });
+      }),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    // Edit the tenant draft, then switch scope to Berlin...
+    const hex = screen.getByLabelText("primary light value (hex or {alias})");
+    await user.clear(hex);
+    await user.type(hex, "#8a2be2");
+    await user.click(await screen.findByRole("combobox", { name: "Scope" }));
+    await user.click(await screen.findByRole("option", { name: "Berlin" }));
+    // The draft is dirty, so the switch asks first; confirming starts the
+    // load window with the stale tenant draft still mounted.
+    await user.click(await screen.findByRole("button", { name: "Discard and switch" }));
+
+    // ...and try to write during the load window: the toolbar is disabled,
+    // so the stale tenant draft can never land in the Berlin layer.
+    const save = screen.getByRole("button", { name: "Save theme" });
+    expect(save).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Import theme JSON" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
+    await user.click(save);
+    expect(writes).toEqual([]);
+
+    // Once Berlin's document lands the switch completes and a save goes to
+    // the company scope with the company draft (no tenant colors).
+    await waitFor(() =>
+      expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument(),
+    );
+    expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Save theme" }));
+    await waitFor(() => expect(writes.length).toBe(1));
+    expect(writes[0]?.scope).toBe("company");
+    expect(JSON.stringify(writes[0]?.body)).not.toContain("#8a2be2");
+  });
+
   it("keeps the editor mounted on scope change and confirms before discarding a dirty draft", async () => {
     useSessionStore.getState().setSession(ADMIN);
     stubThemeBackend({
