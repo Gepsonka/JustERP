@@ -862,7 +862,6 @@
   "theme.identity_title": "⟦Íd̂ẽn̄t̅ĭṫÿ~~⟧",
   "theme.colors_title": "⟦B́r̂ãn̄d̅ c̆ȯl̈ỏr̊s̋~~~~⟧",
   "theme.radius_title": "⟦Ćôr̃n̄e̅r̆ ṙäd̉i̊űš~~~~⟧",
-  "theme.shadows_title": "⟦Śĥãd̄o̅w̆ṡ~~⟧",
   "theme.contrast_title": "⟦Ćôñt̄r̅ăṡẗ c̉h̊e̋čk̏s̽~~~~~⟧",
   "theme.contrast_passing": "⟦Év̂ẽr̄y̅ ğṙäm̉m̊a̋ř ȁn̽d́ ĉõn̄t̅r̆ȧs̈t̉ r̊űľȅ p̽áŝs̃ēs̅ ĭṅ b̈ỏt̊h̋ m̌ȍd̽éŝ.~~~~~~~~~~~~~~~~~⟧",
   "theme.apply_fix": "⟦Úŝẽ ~~{suggestion}⟧",
@@ -880,5 +879,6 @@
   "theme.scope_dirty_body": "⟦Śŵĩt̄c̅h̆i̇n̈g̉ s̊c̋ǒp̏e̽ ẃîl̃l̄ d̅ĭṡc̈ảr̊d̋ ťh̏e̽ ćûr̃r̄e̅n̆ṫ d̈r̉åf̋ť.~~~~~~~~~~~~~~~⟧",
   "theme.scope_dirty_confirm": "⟦D́îs̃c̄a̅r̆ḋ än̉d̊ s̋w̌ȉt̽ćĥ~~~~~~⟧",
   "theme.scope_company_cap": "⟦Śĥõw̄i̅n̆ġ ẗh̉e̊ f̋ǐȑs̽t́ 100 ĉõm̄p̅ăṅïẻs̊~~~~~~~~~~⟧",
-  "theme.server_title": "⟦Śêr̃v̄e̅r̆ v̇äl̉i̊d̋ǎt̏i̽ón̂~~~~~⟧"
+  "theme.server_title": "⟦Śêr̃v̄e̅r̆ v̇äl̉i̊d̋ǎt̏i̽ón̂~~~~~⟧",
+  "theme.elevation_title": "⟦Śĥãd̄o̅w̆ṡ~~⟧"
 }

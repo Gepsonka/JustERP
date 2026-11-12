@@ -106,7 +106,7 @@ export function ThemeElevationSection({
   return (
     <section aria-labelledby="theme-elevation" className="flex flex-col gap-2">
       <h2 id="theme-elevation" className="text-sm font-semibold">
-        {t("theme.shadows_title")}
+        {t("theme.elevation_title")}
       </h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.elevation_label")}>
         {SHADOW_PRESETS.map((preset) => (

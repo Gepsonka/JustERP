@@ -862,7 +862,6 @@
   "theme.identity_title": "Identity",
   "theme.colors_title": "Brand colors",
   "theme.radius_title": "Corner radius",
-  "theme.shadows_title": "Shadows",
   "theme.contrast_title": "Contrast checks",
   "theme.contrast_passing": "Every grammar and contrast rule passes in both modes.",
   "theme.apply_fix": "Use {suggestion}",
@@ -880,5 +879,6 @@
   "theme.scope_dirty_body": "Switching scope will discard the current draft.",
   "theme.scope_dirty_confirm": "Discard and switch",
   "theme.scope_company_cap": "Showing the first 100 companies",
-  "theme.server_title": "Server validation"
+  "theme.server_title": "Server validation",
+  "theme.elevation_title": "Shadows"
 }
