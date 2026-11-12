@@ -656,6 +656,22 @@ def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
 
 
+def test_compose_module_store_is_fixed_and_shared() -> None:
+    """Both backend containers mount the same store at the image's fixed path."""
+    rendered = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )
+    services = rendered["services"]
+    for name in ("api", "worker"):
+        assert services[name]["environment"]["JUSTERP_MODULE_STORE"] == "/data/module-store"
+        assert "module-store:/data/module-store" in services[name]["volumes"]
+    assert "module-store" in rendered["volumes"]
+    # The path is fixed: no ${...} interpolation that could point the
+    # containers at different, non-persistent directories.
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    assert "JUSTERP_MODULE_STORE: ${" not in text
+
+
 def test_render_compose_build_sections() -> None:
     """In-repo out dirs get `build:` so `compose up --build` works."""
     dist = build_module.Distribution(
@@ -1640,13 +1656,13 @@ sdist = { url = "https://example/mac-lib.tar.gz", hash = "sha256:mmm" }
     import sys as _sys
 
     original = (_platform.system, _platform.machine, _sys.platform)
-    _platform.system = lambda: "Darwin"  # type: ignore[assignment]
-    _platform.machine = lambda: "arm64"  # type: ignore[assignment]
+    _platform.system = lambda: "Darwin"
+    _platform.machine = lambda: "arm64"
     _sys.platform = "darwin"
     try:
         second = render_backend_thirdparty_requirements(["shop"], fetched, repo)
     finally:
-        _platform.system, _platform.machine, _sys.platform = original  # type: ignore[assignment]
+        _platform.system, _platform.machine, _sys.platform = original
     assert second == first
     # The image targets are explicit and cover both built architectures.
     machines = {env["platform_machine"] for env in build_deps.IMAGE_MARKER_ENVS}
