@@ -1526,7 +1526,13 @@ async def test_branding_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
     app_a = _app_for(seed["tenant_a"])
     app_b = _app_for(seed["tenant_b"])
     company_a = uuid.uuid4()
-    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
+    png = (
+        b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR'
+        b'\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS'
+        b'\xde\x00\x00\x00\x0cIDATx\x9cc```\x00'
+        b'\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEN'
+        b'D\xaeB`\x82'
+    )
     try:
         await admin.execute(
             "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
