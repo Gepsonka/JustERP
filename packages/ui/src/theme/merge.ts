@@ -42,8 +42,8 @@ const MERGE_GROUPS = [
  * vectors in `packages/ui/themes/vectors.json` pin both engines.
  */
 export function mergeThemeLayers(
-  lower: ThemeLayer | null,
-  upper: ThemeLayer | null,
+  lower: ThemeLayer | Record<string, unknown> | null,
+  upper: ThemeLayer | Record<string, unknown> | null,
 ): ThemeOverride | null {
   // A lone layer still normalizes (nulls dropped) through the merge path.
   if (lower === null) return upper === null ? null : mergeThemeLayers({}, upper);

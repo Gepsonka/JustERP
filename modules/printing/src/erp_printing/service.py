@@ -20,6 +20,7 @@ semantics:
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -274,8 +275,6 @@ async def load_theme_for_print(
     :func:`erp_core.metadata.theme.brand_tokens` — but an unreadable
     base theme still raises, exactly like the theme API.
     """
-    import base64
-
     from erp_core.metadata.theme import (
         brand_tokens,
         fetch_brand_asset,

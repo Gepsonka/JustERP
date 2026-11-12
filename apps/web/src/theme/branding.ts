@@ -1,16 +1,24 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useSessionStore, type Branding, type CompanyBranding } from "@justerp/engine";
+import {
+  useSessionStore,
+  type BrandAsset,
+  type Branding,
+  type CompanyBranding,
+} from "@justerp/engine";
 import { getApi } from "../app/api.js";
+import { brandingKeys } from "./queryKeys.js";
 
 /**
  * Brand assets (issue 109, `ARCHITECTURE.md` §17.7): the tenant or
  * company logo for the app shell and the favicon for the browser tab.
- * Content URLs are same-origin API paths (the Vite dev proxy and
- * same-origin deployments need no extra config), so `<img>` and
- * `<link rel="icon">` use them directly. A failed fetch keeps the
- * name-based shell header and the default favicon — branding must
- * never break boot.
+ *
+ * `<img>` and `<link rel="icon">` cannot send an Authorization header,
+ * and the content endpoints are bearer-only, so elements never point at
+ * `/api/...` URLs: the bytes are fetched with the token and shown
+ * through a blob URL (one per scope, kind and file version; superseded
+ * versions are revoked). A failed fetch keeps the name-based shell
+ * header and the default favicon — branding must never break boot.
  */
 export const FAVICON_LINK_ID = "justerp-favicon";
 
@@ -21,20 +29,69 @@ function isCompanyBranding(data: BrandingData): data is CompanyBranding {
   return "company_id" in data;
 }
 
-/** Effective logo for a branding response (company file over tenant file). */
-export function effectiveBrandLogo(data: BrandingData, companyId: string | null): string | null {
+/** Effective logo asset for a branding response (company file over tenant file). */
+export function effectiveBrandLogo(data: BrandingData, companyId: string | null): BrandAsset | null {
   if (companyId !== null && isCompanyBranding(data)) {
-    return data.company.logo?.url ?? data.tenant.logo?.url ?? null;
+    return data.company.logo ?? data.tenant.logo ?? null;
   }
-  return isCompanyBranding(data) ? null : (data.logo?.url ?? null);
+  return isCompanyBranding(data) ? null : (data.logo ?? null);
 }
 
-/** Effective favicon, same fallback as the logo. */
-export function effectiveBrandFavicon(data: BrandingData, companyId: string | null): string | null {
+/** Effective favicon asset, same fallback as the logo. */
+export function effectiveBrandFavicon(
+  data: BrandingData,
+  companyId: string | null,
+): BrandAsset | null {
   if (companyId !== null && isCompanyBranding(data)) {
-    return data.company.favicon?.url ?? data.tenant.favicon?.url ?? null;
+    return data.company.favicon ?? data.tenant.favicon ?? null;
   }
-  return isCompanyBranding(data) ? null : (data.favicon?.url ?? null);
+  return isCompanyBranding(data) ? null : (data.favicon ?? null);
+}
+
+/** Blob URLs minted from fetched brand bytes, keyed by owner + file version. */
+const brandBlobUrls = new Map<string, string>();
+
+/** Drop every cached blob URL (tests and sign-out). */
+export function clearBrandBlobCache(): void {
+  for (const url of brandBlobUrls.values()) {
+    try {
+      URL.revokeObjectURL(url);
+    } catch {
+      // Already revoked or never created: the map is the source of truth.
+    }
+  }
+  brandBlobUrls.clear();
+}
+
+/**
+ * Fetch one brand file with the token and expose it as a blob URL.
+ * `ownerKey` scopes the cache (`tenant:<id>`, `company:<id>`, ...);
+ * superseded versions for the same owner are revoked, so a re-upload
+ * never leaks object URLs.
+ */
+export async function brandBlobUrl(
+  asset: BrandAsset | null,
+  ownerKey: string,
+): Promise<string | null> {
+  if (asset === null) return null;
+  const key = `${ownerKey}|${asset.url}|${asset.updated_at}`;
+  const hit = brandBlobUrls.get(key);
+  if (hit !== undefined) return hit;
+  const bytes = await getApi().fetchBrandAssetBytes(asset.url);
+  if (typeof URL.createObjectURL !== "function") return null;
+  const url = URL.createObjectURL(bytes);
+  for (const [other, otherUrl] of brandBlobUrls) {
+    if (other !== key && other.startsWith(`${ownerKey}|`)) {
+      try {
+        URL.revokeObjectURL(otherUrl);
+      } catch {
+        // Best effort: the entry is dropped either way.
+      }
+      brandBlobUrls.delete(other);
+    }
+  }
+  brandBlobUrls.set(key, url);
+  return url;
 }
 
 /** Point the favicon link at a brand file, or remove it (browser default). */
@@ -63,7 +120,7 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
   const tenantId = useSessionStore((state) => state.tenantId);
   const company = companyId ?? null;
   const brandingQuery = useQuery<BrandingData>({
-    queryKey: ["branding", tenantId, company ?? "tenant"],
+    queryKey: tenantId === null ? brandingKeys.all : brandingKeys.scope(tenantId, company),
     // Silent on 401 (issue #109): branding degrades to no logo or
     // favicon instead of bouncing the shell.
     queryFn: (): Promise<BrandingData> =>
@@ -75,10 +132,33 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
     staleTime: 30_000,
   });
   const data = brandingQuery.data ?? null;
+  const [blobs, setBlobs] = useState<{ logo: string | null; favicon: string | null }>({
+    logo: null,
+    favicon: null,
+  });
   useEffect(() => {
-    if (data === null) return;
-    applyFavicon(effectiveBrandFavicon(data, company));
-  }, [data, company]);
-  if (data === null) return { logoUrl: null };
-  return { logoUrl: effectiveBrandLogo(data, company) };
+    if (tenantId === null || data === null) {
+      setBlobs({ logo: null, favicon: null });
+      return;
+    }
+    const owner = `${tenantId}:${company ?? "tenant"}`;
+    let cancelled = false;
+    void Promise.all([
+      brandBlobUrl(effectiveBrandLogo(data, company), `${owner}:logo`),
+      brandBlobUrl(effectiveBrandFavicon(data, company), `${owner}:favicon`),
+    ])
+      .then(([logo, favicon]) => {
+        if (!cancelled) setBlobs({ logo, favicon });
+      })
+      .catch(() => {
+        if (!cancelled) setBlobs({ logo: null, favicon: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tenantId, company, data]);
+  useEffect(() => {
+    applyFavicon(blobs.favicon);
+  }, [blobs.favicon]);
+  return { logoUrl: blobs.logo };
 }

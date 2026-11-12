@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import type { JSX } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -49,6 +48,7 @@ import {
 import { useAuth } from "./auth.js";
 import { getApi } from "./api.js";
 import { useBranding } from "../theme/branding.js";
+import { useTenantMemberships } from "./useTenantMemberships.js";
 import { useTenantTheme } from "../theme/tenantTheme.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
@@ -228,23 +228,14 @@ export function AppShell(): JSX.Element {
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const { mode, cycle } = useThemeMode();
   const isTenantAdmin = useIsTenantAdmin();
-  // Tenant theme CSS + `<html data-brand>` (issue 109): the cached copy
-  // paints synchronously, the ETag fetch reconciles after. The caller's
-  // default company selects the company layer (same `["profile"]` cache
-  // the profile page uses, so this adds no request); companies the user
-  // cannot see simply resolve to the tenant theme.
   // Company context (issue 109): the caller's default company in this
   // tenant selects the company theme and brand layers. It rides on the
-  // switcher's `["session", "tenants"]` query — one shared cache entry,
-  // no extra boot request — so hermetic e2e setups keep working: their
-  // tenants mock simply carries no default company.
-  const tenantsQuery = useQuery({
-    queryKey: ["session", "tenants"],
-    queryFn: () => getApi().listTenants(),
-    retry: false,
-    staleTime: 30_000,
-  });
-  const companyId = tenantsQuery.data?.find((member) => member.current)?.default_company_id ?? null;
+  // switcher's shared memberships query — one cache entry, no extra
+  // boot request — so hermetic e2e setups keep working: their tenants
+  // mock simply carries no default company.
+  const tenantsQuery = useTenantMemberships();
+  const companyId =
+    tenantsQuery.data?.find((member) => member.current)?.default_company_id ?? null;
   useTenantTheme(companyId);
   // Brand assets (issue 109): the company logo replaces the tenant
   // initials in the rail header, the favicon follows the same layering.

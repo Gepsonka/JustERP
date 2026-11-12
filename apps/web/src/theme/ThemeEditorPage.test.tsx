@@ -1,7 +1,7 @@
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { I18nProvider, useSessionStore } from "@justerp/engine";
@@ -48,6 +48,11 @@ function stubThemeBackend(handlers?: {
       storedLogo = logoMeta();
       return HttpResponse.json(storedLogo);
     }),
+    http.get("/api/v1/meta/branding/logo/content", () =>
+      HttpResponse.arrayBuffer(new Uint8Array([137, 80, 78, 71]).buffer as ArrayBuffer, {
+        headers: { "content-type": "image/png" },
+      }),
+    ),
     http.put("/api/v1/meta/branding/companies/:id/logo", async ({ params }) => {
       storedLogo = logoMeta();
       return HttpResponse.json({
@@ -242,10 +247,11 @@ describe("ThemeEditorPage", () => {
       extends: "justerp",
       colors: { highlight: { light: "#8a2be2" } },
     });
-    await user.upload(
-      screen.getByLabelText("Import theme JSON"),
-      new File([payload], "theme.json", { type: "application/json" }),
-    );
+    const importInput = document.querySelector(
+      '#theme-import-file[type="file"]',
+    ) as HTMLInputElement;
+    expect(importInput).not.toBeNull();
+    await user.upload(importInput, new File([payload], "theme.json", { type: "application/json" }));
     await waitFor(() =>
       expect(screen.getByLabelText("highlight light value (hex or {alias})")).toHaveValue(
         "#8a2be2",
@@ -320,8 +326,9 @@ describe("ThemeEditorPage", () => {
     expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
 
     // The company scope appears once the company list loads.
-    const scope = await screen.findByLabelText("Scope");
-    await user.selectOptions(scope, "company-1");
+    // shadcn Select is a button + listbox, not a native select.
+    await user.click(await screen.findByRole("combobox", { name: "Scope" }));
+    await user.click(await screen.findByRole("option", { name: "Berlin" }));
 
     // The layer hint names the company; the tenant primary shows through.
     expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
@@ -347,26 +354,41 @@ describe("ThemeEditorPage", () => {
   it("uploads and removes the tenant logo", async () => {
     useSessionStore.getState().setSession(ADMIN);
     stubThemeBackend();
-    const user = userEvent.setup();
-    renderEditor();
-    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
-
-    await user.upload(
-      screen.getByLabelText("Upload logo"),
-      new File(["\x89PNG\r\n\x1a\n01234567"], "logo.png", { type: "image/png" }),
+    let counter = 0;
+    vi.stubGlobal(
+      "URL",
+      Object.assign(URL, {
+        createObjectURL: vi.fn(() => `blob:mock-${(counter += 1)}`),
+        revokeObjectURL: vi.fn(),
+      }),
     );
+    try {
+      const user = userEvent.setup();
+      renderEditor();
+      expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
 
-    // The uploaded file previews once the mutation settles (the preview
-    // image is presentational: the tenant name next to it carries the label).
-    await waitFor(() =>
-      expect(
-        document.querySelector('img[src="/api/v1/meta/branding/logo/content"]'),
-      ).not.toBeNull(),
-    );
+      const fileInput = document.querySelector(
+        '#theme-logo-file[type="file"]',
+      ) as HTMLInputElement;
+      expect(fileInput).not.toBeNull();
+      await user.upload(
+        fileInput,
+        new File(["\x89PNG\r\n\x1a\n01234567"], "logo.png", { type: "image/png" }),
+      );
 
-    await user.click(screen.getByRole("button", { name: /Reset logo/ }));
-    await waitFor(() =>
-      expect(document.querySelector('img[src="/api/v1/meta/branding/logo/content"]')).toBeNull(),
-    );
+      // The uploaded file previews as a blob URL once the mutation settles
+      // (the preview image is presentational: the tenant name next to it
+      // carries the label).
+      await waitFor(() =>
+        expect(document.querySelector('img[src^="blob:"]')).not.toBeNull(),
+      );
+
+      await user.click(screen.getByRole("button", { name: "Remove logo" }));
+      await waitFor(() =>
+        expect(document.querySelector('img[src^="blob:"]')).toBeNull(),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

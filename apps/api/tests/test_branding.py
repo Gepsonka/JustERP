@@ -28,12 +28,17 @@ ADMIN_DSN = os.environ.get(
     "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:54322/postgres"
 )
 
-_PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 100
-_JPEG = b"\xff\xd8\xff\xe0" + b"\x00" * 100
+_PNG = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82'
+_JPEG = b'\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xdb\x00C\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !"#$%&\'()*+,-./0123456789:;<=>?\xff\xc0\x00\x0b\x08\x00\x01\x00\x01\x01\x01\x11\x00\xff\xc4\x00\x1f\x00\x00\x01\x05\x01\x01\x01\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\xff\xda\x00\x08\x01\x01\x00\x00?\x00\xd2\xcf \xff\xd9'
+_WEBP = b'RIFF\x13\x00\x00\x00WEBPVP8 \x07\x00\x00\x00\x9d\x01*\x01\x00\x01\x00'
+_ICO = b'\x00\x00\x01\x00\x01\x00\x01\x01\x00\x00\x01\x00 \x00d\x00\x00\x00\x16\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00'
 _GIF = b"GIF89a" + b"\x00" * 100
 _SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><rect width="10" height="10"/></svg>'
-_EVIL_SVG = b'<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><rect/></svg>'
-_SCRIPT_SVG = b"<svg><script>alert(1)</script></svg>"
+_EVIL_SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><a href="java&#9;script:alert(1)"><rect/></a></svg>'
+_SCRIPT_SVG = b'<svg><foreignObject><iframe srcdoc="<script>alert(1)</script>"></iframe></foreignObject></svg>'
+_PI_SVG = b'<?xml-stylesheet href="javascript:alert(1)"?><svg xmlns="http://www.w3.org/2000/svg"/>'
+_PNG_GIANTDIM = b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x10\x00\x00\x00\x10\x00\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc```\x00\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEND\xaeB`\x82'
+
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str) -> dict[str, UUID]:
@@ -197,6 +202,20 @@ async def test_logo_round_trip(seed: dict[str, Any]) -> None:
     assert content.headers["content-type"] == "image/png"
     assert content.content == _PNG
     assert content.headers["ETag"].startswith('"')
+    assert content.headers["Cache-Control"] == "private, no-cache"
+    assert content.headers["X-Content-Type-Options"] == "nosniff"
+    assert content.headers["Content-Security-Policy"] == "sandbox"
+    assert content.headers["Content-Disposition"] == "inline"
+    assert content.headers["X-Brand-Scope"] == "tenant"
+
+    again = await _request(
+        app,
+        "GET",
+        "/api/v1/meta/branding/logo/content",
+        headers={"If-None-Match": content.headers["ETag"]},
+    )
+    assert again.status_code == 304
+    assert again.headers["ETag"] == content.headers["ETag"]
 
     deleted = await _request(app, "DELETE", "/api/v1/meta/branding/logo")
     assert deleted.status_code == 204
@@ -204,14 +223,20 @@ async def test_logo_round_trip(seed: dict[str, Any]) -> None:
     assert (await _request(app, "DELETE", "/api/v1/meta/branding/logo")).status_code == 404
 
 
-async def test_branding_accepts_jpeg_svg_and_favicon_png(seed: dict[str, Any]) -> None:
+async def test_branding_accepts_raster_types_and_rejects_svg(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     jpeg = await _request(
         app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.jpg", _JPEG)}
     )
     assert jpeg.json()["media_type"] == "image/jpeg"
-    svg = await _request(app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.svg", _SVG)})
-    assert svg.json()["media_type"] == "image/svg+xml"
+    webp = await _request(
+        app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.webp", _WEBP)}
+    )
+    assert webp.json()["media_type"] == "image/webp"
+    ico = await _request(
+        app, "PUT", "/api/v1/meta/branding/favicon", files={"file": ("f.ico", _ICO)}
+    )
+    assert ico.json()["media_type"] == "image/x-icon"
     favicon = await _request(
         app,
         "PUT",
@@ -220,6 +245,10 @@ async def test_branding_accepts_jpeg_svg_and_favicon_png(seed: dict[str, Any]) -
     )
     assert favicon.status_code == 200
     assert favicon.json()["url"] == "/api/v1/meta/branding/favicon/content"
+    # Raster only, v1: even a benign SVG states the rule plainly.
+    svg = await _request(app, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.svg", _SVG)})
+    assert svg.status_code == 400
+    assert "SVG is not accepted" in svg.json()["errors"][0]["message"]
 
 
 async def test_branding_rejects_hostile_or_oversized_uploads(seed: dict[str, Any]) -> None:
@@ -228,8 +257,11 @@ async def test_branding_rejects_hostile_or_oversized_uploads(seed: dict[str, Any
         (_GIF, "l.gif"),
         (_EVIL_SVG, "evil.svg"),
         (_SCRIPT_SVG, "script.svg"),
+        (_PI_SVG, "pi.svg"),
+        (_SVG, "plain.svg"),
         (b"not an image", "l.txt"),
         (b"", "empty.png"),
+        (_PNG_GIANTDIM, "giant.png"),
         (b"\x89PNG\r\n\x1a\n" + b"\x00" * (256 * 1024), "big.png"),
     ]:
         response = await _request(
@@ -287,6 +319,7 @@ async def test_company_branding_overrides_tenant(seed: dict[str, Any]) -> None:
 
     content = await _request(app, "GET", f"{company_path}/logo/content")
     assert content.content == _JPEG
+    assert content.headers["X-Brand-Scope"] == "company"
 
     # Favicon falls back to the tenant file (none here); logo falls back after delete.
     assert (await _request(app, "GET", f"{company_path}/favicon/content")).status_code == 404
@@ -294,6 +327,8 @@ async def test_company_branding_overrides_tenant(seed: dict[str, Any]) -> None:
     assert deleted.status_code == 204
     fallback = await _request(app, "GET", f"{company_path}/logo/content")
     assert fallback.content == _PNG
+    # The fallback says so explicitly instead of silently serving the tenant file.
+    assert fallback.headers["X-Brand-Scope"] == "tenant"
     assert (await _request(app, "DELETE", f"{company_path}/logo")).status_code == 404
 
 
@@ -320,7 +355,7 @@ async def test_branding_write_is_audited(seed: dict[str, Any]) -> None:
     admin = await _admin(seed["tenant_a"]["tenant_id"])
     try:
         row = await admin.fetchrow(
-            "SELECT id FROM audit.change_log WHERE tenant_id = $1"
+            "SELECT diff FROM audit.change_log WHERE tenant_id = $1"
             " AND entity = $2 ORDER BY created_at DESC LIMIT 1",
             seed["tenant_a"]["tenant_id"],
             "core.tenant_asset",
@@ -328,3 +363,12 @@ async def test_branding_write_is_audited(seed: dict[str, Any]) -> None:
     finally:
         await admin.close()
     assert row is not None, "expected an audit row for the branding write"
+    import json as _json
+
+    diff = _json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
+    assert "data" not in diff, "audit must not log the image bytes"
+    assert diff["media_type"] == "image/png"
+    assert diff["byte_size"] == len(_PNG)
+    assert len(diff["sha256"]) == 64
+    # The redacted row stays small no matter the upload size.
+    assert len(_json.dumps(diff)) < 4096

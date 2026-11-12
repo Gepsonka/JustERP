@@ -873,6 +873,28 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "DELETE",
       }),
 
+    /**
+     * Brand file bytes (issue 109): `<img>` and `<link rel="icon">`
+     * cannot send an Authorization header, so the shell fetches the bytes
+     * with the token and shows a blob URL instead of pointing the element
+     * at the bearer-only content endpoint. A 401 degrades to no brand
+     * (never a sign-out redirect): the caller falls back to the default.
+     */
+    fetchBrandAssetBytes: (url: string, options?: RequestOptions): Promise<Blob> => {
+      const token = opts.getToken();
+      return fetch(`${opts.baseUrl}${url}`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+        },
+      }).then(async (res) => {
+        if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+        return res.blob();
+      });
+    },
+
     /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>
       request<{ mode: ThemeMode }>("/api/v1/meta/theme/mode"),

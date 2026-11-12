@@ -18,6 +18,7 @@ import {
 } from "@justerp/ui";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./auth.js";
+import { useTenantMemberships } from "./useTenantMemberships.js";
 
 export interface TenantSwitcherDialogProps {
   open: boolean;
@@ -226,11 +227,7 @@ export function TenantSwitcher({
   const tenantId = useSessionStore((state) => state.tenantId);
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const tenantsQuery = useQuery({
-    queryKey: ["session", "tenants"],
-    queryFn: () => getApi().listTenants(),
-    staleTime: 30_000,
-  });
+  const tenantsQuery = useTenantMemberships();
   const current =
     tenantsQuery.data?.find((member) => member.id === tenantId) ??
     tenantsQuery.data?.find((member) => member.current);

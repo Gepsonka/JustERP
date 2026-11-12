@@ -17,6 +17,7 @@ untrusted strings.
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -632,8 +633,6 @@ def brand_tokens(
     notification — but an unreadable base theme still raises, exactly
     like the theme API: the whole tenant is broken then.
     """
-    import logging
-
     merged = merge_theme_overrides(tenant_layer, company_layer)
     resolved = None
     if merged is not None:
@@ -667,26 +666,23 @@ async def fetch_theme_layers(
     Returns ``(tenant_layer, company_layer)``; either is ``None`` when no
     row is stored (or the payload is not a mapping). Corrupt payloads
     read as absent — :func:`brand_tokens` degrades them — while the
-    theme API itself reports them as server errors.
+    theme API itself reports them as server errors. Storage errors
+    propagate (a failed statement would abort the caller's transaction,
+    so swallowing them would lie); only data decoding is defensive.
     """
-    import json as _json
-
     async def layer(target: str) -> dict[str, Any] | None:
-        try:
-            row = await connection.fetchrow(
-                "select payload from meta.customization"
-                " where tenant_id = $1 and target = $2 and kind = 'theme'",
-                tenant_id,
-                target,
-            )
-        except Exception:
-            return None
+        row = await connection.fetchrow(
+            "select payload from meta.customization"
+            " where tenant_id = $1 and target = $2 and kind = 'theme'",
+            tenant_id,
+            target,
+        )
         if row is None:
             return None
         payload = row["payload"]
         if isinstance(payload, str):
             try:
-                payload = _json.loads(payload)
+                payload = json.loads(payload)
             except ValueError:
                 return None
         return dict(payload) if isinstance(payload, dict) else None
@@ -707,36 +703,41 @@ async def fetch_brand_asset(
 ) -> dict[str, Any] | None:
     """Effective brand asset (issue #109): company row over tenant row.
 
-    Returns ``{"media_type", "data", "company_id", "updated_at"}`` or
-    ``None`` when neither scope stores the asset. ``data`` is raw bytes;
-    callers encode (data URIs for print, bytes responses for the API).
+    Returns ``{"media_type", "data", "byte_size", "sha256", "company_id",
+    "updated_at"}`` or ``None`` when neither scope stores the asset.
+    ``data`` is raw bytes; callers encode (data URIs for print, bytes
+    responses for the API). Storage errors propagate so a broken
+    transaction never renders a fallback as if it were real.
     """
     for scope in ([str(company_id)] if company_id is not None else []) + [None]:
-        try:
-            if scope is None:
-                row = await connection.fetchrow(
-                    "select media_type, data, updated_at from core.tenant_asset"
-                    " where tenant_id = $1 and kind = $2 and company_id is null",
-                    tenant_id,
-                    kind,
-                )
-            else:
-                row = await connection.fetchrow(
-                    "select media_type, data, updated_at from core.tenant_asset"
-                    " where tenant_id = $1 and kind = $2 and company_id = $3",
-                    tenant_id,
-                    kind,
-                    scope,
-                )
-        except Exception:
-            return None
-        if row is not None:
-            return {
-                "media_type": str(row["media_type"]),
-                "data": bytes(row["data"]),
-                "company_id": scope,
-                "updated_at": row["updated_at"],
-            }
+        if scope is None:
+            row = await connection.fetchrow(
+                "select media_type, data, byte_size, sha256, updated_at"
+                " from core.tenant_asset"
+                " where tenant_id = $1 and kind = $2 and company_id is null",
+                tenant_id,
+                kind,
+            )
+        else:
+            row = await connection.fetchrow(
+                "select media_type, data, byte_size, sha256, updated_at"
+                " from core.tenant_asset"
+                " where tenant_id = $1 and kind = $2 and company_id = $3",
+                tenant_id,
+                kind,
+                scope,
+            )
+        if row is None:
+            continue
+        data = bytes(row["data"])
+        return {
+            "media_type": str(row["media_type"]),
+            "data": data,
+            "byte_size": int(row.get("byte_size", len(data))),
+            "sha256": str(row.get("sha256", "")),
+            "company_id": scope,
+            "updated_at": row["updated_at"],
+        }
     return None
 
 

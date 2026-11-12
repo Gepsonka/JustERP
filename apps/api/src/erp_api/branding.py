@@ -21,18 +21,19 @@ upload cannot bloat the table or the audit row.
 from __future__ import annotations
 
 import hashlib
+import struct
 from datetime import datetime
 from typing import Annotated, Any, Final
 from uuid import UUID
-from xml.etree import ElementTree
-
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
 from erp_core.deps import CurrentContext, TransactionContext
-from fastapi import Depends, File, Response, UploadFile, status
+from fastapi import Depends, File, Request, Response, UploadFile, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
+from erp_api.access import ADMIN_ROLES
+from erp_api.companies import parse_company_id, require_admin, require_live_company
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(
@@ -41,13 +42,17 @@ router = APIRouter(
     dependencies=[Depends(require_rate_limit)],
 )
 
-_ADMIN_ROLE: Final = "Tenant Admin"
-
-_LOGO_TYPES: Final = frozenset({"image/png", "image/jpeg", "image/webp", "image/svg+xml"})
-_FAVICON_TYPES: Final = frozenset({"image/png", "image/svg+xml"})
+_LOGO_TYPES: Final = frozenset({"image/png", "image/jpeg", "image/webp", "image/x-icon"})
+_FAVICON_TYPES: Final = frozenset({"image/png", "image/x-icon"})
 
 _MAX_LOGO_BYTES: Final = 256 * 1024
 _MAX_FAVICON_BYTES: Final = 64 * 1024
+
+#: Decoded-pixel limits (issue #109): a logo is displayed at tens of
+#: pixels, so anything larger only wastes table, audit and render
+#: budget (and Raff-era bombs stay out).
+_MAX_IMAGE_DIMENSION: Final = 2048
+_MAX_IMAGE_PIXELS: Final = 8_388_608
 
 _KINDS: Final = ("logo", "favicon")
 
@@ -89,72 +94,34 @@ def _check_kind(kind: str) -> str:
     return kind
 
 
-def _asset_response(kind: str, row: Any) -> Response:
-    """Serve stored bytes with their media type, an ETag and a private cache."""
-    data = bytes(row["data"])
+def _content_response(request: Request, row: Any, *, scope: str) -> Response:
+    """Serve stored bytes with hardening headers, a real ETag and 304s.
+
+    ``nosniff`` + a sandboxed CSP + explicit inline disposition (raster
+    bytes carry no active content, and the headers state that); a
+    matching ``If-None-Match`` answers 304 instead of resending up to
+    256 KiB. ``X-Brand-Scope`` names which scope served the bytes, so a
+    company URL falling back to the tenant file says so explicitly.
+    """
+    etag = f'"{row["sha256"]}"'
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers={"ETag": etag})
     return Response(
-        content=data,
+        content=bytes(row["data"]),
         media_type=str(row["media_type"]),
         headers={
-            "ETag": f'"{hashlib.sha256(data).hexdigest()}"',
-            "Cache-Control": "private, max-age=3600",
+            "ETag": etag,
+            "Cache-Control": "private, no-cache",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "sandbox",
+            "Content-Disposition": "inline",
+            "X-Brand-Scope": scope,
         },
     )
 
 
 def _require_admin(ctx: CurrentContext) -> None:
-    if _ADMIN_ROLE not in ctx.roles:
-        raise errors.PermissionDenied("Brand asset writes need the Tenant Admin role")
-
-
-def _parse_company_id(company_id: str) -> UUID:
-    try:
-        return UUID(company_id)
-    except ValueError:
-        raise errors.ValidationError(
-            f"Unknown company {company_id!r}",
-            field_errors=[{"field": "company_id", "message": "must be a UUID"}],
-        ) from None
-
-
-async def _require_live_company(
-    company_id: UUID, ctx: CurrentContext, tx: TransactionContext
-) -> None:
-    exists = await tx.connection.fetchval(
-        "select 1 from core.company where tenant_id = $1::uuid and id = $2 and deleted_at is null",
-        ctx.tenant_id,
-        company_id,
-    )
-    if exists is None:
-        raise errors.NotFound(f"Unknown company {company_id}")
-
-
-def _check_svg(data: bytes, *, kind: str) -> None:
-    """Accept only script-free SVG: parsed XML, an ``svg`` root, no event
-    handlers and no ``javascript:`` URLs. Anything else is a 400."""
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise _asset_error(kind, "SVG must be UTF-8 text") from None
-    if len(text) > _MAX_LOGO_BYTES:
-        raise _asset_error(kind, "file is too large")
-    try:
-        root = ElementTree.fromstring(text)
-    except ElementTree.ParseError:
-        raise _asset_error(kind, "SVG does not parse as XML") from None
-    tag = root.tag.rpartition("}")[2] if "}" in root.tag else root.tag
-    if tag.lower() != "svg":
-        raise _asset_error(kind, "SVG root element must be <svg>")
-    for element in root.iter():
-        name = element.tag.rpartition("}")[2] if "}" in element.tag else element.tag
-        if "script" in name.lower():
-            raise _asset_error(kind, "SVG must not contain scripts")
-        for attr, value in element.attrib.items():
-            local = attr.rpartition("}")[2] if "}" in attr else attr
-            if local.lower().startswith("on"):
-                raise _asset_error(kind, "SVG must not carry event handlers")
-            if "javascript:" in value.lower().replace(" ", ""):
-                raise _asset_error(kind, "SVG must not contain javascript: URLs")
+    require_admin(ctx, action="Brand asset writes")
 
 
 def _asset_error(kind: str, message: str) -> errors.ValidationError:
@@ -164,25 +131,127 @@ def _asset_error(kind: str, message: str) -> errors.ValidationError:
     )
 
 
+def _sniff_ico(head: bytes) -> bool:
+    """ICO magic: reserved zero word, type one, at least one entry."""
+    return len(head) >= 6 and head[0:4] == b"\x00\x00\x01\x00" and head[4] > 0
+
+
+def _image_dimensions(data: bytes, media_type: str) -> tuple[int, int]:
+    """Decoded pixel dimensions from the image header (issue #109).
+
+    Bounds what the server will ever decode: a tiny file claiming
+    gigapixel dimensions (a decompression bomb) is a 400 naming the
+    file. Raises :class:`errors.ValidationError` via ``_asset_error``.
+    """
+    kind = "logo" if media_type != "image/x-icon" else "favicon"
+    try:
+        if media_type == "image/png":
+            if len(data) < 24 or data[12:16] != b"IHDR":
+                raise ValueError("missing IHDR")
+            width, height = struct.unpack(">II", data[16:24])
+        elif media_type == "image/jpeg":
+            width, height = _jpeg_dimensions(data)
+        elif media_type == "image/webp":
+            width, height = _webp_dimensions(data)
+        elif media_type == "image/x-icon":
+            if len(data) < 8:
+                raise ValueError("truncated")
+            width, height = data[6] or 256, data[7] or 256
+        else:  # pragma: no cover - allowlist pins the types above
+            raise ValueError("unsupported")
+    except (ValueError, struct.error) as exc:
+        raise _asset_error(kind, f"image header is corrupt ({exc})") from exc
+    if width < 1 or height < 1:
+        raise _asset_error(kind, "image has no pixels")
+    if (
+        width > _MAX_IMAGE_DIMENSION
+        or height > _MAX_IMAGE_DIMENSION
+        or width * height > _MAX_IMAGE_PIXELS
+    ):
+        raise _asset_error(
+            kind,
+            f"image is too large: at most {_MAX_IMAGE_DIMENSION}px per side"
+            f" and {_MAX_IMAGE_PIXELS // 1_000_000}MP",
+        )
+    return width, height
+
+
+def _jpeg_dimensions(data: bytes) -> tuple[int, int]:
+    """Dimensions from the first baseline/progressive SOF marker."""
+    pos = 2  # skip SOI
+    while pos + 4 < len(data):
+        if data[pos] != 0xFF:
+            pos += 1
+            continue
+        marker = data[pos + 1]
+        if marker in (0xC0, 0xC1, 0xC2, 0xC3):
+            height = struct.unpack(">H", data[pos + 5 : pos + 7])[0]
+            width = struct.unpack(">H", data[pos + 7 : pos + 9])[0]
+            return width, height
+        if marker in (0xD8, 0xD9) or 0xD0 <= marker <= 0xD7:
+            pos += 2
+            continue
+        length = struct.unpack(">H", data[pos + 2 : pos + 4])[0]
+        if length < 2:
+            break
+        pos += 2 + length
+    raise ValueError("no SOF marker")
+
+
+def _webp_dimensions(data: bytes) -> tuple[int, int]:
+    """Canvas dimensions for lossy, lossless and extended WebP."""
+    if len(data) < 12 or data[0:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise ValueError("not a WebP")
+    chunk = data[12:16]
+    if chunk == b"VP8 ":
+        if len(data) < 27:
+            raise ValueError("truncated")
+        width = struct.unpack("<H", data[23:25])[0] & 0x3FFF
+        height = struct.unpack("<H", data[25:27])[0] & 0x3FFF
+        return width, height
+    if chunk == b"VP8L":
+        if len(data) < 21 or data[20] != 0x2F:
+            raise ValueError("truncated")
+        packed = struct.unpack("<I", data[21:25])[0]
+        return (packed & 0x3FFF) + 1, ((packed >> 14) & 0x3FFF) + 1
+    if chunk == b"VP8X":
+        if len(data) < 27:
+            raise ValueError("truncated")
+        width = int.from_bytes(data[21:24], "little") + 1
+        height = int.from_bytes(data[24:27], "little") + 1
+        return width, height
+    raise ValueError("unsupported chunk")
+
+
 async def _read_upload(kind: str, file: UploadFile) -> tuple[bytes, str]:
-    """Read and validate one brand upload; returns ``(bytes, media_type)``."""
+    """Read and validate one brand upload; returns ``(bytes, media_type)``.
+
+    Raster only (PNG, JPEG, WebP, ICO): SVG is refused with a clear
+    message, because even a sanitized allowlist cannot prove a borrowed
+    SVG carries no script or external reference. The read is bounded at
+    ``cap + 1`` bytes so an oversized body is rejected without
+    buffering it whole; magic bytes (not the client MIME) decide the
+    type, and the header dimensions cap what the server will decode.
+    """
     allowed = _LOGO_TYPES if kind == "logo" else _FAVICON_TYPES
     cap = _MAX_LOGO_BYTES if kind == "logo" else _MAX_FAVICON_BYTES
-    data = await file.read()
-    if len(data) > cap or not data:
-        raise _asset_error(kind, f"file must be 1-{cap // 1024} KiB")
+    data = await file.read(cap + 1)
+    if not data:
+        raise _asset_error(kind, "file is empty")
+    if len(data) > cap:
+        raise _asset_error(kind, f"file must be at most {cap // 1024} KiB")
     sniffed = sniff_image_type(data[:16])
-    if sniffed is not None:
-        if sniffed not in allowed:
-            raise _asset_error(kind, f"{sniffed} is not accepted for {kind}")
-        return data, sniffed
-    stripped = data.lstrip()[:200].lower()
-    if stripped.startswith(b"<svg") or stripped.startswith(b"<?xml"):
-        if "image/svg+xml" not in allowed:
-            raise _asset_error(kind, "SVG is not accepted for favicon")
-        _check_svg(data, kind=kind)
-        return data, "image/svg+xml"
-    raise _asset_error(kind, "file is not a PNG, JPEG, WebP, or SVG image")
+    media_type: str | None = sniffed if sniffed in allowed else None
+    if media_type is None and _sniff_ico(data[:16]) and "image/x-icon" in allowed:
+        media_type = "image/x-icon"
+    if media_type is None:
+        if data.lstrip()[:200].lower().startswith((b"<svg", b"<?xml")):
+            raise _asset_error(
+                kind, "SVG is not accepted: upload a PNG, JPEG, WebP or ICO file"
+            )
+        raise _asset_error(kind, "file is not a PNG, JPEG, WebP or ICO image")
+    _image_dimensions(data, media_type)
+    return data, media_type
 
 
 def _meta(kind: str, row: Any, *, company_id: UUID | None) -> AssetMeta:
@@ -191,7 +260,7 @@ def _meta(kind: str, row: Any, *, company_id: UUID | None) -> AssetMeta:
         base = f"/api/v1/meta/branding/{kind}/content"
     return AssetMeta(
         media_type=str(row["media_type"]),
-        byte_size=len(bytes(row["data"])),
+        byte_size=int(row["byte_size"]),
         updated_at=row["updated_at"],
         url=base,
     )
@@ -202,13 +271,13 @@ async def _load_asset(
 ) -> Any | None:
     if company_id is None:
         return await tx.connection.fetchrow(
-            "select media_type, data, updated_at from core.tenant_asset"
+            "select media_type, data, byte_size, sha256, updated_at from core.tenant_asset"
             " where tenant_id = $1::uuid and kind = $2 and company_id is null",
             ctx.tenant_id,
             kind,
         )
     return await tx.connection.fetchrow(
-        "select media_type, data, updated_at from core.tenant_asset"
+        "select media_type, data, byte_size, sha256, updated_at from core.tenant_asset"
         " where tenant_id = $1::uuid and kind = $2 and company_id = $3",
         ctx.tenant_id,
         kind,
@@ -228,16 +297,22 @@ async def _branding(ctx: CurrentContext, tx: TransactionContext) -> BrandingResp
 async def _store_asset(
     kind: str, data: bytes, media_type: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
-    await tx.connection.execute(
-        "insert into core.tenant_asset (tenant_id, company_id, kind, media_type, data)"
-        " values ($1::uuid, null, $2, $3, $4)"
+    row = await tx.connection.fetchrow(
+        "insert into core.tenant_asset"
+        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
+        " values ($1::uuid, null, $2, $3, $4, $5, $6)"
         " on conflict (tenant_id, kind) where company_id is null do update"
-        " set media_type = excluded.media_type, data = excluded.data, updated_at = now()",
+        " set media_type = excluded.media_type, data = excluded.data,"
+        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
+        " returning id",
         ctx.tenant_id,
         kind,
         media_type,
         data,
+        len(data),
+        hashlib.sha256(data).hexdigest(),
     )
+    assert row is not None
 
 
 async def _store_company_asset(
@@ -248,17 +323,23 @@ async def _store_company_asset(
     ctx: CurrentContext,
     tx: TransactionContext,
 ) -> None:
-    await tx.connection.execute(
-        "insert into core.tenant_asset (tenant_id, company_id, kind, media_type, data)"
-        " values ($1::uuid, $2, $3, $4, $5)"
+    row = await tx.connection.fetchrow(
+        "insert into core.tenant_asset"
+        " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
+        " values ($1::uuid, $2, $3, $4, $5, $6, $7)"
         " on conflict (tenant_id, company_id, kind) where company_id is not null do update"
-        " set media_type = excluded.media_type, data = excluded.data, updated_at = now()",
+        " set media_type = excluded.media_type, data = excluded.data,"
+        " byte_size = excluded.byte_size, sha256 = excluded.sha256, updated_at = now()"
+        " returning id",
         ctx.tenant_id,
         company_id,
         kind,
         media_type,
         data,
+        len(data),
+        hashlib.sha256(data).hexdigest(),
     )
+    assert row is not None
 
 
 async def _delete_asset(
@@ -335,13 +416,15 @@ async def delete_asset(kind: str, ctx: CurrentContext, tx: TransactionContext) -
         404: {"description": "Unknown kind or nothing is stored."},
     },
 )
-async def read_asset_content(kind: str, ctx: CurrentContext, tx: TransactionContext) -> Any:
+async def read_asset_content(
+    kind: str, request: Request, ctx: CurrentContext, tx: TransactionContext
+) -> Response:
     """Serve the stored brand file with its media type and an ETag."""
     _check_kind(kind)
     row = await _load_asset(kind, ctx, tx, None)
     if row is None:
         raise errors.NotFound(f"No {kind} is stored")
-    return _asset_response(kind, row)
+    return _content_response(request, row, scope="tenant")
 
 
 @router.get(
@@ -354,8 +437,8 @@ async def read_company_branding(
     company_id: str, ctx: CurrentContext, tx: TransactionContext
 ) -> CompanyBrandingResponse:
     """Return the company assets plus the tenant files they fall back to."""
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
+    parsed = parse_company_id(company_id)
+    await require_live_company(parsed, ctx, tx)
     company_logo = await _load_asset("logo", ctx, tx, parsed)
     company_favicon = await _load_asset("favicon", ctx, tx, parsed)
     return CompanyBrandingResponse(
@@ -391,8 +474,8 @@ async def write_company_asset(
     """Validate and store one company brand file; it overrides the tenant one."""
     _require_admin(ctx)
     _check_kind(kind)
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
+    parsed = parse_company_id(company_id)
+    await require_live_company(parsed, ctx, tx)
     data, media_type = await _read_upload(kind, file)
     await _store_company_asset(kind, data, media_type, parsed, ctx, tx)
     row = await _load_asset(kind, ctx, tx, parsed)
@@ -412,8 +495,8 @@ async def delete_company_asset(
     """Remove one company brand file; the tenant file applies again."""
     _require_admin(ctx)
     _check_kind(kind)
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
+    parsed = parse_company_id(company_id)
+    await require_live_company(parsed, ctx, tx)
     await _delete_asset(kind, ctx, tx, parsed)
     return None
 
@@ -424,15 +507,17 @@ async def delete_company_asset(
     responses={404: {"description": "Unknown company, kind, or nothing is stored."}},
 )
 async def read_company_asset_content(
-    company_id: str, kind: str, ctx: CurrentContext, tx: TransactionContext
-) -> Any:
+    company_id: str, kind: str, request: Request, ctx: CurrentContext, tx: TransactionContext
+) -> Response:
     """Serve the company brand file, falling back to the tenant file."""
     _check_kind(kind)
-    parsed = _parse_company_id(company_id)
-    await _require_live_company(parsed, ctx, tx)
+    parsed = parse_company_id(company_id)
+    await require_live_company(parsed, ctx, tx)
     row = await _load_asset(kind, ctx, tx, parsed)
+    scope = "company"
     if row is None:
         row = await _load_asset(kind, ctx, tx, None)
+        scope = "tenant"
     if row is None:
         raise errors.NotFound(f"No {kind} is stored")
-    return _asset_response(kind, row)
+    return _content_response(request, row, scope=scope)
