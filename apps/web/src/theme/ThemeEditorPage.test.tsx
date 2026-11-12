@@ -367,9 +367,7 @@ describe("ThemeEditorPage", () => {
       renderEditor();
       expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
 
-      const fileInput = document.querySelector(
-        '#theme-logo-file[type="file"]',
-      ) as HTMLInputElement;
+      const fileInput = document.querySelector('#theme-logo-file[type="file"]') as HTMLInputElement;
       expect(fileInput).not.toBeNull();
       await user.upload(
         fileInput,
@@ -379,16 +377,69 @@ describe("ThemeEditorPage", () => {
       // The uploaded file previews as a blob URL once the mutation settles
       // (the preview image is presentational: the tenant name next to it
       // carries the label).
-      await waitFor(() =>
-        expect(document.querySelector('img[src^="blob:"]')).not.toBeNull(),
-      );
+      await waitFor(() => expect(document.querySelector('img[src^="blob:"]')).not.toBeNull());
 
       await user.click(screen.getByRole("button", { name: "Remove logo" }));
-      await waitFor(() =>
-        expect(document.querySelector('img[src^="blob:"]')).toBeNull(),
-      );
+      await waitFor(() => expect(document.querySelector('img[src^="blob:"]')).toBeNull());
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("keeps the editor mounted on scope change and confirms before discarding a dirty draft", async () => {
+    useSessionStore.getState().setSession(ADMIN);
+    stubThemeBackend({
+      companies: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
+    });
+    server.use(
+      http.get("/api/v1/meta/theme/companies/:id", () =>
+        HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: { extends: "justerp", colors: { primary: "#1d4f91" } },
+          company_layer: null,
+          company_id: "company-1",
+          css: ":root-company{}",
+          etag: '"company-v1"',
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderEditor();
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+
+    // Clean switch needs no confirmation.
+    await user.click(await screen.findByRole("combobox", { name: "Scope" }));
+    await user.click(await screen.findByRole("option", { name: "Berlin" }));
+    expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+
+    // Dirty the layer, then try to switch back: the editor asks first
+    // and keeps the scope (and focus) until confirmed.
+    const sidebar = screen.getByLabelText("sidebar light value (hex or {alias})");
+    await user.clear(sidebar);
+    await user.type(sidebar, "#101010");
+    await user.click(screen.getByRole("combobox", { name: "Scope" }));
+    await user.click(await screen.findByRole("option", { name: "Tenant \u2014 every company" }));
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+    // The modal dialog hides the background editor from assistive tech
+    // while open; the scope control is still mounted underneath (focus
+    // returns to it on close).
+    expect(screen.getByRole("button", { name: "Discard and switch" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    // Focus returns to the scope control (it never unmounted).
+    // Still on the company scope with the draft intact, and focus back
+    // on the scope control that never unmounted.
+    expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
+    expect(sidebar).toHaveValue("#101010");
+    expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus();
+
+    await user.click(screen.getByRole("combobox", { name: "Scope" }));
+    await user.click(await screen.findByRole("option", { name: "Tenant \u2014 every company" }));
+    await user.click(screen.getByRole("button", { name: "Discard and switch" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/Editing the Berlin layer/)).not.toBeInTheDocument(),
+    );
   });
 });

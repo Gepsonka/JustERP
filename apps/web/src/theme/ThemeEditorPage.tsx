@@ -257,13 +257,14 @@ export function ThemeEditorPage(): JSX.Element {
     retry: false,
     staleTime: 30_000,
   });
-  const tenantLayer =
-    companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
+  const tenantLayer = companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
   const branding = useBrandAssets(companyId, scopeKey, isAdmin, tenantId, {
     onSaved: () => toast.success(t("theme.saved")),
     onReset: () => toast.success(t("theme.reset_done")),
     onFailed: (message) =>
-      toast.error(message === "save_failed" || message === "reset_failed" ? t(`theme.${message}`) : message),
+      toast.error(
+        message === "save_failed" || message === "reset_failed" ? t(`theme.${message}`) : message,
+      ),
   });
 
   useEffect(() => {
@@ -491,9 +492,7 @@ export function ThemeEditorPage(): JSX.Element {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            {t("theme.description")}
-          </p>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">{t("theme.description")}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <input
@@ -555,6 +554,7 @@ export function ThemeEditorPage(): JSX.Element {
               id="theme-scope"
               ref={scope.scopeSelectRef}
               className="min-h-[44px] min-w-44"
+              aria-label={t("theme.scope_label")}
             >
               <SelectValue />
             </SelectTrigger>
@@ -588,118 +588,118 @@ export function ThemeEditorPage(): JSX.Element {
             {t("theme.loading")}
           </p>
         )}
-          <div className="flex flex-col gap-6">
-            <section aria-labelledby="theme-identity" className="flex flex-col gap-3">
-              <h2 id="theme-identity" className="text-sm font-semibold">
-                {t("theme.identity_title")}
-              </h2>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="theme-id">{t("theme.id_label")}</Label>
-                  <Input
-                    id="theme-id"
-                    value={readyDraft.id}
-                    onChange={(event) => setDraft({ ...readyDraft, id: event.target.value })}
-                  />
-                </div>
-                <div className="flex flex-col gap-1.5">
-                  <Label htmlFor="theme-name">{t("theme.name_label")}</Label>
-                  <Input
-                    id="theme-name"
-                    value={readyDraft.name}
-                    onChange={(event) => setDraft({ ...readyDraft, name: event.target.value })}
-                  />
-                </div>
+        <div className="flex flex-col gap-6">
+          <section aria-labelledby="theme-identity" className="flex flex-col gap-3">
+            <h2 id="theme-identity" className="text-sm font-semibold">
+              {t("theme.identity_title")}
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="theme-id">{t("theme.id_label")}</Label>
+                <Input
+                  id="theme-id"
+                  value={readyDraft.id}
+                  onChange={(event) => setDraft({ ...readyDraft, id: event.target.value })}
+                />
               </div>
-            </section>
-
-            <BrandAssetsSection branding={branding} />
-
-            <section aria-labelledby="theme-colors" className="flex flex-col gap-4">
-              <h2 id="theme-colors" className="text-sm font-semibold">
-                {t("theme.colors_title")}
-              </h2>
-              {COLOR_TOKENS.map((token) => {
-                const per = perModeOf(readyDraft.colors?.[token]);
-                const customized = per.light !== undefined || per.dark !== undefined;
-                return (
-                  <ThemeColorField
-                    key={token}
-                    token={token}
-                    raw={per}
-                    effective={{
-                      light: live.resolved?.colors.light?.[token],
-                      dark: live.resolved?.colors.dark?.[token],
-                    }}
-                    customized={customized}
-                    onSetColor={setColorValue}
-                    onResetToken={resetColorToken}
-                  />
-                );
-              })}
-            </section>
-
-            <ThemeRadiusSection setDraft={setDraft} base={BASE_THEME} resolved={readyResolved} />
-            <ThemeElevationSection setDraft={setDraft} base={BASE_THEME} />
-
-            <section aria-labelledby="theme-contrast" className="flex flex-col gap-2">
-              <h2 id="theme-contrast" className="text-sm font-semibold">
-                {t("theme.contrast_title")}
-              </h2>
-              <div aria-live="polite" className="flex flex-col gap-2">
-                {readyLive.grammar.length === 0 && readyLive.failures.length === 0 && (
-                  <p className="text-sm text-muted-foreground">{t("theme.contrast_passing")}</p>
-                )}
-                {readyLive.grammar.map((issue) => (
-                  <p key={issue.path} role="alert" className="text-sm text-destructive">
-                    {issue.path}: {issue.message}
-                  </p>
-                ))}
-                {readyLive.failures.map((failure) => (
-                  <div
-                    key={`${failure.mode}-${failure.text}-${failure.on}`}
-                    className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/50 p-2 text-sm"
-                  >
-                    <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
-                    <span className="min-w-0 flex-1">{failureLabel(failure, t)}</span>
-                    {readyResolved !== null && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => applySuggestion(failure, readyResolved)}
-                      >
-                        {t("theme.apply_fix", { suggestion: suggestFix(failure, readyResolved) })}
-                      </Button>
-                    )}
-                  </div>
-                ))}
+              <div className="flex flex-col gap-1.5">
+                <Label htmlFor="theme-name">{t("theme.name_label")}</Label>
+                <Input
+                  id="theme-name"
+                  value={readyDraft.name}
+                  onChange={(event) => setDraft({ ...readyDraft, name: event.target.value })}
+                />
               </div>
+            </div>
+          </section>
+
+          <BrandAssetsSection branding={branding} />
+
+          <section aria-labelledby="theme-colors" className="flex flex-col gap-4">
+            <h2 id="theme-colors" className="text-sm font-semibold">
+              {t("theme.colors_title")}
+            </h2>
+            {COLOR_TOKENS.map((token) => {
+              const per = perModeOf(readyDraft.colors?.[token]);
+              const customized = per.light !== undefined || per.dark !== undefined;
+              return (
+                <ThemeColorField
+                  key={token}
+                  token={token}
+                  raw={per}
+                  effective={{
+                    light: live.resolved?.colors.light?.[token],
+                    dark: live.resolved?.colors.dark?.[token],
+                  }}
+                  customized={customized}
+                  onSetColor={setColorValue}
+                  onResetToken={resetColorToken}
+                />
+              );
+            })}
+          </section>
+
+          <ThemeRadiusSection setDraft={setDraft} base={BASE_THEME} resolved={readyResolved} />
+          <ThemeElevationSection setDraft={setDraft} base={BASE_THEME} />
+
+          <section aria-labelledby="theme-contrast" className="flex flex-col gap-2">
+            <h2 id="theme-contrast" className="text-sm font-semibold">
+              {t("theme.contrast_title")}
+            </h2>
+            <div aria-live="polite" className="flex flex-col gap-2">
+              {readyLive.grammar.length === 0 && readyLive.failures.length === 0 && (
+                <p className="text-sm text-muted-foreground">{t("theme.contrast_passing")}</p>
+              )}
+              {readyLive.grammar.map((issue) => (
+                <p key={issue.path} role="alert" className="text-sm text-destructive">
+                  {issue.path}: {issue.message}
+                </p>
+              ))}
+              {readyLive.failures.map((failure) => (
+                <div
+                  key={`${failure.mode}-${failure.text}-${failure.on}`}
+                  className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/50 p-2 text-sm"
+                >
+                  <TriangleAlert className="size-4 shrink-0 text-destructive" aria-hidden="true" />
+                  <span className="min-w-0 flex-1">{failureLabel(failure, t)}</span>
+                  {readyResolved !== null && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => applySuggestion(failure, readyResolved)}
+                    >
+                      {t("theme.apply_fix", { suggestion: suggestFix(failure, readyResolved) })}
+                    </Button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+
+          {serverIssues.length > 0 && (
+            <section aria-labelledby="theme-server" className="flex flex-col gap-2">
+              <h2 id="theme-server" className="text-sm font-semibold">
+                {t("theme.server_title")}
+              </h2>
+              {serverIssues.map((issue) => (
+                <p key={issue.path} role="alert" className="text-sm text-destructive">
+                  {issue.path}: {issue.message}
+                </p>
+              ))}
             </section>
-
-            {serverIssues.length > 0 && (
-              <section aria-labelledby="theme-server" className="flex flex-col gap-2">
-                <h2 id="theme-server" className="text-sm font-semibold">
-                  {t("theme.server_title")}
-                </h2>
-                {serverIssues.map((issue) => (
-                  <p key={issue.path} role="alert" className="text-sm text-destructive">
-                    {issue.path}: {issue.message}
-                  </p>
-                ))}
-              </section>
-            )}
-          </div>
-
-          <div className="flex min-w-0 flex-col gap-2">
-            <h2 className="text-sm font-semibold">{t("theme.live_preview")}</h2>
-            <ThemePreview brand={previewBrand} />
-          </div>
+          )}
         </div>
+
+        <div className="flex min-w-0 flex-col gap-2">
+          <h2 className="text-sm font-semibold">{t("theme.live_preview")}</h2>
+          <ThemePreview brand={previewBrand} />
+        </div>
+      </div>
 
       <ConfirmDialog
         open={scope.confirmOpen}
         onOpenChange={(open) => {
-          if (!open) scope.setConfirmOpen(false);
+          if (!open) scope.closeConfirm();
         }}
         title={t("theme.scope_dirty_title")}
         description={t("theme.scope_dirty_body")}

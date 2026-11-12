@@ -31,7 +31,10 @@ function isCompanyBranding(data: BrandingData): data is CompanyBranding {
 }
 
 /** Effective logo asset for a branding response (company file over tenant file). */
-export function effectiveBrandLogo(data: BrandingData, companyId: string | null): BrandAsset | null {
+export function effectiveBrandLogo(
+  data: BrandingData,
+  companyId: string | null,
+): BrandAsset | null {
   if (companyId !== null && isCompanyBranding(data)) {
     return data.company.logo ?? data.tenant.logo ?? null;
   }

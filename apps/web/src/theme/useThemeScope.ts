@@ -20,6 +20,7 @@ interface ThemeScopeState {
   pendingScope: string | null;
   confirmOpen: boolean;
   setConfirmOpen: (open: boolean) => void;
+  closeConfirm: () => void;
   /** Commit the pending scope change (called from the confirm dialog). */
   confirmScopeChange: () => void;
   scopeSelectRef: RefObject<HTMLButtonElement | null>;
@@ -43,6 +44,17 @@ export function useThemeScope(
   const [pendingScope, setPendingScope] = useState<{ requested: string | null } | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const scopeSelectRef = useRef<HTMLButtonElement | null>(null);
+
+  function closeConfirm(): void {
+    setPendingScope(null);
+    setConfirmOpen(false);
+    // The dialog traps focus while open; return it to the scope control
+    // on close. Deferred past Radix's own focus restoration (which would
+    // otherwise land on <body>: the previously focused option unmounts
+    // when the select closes).
+    const trigger = scopeSelectRef.current;
+    if (trigger !== null) window.setTimeout(() => trigger.focus(), 0);
+  }
   const scopeKey = companyId ?? "tenant";
 
   // Companies the admin can scope a layer to (Tenant Admins hold the
@@ -100,6 +112,7 @@ export function useThemeScope(
 
   return {
     companyId,
+    closeConfirm,
     scopeKey,
     scope:
       companyId === null

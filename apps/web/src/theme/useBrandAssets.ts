@@ -135,7 +135,8 @@ export function useBrandAssets(
     logo: {
       asset: logoAsset,
       previewUrl: logoPreview,
-      inherited: companyBranding !== null && logoAsset !== null && companyBranding.company.logo === null,
+      inherited:
+        companyBranding !== null && logoAsset !== null && companyBranding.company.logo === null,
     },
     favicon: {
       asset: faviconAsset,

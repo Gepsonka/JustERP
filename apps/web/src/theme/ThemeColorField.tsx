@@ -34,7 +34,11 @@ export function ThemeColorField({
 }: ThemeColorFieldProps): JSX.Element {
   const { t } = useI18n();
   return (
-    <div role="group" aria-label={t("theme.color_group", { token })} className="flex flex-col gap-2 rounded-lg border p-3">
+    <div
+      role="group"
+      aria-label={t("theme.color_group", { token })}
+      className="flex flex-col gap-2 rounded-lg border p-3"
+    >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-medium">{token}</span>
         <Button
