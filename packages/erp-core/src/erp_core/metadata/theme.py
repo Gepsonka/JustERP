@@ -694,6 +694,7 @@ async def fetch_brand_asset(
     tenant_id: Any,
     kind: str,
     company_id: Any | None = None,
+    exact: bool = False,
 ) -> dict[str, Any] | None:
     """Effective brand asset (issue #109): company row over tenant row.
 
@@ -702,8 +703,13 @@ async def fetch_brand_asset(
     ``data`` is raw bytes; callers encode (data URIs for print, bytes
     responses for the API). Storage errors propagate so a broken
     transaction never renders a fallback as if it were real.
+    With ``exact=True`` only the requested scope is read (no tenant
+    fallback): the company admin UI needs the layer itself, not the
+    effective file.
     """
-    for scope in ([str(company_id)] if company_id is not None else []) + [None]:
+    company = str(company_id) if company_id is not None else None
+    scopes = [company] if exact else ([company] if company is not None else []) + [None]
+    for scope in scopes:
         if scope is None:
             row = await connection.fetchrow(
                 "select media_type, data, byte_size, sha256, updated_at"

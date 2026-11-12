@@ -29,6 +29,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.metadata.theme import fetch_brand_asset
 from fastapi import Depends, File, Request, Response, UploadFile, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
@@ -265,21 +266,20 @@ def _meta(kind: str, row: Any, *, company_id: UUID | None) -> AssetMeta:
 
 
 async def _load_asset(
-    kind: str, ctx: CurrentContext, tx: TransactionContext, company_id: UUID | None
+    kind: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    company_id: UUID | None,
+    *,
+    exact: bool = False,
 ) -> Any | None:
-    if company_id is None:
-        return await tx.connection.fetchrow(
-            "select media_type, data, byte_size, sha256, updated_at from core.tenant_asset"
-            " where tenant_id = $1::uuid and kind = $2 and company_id is null",
-            ctx.tenant_id,
-            kind,
-        )
-    return await tx.connection.fetchrow(
-        "select media_type, data, byte_size, sha256, updated_at from core.tenant_asset"
-        " where tenant_id = $1::uuid and kind = $2 and company_id = $3",
-        ctx.tenant_id,
-        kind,
-        company_id,
+    """One brand row via the shared kernel fetcher (no second SQL dialect)."""
+    return await fetch_brand_asset(
+        tx.connection,
+        tenant_id=ctx.tenant_id,
+        kind=kind,
+        company_id=company_id,
+        exact=exact,
     )
 
 
@@ -439,8 +439,8 @@ async def read_company_branding(
     """Return the company assets plus the tenant files they fall back to."""
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
-    company_logo = await _load_asset("logo", ctx, tx, parsed)
-    company_favicon = await _load_asset("favicon", ctx, tx, parsed)
+    company_logo = await _load_asset("logo", ctx, tx, parsed, exact=True)
+    company_favicon = await _load_asset("favicon", ctx, tx, parsed, exact=True)
     return CompanyBrandingResponse(
         company_id=str(parsed),
         company=BrandingResponse(
@@ -511,7 +511,7 @@ async def read_company_asset_content(
     _check_kind(kind)
     parsed = parse_company_id(company_id)
     await require_live_company(parsed, ctx, tx)
-    row = await _load_asset(kind, ctx, tx, parsed)
+    row = await _load_asset(kind, ctx, tx, parsed, exact=True)
     scope = "company"
     if row is None:
         row = await _load_asset(kind, ctx, tx, None)
