@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useSessionStore, type TenantTheme } from "@justerp/engine";
+import { ApiError, useSessionStore, type TenantTheme } from "@justerp/engine";
 import { getApi } from "../app/api.js";
 
 /**
@@ -20,8 +20,10 @@ export interface CachedTenantTheme {
   brand: string | null;
 }
 
-function cacheKey(tenantId: string): string {
-  return `justerp-tenant-theme:${tenantId}`;
+function cacheKey(tenantId: string, companyId?: string | null): string {
+  return companyId == null || companyId === ""
+    ? `justerp-tenant-theme:${tenantId}`
+    : `justerp-tenant-theme:${tenantId}:${companyId}`;
 }
 
 /** Last signed-in tenant, so the pre-paint script finds the right cache. */
@@ -41,10 +43,31 @@ function writeLastTenant(tenantId: string): void {
   }
 }
 
-/** Cached CSS for a tenant, or null when nothing (valid) was stored. */
-export function readCachedTheme(tenantId: string): CachedTenantTheme | null {
+/** Last signed-in company for a tenant, so the pre-paint script finds the company cache. */
+export function readLastCompany(tenantId: string): string | null {
   try {
-    const raw = window.localStorage.getItem(cacheKey(tenantId));
+    return window.localStorage.getItem(`justerp-last-company:${tenantId}`);
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastCompany(tenantId: string, companyId: string | null): void {
+  try {
+    if (companyId === null) window.localStorage.removeItem(`justerp-last-company:${tenantId}`);
+    else window.localStorage.setItem(`justerp-last-company:${tenantId}`, companyId);
+  } catch {
+    // Private browsing: the session still applies, just not the cache.
+  }
+}
+
+/** Cached CSS for a tenant (and company), or null when nothing (valid) was stored. */
+export function readCachedTheme(
+  tenantId: string,
+  companyId?: string | null,
+): CachedTenantTheme | null {
+  try {
+    const raw = window.localStorage.getItem(cacheKey(tenantId, companyId));
     if (raw === null) return null;
     const parsed: unknown = JSON.parse(raw);
     if (typeof parsed !== "object" || parsed === null) return null;
@@ -58,10 +81,14 @@ export function readCachedTheme(tenantId: string): CachedTenantTheme | null {
   }
 }
 
-/** Cache one tenant's compiled CSS under its ETag. Never throws. */
-export function writeCachedTheme(tenantId: string, cached: CachedTenantTheme): void {
+/** Cache one tenant's (or company's) compiled CSS under its ETag. Never throws. */
+export function writeCachedTheme(
+  tenantId: string,
+  cached: CachedTenantTheme,
+  companyId?: string | null,
+): void {
   try {
-    window.localStorage.setItem(cacheKey(tenantId), JSON.stringify(cached));
+    window.localStorage.setItem(cacheKey(tenantId, companyId), JSON.stringify(cached));
   } catch {
     // Quota or private browsing: skip the cache, keep the session style.
   }
@@ -95,35 +122,70 @@ export function brandForTheme(theme: TenantTheme): string | null {
 }
 
 /**
- * Load the active tenant's theme and keep it applied. The cached CSS
- * (if any) paints synchronously on tenant change; the ETag fetch then
- * reconciles. A failed fetch keeps the cache — a theme must never break
- * boot. Tenant Admins editing the theme revalidate through the editor's
- * own query; this hook only moves the ETag forward.
+ * Load the active tenant's theme and keep it applied. `companyId` is the
+ * caller's company (their default unless the shell picks another):
+ * `undefined` means the company is not known yet, and the effect waits
+ * instead of flashing the tenant theme first and firing an extra
+ * request. With one set the loader fetches the company's effective
+ * theme — the company layer merged over the tenant theme — under a
+ * company-scoped cache key. A stale or deleted company answers 404, and
+ * the loader falls back to the tenant theme (never the built-in one
+ * with no tenant brand). The cached CSS (if any) paints synchronously
+ * on tenant/company change; the ETag fetch then reconciles. A failed
+ * fetch keeps the cache — a theme must never break boot. Tenant Admins
+ * editing the theme revalidate through the editor's own query; this hook
+ * only moves the ETag forward.
  */
-export function useTenantTheme(): void {
+export function useTenantTheme(companyId?: string | null): void {
   const tenantId = useSessionStore((state) => state.tenantId);
   useEffect(() => {
-    if (tenantId === null) return;
+    if (tenantId === null || companyId === undefined) return;
+    const company = companyId;
     let cancelled = false;
     writeLastTenant(tenantId);
-    const cached = readCachedTheme(tenantId);
-    if (cached !== null) {
-      applyTenantTheme(cached.css, cached.brand);
+    writeLastCompany(tenantId, company);
+    const cached = readCachedTheme(tenantId, company);
+    // Interim paint while the scope's own fetch resolves: the company
+    // cache, else the tenant cache (the company layer always extends the
+    // tenant theme, so the tenant CSS is the closest correct preview and
+    // avoids flashing the built-in theme for one request).
+    const interim = cached ?? (company === null ? null : readCachedTheme(tenantId, null));
+    if (interim !== null) {
+      applyTenantTheme(interim.css, interim.brand);
     } else {
       applyTenantTheme("", null);
     }
-    void getApi()
-      .getTheme({ etag: cached?.etag ?? null })
+    // Silent 401s (issue #109): a stale token here must degrade to the
+    // cached or built-in theme, never bounce the shell. The
+    // session-owning queries keep the loud default.
+    const silent = { silentUnauthorized: true } as const;
+    const fetched =
+      company === null
+        ? getApi().getTheme({ etag: cached?.etag ?? null, ...silent })
+        : getApi()
+            .getCompanyTheme(company, { etag: cached?.etag ?? null, ...silent })
+            .catch((caught: unknown) => {
+              if (caught instanceof ApiError && caught.status === 404) {
+                // Stale or deleted company: resolve the tenant theme
+                // instead of dropping to the built-in one.
+                return getApi().getTheme({ etag: null });
+              }
+              throw caught;
+            });
+    void fetched
       .then((result) => {
         if (cancelled || result.notModified) return;
         const brand = brandForTheme(result.data);
         applyTenantTheme(result.data.css, brand);
-        writeCachedTheme(tenantId, {
-          css: result.data.css,
-          etag: result.etag ?? result.data.etag,
-          brand,
-        });
+        writeCachedTheme(
+          tenantId,
+          {
+            css: result.data.css,
+            etag: result.etag ?? result.data.etag,
+            brand,
+          },
+          company,
+        );
       })
       .catch(() => {
         // Offline or 4xx: the cached (or built-in) theme stays in place.
@@ -131,5 +193,5 @@ export function useTenantTheme(): void {
     return () => {
       cancelled = true;
     };
-  }, [tenantId]);
+  }, [tenantId, companyId]);
 }

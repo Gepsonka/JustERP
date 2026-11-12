@@ -17,6 +17,7 @@ from erp_core.metadata.theme import (
     ThemeValidationError,
     check_contrast,
     load_base_theme,
+    merge_theme_overrides,
     resolve_theme,
     theme_to_css,
 )
@@ -91,3 +92,14 @@ def test_rejects_theme_id_breaking_out_of_css_selector() -> None:
     resolved.id = 'evil"] :root{--x:1} /*'
     with pytest.raises(ThemeValidationError):
         theme_to_css(resolved)
+
+
+@pytest.mark.parametrize("vector", _VECTORS["merge"], ids=lambda v: v["id"])
+def test_merge_vectors_agree_with_typescript(vector: dict[str, Any]) -> None:
+    assert merge_theme_overrides(vector["lower"], vector["upper"]) == vector["expected"]
+
+
+@pytest.mark.parametrize("vector", _VECTORS["css"], ids=lambda v: v["id"])
+def test_css_vectors_match_typescript_output(vector: dict[str, Any]) -> None:
+    resolved = resolve_theme(_base(), vector["override"])
+    assert theme_to_css(resolved) == vector["css"]

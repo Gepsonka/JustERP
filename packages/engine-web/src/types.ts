@@ -380,6 +380,8 @@ export interface WorkflowPreview {
   name: string;
   slug: string;
   current: boolean;
+  /** The caller's default company in this tenant (issue #109); null or absent when unset. */
+  default_company_id?: string | null;
 }
 
 /** One supported language from `GET /api/v1/meta/languages` (issue 254). */

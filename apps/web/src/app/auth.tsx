@@ -5,6 +5,7 @@ import type { Session as SupabaseSession } from "@supabase/supabase-js";
 import { useSessionStore, useI18n } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { getApi } from "./api.js";
+import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
 import { getSupabase } from "./supabaseClient.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
@@ -98,8 +99,12 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   const signOut = useCallback(async (): Promise<void> => {
     await getSupabase().auth.signOut();
     useSessionStore.getState().clearSession();
-    // Session-scoped caches must not leak into the next sign-in.
+    // Session-scoped caches must not leak into the next sign-in: brand
+    // blob URLs are revoked (the next tenant must not keep the previous
+    // tenant's logo alive) and the favicon link is dropped.
     clearLinkLabelCache();
+    clearBrandBlobCache();
+    applyFavicon(null);
     setEmail(null);
     setStatus("signed-out");
   }, []);

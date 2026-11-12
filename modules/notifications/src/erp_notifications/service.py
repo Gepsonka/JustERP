@@ -16,6 +16,7 @@ the id (never the reason's details).
 from __future__ import annotations
 
 import json
+import logging
 import re as _re
 from collections.abc import Mapping, Sequence
 from typing import Any, Final
@@ -182,6 +183,32 @@ async def resolve_template(connection: Any, *, tenant_id: UUID, key: str) -> dic
     }
 
 
+async def _theme_for_email(connection: Any, tenant_id: UUID) -> dict[str, Any]:
+    """Tenant brand tokens for notification templates (issue #109).
+
+    A corrupt stored theme row degrades to the built-in tokens (logged)
+    instead of failing the send. Infrastructure errors propagate: after
+    a Postgres error the transaction is already aborted, so swallowing
+    them would only hide the real failure.
+    """
+    from erp_core.metadata.theme import (
+        ThemeValidationError,
+        brand_tokens,
+        fetch_theme_layers,
+    )
+
+    tenant_layer, _ = await fetch_theme_layers(connection, tenant_id=tenant_id)
+    try:
+        return brand_tokens(tenant_layer, None)
+    except (ThemeValidationError, errors.ValidationError) as exc:
+        logging.getLogger(__name__).warning(
+            "notification theme layer invalid for tenant %s; using built-in: %s",
+            tenant_id,
+            exc,
+        )
+        return {"id": "justerp", "name": "JustERP", "company_id": None, "colors": {}}
+
+
 async def email_opted_out(connection: Any, *, tenant_id: UUID, user_id: UUID) -> bool:
     """Whether the user disabled email notifications (default enabled)."""
     row = await connection.fetchrow(
@@ -315,6 +342,12 @@ async def notify(
             ) from exc
 
     mapping: Mapping[str, Any] = context or {}
+    if "theme" not in mapping:
+        # Letterhead brand tokens (issue #109, §17.7): every notification
+        # template can use ``theme.colors`` without callers threading it
+        # through. An explicit caller ``theme`` wins; a bad stored row
+        # degrades to the built-in theme instead of blocking the send.
+        mapping = {**mapping, "theme": await _theme_for_email(connection, tenant_id)}
     subject = _check_subject(
         templates.render_text(resolved["subject"], mapping), template_key=template
     )

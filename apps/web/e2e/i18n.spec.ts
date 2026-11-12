@@ -15,6 +15,7 @@ import { companyMeta, companyRecords } from "../src/test/fixtures.js";
 import {
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
+  stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
 
@@ -112,6 +113,7 @@ async function installBackend(page: Page, { language, themeMode = "light" }: Lan
   );
   await stubFeatureVerdicts(page);
   await stubFrontendModulesEmpty(page);
+  await stubBrandingEmpty(page);
   await stubTenantThemeDefault(page);
 }
 

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
 import {
   Badge,
@@ -10,6 +10,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  ConfirmDialog,
   Dialog,
   DialogContent,
   DialogDescription,
@@ -18,6 +19,11 @@ import {
   DialogTrigger,
   Input,
   Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Table,
   TableBody,
   TableCell,
@@ -26,6 +32,7 @@ import {
   TableRow,
   ThemeError,
   checkContrast,
+  mergeThemeLayers,
   resolveTheme,
   themeToCss,
   toast,
@@ -41,15 +48,19 @@ import baseThemeJson from "@justerp/ui/themes/justerp.theme.json";
 import { getApi } from "../app/api.js";
 import { applyTenantTheme, brandForTheme, writeCachedTheme } from "./tenantTheme.js";
 import {
-  SHADOW_PRESETS,
-  applyShadowPreset,
-  baseShadowKeys,
+  draftFingerprint,
   draftFromServer,
   emptyDraft,
+  emptyLayerDraft,
   perModeOf,
   suggestFix,
-  toColorInput,
 } from "./themeDraft.js";
+import { brandingKeys, themeKeys } from "./queryKeys.js";
+import { useBrandAssets } from "./useBrandAssets.js";
+import { BrandAssetsSection } from "./BrandAssetsSection.js";
+import { ThemeColorField } from "./ThemeColorField.js";
+import { ThemeElevationSection, ThemeRadiusSection } from "./ThemePresetSections.js";
+import { useThemeScope } from "./useThemeScope.js";
 
 const BASE_THEME = baseThemeJson as ThemeConfig;
 
@@ -68,31 +79,6 @@ const COLOR_TOKENS = [
 ] as const;
 
 const MODES: Mode[] = ["light", "dark"];
-
-/** Corner-radius presets: Sharp / Balanced (= base) / Round. */
-const RADIUS_PRESETS: { label: string; values: Record<string, string> | null }[] = [
-  {
-    label: "Sharp",
-    values: {
-      "radius-xs": "0px",
-      "radius-sm": "2px",
-      "radius-md": "2px",
-      "radius-lg": "4px",
-      "radius-xl": "6px",
-    },
-  },
-  { label: "Balanced", values: null },
-  {
-    label: "Round",
-    values: {
-      "radius-xs": "4px",
-      "radius-sm": "8px",
-      "radius-md": "12px",
-      "radius-lg": "16px",
-      "radius-xl": "24px",
-    },
-  },
-];
 
 function failureLabel(
   failure: ContrastFailure,
@@ -220,35 +206,107 @@ function ThemePreview({ brand }: { brand: string }): JSX.Element {
 /**
  * Tenant theme editor (issue 109, section 17.6): brand color pickers,
  * corner-radius and elevation presets, live preview in both modes,
- * contrast warnings with one-click fixes, import/export, and save/reset
- * with one-click fixes, per-token reset, import/export. Save stays
- * disabled while any grammar or contrast rule fails — the server
- * re-validates with the same rules before persisting.
+ * contrast warnings with one-click fixes, per-token reset, and
+ * import/export. Save stays disabled while any grammar or contrast rule
+ * fails — the server re-validates with the same rules before persisting.
+ *
+ * Scope (issue 109, §8): the tenant theme applies to every company; a
+ * company layer overrides it for that company's users only. The preview
+ * merges the draft over the tenant theme, and the server validates the
+ * same merged result, so both agree on what the company will see. A
+ * scope switch keeps the editor mounted (the previous document stays as
+ * placeholder data while the new one loads) and returns focus to the
+ * scope control.
  */
 export function ThemeEditorPage(): JSX.Element {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const isAdmin = useIsTenantAdmin();
   const tenantId = useSessionStore((state) => state.tenantId);
   const queryClient = useQueryClient();
-  const fileRef = useRef<HTMLInputElement>(null);
-  const themeQuery = useQuery({
-    queryKey: ["tenant-theme", "editor"],
-    queryFn: () => getApi().getTheme(),
-    retry: false,
-  });
+  const importRef = useRef<HTMLInputElement>(null);
+  const switchingRef = useRef(false);
   const [draft, setDraft] = useState<ThemeOverride | null>(null);
   const [serverIssues, setServerIssues] = useState<ThemeIssue[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
+  const [scopeSwitching, setScopeSwitching] = useState(false);
+  const lastLoadedRef = useRef<string | null>(null);
+
+  const isDirty =
+    draft !== null && lastLoadedRef.current !== null
+      ? draftFingerprint(draft) !== lastLoadedRef.current
+      : false;
+
+  const scope = useThemeScope(isAdmin, isDirty, () => {
+    // Commit a scope change: the editor stays mounted (the theme query
+    // keeps the previous draft as placeholder data) and the draft is
+    // reseeded when the new scope's theme arrives.
+    switchingRef.current = true;
+    setScopeSwitching(true);
+    setServerIssues([]);
+    setImportError(null);
+  });
+  const { companyId, scopeKey } = scope;
+
+  const themeQuery = useQuery({
+    queryKey: themeKeys.editor(scopeKey),
+    queryFn: () => (companyId === null ? getApi().getTheme() : getApi().getCompanyTheme(companyId)),
+    // A scope switch must not unmount the editor (that threw keyboard
+    // focus to <body>): keep the previous document as placeholder data
+    // while the new scope loads, and mark the area busy until it lands.
+    placeholderData: keepPreviousData,
+    retry: false,
+  });
+  // Tenant layer the company preview merges over (tenant scope edits it
+  // directly, so no second query there). Best-effort: a pending tenant
+  // theme previews the draft alone until it arrives.
+  const tenantThemeQuery = useQuery({
+    queryKey: themeKeys.editorTenant,
+    queryFn: () => getApi().getTheme(),
+    enabled: isAdmin && companyId !== null,
+    retry: false,
+    staleTime: 30_000,
+  });
+  const tenantLayer = companyId === null ? null : (tenantThemeQuery.data?.data.override ?? null);
+  const branding = useBrandAssets(companyId, scopeKey, isAdmin, tenantId, {
+    onSaved: () => toast.success(t("theme.saved")),
+    onReset: () => toast.success(t("theme.reset_done")),
+    onFailed: (message) =>
+      toast.error(
+        message === "save_failed" || message === "reset_failed" ? t(`theme.${message}`) : message,
+      ),
+  });
 
   useEffect(() => {
-    const override = themeQuery.data?.data.override;
-    if (override !== undefined) setDraft(draftFromServer(override));
-  }, [themeQuery.data]);
+    const theme = themeQuery.data?.data;
+    if (theme === undefined) return;
+    // Placeholder data belongs to the previous scope: never seed the
+    // draft from it (it would overwrite the user's current draft before
+    // the new scope's document arrives).
+    if (themeQuery.isPlaceholderData) return;
+    const stored =
+      companyId !== null && theme.company_layer == null
+        ? // No company layer yet: seed the identity-free layer so the
+          // tenant brand (and an empty save clearing the row) applies.
+          emptyLayerDraft()
+        : draftFromServer(theme.company_layer ?? theme.override ?? null);
+    lastLoadedRef.current = draftFingerprint(stored);
+    setDraft(stored);
+    setScopeSwitching(false);
+    if (switchingRef.current) {
+      // A scope switch completed: the control never unmounted, so put
+      // keyboard focus back on it (deferred past the inert release).
+      switchingRef.current = false;
+      window.setTimeout(() => scope.scopeSelectRef.current?.focus(), 0);
+    }
+  }, [themeQuery.data, themeQuery.isPlaceholderData, companyId, scope.scopeSelectRef]);
 
   const live = useMemo(() => {
     if (draft === null) return null;
+    // Company scope previews the layer merged over the tenant theme —
+    // the same effective theme the server validates on save.
+    const effective = companyId === null ? draft : (mergeThemeLayers(tenantLayer, draft) ?? draft);
     try {
-      const resolved = resolveTheme(BASE_THEME, draft);
+      const resolved = resolveTheme(BASE_THEME, effective);
       const failures = checkContrast(resolved, BASE_THEME.contrast);
       const css = themeToCss(resolved);
       return { resolved, failures, css, grammar: [] as ThemeIssue[] };
@@ -263,7 +321,7 @@ export function ThemeEditorPage(): JSX.Element {
       }
       throw error;
     }
-  }, [draft]);
+  }, [draft, companyId, tenantLayer]);
 
   // Draft CSS wins over the applied tenant theme while the editor is open.
   useEffect(() => {
@@ -287,18 +345,22 @@ export function ThemeEditorPage(): JSX.Element {
   const saveMutation = useMutation({
     // Spread: the request body must be a plain JSON record, and the draft
     // carries only JSON values (it round-trips through the API as such).
-    mutationFn: (override: ThemeOverride) => getApi().putTheme({ ...override }),
+    mutationFn: (override: ThemeOverride) =>
+      companyId === null
+        ? getApi().putTheme({ ...override })
+        : getApi().putCompanyTheme(companyId, { ...override }),
     onSuccess: (theme) => {
       setServerIssues([]);
       const brand = brandForTheme(theme);
       applyTenantTheme(theme.css, brand);
       if (tenantId !== null)
-        writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand });
-      queryClient.setQueryData(["tenant-theme", "editor"], {
+        writeCachedTheme(tenantId, { css: theme.css, etag: theme.etag, brand }, companyId);
+      queryClient.setQueryData(themeKeys.editor(scopeKey), {
         data: theme,
         etag: theme.etag,
         notModified: false,
       });
+      lastLoadedRef.current = draftFingerprint(theme.company_layer ?? theme.override ?? null);
       toast.success(t("theme.saved"));
     },
     onError: (error: unknown) => {
@@ -313,11 +375,12 @@ export function ThemeEditorPage(): JSX.Element {
   });
 
   const resetMutation = useMutation({
-    mutationFn: () => getApi().deleteTheme(),
+    mutationFn: () =>
+      companyId === null ? getApi().deleteTheme() : getApi().deleteCompanyTheme(companyId),
     onSuccess: () => {
       setServerIssues([]);
       setDraft(emptyDraft());
-      void queryClient.invalidateQueries({ queryKey: ["tenant-theme", "editor"] });
+      void queryClient.invalidateQueries({ queryKey: themeKeys.editor(scopeKey) });
       toast.success(t("theme.reset_done"));
     },
     onError: () => {
@@ -340,17 +403,10 @@ export function ThemeEditorPage(): JSX.Element {
     );
   }
 
-  if (themeQuery.isPending || draft === null || live === null) {
-    return (
-      <div className="p-6">
-        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
-        <p role="status" className="mt-2 text-sm text-muted-foreground">
-          {t("theme.loading")}
-        </p>
-      </div>
-    );
-  }
-  if (themeQuery.isError) {
+  // A hard first-load failure must reach the error branch: with no draft
+  // there is nothing to render, and the loading branch would hide the
+  // Retry forever.
+  if (themeQuery.isError && draft === null) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
@@ -359,6 +415,16 @@ export function ThemeEditorPage(): JSX.Element {
           <Button variant="outline" size="sm" onClick={() => void themeQuery.refetch()}>
             {t("access.common.retry")}
           </Button>
+        </p>
+      </div>
+    );
+  }
+  if (draft === null || live === null) {
+    return (
+      <div className="p-6">
+        <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {t("theme.loading")}
         </p>
       </div>
     );
@@ -381,19 +447,12 @@ export function ThemeEditorPage(): JSX.Element {
     });
   }
 
-  // Elevation tokens reset through the Default preset (applyShadowPreset
-  // with null values), so only colors and radii need per-token reset here.
-  function resetToken(group: "colors" | "radius", token: string): void {
+  function resetColorToken(token: string): void {
     setDraft((current) => {
       if (current === null) return current;
-      if (group === "colors") {
-        const colors = { ...(current.colors ?? {}) };
-        delete colors[token];
-        return { ...current, colors };
-      }
-      const radius = { ...(current.radius ?? {}) };
-      delete radius[token];
-      return { ...current, radius };
+      const colors = { ...(current.colors ?? {}) };
+      delete colors[token];
+      return { ...current, colors };
     });
   }
 
@@ -412,7 +471,9 @@ export function ThemeEditorPage(): JSX.Element {
   function onImportFile(event: ChangeEvent<HTMLInputElement>): void {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file === undefined) return;
+    // An imported draft would be discarded when the new scope's document
+    // reseeds the draft, so imports wait for the switch to finish.
+    if (scopeSwitching || file === undefined) return;
     const reader = new FileReader();
     reader.onerror = () => {
       setImportError(t("theme.import_read_failed"));
@@ -444,6 +505,11 @@ export function ThemeEditorPage(): JSX.Element {
   }
 
   function onSave(): void {
+    // A scope switch keeps the previous draft mounted while the new
+    // document loads; saving then would write that draft into the new
+    // scope. The toolbar is disabled meanwhile — this guard covers
+    // programmatic calls too.
+    if (scopeSwitching) return;
     setServerIssues([]);
     saveMutation.mutate(readyDraft);
   }
@@ -455,21 +521,25 @@ export function ThemeEditorPage(): JSX.Element {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold">{t("theme.title")}</h1>
-          <p className="mt-1 max-w-prose text-sm text-muted-foreground">
-            Brand this tenant: colors, corner radius and elevation. The preview shows the draft in
-            both modes; saving applies it to every user of this tenant without a deploy.
-          </p>
+          <p className="mt-1 max-w-prose text-sm text-muted-foreground">{t("theme.description")}</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <fieldset className="flex flex-wrap gap-2" disabled={scopeSwitching}>
           <input
-            ref={fileRef}
+            ref={importRef}
+            id="theme-import-file"
             type="file"
             accept="application/json,.json"
             className="sr-only"
-            aria-label={t("theme.import_label")}
+            tabIndex={-1}
+            aria-hidden="true"
             onChange={onImportFile}
           />
-          <Button variant="outline" size="sm" onClick={() => fileRef.current?.click()}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-label={t("theme.import_label")}
+            onClick={() => importRef.current?.click()}
+          >
             <Upload className="size-4" aria-hidden="true" />
             {t("theme.import_btn")}
           </Button>
@@ -480,8 +550,9 @@ export function ThemeEditorPage(): JSX.Element {
           <Button
             variant="outline"
             size="sm"
-            disabled={resetMutation.isPending}
+            disabled={resetMutation.isPending || scopeSwitching}
             onClick={() => {
+              if (scopeSwitching) return;
               setServerIssues([]);
               resetMutation.mutate();
             }}
@@ -489,11 +560,15 @@ export function ThemeEditorPage(): JSX.Element {
             <RotateCcw className="size-4" aria-hidden="true" />
             {t("theme.reset_btn")}
           </Button>
-          <Button size="sm" disabled={blocking || saveMutation.isPending} onClick={onSave}>
+          <Button
+            size="sm"
+            disabled={blocking || saveMutation.isPending || scopeSwitching}
+            onClick={onSave}
+          >
             <Save className="size-4" aria-hidden="true" />
             {saveMutation.isPending ? t("access.common.saving") : t("theme.save")}
           </Button>
-        </div>
+        </fieldset>
       </div>
 
       {importError !== null && (
@@ -502,11 +577,56 @@ export function ThemeEditorPage(): JSX.Element {
         </p>
       )}
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
+      {scope.companies.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <Label htmlFor="theme-scope">{t("theme.scope_label")}</Label>
+          <Select
+            value={companyId ?? "tenant"}
+            disabled={scopeSwitching}
+            onValueChange={(value) => scope.requestScopeChange(value === "tenant" ? null : value)}
+          >
+            <SelectTrigger
+              id="theme-scope"
+              ref={scope.scopeSelectRef}
+              className="min-h-[44px] min-w-44"
+              aria-label={t("theme.scope_label")}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="tenant">{t("theme.scope_tenant")}</SelectItem>
+              {scope.companies.map((company) => (
+                <SelectItem key={company.id} value={company.id}>
+                  {company.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {scope.selectedCompanyName !== null && (
+            <p className="w-full text-sm text-muted-foreground">
+              {t("theme.scope_company_hint", { name: scope.selectedCompanyName })}
+            </p>
+          )}
+          {scope.companiesCapped && (
+            <p className="w-full text-xs text-muted-foreground">{t("theme.scope_company_cap")}</p>
+          )}
+        </div>
+      )}
+
+      <div
+        className="grid gap-6 xl:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]"
+        inert={scopeSwitching || undefined}
+        aria-busy={scopeSwitching || undefined}
+      >
+        {scopeSwitching && (
+          <p role="status" className="text-sm text-muted-foreground xl:col-span-2">
+            {t("theme.loading")}
+          </p>
+        )}
         <div className="flex flex-col gap-6">
           <section aria-labelledby="theme-identity" className="flex flex-col gap-3">
             <h2 id="theme-identity" className="text-sm font-semibold">
-              Identity
+              {t("theme.identity_title")}
             </h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
@@ -528,143 +648,42 @@ export function ThemeEditorPage(): JSX.Element {
             </div>
           </section>
 
+          <BrandAssetsSection branding={branding} />
+
           <section aria-labelledby="theme-colors" className="flex flex-col gap-4">
             <h2 id="theme-colors" className="text-sm font-semibold">
-              Brand colors
+              {t("theme.colors_title")}
             </h2>
             {COLOR_TOKENS.map((token) => {
               const per = perModeOf(readyDraft.colors?.[token]);
               const customized = per.light !== undefined || per.dark !== undefined;
               return (
-                <div
+                <ThemeColorField
                   key={token}
-                  role="group"
-                  aria-label={`${token} color`}
-                  className="flex flex-col gap-2 rounded-lg border p-3"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium">{token}</span>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={!customized}
-                      onClick={() => resetToken("colors", token)}
-                      aria-label={t("theme.reset_token", { token })}
-                    >
-                      <RotateCcw className="size-4" aria-hidden="true" />
-                      {t("theme.reset_one")}
-                    </Button>
-                  </div>
-                  {MODES.map((mode) => {
-                    const raw = per[mode] ?? "";
-                    const effective = live.resolved?.colors[mode]?.[token] ?? "";
-                    return (
-                      <div key={mode} className="flex flex-wrap items-center gap-2">
-                        <label
-                          htmlFor={`theme-${token}-${mode}`}
-                          className="w-12 shrink-0 text-xs capitalize text-muted-foreground"
-                        >
-                          {mode}
-                        </label>
-                        <input
-                          id={`theme-${token}-${mode}`}
-                          type="color"
-                          className="size-9 shrink-0 cursor-pointer rounded-md border border-input bg-background"
-                          value={toColorInput(effective === "" ? raw : effective)}
-                          onChange={(event) => setColorValue(token, mode, event.target.value)}
-                        />
-                        <Input
-                          className="min-w-0 flex-1 font-mono text-xs"
-                          value={raw}
-                          placeholder={effective === "" ? undefined : effective}
-                          aria-label={`${token} ${mode} value (hex or {alias})`}
-                          onChange={(event) => setColorValue(token, mode, event.target.value)}
-                        />
-                      </div>
-                    );
-                  })}
-                </div>
+                  token={token}
+                  raw={per}
+                  effective={{
+                    light: live.resolved?.colors.light?.[token],
+                    dark: live.resolved?.colors.dark?.[token],
+                  }}
+                  customized={customized}
+                  onSetColor={setColorValue}
+                  onResetToken={resetColorToken}
+                />
               );
             })}
           </section>
 
-          <section aria-labelledby="theme-radius" className="flex flex-col gap-2">
-            <h2 id="theme-radius" className="text-sm font-semibold">
-              Corner radius
-            </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.radius_label")}>
-              {RADIUS_PRESETS.map((preset) => (
-                <Button
-                  key={preset.label}
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setDraft((current) => {
-                      if (current === null) return current;
-                      const radius = { ...(current.radius ?? {}) };
-                      for (const key of Object.keys(BASE_THEME.radius)) delete radius[key];
-                      if (preset.values !== null) Object.assign(radius, preset.values);
-                      return { ...current, radius };
-                    })
-                  }
-                >
-                  {preset.label}
-                </Button>
-              ))}
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() =>
-                  setDraft((current) => {
-                    if (current === null) return current;
-                    const radius = { ...(current.radius ?? {}) };
-                    for (const key of Object.keys(BASE_THEME.radius)) delete radius[key];
-                    return { ...current, radius };
-                  })
-                }
-                aria-label={t("theme.radius_reset")}
-              >
-                <RotateCcw className="size-4" aria-hidden="true" />
-                {t("theme.reset_one")}
-              </Button>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Current middle radius: {readyResolved?.scalars["radius-md"] ?? "…"}
-            </p>
-          </section>
-
-          <section aria-labelledby="theme-elevation" className="flex flex-col gap-2">
-            <h2 id="theme-elevation" className="text-sm font-semibold">
-              Shadows
-            </h2>
-            <div className="flex flex-wrap gap-2" role="group" aria-label={t("theme.elevation_label")}>
-              {SHADOW_PRESETS.map((preset) => (
-                <Button
-                  key={preset.label}
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    setDraft((current) => {
-                      if (current === null) return current;
-                      return applyShadowPreset(current, preset.values, baseShadowKeys(BASE_THEME));
-                    })
-                  }
-                >
-                  {preset.label}
-                </Button>
-              ))}
-            </div>
-          </section>
+          <ThemeRadiusSection setDraft={setDraft} base={BASE_THEME} resolved={readyResolved} />
+          <ThemeElevationSection setDraft={setDraft} base={BASE_THEME} />
 
           <section aria-labelledby="theme-contrast" className="flex flex-col gap-2">
             <h2 id="theme-contrast" className="text-sm font-semibold">
-              Contrast checks
+              {t("theme.contrast_title")}
             </h2>
             <div aria-live="polite" className="flex flex-col gap-2">
               {readyLive.grammar.length === 0 && readyLive.failures.length === 0 && (
-                <p className="text-sm text-muted-foreground">
-                  Every grammar and contrast rule passes in both modes.
-                </p>
+                <p className="text-sm text-muted-foreground">{t("theme.contrast_passing")}</p>
               )}
               {readyLive.grammar.map((issue) => (
                 <p key={issue.path} role="alert" className="text-sm text-destructive">
@@ -684,7 +703,7 @@ export function ThemeEditorPage(): JSX.Element {
                       size="sm"
                       onClick={() => applySuggestion(failure, readyResolved)}
                     >
-                      Use {suggestFix(failure, readyResolved)}
+                      {t("theme.apply_fix", { suggestion: suggestFix(failure, readyResolved) })}
                     </Button>
                   )}
                 </div>
@@ -695,7 +714,7 @@ export function ThemeEditorPage(): JSX.Element {
           {serverIssues.length > 0 && (
             <section aria-labelledby="theme-server" className="flex flex-col gap-2">
               <h2 id="theme-server" className="text-sm font-semibold">
-                Server validation
+                {t("theme.server_title")}
               </h2>
               {serverIssues.map((issue) => (
                 <p key={issue.path} role="alert" className="text-sm text-destructive">
@@ -711,6 +730,18 @@ export function ThemeEditorPage(): JSX.Element {
           <ThemePreview brand={previewBrand} />
         </div>
       </div>
+
+      <ConfirmDialog
+        open={scope.confirmOpen}
+        onOpenChange={(open) => {
+          if (!open) scope.closeConfirm();
+        }}
+        title={t("theme.scope_dirty_title")}
+        description={t("theme.scope_dirty_body")}
+        confirmLabel={t("theme.scope_dirty_confirm")}
+        cancelLabel={t("access.common.cancel")}
+        onConfirm={() => scope.confirmScopeChange()}
+      />
     </div>
   );
 }

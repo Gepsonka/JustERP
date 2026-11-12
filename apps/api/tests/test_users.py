@@ -860,33 +860,64 @@ async def test_changes_are_audited(setup: dict[str, Any], admin_client: FakeAdmi
 
 async def test_profile_read_and_update(setup: dict[str, Any]) -> None:
     tenant = setup["a"]
-    async with _client_for(
-        _ctx_for(tenant["tenant_id"], tenant["member_id"], admin=False)
-    ) as client:
-        profile = await client.get("/api/v1/profile")
-        assert profile.status_code == 200
-        assert profile.json()["email"] == f"u215-a-member-{tenant['member_id'].hex}@test.example"
-        assert profile.json()["roles"] == ["Sales User"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    company_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
+        company_id,
+        tenant["tenant_id"],
+        f"u215-co-{company_id.hex[:8]}",
+        "U215 Co",
+    )
+    try:
+        async with _client_for(
+            _ctx_for(tenant["tenant_id"], tenant["member_id"], admin=False)
+        ) as client:
+            profile = await client.get("/api/v1/profile")
+            assert profile.status_code == 200
+            assert (
+                profile.json()["email"] == f"u215-a-member-{tenant['member_id'].hex}@test.example"
+            )
+            assert profile.json()["roles"] == ["Sales User"]
 
-        updated = await client.patch(
-            "/api/v1/profile",
-            json={
-                "display_name": "Member One",
-                "language": "de-AT",
-                "time_zone": "Europe/Vienna",
-                "default_company_id": str(uuid.uuid4()),
-            },
-        )
-        assert updated.status_code == 200, updated.text
-        body = updated.json()
-        assert body["display_name"] == "Member One"
-        assert body["language"] == "de-AT"
-        assert body["time_zone"] == "Europe/Vienna"
+            updated = await client.patch(
+                "/api/v1/profile",
+                json={
+                    "display_name": "Member One",
+                    "language": "de-AT",
+                    "time_zone": "Europe/Vienna",
+                    "default_company_id": str(company_id),
+                },
+            )
+            assert updated.status_code == 200, updated.text
+            body = updated.json()
+            assert body["display_name"] == "Member One"
+            assert body["language"] == "de-AT"
+            assert body["time_zone"] == "Europe/Vienna"
+            assert body["default_company_id"] == str(company_id)
 
-        assert (await client.patch("/api/v1/profile", json={"language": "xx!"})).status_code == 400
-        assert (
-            await client.patch("/api/v1/profile", json={"time_zone": "nowhere;bad"})
-        ).status_code == 400
+            # Unknown companies never become the default (404, not a silent store).
+            ghost = await client.patch(
+                "/api/v1/profile", json={"default_company_id": str(uuid.uuid4())}
+            )
+            assert ghost.status_code == 404
+            assert (
+                await client.patch("/api/v1/profile", json={"language": "xx!"})
+            ).status_code == 400
+            assert (
+                await client.patch("/api/v1/profile", json={"time_zone": "nowhere;bad"})
+            ).status_code == 400
+        await admin.execute("UPDATE core.company SET deleted_at = now() WHERE id = $1", company_id)
+        async with _client_for(
+            _ctx_for(tenant["tenant_id"], tenant["member_id"], admin=False)
+        ) as client:
+            retired = await client.patch(
+                "/api/v1/profile", json={"default_company_id": str(company_id)}
+            )
+            assert retired.status_code == 404
+    finally:
+        await admin.execute("DELETE FROM core.company WHERE id = $1", company_id)
+        await admin.close()
 
 
 async def test_profile_isolation(setup: dict[str, Any]) -> None:

@@ -6,6 +6,7 @@ export {
   type ContrastFailure,
 } from "./contrast.js";
 export { themeToCss } from "./css.js";
+export { mergeThemeLayers, type ThemeLayer } from "./merge.js";
 export { resolveTheme } from "./resolve.js";
 export {
   MODES,

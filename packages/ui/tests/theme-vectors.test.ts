@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   checkContrast,
+  mergeThemeLayers,
   resolveTheme,
   ThemeError,
   themeToCss,
@@ -23,6 +24,13 @@ const vectors = JSON.parse(readFileSync(resolve(here, "../themes/vectors.json"),
     override: ThemeOverride;
     failures: { mode: string; text: string; on: string; min: number }[];
   }[];
+  merge: {
+    id: string;
+    lower: ThemeOverride | null;
+    upper: ThemeOverride | null;
+    expected: ThemeOverride | null;
+  }[];
+  css: { id: string; override: ThemeOverride | null; css: string }[];
   injections: string[];
 };
 
@@ -68,6 +76,18 @@ describe("shared theme conformance vectors", () => {
         vector.failures.map((failure) => ({ ...failure, ratio: expect.any(Number) })),
       );
       expect(actual.length).toBe(vector.failures.length);
+    });
+  }
+
+  for (const vector of vectors.merge) {
+    it(`${vector.id} merges exactly like the Python port`, () => {
+      expect(mergeThemeLayers(vector.lower, vector.upper)).toEqual(vector.expected);
+    });
+  }
+
+  for (const vector of vectors.css) {
+    it(`${vector.id} compiles to exactly the shared CSS`, () => {
+      expect(themeToCss(resolveTheme(base, vector.override ?? undefined))).toBe(vector.css);
     });
   }
 

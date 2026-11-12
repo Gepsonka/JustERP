@@ -61,7 +61,9 @@ from erp_printing.service import (
     download_url_for_job,
     emit_render_requested,
     load_format_for_render,
+    load_theme_for_print,
     page_options_from_format,
+    snapshot_company_id,
     snapshot_size_ok,
     watermark_for_snapshot,
     wrap_document_html,
@@ -658,6 +660,11 @@ async def _template_context(
         tenant_id=engine.tenant_id,
         tenant_name=str(tenant_name or ""),
         document_version=int(document.get("version") or 1),
+        theme=await load_theme_for_print(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            company_id=snapshot_company_id(document),
+        ),
     )
 
 

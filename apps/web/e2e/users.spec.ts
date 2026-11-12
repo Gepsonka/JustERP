@@ -1,6 +1,7 @@
 import { type Page, type Route } from "@playwright/test";
 import { expect, test } from "./hermetic.js";
 import {
+  stubBrandingEmpty,
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
   stubLanguagesEnglish,
@@ -196,6 +197,7 @@ async function installBackend(
   // Theme mode already has a specific stub above; the rest are absent here.
   await stubFeatureVerdicts(page);
   await stubFrontendModulesEmpty(page);
+  await stubBrandingEmpty(page);
   await stubTenantThemeDefault(page);
   await stubLanguagesEnglish(page);
   await stubStringsEmpty(page);

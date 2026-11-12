@@ -454,8 +454,26 @@ async def _validate_customization(
                 field_errors=[{"field": "target", "message": "must equal the rule's entity"}],
             )
     elif kind == "theme":
-        from erp_core.metadata.theme import validate_theme_override
+        from erp_core.metadata.theme import company_id_for_target, validate_theme_override
 
+        company_id = company_id_for_target(target)
+        if company_id is not None:
+            # A company theme only applies where that company exists: a
+            # config exported from a multi-company tenant skips its company
+            # layers on import into a tenant without the company, instead of
+            # leaving a dangling row no endpoint will ever serve.
+            try:
+                wanted = UUID(company_id)
+            except ValueError:
+                return f"company theme target {target!r} is not a company UUID"
+            found = await ctx.connection.fetchval(
+                "select 1 from core.company"
+                " where tenant_id = $1 and id = $2 and deleted_at is null",
+                ctx.tenant_id,
+                wanted,
+            )
+            if found is None:
+                return f"company {company_id!r} no longer exists"
         try:
             validate_theme_override(normalized)
         except errors.ValidationError as exc:

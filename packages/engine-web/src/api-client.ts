@@ -109,6 +109,13 @@ export interface ListParams {
 
 export interface RequestOptions {
   signal?: AbortSignal;
+  /**
+   * A 401 still rejects, but skips the global sign-out redirect (issue
+   * #109): auxiliary boot reads (theme, branding) degrade to tenant
+   * defaults instead of bouncing the shell. The session-owning queries
+   * keep the loud default, so a truly dead token still signs out.
+   */
+  silentUnauthorized?: boolean;
 }
 
 /**
@@ -165,6 +172,31 @@ export interface TenantTheme {
   override: Record<string, unknown> | null;
   css: string;
   etag: string;
+  /** Resolved company for company endpoints; absent on tenant endpoints. */
+  company_id?: string | null;
+  /** The company's stored layer; null when it inherits the tenant theme. */
+  company_layer?: Record<string, unknown> | null;
+}
+
+/** One brand file (issue 109): metadata plus the content URL. */
+export interface BrandAsset {
+  media_type: string;
+  byte_size: number;
+  updated_at: string;
+  url: string;
+}
+
+/** Tenant brand files; null where nothing is uploaded. */
+export interface Branding {
+  logo: BrandAsset | null;
+  favicon: BrandAsset | null;
+}
+
+/** Company brand files over the tenant files they fall back to. */
+export interface CompanyBranding {
+  company_id: string;
+  company: Branding;
+  tenant: Branding;
 }
 
 /** Light / dark / system theme mode preference (issue 109). */
@@ -445,12 +477,18 @@ function detailsFrom(body: unknown): ConflictDetails | null {
  * Typed client for the generic metadata and resource APIs
  * (`ARCHITECTURE.md` §12). The access token is attached per request;
  * a 401 notifies `onUnauthorized` once so the auth shell can sign out.
- * A 409 carries version-conflict `details` (`current_version`), a
- * duplicate-violation `errors: [{ field, code: "duplicate", message }]`
- * (plus `details.field`), or both shapes at once — `fieldErrors` is
- * populated whenever the `errors[]` envelope is present so forms can map
- * duplicates onto fields and reserve the "changed by someone else"
- * banner for version conflicts only.
+ * Calls that degrade instead — auxiliary boot reads like the tenant
+ * theme or brand files (issue #109) — pass `silentUnauthorized` (on
+ * `RequestOptions` for `request()`-based calls, on the call options for
+ * the raw ETag `fetch` calls) to skip the sign-out while still rejecting
+ * with an `ApiError`, so a stale or foreign token never bounces the
+ * shell. The session-owning queries keep the loud default, so a truly
+ * dead token still signs out. A 409 carries version-conflict `details`
+ * (`current_version`), a duplicate-violation `errors: [{ field, code:
+ * "duplicate", message }]` (plus `details.field`), or both shapes at
+ * once — `fieldErrors` is populated whenever the `errors[]` envelope is
+ * present so forms can map duplicates onto fields and reserve the
+ * "changed by someone else" banner for version conflicts only.
  */
 export function createApiClient(opts: ApiClientOptions) {
   async function parseBody(res: Response): Promise<unknown> {
@@ -483,12 +521,13 @@ export function createApiClient(opts: ApiClientOptions) {
       },
     });
     if (res.status === 401) {
-      // A 401 from tenant switching means "not a member of that tenant",
-      // not an expired session: surface the server message without
-      // signing the user out of a session that is still valid.
+      // `silentUnauthorized` (issue #109) skips the global sign-out for
+      // calls that degrade instead (auxiliary boot reads); every other
+      // 401 signs the shell out. The server message wins when present so
+      // tenant switching still explains itself.
       if (options?.silentUnauthorized === true) {
         const body = await parseBody(res);
-        throw new ApiError(401, errorMessage(body, "Not a member of the requested tenant"));
+        throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
       throw new ApiError(401, "Session expired — please sign in again");
@@ -541,6 +580,53 @@ export function createApiClient(opts: ApiClientOptions) {
     const text = query.toString();
     return text.length > 0 ? `?${text}` : "";
   }
+
+  /**
+   * Shared ETag theme fetch (issue 109): one implementation behind
+   * `getTheme` and `getCompanyTheme` so the two can never drift.
+   * `silentUnauthorized` (uniform with branding) skips the global
+   * sign-out redirect on 401; loud by default.
+   */
+  const fetchTheme = async (
+    path: string,
+    options?: {
+      etag?: string | null;
+      signal?: AbortSignal;
+      silentUnauthorized?: boolean;
+    },
+  ): Promise<EtagResult<TenantTheme>> => {
+    const token = opts.getToken();
+    const res = await fetch(`${opts.baseUrl}${path}`, {
+      signal: options?.signal,
+      headers: {
+        ...(token !== undefined && token !== null && token.length > 0
+          ? { authorization: `Bearer ${token}` }
+          : {}),
+        ...(options?.etag !== undefined && options?.etag !== null
+          ? { "if-none-match": options.etag }
+          : {}),
+      },
+    });
+    if (res.status === 304) {
+      return { data: null as never, etag: options?.etag ?? null, notModified: true };
+    }
+    if (res.status === 401) {
+      if (options?.silentUnauthorized === true) {
+        const body = await parseBody(res);
+        throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
+      }
+      opts.onUnauthorized?.();
+      throw new ApiError(401, "Session expired — please sign in again");
+    }
+    if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+    if (res.status === 403) {
+      const body = await parseBody(res);
+      throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+    }
+    if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+    const data = (await parseBody(res)) as TenantTheme;
+    return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
+  };
 
   return {
     getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
@@ -663,40 +749,17 @@ export function createApiClient(opts: ApiClientOptions) {
      * Tenant theme (issue 109, `ARCHITECTURE.md` §17.7): the override
      * plus the compiled CSS the app injects into one `<style>`. A 304
      * reuses the cached copy; the ETag travels in the header and the
-     * body so the loader can key its `localStorage` cache on it.
+     * body so the loader can key its `localStorage` cache on it. Pass
+     * `silentUnauthorized` (like branding) and a 401 rejects without
+     * the sign-out redirect; the loader degrades to the cached or
+     * built-in theme. Loud by default: an expired token still signs out
+     * through the session-owning reads.
      */
-    getTheme: async (options?: {
+    getTheme: (options?: {
       etag?: string | null;
       signal?: AbortSignal;
-    }): Promise<EtagResult<TenantTheme>> => {
-      const token = opts.getToken();
-      const res = await fetch(`${opts.baseUrl}/api/v1/meta/theme`, {
-        signal: options?.signal,
-        headers: {
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
-          ...(options?.etag !== undefined && options?.etag !== null
-            ? { "if-none-match": options.etag }
-            : {}),
-        },
-      });
-      if (res.status === 304) {
-        return { data: null as never, etag: options?.etag ?? null, notModified: true };
-      }
-      if (res.status === 401) {
-        opts.onUnauthorized?.();
-        throw new ApiError(401, "Session expired — please sign in again");
-      }
-      if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
-      if (res.status === 403) {
-        const body = await parseBody(res);
-        throw new ApiError(403, errorMessage(body, "Request failed: 403"));
-      }
-      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-      const data = (await parseBody(res)) as TenantTheme;
-      return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
-    },
+      silentUnauthorized?: boolean;
+    }): Promise<EtagResult<TenantTheme>> => fetchTheme("/api/v1/meta/theme", options),
 
     /**
      * Save the tenant theme override (issue 109, Tenant Admin only).
@@ -714,6 +777,124 @@ export function createApiClient(opts: ApiClientOptions) {
       request<void>("/api/v1/meta/theme", {
         method: "DELETE",
       }),
+
+    /**
+     * A company's effective theme (issue 109): the company layer merged
+     * over the tenant theme, with the same CSS the loader injects. A 304
+     * reuses the cached copy. `company_layer` is the stored layer the
+     * editor edits (null when the company inherits the tenant theme).
+     * Same `silentUnauthorized` contract as getTheme.
+     */
+    getCompanyTheme: (
+      companyId: string,
+      options?: {
+        etag?: string | null;
+        signal?: AbortSignal;
+        silentUnauthorized?: boolean;
+      },
+    ): Promise<EtagResult<TenantTheme>> =>
+      fetchTheme(`/api/v1/meta/theme/companies/${companyId}`, options),
+
+    /**
+     * Save a company's theme layer (issue 109, Tenant Admin only). The
+     * server validates the merged theme, so a 400 lists every grammar
+     * and contrast issue on what the company's users would actually see.
+     */
+    putCompanyTheme: (companyId: string, override: Record<string, unknown>): Promise<TenantTheme> =>
+      request<TenantTheme>(`/api/v1/meta/theme/companies/${companyId}`, {
+        method: "PUT",
+        body: JSON.stringify(override),
+      }),
+
+    /** Reset a company to the tenant theme (Tenant Admin only). */
+    deleteCompanyTheme: (companyId: string): Promise<void> =>
+      request<void>(`/api/v1/meta/theme/companies/${companyId}`, {
+        method: "DELETE",
+      }),
+
+    /**
+     * Brand files (issue 109): the tenant logo and favicon, null where
+     * nothing is uploaded. `url` serves the bytes with an ETag. A 401
+     * degrades to no brand (never a sign-out redirect): the shell owns
+     * auth, this hook only paints.
+     */
+    getBranding: (options?: RequestOptions): Promise<Branding> =>
+      request<Branding>(
+        "/api/v1/meta/branding",
+        { signal: options?.signal },
+        { silentUnauthorized: options?.silentUnauthorized },
+      ),
+
+    /** Company brand files over the tenant files they fall back to. */
+    getCompanyBranding: (companyId: string, options?: RequestOptions): Promise<CompanyBranding> =>
+      request<CompanyBranding>(
+        `/api/v1/meta/branding/companies/${companyId}`,
+        { signal: options?.signal },
+        { silentUnauthorized: options?.silentUnauthorized },
+      ),
+
+    /**
+     * Upload a brand file (Tenant Admin only). `kind` is `logo` or
+     * `favicon`; the server sniffs the bytes (PNG/JPEG/WebP/ICO, raster
+     * only — SVG is refused) and size/dimension-caps them, so a wrong
+     * client MIME or a lying filename never stores a bad file.
+     */
+    putBrandAsset: (kind: "logo" | "favicon", file: File): Promise<BrandAsset> => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<BrandAsset>(`/api/v1/meta/branding/${kind}`, {
+        method: "PUT",
+        body: form,
+      });
+    },
+
+    /** Remove a brand file (Tenant Admin only). */
+    deleteBrandAsset: (kind: "logo" | "favicon"): Promise<void> =>
+      request<void>(`/api/v1/meta/branding/${kind}`, {
+        method: "DELETE",
+      }),
+
+    /** Upload a company's brand file (Tenant Admin only). */
+    putCompanyBrandAsset: (
+      companyId: string,
+      kind: "logo" | "favicon",
+      file: File,
+    ): Promise<BrandAsset> => {
+      const form = new FormData();
+      form.append("file", file);
+      return request<BrandAsset>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
+        method: "PUT",
+        body: form,
+      });
+    },
+
+    /** Remove a company's brand file (Tenant Admin only). */
+    deleteCompanyBrandAsset: (companyId: string, kind: "logo" | "favicon"): Promise<void> =>
+      request<void>(`/api/v1/meta/branding/companies/${companyId}/${kind}`, {
+        method: "DELETE",
+      }),
+
+    /**
+     * Brand file bytes (issue 109): `<img>` and `<link rel="icon">`
+     * cannot send an Authorization header, so the shell fetches the bytes
+     * with the token and shows a blob URL instead of pointing the element
+     * at the bearer-only content endpoint. A 401 degrades to no brand
+     * (never a sign-out redirect): the caller falls back to the default.
+     */
+    fetchBrandAssetBytes: (url: string, options?: RequestOptions): Promise<Blob> => {
+      const token = opts.getToken();
+      return fetch(`${opts.baseUrl}${url}`, {
+        signal: options?.signal,
+        headers: {
+          ...(token !== undefined && token !== null && token.length > 0
+            ? { authorization: `Bearer ${token}` }
+            : {}),
+        },
+      }).then(async (res) => {
+        if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+        return res.blob();
+      });
+    },
 
     /** The caller's light / dark / system preference (issue 109). */
     getThemeMode: (): Promise<{ mode: ThemeMode }> =>

@@ -444,22 +444,35 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     Runs on the engine pool outside any tenant scope: a tenant-scoped
     transaction would hide every other tenant by RLS. The connection sets
     only ``app.user_id``, so the ``user_role_self_read`` /
-    ``tenant_member_read`` policies (migration 0016) reveal exactly the
+    ``tenant_member_read`` policies (migration 0016) plus
+    ``tenant_member_self_read`` (migration 0062) reveal exactly the
     caller's own memberships — one row per membership with ``{"id",
-    "name", "slug"}`` ordered by name. Only id/name/slug cross the
-    tenant boundary, never tenant data. Deactivated memberships (issue
-    #215) are hidden, so switching back requires reactivation.
+    "name", "slug", "default_company_id"}`` ordered by name. Only
+    id/name/slug and the caller's own default company cross the tenant
+    boundary, never tenant data. Deactivated memberships (issue #215)
+    are hidden, so switching back requires reactivation.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
         await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug FROM core.tenant t"
+            "SELECT t.id, t.name, t.slug,"
+            " core.my_default_company(t.id, $1) AS default_company_id"
+            " FROM core.tenant t"
+            " LEFT JOIN core.tenant_member tm"
+            " ON tm.tenant_id = t.id AND tm.user_id = $1"
             " WHERE EXISTS (SELECT 1 FROM core.user_role m"
             " WHERE m.tenant_id = t.id AND m.user_id = $1)"
-            " AND COALESCE((SELECT tm.is_active FROM core.tenant_member tm"
-            " WHERE tm.tenant_id = t.id AND tm.user_id = $1), TRUE)"
+            " AND COALESCE(tm.is_active, TRUE)"
             " ORDER BY t.name",
             user_id,
         )
-    return [{"id": row["id"], "name": row["name"], "slug": row["slug"]} for row in rows]
+    return [
+        {
+            "id": row["id"],
+            "name": row["name"],
+            "slug": row["slug"],
+            "default_company_id": row["default_company_id"],
+        }
+        for row in rows
+    ]

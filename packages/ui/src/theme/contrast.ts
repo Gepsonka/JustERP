@@ -3,7 +3,8 @@ import { MODES, type ContrastRule, type Mode, type ResolvedTheme } from "./types
 const HEX = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
 export function isHexColor(value: string): boolean {
-  return HEX.test(value);
+  // `$` matches before a trailing newline (`#fff\n`); reject those.
+  return value.indexOf("\n") === -1 && value.indexOf("\r") === -1 && HEX.test(value);
 }
 
 function channels(hex: string): [number, number, number] {
