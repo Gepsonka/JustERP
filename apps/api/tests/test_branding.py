@@ -88,6 +88,18 @@ _SCRIPT_SVG = (
 )
 
 _PI_SVG = b'<?xml-stylesheet href="javascript:alert(1)"?><svg xmlns="http://www.w3.org/2000/svg"/>'
+_SET_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg">'
+    b'<set attributeName="href" to="java&#9;script:alert(1)"/>'
+)
+_USE_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg"><use href="https://evil.example/x.svg#y"/></svg>'
+)
+_IMG_SVG = (
+    b'<svg xmlns="http://www.w3.org/2000/svg"><image href="https://evil.example/x.png"/></svg>'
+)
+_IMPORT_SVG = b'<svg xmlns="http://www.w3.org/2000/svg"><style>@import url("https://evil.example/x.css")</style></svg>'
+_DOCTYPE_SVG = b'<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg xmlns="http://www.w3.org/2000/svg"/>'
 
 _PNG_GIANTDIM = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
@@ -315,6 +327,11 @@ async def test_branding_rejects_hostile_or_oversized_uploads(seed: dict[str, Any
         (_EVIL_SVG, "evil.svg"),
         (_SCRIPT_SVG, "script.svg"),
         (_PI_SVG, "pi.svg"),
+        (_SET_SVG, "set.svg"),
+        (_USE_SVG, "use.svg"),
+        (_IMG_SVG, "img.svg"),
+        (_IMPORT_SVG, "import.svg"),
+        (_DOCTYPE_SVG, "doctype.svg"),
         (_SVG, "plain.svg"),
         (b"not an image", "l.txt"),
         (b"", "empty.png"),
