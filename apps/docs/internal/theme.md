@@ -125,14 +125,15 @@ carries every issue together:
 - `packages/engine-web/src/api-client.ts`: `getTheme` (ETag +
   `If-None-Match`, `304` reuses the cache), `putTheme`, `deleteTheme`,
   `getCompanyTheme` / `putCompanyTheme` / `deleteCompanyTheme` (company
-  layer over the same ETag protocol), `getThemeMode`, `putThemeMode`,
-  `getBranding` / `putBrandAsset` / `deleteBrandAsset` and the company
-  variants, plus `fetchBrandAssetBytes` (bearer-authenticated bytes for
-  blob URLs). Auxiliary boot reads (theme, branding) take
-  `silentUnauthorized`: a 401 rejects without the global sign-out
-  redirect so the shell degrades to cached/built-in instead of bouncing
-  to `/login`. Loud by default everywhere else, so a truly dead token
-  still signs out through the session-owning queries.
+  layer over the same ETag protocol, one shared fetcher), `getThemeMode`,
+  `putThemeMode`, `getBranding` / `putBrandAsset` / `deleteBrandAsset`
+  and the company variants, plus `fetchBrandAssetBytes`
+  (bearer-authenticated bytes for blob URLs). Theme and branding reads
+  take the same explicit `silentUnauthorized` option (`RequestOptions`):
+  a 401 then rejects without the global sign-out redirect, so the shell
+  degrades instead of bouncing to `/login`; loud by default everywhere,
+  so a truly dead token still signs out through the session-owning
+  queries.
 - `apps/web/src/theme/tenantTheme.ts`: `useTenantTheme(companyId?)`
   paints the cached copy synchronously (no flash of the default theme)
   and reconciles with the server; the cache key and the pre-paint
