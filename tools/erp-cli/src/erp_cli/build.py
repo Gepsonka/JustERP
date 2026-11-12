@@ -1606,7 +1606,15 @@ FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
 # the shared module store (system libraries still need a rebuild).
 COPY --from=uv /uv /bin/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-{apt_block}RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
+# The module store lives at a fixed path in the image so the API and the
+# worker share it (compose mounts a persistent `module-store` volume here).
+# Created and owned by the app user up front: a fresh named volume would
+# otherwise be root-owned and the background install could neither write
+# nor trust it. Mode 0755 regardless of umask (see `_is_trusted_dir`).
+ENV JUSTERP_MODULE_STORE=/data/module-store
+{apt_block}RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app \
+  && mkdir -p /data/module-store && chown app:app /data/module-store \
+  && chmod 0755 /data/module-store
 WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages

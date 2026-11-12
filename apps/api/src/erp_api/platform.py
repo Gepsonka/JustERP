@@ -864,9 +864,7 @@ async def platform_install_module(
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
-    # The preview refuses when system libraries are missing (precise
-    # message, no job queued); queuing stays async and the job re-validates
-    # before migrating, so the failure lands on the job row with its log.
+    # Preview gate: refuse fast on missing system libs (the job re-validates).
     conn = await asyncpg.connect(_owner_dsn())
     try:
         if preview:
@@ -934,9 +932,7 @@ async def platform_upgrade_module(
     modules_dir = _modules_dir()
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
-    # The preview refuses when system libraries are missing (precise
-    # message, no job queued); queuing stays async and the job re-validates
-    # before migrating, so the failure lands on the job row with its log.
+    # Preview gate: refuse fast on missing system libs (the job re-validates).
     conn = await asyncpg.connect(_owner_dsn())
     try:
         if preview:
@@ -1194,6 +1190,21 @@ def _module_system_requirements(
     return debian, system_libraries, python_imports
 
 
+def _platform_lock(modules_dir: Path) -> tuple[dict[str, object], Path | None]:
+    """Parse the platform lock next to ``modules_dir`` (best effort).
+
+    Returns ``(packages, lock_path)`` with ``lock_path`` ``None`` when no
+    ``uv.lock`` sits next to the modules directory — callers name it in
+    their error instead of a bare "run `uv lock`".
+    """
+    from erp_core.modules.pydeps import parse_uv_lock
+
+    candidate = modules_dir.parent / "uv.lock"
+    if not candidate.is_file():
+        return {}, None
+    return parse_uv_lock(candidate), candidate
+
+
 async def _validate_runtime_system_dependencies(
     conn: asyncpg.Connection,
     job_id: UUID,
@@ -1224,9 +1235,9 @@ async def _install_runtime_python_requirements(
     job_id: UUID,
     ordered: list[str],
     modules_dir: Path,
+    manifests: dict[str, ModuleManifest],
 ) -> None:
     """Install missing Python requirements into the module store."""
-    from erp_core.modules.pydeps import parse_uv_lock
     from erp_core.modules.runtime import (
         install_python_requirements,
         missing_python_packages,
@@ -1234,8 +1245,7 @@ async def _install_runtime_python_requirements(
         verify_python_imports,
     )
 
-    lock = parse_uv_lock(modules_dir.parent / "uv.lock")
-    manifests = _load_manifests(modules_dir)
+    lock, lock_path = await asyncio.to_thread(_platform_lock, modules_dir)
     for target in ordered:
         try:
             requirements = python_requirements_for_module(modules_dir, target)
@@ -1244,6 +1254,20 @@ async def _install_runtime_python_requirements(
             raise PlatformModuleError(str(exc)) from exc
         if not requirements:
             continue
+        if not lock and lock_path is None:
+            await _append_log(
+                conn,
+                job_id,
+                f"refused: module {target!r} needs Python requirements but no "
+                f"platform lock was found next to {modules_dir} (expected "
+                f"{modules_dir.parent / 'uv.lock'}): rebuild the image with the "
+                "module included instead of installing it at runtime",
+            )
+            raise PlatformModuleError(
+                f"module {target!r} needs Python requirements "
+                f"{', '.join(str(r) for r in requirements)} but no platform lock "
+                f"was found next to {modules_dir}"
+            )
         missing = missing_python_packages(requirements)
         if missing:
             await _append_log(
@@ -1313,7 +1337,7 @@ async def _run_ensure(
         raise PlatformModuleError(f"unknown module: {module!r}")
     ordered = ordered_closure([module], manifests)
     await _validate_runtime_system_dependencies(conn, job_id, ordered, manifests)
-    await _install_runtime_python_requirements(conn, job_id, ordered, modules_dir)
+    await _install_runtime_python_requirements(conn, job_id, ordered, modules_dir, manifests)
     old_versions: dict[str, str | None] = {}
     try:
         old_rows = await conn.fetch(
@@ -1571,12 +1595,6 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
     # File removal is best-effort (missing files are fine); the catalog
     # row delete runs inside the job so a stale bundle can never linger.
     await _append_log(conn, job_id, await _remove_frontend_bundle(conn, module))
-    # Runtime-installed Python libraries are per-module, so uninstalling
-    # drops the module's store directory (shared platform libs untouched).
-    from erp_core.modules.runtime import remove_module_store_dir
-
-    if remove_module_store_dir(module):
-        await _append_log(conn, job_id, f"{module}: module store directory removed")
     await _set_job(
         conn,
         job_id,
@@ -1584,6 +1602,18 @@ async def _run_uninstall(conn: asyncpg.Connection, job_id: UUID, module: str) ->
         progress={"step": "done", "module": module, "detail": f"uninstall {module} succeeded"},
         finish=True,
     )
+    # Runtime-installed Python libraries are per-module, so uninstalling
+    # drops the module's store directory (shared platform libs untouched).
+    # Removed last, after the job is marked: a failure here must not fail
+    # an otherwise complete uninstall, and the libs are inert on disk.
+    from erp_core.modules.runtime import remove_module_store_dir
+
+    try:
+        removed = await asyncio.to_thread(remove_module_store_dir, module)
+    except ValueError:
+        removed = False
+    if removed:
+        await _append_log(conn, job_id, f"{module}: module store directory removed")
 
 
 async def _mark_to_upgrade(conn: asyncpg.Connection, module: str) -> None:

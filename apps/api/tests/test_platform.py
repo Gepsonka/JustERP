@@ -84,6 +84,22 @@ def _write_scratch_module_with_system(
     (module_dir / "migrations" / "0001_init.sql").write_text(_MIGRATION_1.format(mod=name))
 
 
+def _write_stub_lock(modules_dir: Path, packages: dict[str, tuple[str, str]]) -> None:
+    """Minimal ``uv.lock`` next to a scratch modules dir (``{name: (version, hash)}``)."""
+    lines = ["version = 1"]
+    for name in sorted(packages):
+        version, digest = packages[name]
+        lines += [
+            "",
+            "[[package]]",
+            f'name = "{name}"',
+            f'version = "{version}"',
+            'source = { registry = "https://pypi.org/simple" }',
+            f'sdist = {{ url = "https://example/{name}.tar.gz", hash = "sha256:{digest}" }}',
+        ]
+    (modules_dir.parent / "uv.lock").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def _write_scratch_pyproject(modules_dir: Any, name: str, dependencies: list[str]) -> None:
     """Give a scratch module a Python package with third-party deps."""
     module_dir = modules_dir / name
@@ -520,6 +536,7 @@ async def test_platform_install_job_installs_python_requirements(
     modules_dir = Path(platform_env["modules_dir"])
     _write_scratch_module_with_system(modules_dir, "plat_pydep", python_import="sys")
     _write_scratch_pyproject(modules_dir, "plat_pydep", ["definitely-not-installed-xyz>=1"])
+    _write_stub_lock(modules_dir, {"definitely-not-installed-xyz": ("9.9", "a" * 64)})
     calls: list[tuple[str, list[str]]] = []
 
     def fake_install(module: str, requirements: list[object], **kwargs: object) -> list[str]:
@@ -548,6 +565,7 @@ async def test_platform_install_job_fails_when_import_still_missing(
         modules_dir, "plat_broken", python_import="definitely_not_a_real_module_xyz"
     )
     _write_scratch_pyproject(modules_dir, "plat_broken", ["definitely-not-installed-xyz>=1"])
+    _write_stub_lock(modules_dir, {"definitely-not-installed-xyz": ("9.9", "a" * 64)})
     monkeypatch.setattr(
         runtime_module,
         "install_python_requirements",
