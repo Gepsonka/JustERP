@@ -1,5 +1,5 @@
 {
-  "$comment": "Shared theme conformance vectors (issue #109). The TypeScript engine (packages/ui/tests/theme-vectors.test.ts) and the Python port (packages/erp-core/tests/test_theme_vectors.py) run the SAME file, so a drift between resolveTheme/checkContrast and the Python port fails a test. valid: resolve succeeds and every contrast rule passes. invalid: resolve throws and the sorted issue paths equal paths exactly. contrast: resolve succeeds and checkContrast returns exactly failures (ratio rounded to 4 decimals). injections: every string must be rejected in a color, a length, a shadow and a font stack.",
+  "$comment": "Shared theme conformance vectors (issue #109). The TypeScript engine (packages/ui/tests/theme-vectors.test.ts) and the Python port (packages/erp-core/tests/test_theme_vectors.py) run the SAME file, so a drift between resolveTheme/mergeThemeLayers/themeToCss and the Python port fails a test. valid: resolve succeeds and every contrast rule passes. invalid: resolve throws and the sorted issue paths equal paths exactly. contrast: resolve succeeds and checkContrast returns exactly failures (ratio rounded to 4 decimals). merge: mergeThemeLayers/merge_theme_overrides returns exactly expected (null stays null, explicit nulls count as absent). css: themeToCss must equal css byte for byte. injections: every string must be rejected in a color, a length, a shadow and a font stack.",
   "valid": [
     {
       "id": "radius-only",
@@ -82,6 +82,17 @@
         "description": "No token changes, just an identity.",
         "extends": "justerp"
       }
+    },
+    {
+      "id": "null-identity-falls-back",
+      "override": {
+        "id": "t",
+        "name": null,
+        "extends": "justerp",
+        "colors": {
+          "primary": null
+        }
+      }
     }
   ],
   "invalid": [
@@ -92,7 +103,9 @@
         "name": "T",
         "extends": "acme"
       },
-      "paths": ["extends"]
+      "paths": [
+        "extends"
+      ]
     },
     {
       "id": "missing-extends",
@@ -104,7 +117,9 @@
           "radius-md": "12px"
         }
       },
-      "paths": ["extends"]
+      "paths": [
+        "extends"
+      ]
     },
     {
       "id": "unknown-color",
@@ -116,7 +131,9 @@
           "nope": "#ffffff"
         }
       },
-      "paths": ["colors.nope"]
+      "paths": [
+        "colors.nope"
+      ]
     },
     {
       "id": "unknown-shadow",
@@ -128,7 +145,9 @@
           "nope": "none"
         }
       },
-      "paths": ["shadow.nope"]
+      "paths": [
+        "shadow.nope"
+      ]
     },
     {
       "id": "unknown-radius",
@@ -140,7 +159,9 @@
           "nope": "4px"
         }
       },
-      "paths": ["radius.nope"]
+      "paths": [
+        "radius.nope"
+      ]
     },
     {
       "id": "unknown-font",
@@ -152,7 +173,9 @@
           "nope": "serif"
         }
       },
-      "paths": ["fonts.nope"]
+      "paths": [
+        "fonts.nope"
+      ]
     },
     {
       "id": "bad-hex-word",
@@ -200,7 +223,9 @@
           "radius-md": "6"
         }
       },
-      "paths": ["radius.radius-md"]
+      "paths": [
+        "radius.radius-md"
+      ]
     },
     {
       "id": "bad-length-unit",
@@ -212,7 +237,9 @@
           "space-1": "8pt"
         }
       },
-      "paths": ["spacing.space-1"]
+      "paths": [
+        "spacing.space-1"
+      ]
     },
     {
       "id": "bad-border-width-unit",
@@ -224,7 +251,9 @@
           "border-width": "2"
         }
       },
-      "paths": ["borderWidth.border-width"]
+      "paths": [
+        "borderWidth.border-width"
+      ]
     },
     {
       "id": "bad-shadow-fn",
@@ -236,7 +265,10 @@
           "shadow-sm": "0 1px 2px var(--x)"
         }
       },
-      "paths": ["shadow.shadow-sm.dark", "shadow.shadow-sm.light"]
+      "paths": [
+        "shadow.shadow-sm.dark",
+        "shadow.shadow-sm.light"
+      ]
     },
     {
       "id": "bad-font-stack",
@@ -248,7 +280,9 @@
           "sans": "Evil; rm -rf"
         }
       },
-      "paths": ["fonts.sans"]
+      "paths": [
+        "fonts.sans"
+      ]
     },
     {
       "id": "broken-alias",
@@ -309,6 +343,149 @@
         "colors.ring.light",
         "extends",
         "radius.radius-md"
+      ]
+    },
+    {
+      "id": "unknown-top-level-key",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "bogus": {}
+      },
+      "paths": [
+        "bogus"
+      ]
+    },
+    {
+      "id": "non-dict-colors",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": [
+          "#ffffff"
+        ]
+      },
+      "paths": [
+        "colors"
+      ]
+    },
+    {
+      "id": "bad-id-shape",
+      "override": {
+        "id": "Acme!",
+        "name": "T",
+        "extends": "justerp"
+      },
+      "paths": [
+        "id"
+      ]
+    },
+    {
+      "id": "numeric-id",
+      "override": {
+        "id": 123,
+        "name": "T",
+        "extends": "justerp"
+      },
+      "paths": [
+        "id"
+      ]
+    },
+    {
+      "id": "newline-id",
+      "override": {
+        "id": "acme\n",
+        "name": "T",
+        "extends": "justerp"
+      },
+      "paths": [
+        "id"
+      ]
+    },
+    {
+      "id": "long-name",
+      "override": {
+        "id": "t",
+        "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+        "extends": "justerp"
+      },
+      "paths": [
+        "name"
+      ]
+    },
+    {
+      "id": "dict-name",
+      "override": {
+        "id": "t",
+        "name": {
+          "first": "T"
+        },
+        "extends": "justerp"
+      },
+      "paths": [
+        "name"
+      ]
+    },
+    {
+      "id": "huge-description",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "paths": [
+        "description"
+      ]
+    },
+    {
+      "id": "unbalanced-font-quote",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "fonts": {
+          "sans": "Arial\""
+        }
+      },
+      "paths": [
+        "fonts.sans"
+      ]
+    },
+    {
+      "id": "trailing-newline-hex",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": "#1d4f91\n"
+        }
+      },
+      "paths": [
+        "colors.chart-1.dark",
+        "colors.chart-1.light",
+        "colors.primary.dark",
+        "colors.primary.light",
+        "colors.ring.light"
+      ]
+    },
+    {
+      "id": "numeric-token",
+      "override": {
+        "id": "t",
+        "name": "T",
+        "extends": "justerp",
+        "colors": {
+          "primary": {
+            "light": 123
+          }
+        }
+      },
+      "paths": [
+        "colors.primary.light"
       ]
     }
   ],
@@ -447,5 +624,157 @@
     "<script>alert(1)</script>",
     "a\rb",
     "x\" onmouseover=\"alert(1)"
+  ],
+  "merge": [
+    {
+      "id": "merge-both-null",
+      "lower": null,
+      "upper": null,
+      "expected": null
+    },
+    {
+      "id": "merge-lone-upper-normalizes",
+      "lower": null,
+      "upper": {
+        "id": "a",
+        "colors": {
+          "primary": null
+        },
+        "radius": {}
+      },
+      "expected": {
+        "id": "a"
+      }
+    },
+    {
+      "id": "merge-null-name-falls-back",
+      "lower": {
+        "id": "a",
+        "name": "A"
+      },
+      "upper": {
+        "name": null,
+        "colors": {}
+      },
+      "expected": {
+        "id": "a",
+        "name": "A"
+      }
+    },
+    {
+      "id": "merge-per-mode",
+      "lower": {
+        "extends": "justerp",
+        "colors": {
+          "primary": {
+            "light": "#111111",
+            "dark": "#222222"
+          }
+        }
+      },
+      "upper": {
+        "colors": {
+          "primary": {
+            "dark": "#333333"
+          }
+        }
+      },
+      "expected": {
+        "extends": "justerp",
+        "colors": {
+          "primary": {
+            "light": "#111111",
+            "dark": "#333333"
+          }
+        }
+      }
+    },
+    {
+      "id": "merge-identity-and-groups",
+      "lower": {
+        "id": "a",
+        "name": "A",
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "2px"
+        }
+      },
+      "upper": {
+        "name": "B",
+        "radius": {
+          "radius-lg": "9px"
+        }
+      },
+      "expected": {
+        "id": "a",
+        "name": "B",
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "2px",
+          "radius-lg": "9px"
+        }
+      }
+    },
+    {
+      "id": "merge-scalar-null-drops",
+      "lower": {
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "2px"
+        }
+      },
+      "upper": {
+        "radius": {
+          "radius-md": null
+        }
+      },
+      "expected": {
+        "extends": "justerp",
+        "radius": {
+          "radius-md": "2px"
+        }
+      }
+    }
+  ],
+  "css": [
+    {
+      "id": "css-default",
+      "override": null,
+      "css": "/* JustERP: generated by @justerp/ui theme engine. Do not edit; change the theme config. */\n\n:root {\n  color-scheme: light;\n  --background: #f4f4f4;\n  --foreground: #111111;\n  --card: #ffffff;\n  --card-foreground: #111111;\n  --popover: #ffffff;\n  --popover-foreground: #111111;\n  --muted: #ededed;\n  --muted-foreground: #5c5c5c;\n  --secondary: #e6e6e6;\n  --secondary-foreground: #1a1a1a;\n  --accent: #ebebeb;\n  --accent-foreground: #111111;\n  --primary: #0b6168;\n  --primary-foreground: #ffffff;\n  --primary-soft: #dcefef;\n  --primary-soft-foreground: #0a4e54;\n  --highlight: #e9a325;\n  --highlight-foreground: #2b1a00;\n  --border: #dedede;\n  --border-strong: #bdbdbd;\n  --overlay: #000000;\n  --input: #828282;\n  --ring: #0b6168;\n  --destructive: #b8321f;\n  --destructive-foreground: #ffffff;\n  --success: #18703f;\n  --success-foreground: #ffffff;\n  --warning: #e9a325;\n  --warning-foreground: #2b1a00;\n  --info: #1f5bb8;\n  --info-foreground: #ffffff;\n  --success-soft: #e1f2e7;\n  --success-soft-foreground: #125a32;\n  --warning-soft: #fcf0d6;\n  --warning-soft-foreground: #7a4600;\n  --danger-soft: #fbe6e2;\n  --danger-soft-foreground: #97261a;\n  --info-soft: #e3ecfa;\n  --info-soft-foreground: #184b9a;\n  --sidebar: #0a0a0a;\n  --sidebar-foreground: #d0d0d0;\n  --sidebar-accent: #262626;\n  --sidebar-accent-foreground: #ffffff;\n  --sidebar-border: #1f1f1f;\n  --chart-1: #0b6168;\n  --chart-2: #b97a12;\n  --chart-3: #3d6fd1;\n  --chart-4: #c8553b;\n  --chart-5: #6b8a35;\n  --chart-6: #7e5a96;\n  --shadow-xs: 0 1px 1px #0000000d;\n  --shadow-sm: 0 1px 2px #0000000f, 0 1px 3px #0000001a;\n  --shadow-md: 0 4px 8px -2px #00000014, 0 2px 4px -2px #0000000f;\n  --shadow-lg: 0 12px 24px -4px #0000001f, 0 4px 8px -4px #0000000f;\n  --radius-xs: 2px;\n  --radius-sm: 4px;\n  --radius-md: 6px;\n  --radius-lg: 8px;\n  --radius-xl: 12px;\n  --radius-full: 9999px;\n  --border-width: 1px;\n  --border-width-strong: 2px;\n  --ring-width: 2px;\n  --ring-offset: 2px;\n  --space-1: 4px;\n  --space-2: 8px;\n  --space-3: 12px;\n  --space-4: 16px;\n  --space-6: 24px;\n  --space-8: 32px;\n  --opacity-disabled: 0.5;\n  --font-sans: system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n  --font-mono: ui-monospace, \"SF Mono\", \"Cascadia Mono\", Menlo, Consolas, monospace;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root:not([data-theme=\"light\"]) {\n    color-scheme: dark;\n    --background: #000000;\n    --foreground: #ededed;\n    --card: #111111;\n    --card-foreground: #ededed;\n    --popover: #181818;\n    --popover-foreground: #ededed;\n    --muted: #1a1a1a;\n    --muted-foreground: #a3a3a3;\n    --secondary: #222222;\n    --secondary-foreground: #e4e4e4;\n    --accent: #262626;\n    --accent-foreground: #f0f0f0;\n    --primary: #45b8b1;\n    --primary-foreground: #04201f;\n    --primary-soft: #123336;\n    --primary-soft-foreground: #8fdcd5;\n    --highlight: #e9ae45;\n    --highlight-foreground: #2b1a00;\n    --border: #262626;\n    --border-strong: #3a3a3a;\n    --overlay: #000000;\n    --input: #6e6e6e;\n    --ring: #5fd0c8;\n    --destructive: #f08068;\n    --destructive-foreground: #2a0700;\n    --success: #4fc489;\n    --success-foreground: #03200f;\n    --warning: #e9ae45;\n    --warning-foreground: #2b1a00;\n    --info: #7ea9f0;\n    --info-foreground: #061a3b;\n    --success-soft: #0f2c1b;\n    --success-soft-foreground: #8fdfb4;\n    --warning-soft: #2f2410;\n    --warning-soft-foreground: #f0c77a;\n    --danger-soft: #36160f;\n    --danger-soft-foreground: #f5a796;\n    --info-soft: #122440;\n    --info-soft-foreground: #a9c6f5;\n    --sidebar: #000000;\n    --sidebar-foreground: #c4c4c4;\n    --sidebar-accent: #1f1f1f;\n    --sidebar-accent-foreground: #f5f5f5;\n    --sidebar-border: #1a1a1a;\n    --chart-1: #45b8b1;\n    --chart-2: #e9ae45;\n    --chart-3: #7ea9f0;\n    --chart-4: #f08068;\n    --chart-5: #a5c46a;\n    --chart-6: #bb9ad0;\n    --shadow-xs: 0 1px 1px #00000066;\n    --shadow-sm: 0 1px 3px #00000099;\n    --shadow-md: 0 6px 12px -2px #000000b3;\n    --shadow-lg: 0 16px 32px -4px #000000cc;\n  }\n}\n\n:root[data-theme=\"dark\"] {\n  color-scheme: dark;\n  --background: #000000;\n  --foreground: #ededed;\n  --card: #111111;\n  --card-foreground: #ededed;\n  --popover: #181818;\n  --popover-foreground: #ededed;\n  --muted: #1a1a1a;\n  --muted-foreground: #a3a3a3;\n  --secondary: #222222;\n  --secondary-foreground: #e4e4e4;\n  --accent: #262626;\n  --accent-foreground: #f0f0f0;\n  --primary: #45b8b1;\n  --primary-foreground: #04201f;\n  --primary-soft: #123336;\n  --primary-soft-foreground: #8fdcd5;\n  --highlight: #e9ae45;\n  --highlight-foreground: #2b1a00;\n  --border: #262626;\n  --border-strong: #3a3a3a;\n  --overlay: #000000;\n  --input: #6e6e6e;\n  --ring: #5fd0c8;\n  --destructive: #f08068;\n  --destructive-foreground: #2a0700;\n  --success: #4fc489;\n  --success-foreground: #03200f;\n  --warning: #e9ae45;\n  --warning-foreground: #2b1a00;\n  --info: #7ea9f0;\n  --info-foreground: #061a3b;\n  --success-soft: #0f2c1b;\n  --success-soft-foreground: #8fdfb4;\n  --warning-soft: #2f2410;\n  --warning-soft-foreground: #f0c77a;\n  --danger-soft: #36160f;\n  --danger-soft-foreground: #f5a796;\n  --info-soft: #122440;\n  --info-soft-foreground: #a9c6f5;\n  --sidebar: #000000;\n  --sidebar-foreground: #c4c4c4;\n  --sidebar-accent: #1f1f1f;\n  --sidebar-accent-foreground: #f5f5f5;\n  --sidebar-border: #1a1a1a;\n  --chart-1: #45b8b1;\n  --chart-2: #e9ae45;\n  --chart-3: #7ea9f0;\n  --chart-4: #f08068;\n  --chart-5: #a5c46a;\n  --chart-6: #bb9ad0;\n  --shadow-xs: 0 1px 1px #00000066;\n  --shadow-sm: 0 1px 3px #00000099;\n  --shadow-md: 0 6px 12px -2px #000000b3;\n  --shadow-lg: 0 16px 32px -4px #000000cc;\n}\n\n"
+    },
+    {
+      "id": "css-harbor",
+      "override": {
+        "id": "harbor",
+        "name": "Harbor",
+        "extends": "justerp",
+        "description": "Example user theme: navy primary, rounder corners. Only the overridden tokens are listed; foregrounds for recolored fills are picked automatically.",
+        "colors": {
+          "primary": {
+            "light": "#1d4f91",
+            "dark": "#7fb0f0"
+          },
+          "primary-soft": {
+            "light": "#e2ebf7",
+            "dark": "#14284a"
+          },
+          "primary-soft-foreground": {
+            "light": "#173f75",
+            "dark": "#b5d0f6"
+          },
+          "sidebar": {
+            "light": "#0e1f3a"
+          },
+          "sidebar-accent": {
+            "light": "#1c3560"
+          }
+        },
+        "radius": {
+          "radius-md": "8px",
+          "radius-lg": "12px"
+        }
+      },
+      "css": "/* Harbor: generated by @justerp/ui theme engine. Do not edit; change the theme config. */\n\n:root[data-brand=\"harbor\"] {\n  color-scheme: light;\n  --background: #f4f4f4;\n  --foreground: #111111;\n  --card: #ffffff;\n  --card-foreground: #111111;\n  --popover: #ffffff;\n  --popover-foreground: #111111;\n  --muted: #ededed;\n  --muted-foreground: #5c5c5c;\n  --secondary: #e6e6e6;\n  --secondary-foreground: #1a1a1a;\n  --accent: #ebebeb;\n  --accent-foreground: #111111;\n  --primary: #1d4f91;\n  --primary-foreground: #ffffff;\n  --primary-soft: #e2ebf7;\n  --primary-soft-foreground: #173f75;\n  --highlight: #e9a325;\n  --highlight-foreground: #2b1a00;\n  --border: #dedede;\n  --border-strong: #bdbdbd;\n  --overlay: #000000;\n  --input: #828282;\n  --ring: #1d4f91;\n  --destructive: #b8321f;\n  --destructive-foreground: #ffffff;\n  --success: #18703f;\n  --success-foreground: #ffffff;\n  --warning: #e9a325;\n  --warning-foreground: #2b1a00;\n  --info: #1f5bb8;\n  --info-foreground: #ffffff;\n  --success-soft: #e1f2e7;\n  --success-soft-foreground: #125a32;\n  --warning-soft: #fcf0d6;\n  --warning-soft-foreground: #7a4600;\n  --danger-soft: #fbe6e2;\n  --danger-soft-foreground: #97261a;\n  --info-soft: #e3ecfa;\n  --info-soft-foreground: #184b9a;\n  --sidebar: #0e1f3a;\n  --sidebar-foreground: #ffffff;\n  --sidebar-accent: #1c3560;\n  --sidebar-accent-foreground: #ffffff;\n  --sidebar-border: #1f1f1f;\n  --chart-1: #1d4f91;\n  --chart-2: #b97a12;\n  --chart-3: #3d6fd1;\n  --chart-4: #c8553b;\n  --chart-5: #6b8a35;\n  --chart-6: #7e5a96;\n  --shadow-xs: 0 1px 1px #0000000d;\n  --shadow-sm: 0 1px 2px #0000000f, 0 1px 3px #0000001a;\n  --shadow-md: 0 4px 8px -2px #00000014, 0 2px 4px -2px #0000000f;\n  --shadow-lg: 0 12px 24px -4px #0000001f, 0 4px 8px -4px #0000000f;\n  --radius-xs: 2px;\n  --radius-sm: 4px;\n  --radius-md: 8px;\n  --radius-lg: 12px;\n  --radius-xl: 12px;\n  --radius-full: 9999px;\n  --border-width: 1px;\n  --border-width-strong: 2px;\n  --ring-width: 2px;\n  --ring-offset: 2px;\n  --space-1: 4px;\n  --space-2: 8px;\n  --space-3: 12px;\n  --space-4: 16px;\n  --space-6: 24px;\n  --space-8: 32px;\n  --opacity-disabled: 0.5;\n  --font-sans: system-ui, -apple-system, \"Segoe UI\", Roboto, \"Helvetica Neue\", Arial, sans-serif;\n  --font-mono: ui-monospace, \"SF Mono\", \"Cascadia Mono\", Menlo, Consolas, monospace;\n}\n\n@media (prefers-color-scheme: dark) {\n  :root[data-brand=\"harbor\"]:not([data-theme=\"light\"]) {\n    color-scheme: dark;\n    --background: #000000;\n    --foreground: #ededed;\n    --card: #111111;\n    --card-foreground: #ededed;\n    --popover: #181818;\n    --popover-foreground: #ededed;\n    --muted: #1a1a1a;\n    --muted-foreground: #a3a3a3;\n    --secondary: #222222;\n    --secondary-foreground: #e4e4e4;\n    --accent: #262626;\n    --accent-foreground: #f0f0f0;\n    --primary: #7fb0f0;\n    --primary-foreground: #111111;\n    --primary-soft: #14284a;\n    --primary-soft-foreground: #b5d0f6;\n    --highlight: #e9ae45;\n    --highlight-foreground: #2b1a00;\n    --border: #262626;\n    --border-strong: #3a3a3a;\n    --overlay: #000000;\n    --input: #6e6e6e;\n    --ring: #5fd0c8;\n    --destructive: #f08068;\n    --destructive-foreground: #2a0700;\n    --success: #4fc489;\n    --success-foreground: #03200f;\n    --warning: #e9ae45;\n    --warning-foreground: #2b1a00;\n    --info: #7ea9f0;\n    --info-foreground: #061a3b;\n    --success-soft: #0f2c1b;\n    --success-soft-foreground: #8fdfb4;\n    --warning-soft: #2f2410;\n    --warning-soft-foreground: #f0c77a;\n    --danger-soft: #36160f;\n    --danger-soft-foreground: #f5a796;\n    --info-soft: #122440;\n    --info-soft-foreground: #a9c6f5;\n    --sidebar: #000000;\n    --sidebar-foreground: #ffffff;\n    --sidebar-accent: #1f1f1f;\n    --sidebar-accent-foreground: #ffffff;\n    --sidebar-border: #1a1a1a;\n    --chart-1: #7fb0f0;\n    --chart-2: #e9ae45;\n    --chart-3: #7ea9f0;\n    --chart-4: #f08068;\n    --chart-5: #a5c46a;\n    --chart-6: #bb9ad0;\n    --shadow-xs: 0 1px 1px #00000066;\n    --shadow-sm: 0 1px 3px #00000099;\n    --shadow-md: 0 6px 12px -2px #000000b3;\n    --shadow-lg: 0 16px 32px -4px #000000cc;\n  }\n}\n\n:root[data-brand=\"harbor\"][data-theme=\"dark\"] {\n  color-scheme: dark;\n  --background: #000000;\n  --foreground: #ededed;\n  --card: #111111;\n  --card-foreground: #ededed;\n  --popover: #181818;\n  --popover-foreground: #ededed;\n  --muted: #1a1a1a;\n  --muted-foreground: #a3a3a3;\n  --secondary: #222222;\n  --secondary-foreground: #e4e4e4;\n  --accent: #262626;\n  --accent-foreground: #f0f0f0;\n  --primary: #7fb0f0;\n  --primary-foreground: #111111;\n  --primary-soft: #14284a;\n  --primary-soft-foreground: #b5d0f6;\n  --highlight: #e9ae45;\n  --highlight-foreground: #2b1a00;\n  --border: #262626;\n  --border-strong: #3a3a3a;\n  --overlay: #000000;\n  --input: #6e6e6e;\n  --ring: #5fd0c8;\n  --destructive: #f08068;\n  --destructive-foreground: #2a0700;\n  --success: #4fc489;\n  --success-foreground: #03200f;\n  --warning: #e9ae45;\n  --warning-foreground: #2b1a00;\n  --info: #7ea9f0;\n  --info-foreground: #061a3b;\n  --success-soft: #0f2c1b;\n  --success-soft-foreground: #8fdfb4;\n  --warning-soft: #2f2410;\n  --warning-soft-foreground: #f0c77a;\n  --danger-soft: #36160f;\n  --danger-soft-foreground: #f5a796;\n  --info-soft: #122440;\n  --info-soft-foreground: #a9c6f5;\n  --sidebar: #000000;\n  --sidebar-foreground: #ffffff;\n  --sidebar-accent: #1f1f1f;\n  --sidebar-accent-foreground: #ffffff;\n  --sidebar-border: #1a1a1a;\n  --chart-1: #7fb0f0;\n  --chart-2: #e9ae45;\n  --chart-3: #7ea9f0;\n  --chart-4: #f08068;\n  --chart-5: #a5c46a;\n  --chart-6: #bb9ad0;\n  --shadow-xs: 0 1px 1px #00000066;\n  --shadow-sm: 0 1px 3px #00000099;\n  --shadow-md: 0 6px 12px -2px #000000b3;\n  --shadow-lg: 0 16px 32px -4px #000000cc;\n}\n\n"
+    }
   ]
 }

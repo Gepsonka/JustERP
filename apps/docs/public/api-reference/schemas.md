@@ -32,6 +32,19 @@ Required: `tenant_id`
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
 
+## `AssetMeta`
+
+Type: `object`
+
+Required: `media_type`, `byte_size`, `updated_at`, `url`
+
+| Property | Type |
+| --- | --- |
+| `byte_size` | `integer` |
+| `media_type` | `string` |
+| `updated_at` | `string (date-time)` |
+| `url` | `string` |
+
 ## `AssignablesOut`
 
 Type: `object`
@@ -53,6 +66,47 @@ Required: `file`
 | Property | Type |
 | --- | --- |
 | `file` | `string` |
+
+## `Body_write_asset_api_v1_meta_branding__kind__put`
+
+Type: `object`
+
+Required: `file`
+
+| Property | Type |
+| --- | --- |
+| `file` | `string` |
+
+## `Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put`
+
+Type: `object`
+
+Required: `file`
+
+| Property | Type |
+| --- | --- |
+| `file` | `string` |
+
+## `BrandingResponse`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `favicon` | `AssetMeta \| null` |
+| `logo` | `AssetMeta \| null` |
+
+## `CompanyBrandingResponse`
+
+Type: `object`
+
+Required: `company_id`, `company`, `tenant`
+
+| Property | Type |
+| --- | --- |
+| `company` | `BrandingResponse` |
+| `company_id` | `string` |
+| `tenant` | `BrandingResponse` |
 
 ## `CompiledEntity`
 
@@ -1061,6 +1115,7 @@ Required: `id`, `name`, `slug`, `current`
 | Property | Type |
 | --- | --- |
 | `current` | `boolean` |
+| `default_company_id` | `string (uuid) \| null` |
 | `id` | `string (uuid)` |
 | `name` | `string` |
 | `slug` | `string` |
@@ -1138,6 +1193,8 @@ Required: `id`, `name`, `css`, `etag`
 
 | Property | Type |
 | --- | --- |
+| `company_id` | `string \| null` |
+| `company_layer` | `object \| null` |
 | `css` | `string` |
 | `etag` | `string` |
 | `id` | `string` |

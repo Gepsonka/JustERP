@@ -113,6 +113,37 @@
         "title": "AnonymizationScope",
         "type": "object"
       },
+      "AssetMeta": {
+        "additionalProperties": false,
+        "description": "One stored brand file; ``url`` serves the bytes.",
+        "properties": {
+          "byte_size": {
+            "title": "Byte Size",
+            "type": "integer"
+          },
+          "media_type": {
+            "title": "Media Type",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "media_type",
+          "byte_size",
+          "updated_at",
+          "url"
+        ],
+        "title": "AssetMeta",
+        "type": "object"
+      },
       "AssignablesOut": {
         "additionalProperties": false,
         "description": "Pickers for the invite dialog and the member editor.",
@@ -189,6 +220,85 @@
           "file"
         ],
         "title": "Body_preview_import_file_api_v1_import_export_import__entity__post",
+        "type": "object"
+      },
+      "Body_write_asset_api_v1_meta_branding__kind__put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_write_asset_api_v1_meta_branding__kind__put",
+        "type": "object"
+      },
+      "Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put",
+        "type": "object"
+      },
+      "BrandingResponse": {
+        "additionalProperties": false,
+        "description": "The tenant's brand files (``None`` where nothing is uploaded).",
+        "properties": {
+          "favicon": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "logo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssetMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "BrandingResponse",
+        "type": "object"
+      },
+      "CompanyBrandingResponse": {
+        "additionalProperties": false,
+        "description": "Company assets over the tenant files they fall back to.",
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/BrandingResponse"
+          },
+          "company_id": {
+            "title": "Company Id",
+            "type": "string"
+          },
+          "tenant": {
+            "$ref": "#/components/schemas/BrandingResponse"
+          }
+        },
+        "required": [
+          "company_id",
+          "company",
+          "tenant"
+        ],
+        "title": "CompanyBrandingResponse",
         "type": "object"
       },
       "CompiledEntity": {
@@ -4026,6 +4136,18 @@
             "title": "Current",
             "type": "boolean"
           },
+          "default_company_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Company Id"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -4190,8 +4312,31 @@
       },
       "ThemeResponse": {
         "additionalProperties": false,
-        "description": "The tenant's theme: override plus compiled CSS.",
+        "description": "The tenant's theme: override plus compiled CSS.\n\nCompany endpoints set ``company_id`` to the resolved company and\n``company_layer`` to its stored layer (``None`` when the company\ninherits the tenant theme unchanged); tenant endpoints leave both\n``None``.",
         "properties": {
+          "company_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Id"
+          },
+          "company_layer": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Company Layer"
+          },
           "css": {
             "title": "Css",
             "type": "string"
@@ -8715,6 +8860,421 @@
         "summary": "Me"
       }
     },
+    "/api/v1/meta/branding": {
+      "get": {
+        "description": "Return the tenant brand files (``None`` where nothing is uploaded).",
+        "operationId": "read_branding_api_v1_meta_branding_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrandingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Describe the tenant's logo and favicon",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
+    "/api/v1/meta/branding/companies/{company_id}": {
+      "get": {
+        "description": "Return the company assets plus the tenant files they fall back to.",
+        "operationId": "read_company_branding_api_v1_meta_branding_companies__company_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyBrandingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown company."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Describe a company's brand files over the tenant files",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
+    "/api/v1/meta/branding/companies/{company_id}/{kind}": {
+      "delete": {
+        "description": "Remove one company brand file; the tenant file applies again.",
+        "operationId": "delete_company_asset_api_v1_meta_branding_companies__company_id___kind__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown company, kind, or nothing is stored."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove a company's logo or favicon (Tenant Admin only)",
+        "tags": [
+          "branding"
+        ]
+      },
+      "put": {
+        "description": "Validate and store one company brand file; it overrides the tenant one.",
+        "operationId": "write_company_asset_api_v1_meta_branding_companies__company_id___kind__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_write_company_asset_api_v1_meta_branding_companies__company_id___kind__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetMeta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not an accepted image, or too large."
+          },
+          "404": {
+            "description": "Unknown company or asset kind."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload a company's logo or favicon (Tenant Admin only)",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
+    "/api/v1/meta/branding/companies/{company_id}/{kind}/content": {
+      "get": {
+        "description": "Serve the company brand file, falling back to the tenant file.",
+        "operationId": "read_company_asset_content_api_v1_meta_branding_companies__company_id___kind__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown company, kind, or nothing is stored."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Serve a company's effective brand file (company, else tenant)",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
+    "/api/v1/meta/branding/{kind}": {
+      "delete": {
+        "description": "Remove one tenant brand file; the shell falls back to the default.",
+        "operationId": "delete_asset_api_v1_meta_branding__kind__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown kind or nothing is stored."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove the tenant logo or favicon (Tenant Admin only)",
+        "tags": [
+          "branding"
+        ]
+      },
+      "put": {
+        "description": "Validate and store one tenant brand file; replaces any previous upload.",
+        "operationId": "write_asset_api_v1_meta_branding__kind__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_write_asset_api_v1_meta_branding__kind__put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetMeta"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not an accepted image, or too large."
+          },
+          "404": {
+            "description": "Unknown asset kind."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload the tenant logo or favicon (Tenant Admin only)",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
+    "/api/v1/meta/branding/{kind}/content": {
+      "get": {
+        "description": "Serve the stored brand file with its media type and an ETag.",
+        "operationId": "read_asset_content_api_v1_meta_branding__kind__content_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown kind or nothing is stored."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Serve the tenant logo or favicon bytes",
+        "tags": [
+          "branding"
+        ]
+      }
+    },
     "/api/v1/meta/features": {
       "get": {
         "description": "Return this tenant's feature verdicts for shell gating (§9.12).",
@@ -9027,17 +9587,14 @@
     },
     "/api/v1/meta/theme": {
       "delete": {
-        "description": "Remove the theme row; the tenant falls back to the built-in theme.",
+        "description": "Remove the theme row; the tenant falls back to the built-in theme.\n\nIdempotent: deleting a tenant with no stored override is a 204, not a\n404 — \"make sure no override applies\" is the intent, and it already\nholds.",
         "operationId": "delete_theme_api_v1_meta_theme_delete",
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "The built-in theme applies (idempotent)."
           },
           "403": {
             "description": "Missing the Tenant Admin role."
-          },
-          "404": {
-            "description": "No tenant theme is set."
           }
         },
         "security": [
@@ -9105,7 +9662,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Invalid tokens or a failing contrast pair (all listed)."
+            "description": "Invalid tokens, a failing pair, or a broken company layer (listed)."
           },
           "403": {
             "description": "Missing the Tenant Admin role."
@@ -9127,6 +9684,172 @@
           }
         ],
         "summary": "Replace the tenant's theme (Tenant Admin only)",
+        "tags": [
+          "theme"
+        ]
+      }
+    },
+    "/api/v1/meta/theme/companies/{company_id}": {
+      "delete": {
+        "description": "Remove the company layer; the company inherits the tenant theme.",
+        "operationId": "delete_company_theme_api_v1_meta_theme_companies__company_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown company or no company theme is set."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reset a company to the tenant theme (Tenant Admin only)",
+        "tags": [
+          "theme"
+        ]
+      },
+      "get": {
+        "description": "Return the merged override plus the CSS the app injects.",
+        "operationId": "read_company_theme_api_v1_meta_theme_companies__company_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "304": {
+            "description": "Theme unchanged (ETag match)."
+          },
+          "404": {
+            "description": "Unknown company."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read a company's effective theme (company layer over tenant)",
+        "tags": [
+          "theme"
+        ]
+      },
+      "put": {
+        "description": "Validate the merged theme, then upsert the company's layer row.",
+        "operationId": "write_company_theme_api_v1_meta_theme_companies__company_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": true,
+                "title": "Body",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ThemeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Invalid tokens or a failing contrast pair (all listed)."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown company."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Replace a company's theme layer (Tenant Admin only)",
         "tags": [
           "theme"
         ]
@@ -11871,10 +12594,13 @@
             "description": "The updated profile."
           },
           "400": {
-            "description": "Invalid language, time zone or company."
+            "description": "Invalid language or time zone."
           },
           "401": {
             "description": "Missing or invalid token."
+          },
+          "404": {
+            "description": "Unknown default company."
           },
           "422": {
             "content": {
@@ -14346,7 +15072,7 @@
     },
     "/api/v1/session/tenants": {
       "get": {
-        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active), so the tenant switcher can offer a pick list instead of a raw UUID input.",
+        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active and the caller's default company in it), so the tenant switcher can offer a pick list instead of a raw UUID input.",
         "operationId": "list_tenants_api_v1_session_tenants_get",
         "responses": {
           "200": {

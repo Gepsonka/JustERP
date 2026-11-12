@@ -37,7 +37,9 @@ conditionals, loops, function calls or file access, and the HTML body
 is HTML-escaped — template text is tenant-editable, so anything
 else would be server-side template injection. Unknown names render as
 empty strings; a notification sent with an unknown template key is
-rejected outright.
+rejected outright. Every template also sees `theme.*` — the tenant
+brand colors (`{{ theme.colors.primary }}` and friends, see
+[tenant themes](themes.md)) — for letterheads that match the screen.
 
 ## The email channel
 
@@ -52,15 +54,15 @@ pruned after the retention window (see the
 Sending needs SMTP settings from the environment (never stored in the
 database):
 
-| Variable                        | Default | Meaning                                              |
-| ------------------------------- | ------- | ---------------------------------------------------- |
-| `JUSTERP_SMTP_HOST`             | —       | SMTP relay host (email stays disabled when unset)    |
-| `JUSTERP_SMTP_PORT`             | `587`   | relay port                                           |
-| `JUSTERP_SMTP_USERNAME`         | —       | login, if the relay needs one                        |
-| `JUSTERP_SMTP_PASSWORD`         | —       | login secret, from the secrets manager, never git    |
-| `JUSTERP_SMTP_USE_STARTTLS`     | `true`  | upgrade with STARTTLS before authenticating          |
-| `JUSTERP_SMTP_FROM`             | —       | envelope sender and `From:` header (required to send)|
-| `JUSTERP_SMTP_TIMEOUT_SECONDS`  | `30`    | per-attempt socket timeout                           |
+| Variable                       | Default | Meaning                                               |
+| ------------------------------ | ------- | ----------------------------------------------------- |
+| `JUSTERP_SMTP_HOST`            | —       | SMTP relay host (email stays disabled when unset)     |
+| `JUSTERP_SMTP_PORT`            | `587`   | relay port                                            |
+| `JUSTERP_SMTP_USERNAME`        | —       | login, if the relay needs one                         |
+| `JUSTERP_SMTP_PASSWORD`        | —       | login secret, from the secrets manager, never git     |
+| `JUSTERP_SMTP_USE_STARTTLS`    | `true`  | upgrade with STARTTLS before authenticating           |
+| `JUSTERP_SMTP_FROM`            | —       | envelope sender and `From:` header (required to send) |
+| `JUSTERP_SMTP_TIMEOUT_SECONDS` | `30`    | per-attempt socket timeout                            |
 
 Subjects and addresses are header-injection guarded (no newlines), a
 single send call is capped at 100 recipients, and a user who

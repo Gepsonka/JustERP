@@ -82,3 +82,11 @@ email is queued for the worker — never sent inline. Recipients must
 all belong to the caller's tenant (another tenant's user id is
 refused), a single call is capped at 100 recipients, and unknown
 template keys are rejected.
+
+Templates also see a `theme` variable with the tenant brand
+(`theme.colors.primary`, `theme.colors.primary-foreground`,
+`theme.colors.highlight`, `theme.colors.highlight-foreground` plus
+the brand `id` and `name`), so letterheads and notification footers
+stay consistent with the screen. An explicit `theme` key in `context`
+wins; otherwise the tenant theme fills it in. A corrupt stored theme
+row degrades to the built-in tokens instead of failing the send.

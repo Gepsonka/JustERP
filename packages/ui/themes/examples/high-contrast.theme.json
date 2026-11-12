@@ -1,0 +1,40 @@
+{
+  "$schema": "../../../schemas/theme.schema.json",
+  "id": "high-contrast",
+  "name": "High contrast",
+  "description": "Built-in high-contrast override: every text pair reads at 7:1 or better in both modes.",
+  "extends": "justerp",
+  "colors": {
+    "muted": {
+      "light": "#f1f1f1",
+      "dark": "#181818"
+    },
+    "muted-foreground": {
+      "light": "#515151"
+    },
+    "primary": {
+      "light": "#0b5960"
+    },
+    "destructive": {
+      "light": "#a32c1c"
+    },
+    "success": {
+      "light": "#156438"
+    },
+    "info": {
+      "light": "#1d54aa"
+    },
+    "warning-soft": {
+      "light": "#fcf2da"
+    },
+    "warning-soft-foreground": {
+      "light": "#754300"
+    },
+    "danger-soft": {
+      "light": "#fbe7e3"
+    },
+    "danger-soft-foreground": {
+      "light": "#912419"
+    }
+  }
+}

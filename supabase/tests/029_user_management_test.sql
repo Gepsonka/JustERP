@@ -48,8 +48,9 @@ select is(
   2, 'membership rows exist for every grant in A');
 
 -- Policies and grants.
-select policies_are('core', 'tenant_member', array['tenant_isolation'],
-  'tenant_member has the tenant_isolation policy');
+select policies_are('core', 'tenant_member',
+  array['tenant_isolation', 'tenant_member_self_read'],
+  'tenant_member isolates tenants and lets the switcher read the caller''s own rows');
 select policies_are('core', 'invitation', array['tenant_isolation'],
   'invitation has the tenant_isolation policy');
 select table_privs_are('core', 'tenant_member', 'erp_engine',

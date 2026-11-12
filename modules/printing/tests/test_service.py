@@ -7,14 +7,18 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 import pytest
 from erp_printing.pdf import PageOptions
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     build_template_context,
+    load_theme_for_print,
     pdf_storage_key,
+    snapshot_company_id,
     snapshot_size_ok,
+    theme_for_snapshot,
     wrap_document_html,
 )
 
@@ -59,7 +63,145 @@ def test_template_context_shape() -> None:
     }
     assert context["tenant"] == {"id": str(tenant_id), "name": "Acme Tenant"}
     assert context["document_version"] == 2
-    assert set(context) == {"doc", "format", "tenant", "document_version"}
+    assert context["theme"] == {}
+    assert set(context) == {"doc", "format", "tenant", "theme", "document_version"}
+
+
+def test_template_context_carries_brand_tokens() -> None:
+    tenant_id = uuid.uuid4()
+    theme = {
+        "id": "acme",
+        "name": "Acme",
+        "company_id": None,
+        "colors": {"primary": "#1d4f91"},
+    }
+    context = build_template_context(
+        {},
+        format_title="T",
+        entity_key="crm.Customer",
+        template_version=1,
+        tenant_id=tenant_id,
+        tenant_name="Acme Tenant",
+        theme=theme,
+    )
+    assert context["theme"] == theme
+
+
+def test_snapshot_company_id_prefers_explicit_uuids() -> None:
+    company = uuid.uuid4()
+    assert snapshot_company_id({"company_id": str(company)}) == company
+    assert snapshot_company_id({"company": str(company)}) == company
+    assert snapshot_company_id({}) is None
+    assert snapshot_company_id({"company_id": "not-a-uuid"}) is None
+    assert snapshot_company_id({"company": 42}) is None
+    assert snapshot_company_id({"company_id": "", "company": str(company)}) == company
+
+
+class _FakeConnection:
+    """Minimal asyncpg stand-in: theme rows by target, assets by scope."""
+
+    def __init__(
+        self,
+        rows: dict[str, object],
+        assets: dict[tuple[str, str | None], dict[str, Any]] | None = None,
+    ) -> None:
+        self._rows = rows
+        self._assets = assets or {}
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        if "meta.customization" in query:
+            payload = self._rows.get(args[1])
+            return None if payload is None else {"payload": payload}
+        kind = args[1]
+        scope = args[2] if len(args) > 2 else None
+        return self._assets.get((kind, scope))
+
+
+def _tenant_target() -> str:
+    return "theme"
+
+
+async def _load(rows: dict[str, object], company: uuid.UUID | None = None) -> dict[str, Any]:
+    return await load_theme_for_print(
+        _FakeConnection(rows), tenant_id=uuid.uuid4(), company_id=company
+    )
+
+
+async def test_print_theme_defaults_to_builtin_tokens() -> None:
+    theme = await _load({})
+    assert theme["id"] == "justerp"
+    assert theme["company_id"] is None
+    assert theme["colors"]["primary"] == "#0b6168"
+    assert theme["colors"]["highlight"] == "#e9a325"
+
+
+async def test_print_theme_uses_tenant_layer() -> None:
+    theme = await _load(
+        {_tenant_target(): {"extends": "justerp", "colors": {"primary": "#1d4f91"}}}
+    )
+    assert theme["id"] == "justerp"
+    assert theme["colors"]["primary"] == "#1d4f91"
+    assert theme["company_id"] is None
+
+
+async def test_print_theme_layers_company_over_tenant() -> None:
+    company = uuid.uuid4()
+    theme = await _load(
+        {
+            _tenant_target(): {"extends": "justerp", "colors": {"primary": "#1d4f91"}},
+            f"theme/company/{company}": {"colors": {"primary": "#8a2be2"}},
+        },
+        company=company,
+    )
+    assert theme["colors"]["primary"] == "#8a2be2"
+    assert theme["company_id"] == str(company)
+
+
+async def test_print_theme_degrades_past_bad_layers() -> None:
+    # A corrupt company payload renders the tenant theme, not an error.
+    company = uuid.uuid4()
+    theme = await _load(
+        {
+            _tenant_target(): {"extends": "justerp", "colors": {"primary": "#1d4f91"}},
+            f"theme/company/{company}": "{not json",
+        },
+        company=company,
+    )
+    assert theme["colors"]["primary"] == "#1d4f91"
+
+
+async def test_print_theme_ignores_contrast_breaking_company_layer() -> None:
+    # The layer fails the merged contrast check: the render keeps the
+    # tenant theme instead of failing the document.
+    company = uuid.uuid4()
+    theme = await _load(
+        {
+            _tenant_target(): {"extends": "justerp", "colors": {"primary": "#1d4f91"}},
+            f"theme/company/{company}": {"colors": {"card": "#1d4f91"}},
+        },
+        company=company,
+    )
+    assert theme["colors"]["primary"] == "#1d4f91"
+
+
+async def test_print_theme_carries_logo_data_uri() -> None:
+    logo = {
+        "media_type": "image/png",
+        "data": b"\x89PNG\r\n\x1a\n01234567",
+        "updated_at": None,
+    }
+    connection = _FakeConnection(
+        {_tenant_target(): {"extends": "justerp"}}, assets={("logo", None): logo}
+    )
+    theme = await load_theme_for_print(connection, tenant_id=uuid.uuid4())
+    assert theme["logo"] is not None
+    assert theme["logo"].startswith("data:image/png;base64,")
+
+    bare = await load_theme_for_print(
+        _FakeConnection({_tenant_target(): {"extends": "justerp"}}),
+        tenant_id=uuid.uuid4(),
+    )
+    assert bare["logo"] is None
 
 
 def test_storage_key_is_tenant_namespaced() -> None:
@@ -101,3 +243,30 @@ def test_upload_without_storage_is_actionable() -> None:
     )
     with pytest.raises(Exception, match="not configured"):
         upload_pdf_bytes(settings, "k", b"pdf")
+
+
+class _CountingConnection(_FakeConnection):
+    """Counts theme-layer reads to prove per-company memoization."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.layer_reads = 0
+
+    async def fetchrow(self, query: str, *args: Any) -> Any:
+        if "meta.customization" in query:
+            self.layer_reads += 1
+        return await super().fetchrow(query, *args)
+
+
+async def test_theme_for_snapshot_reads_each_scope_once() -> None:
+    company = uuid.uuid4()
+    connection = _CountingConnection({_tenant_target(): {"extends": "justerp"}}, assets={})
+    cache: dict[str, dict[str, Any]] = {}
+    tenant_id = uuid.uuid4()
+    first = await theme_for_snapshot(connection, tenant_id, {"company_id": str(company)}, cache)
+    again = await theme_for_snapshot(connection, tenant_id, {"company_id": str(company)}, cache)
+    plain = await theme_for_snapshot(connection, tenant_id, {"name": "X"}, cache)
+    assert first is again
+    assert plain is not first
+    # Company scope: tenant + company layer rows; tenant scope: one row.
+    assert connection.layer_reads == 3

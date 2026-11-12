@@ -33,6 +33,10 @@ class TenantMembership(BaseModel):
     name: str
     slug: str
     current: bool
+    #: The caller's default company in this tenant (issue #109): the app
+    #: shell resolves the company theme and brand layers from it, so no
+    #: second boot request is needed. Null when the caller never picked one.
+    default_company_id: UUID | None = None
 
 
 @router.get(
@@ -41,8 +45,9 @@ class TenantMembership(BaseModel):
     summary="List the caller's tenant memberships",
     description=(
         "Returns the tenants the calling user holds a role in (tenant id, "
-        "name and slug, plus which one is active), so the tenant switcher "
-        "can offer a pick list instead of a raw UUID input."
+        "name and slug, plus which one is active and the caller's default "
+        "company in it), so the tenant switcher can offer a pick list "
+        "instead of a raw UUID input."
     ),
     responses={
         200: {"description": "Membership list (possibly empty for service accounts)."},
@@ -68,6 +73,7 @@ async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
             name=row["name"],
             slug=row["slug"],
             current=str(row["id"]) == ctx.tenant_id,
+            default_company_id=row["default_company_id"],
         )
         for row in memberships
     ]

@@ -47,6 +47,26 @@ export async function stubFeatureVerdicts(
 }
 
 /**
+ * Stub brand assets (`GET /api/v1/meta/branding`, issue #109) as
+ * empty. Without this an unmocked request falls through to a real
+ * server, 401s on the fake token and signs the session out mid-spec.
+ * Answered 200 (not 404) so specs that assert zero console errors
+ * stay quiet — a 404 fetch logs "Failed to load resource" in Chromium.
+ */
+export async function stubBrandingEmpty(page: Page): Promise<void> {
+  await page.route("**/api/v1/meta/branding", async (route: Route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname !== "/api/v1/meta/branding") return route.fallback();
+    if (route.request().method() !== "GET") return route.fallback();
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ logo: null, favicon: null }),
+    });
+  });
+}
+
+/**
  * Stub the document-share probe (`GET /api/v1/shares`, issue #92 slice 2)
  * as "no share right" (403). Form specs that never exercise sharing
  * need this so the probe does not fall through to a real server, where
@@ -191,6 +211,7 @@ export async function stubShellBoot(page: Page): Promise<void> {
   await stubFeatureVerdicts(page);
   await stubSharesDenied(page);
   await stubTenantThemeDefault(page);
+  await stubBrandingEmpty(page);
   await stubFrontendModulesEmpty(page);
   await stubLanguagesEnglish(page);
   await stubStringsEmpty(page);

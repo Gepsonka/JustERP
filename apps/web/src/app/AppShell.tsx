@@ -47,6 +47,8 @@ import {
 } from "@justerp/ui";
 import { useAuth } from "./auth.js";
 import { getApi } from "./api.js";
+import { useBranding } from "../theme/branding.js";
+import { useTenantMemberships } from "./useTenantMemberships.js";
 import { useTenantTheme } from "../theme/tenantTheme.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
@@ -226,9 +228,27 @@ export function AppShell(): JSX.Element {
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const { mode, cycle } = useThemeMode();
   const isTenantAdmin = useIsTenantAdmin();
-  // Tenant theme CSS + `<html data-brand>` (issue 109): the cached copy
-  // paints synchronously, the ETag fetch reconciles after.
-  useTenantTheme();
+  // Company context (issue 109): the caller's default company in this
+  // tenant selects the company theme and brand layers. It rides on the
+  // switcher's shared memberships query — one cache entry, no extra
+  // boot request — so hermetic e2e setups keep working: their tenants
+  // mock simply carries no default company.
+  const tenantsQuery = useTenantMemberships();
+  // Unknown memberships (still loading) stay `undefined` so the theme
+  // loader waits instead of flashing the tenant theme first; a failed
+  // memberships request resolves to the tenant theme (never silence the
+  // theme for the rest of the page life); a known membership without a
+  // company also resolves to the tenant theme.
+  const membership = tenantsQuery.data?.find((member) => member.current);
+  const companyId = tenantsQuery.isError
+    ? null
+    : membership === undefined
+      ? undefined
+      : (membership.default_company_id ?? null);
+  useTenantTheme(companyId);
+  // Brand assets (issue 109): the company logo replaces the tenant
+  // initials in the rail header, the favicon follows the same layering.
+  const { logoUrl } = useBranding(companyId);
   // Small screens collapse the rail into a sheet so nothing is clipped at
   // 375px (the old header overflowed: sign-out unreachable).
   const [menuOpen, setMenuOpen] = useState(false);
@@ -286,7 +306,7 @@ export function AppShell(): JSX.Element {
       currentPath={location.pathname}
       onNavigate={() => setMenuOpen(false)}
       onRetry={() => void navigation.refetch()}
-      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} />}
+      header={<TenantSwitcher onOpen={() => setMenuOpen(false)} logoUrl={logoUrl} />}
       footer={
         <RailFooter
           email={email}

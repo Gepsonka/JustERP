@@ -877,6 +877,161 @@ Operation ID: `me_api_v1_me_get`
 | --- | --- |
 | `200` | Successful Response |
 
+## `/api/v1/meta/branding`
+
+### `GET /api/v1/meta/branding`
+
+Describe the tenant's logo and favicon
+
+Operation ID: `read_branding_api_v1_meta_branding_get`
+
+Tags: `branding`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/meta/branding/companies/{company_id}`
+
+### `GET /api/v1/meta/branding/companies/{company_id}`
+
+Describe a company's brand files over the tenant files
+
+Operation ID: `read_company_branding_api_v1_meta_branding_companies__company_id__get`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown company. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/branding/companies/{company_id}/{kind}`
+
+### `PUT /api/v1/meta/branding/companies/{company_id}/{kind}`
+
+Upload a company's logo or favicon (Tenant Admin only)
+
+Operation ID: `write_company_asset_api_v1_meta_branding_companies__company_id___kind__put`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not an accepted image, or too large. |
+| `404` | Unknown company or asset kind. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/branding/companies/{company_id}/{kind}`
+
+Remove a company's logo or favicon (Tenant Admin only)
+
+Operation ID: `delete_company_asset_api_v1_meta_branding_companies__company_id___kind__delete`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `404` | Unknown company, kind, or nothing is stored. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/branding/companies/{company_id}/{kind}/content`
+
+### `GET /api/v1/meta/branding/companies/{company_id}/{kind}/content`
+
+Serve a company's effective brand file (company, else tenant)
+
+Operation ID: `read_company_asset_content_api_v1_meta_branding_companies__company_id___kind__content_get`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown company, kind, or nothing is stored. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/branding/{kind}`
+
+### `PUT /api/v1/meta/branding/{kind}`
+
+Upload the tenant logo or favicon (Tenant Admin only)
+
+Operation ID: `write_asset_api_v1_meta_branding__kind__put`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Not an accepted image, or too large. |
+| `404` | Unknown asset kind. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/branding/{kind}`
+
+Remove the tenant logo or favicon (Tenant Admin only)
+
+Operation ID: `delete_asset_api_v1_meta_branding__kind__delete`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `404` | Unknown kind or nothing is stored. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/branding/{kind}/content`
+
+### `GET /api/v1/meta/branding/{kind}/content`
+
+Serve the tenant logo or favicon bytes
+
+Operation ID: `read_asset_content_api_v1_meta_branding__kind__content_get`
+
+Tags: `branding`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `kind` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown kind or nothing is stored. |
+| `422` | Validation Error |
+
 ## `/api/v1/meta/features`
 
 ### `GET /api/v1/meta/features`
@@ -1038,7 +1193,7 @@ Request body: `object`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `400` | Invalid tokens or a failing contrast pair (all listed). |
+| `400` | Invalid tokens, a failing pair, or a broken company layer (listed). |
 | `403` | Missing the Tenant Admin role. |
 | `422` | Validation Error |
 
@@ -1052,9 +1207,70 @@ Tags: `theme`
 
 | Status | Description |
 | --- | --- |
+| `204` | The built-in theme applies (idempotent). |
+| `403` | Missing the Tenant Admin role. |
+
+## `/api/v1/meta/theme/companies/{company_id}`
+
+### `GET /api/v1/meta/theme/companies/{company_id}`
+
+Read a company's effective theme (company layer over tenant)
+
+Operation ID: `read_company_theme_api_v1_meta_theme_companies__company_id__get`
+
+Tags: `theme`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `304` | Theme unchanged (ETag match). |
+| `404` | Unknown company. |
+| `422` | Validation Error |
+
+### `PUT /api/v1/meta/theme/companies/{company_id}`
+
+Replace a company's theme layer (Tenant Admin only)
+
+Operation ID: `write_company_theme_api_v1_meta_theme_companies__company_id__put`
+
+Tags: `theme`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+
+Request body: `object`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Invalid tokens or a failing contrast pair (all listed). |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown company. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/meta/theme/companies/{company_id}`
+
+Reset a company to the tenant theme (Tenant Admin only)
+
+Operation ID: `delete_company_theme_api_v1_meta_theme_companies__company_id__delete`
+
+Tags: `theme`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
 | `204` | Successful Response |
 | `403` | Missing the Tenant Admin role. |
-| `404` | No tenant theme is set. |
+| `404` | Unknown company or no company theme is set. |
+| `422` | Validation Error |
 
 ## `/api/v1/meta/theme/mode`
 
@@ -2039,8 +2255,9 @@ Request body: `UpdateProfileIn`
 | Status | Description |
 | --- | --- |
 | `200` | The updated profile. |
-| `400` | Invalid language, time zone or company. |
+| `400` | Invalid language or time zone. |
 | `401` | Missing or invalid token. |
+| `404` | Unknown default company. |
 | `422` | Validation Error |
 
 ## `/api/v1/profile/sign-out-everywhere`

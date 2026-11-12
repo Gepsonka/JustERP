@@ -15,6 +15,7 @@ import { expect, test } from "./hermetic.js";
 import {
   stubFeatureVerdicts,
   stubFrontendModulesEmpty,
+  stubBrandingEmpty,
   stubTenantThemeDefault,
 } from "./fixtures.js";
 
@@ -98,6 +99,7 @@ async function installBackend(page: Page, { language }: SliceBackend): Promise<v
   );
   await stubFeatureVerdicts(page);
   await stubFrontendModulesEmpty(page);
+  await stubBrandingEmpty(page);
   await stubTenantThemeDefault(page);
   // Home-page chart candidates resolve metadata per navigation entry
   // (issue #306): the aggregate endpoint feeds the chart cards, so answer

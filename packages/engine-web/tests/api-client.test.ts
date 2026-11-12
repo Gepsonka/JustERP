@@ -174,6 +174,44 @@ describe("createApiClient", () => {
     expect(onUnauthorized).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps auxiliary boot reads silent on 401 when asked, so they degrade", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 401 })),
+    );
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
+
+    await expect(api.getTheme({ silentUnauthorized: true })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      api.getCompanyTheme("company-1", { silentUnauthorized: true }),
+    ).rejects.toMatchObject({ status: 401 });
+    await expect(api.getBranding({ silentUnauthorized: true })).rejects.toMatchObject({
+      status: 401,
+    });
+    await expect(
+      api.getCompanyBranding("company-1", { silentUnauthorized: true }),
+    ).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("keeps theme and branding loud by default so a dead token signs out", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 401 })),
+    );
+    const onUnauthorized = vi.fn();
+    const api = createApiClient({ baseUrl: "", getToken: () => "token", onUnauthorized });
+
+    await expect(api.getTheme()).rejects.toMatchObject({ status: 401 });
+    await expect(api.getCompanyTheme("company-1")).rejects.toMatchObject({ status: 401 });
+    await expect(api.getBranding()).rejects.toMatchObject({ status: 401 });
+    await expect(api.getCompanyBranding("company-1")).rejects.toMatchObject({ status: 401 });
+    expect(onUnauthorized).toHaveBeenCalledTimes(4);
+  });
+
   it("returns the cached copy on 304", async () => {
     const notModified = { status: 304, headers: new Headers() } as Response;
     vi.stubGlobal(
@@ -421,6 +459,46 @@ describe("tenant theme endpoints (issue #109)", () => {
     expect(init.method).toBe("DELETE");
   });
 
+  it("fetches a company's effective theme with ETag and 304 support", async () => {
+    const companyTheme = { ...theme, company_id: "company-1", company_layer: null };
+    const fetchMock = vi.fn(async () => jsonResponse(companyTheme, { etag: '"def"' }));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const result = await api.getCompanyTheme("company-1", { etag: '"cached"' });
+
+    expect(result.data).toEqual(companyTheme);
+    expect(result.etag).toBe('"def"');
+    expect(result.notModified).toBe(false);
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/v1/meta/theme/companies/company-1");
+    expect((init.headers as Record<string, string>)["if-none-match"]).toBe('"cached"');
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 304 })),
+    );
+    const cached = await api.getCompanyTheme("company-1", { etag: '"cached"' });
+    expect(cached.notModified).toBe(true);
+  });
+
+  it("saves and resets a company's theme layer", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(theme));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await api.putCompanyTheme("company-1", { extends: "justerp" });
+    const [putUrl, putInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(putUrl).toBe("/api/v1/meta/theme/companies/company-1");
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBe(JSON.stringify({ extends: "justerp" }));
+
+    await api.deleteCompanyTheme("company-1");
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(deleteUrl).toBe("/api/v1/meta/theme/companies/company-1");
+    expect(deleteInit.method).toBe("DELETE");
+  });
+
   it("reads and persists the caller's theme mode", async () => {
     const fetchMock = vi.fn(async () => jsonResponse({ mode: "dark" }));
     vi.stubGlobal("fetch", fetchMock);
@@ -431,6 +509,49 @@ describe("tenant theme endpoints (issue #109)", () => {
     const [, putInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
     expect(putInit.method).toBe("PUT");
     expect(putInit.body).toBe(JSON.stringify({ mode: "light" }));
+  });
+
+  it("reads tenant and company branding", async () => {
+    const branding = { logo: null, favicon: null };
+    const fetchMock = vi.fn(async () => jsonResponse(branding));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    await expect(api.getBranding()).resolves.toEqual(branding);
+    await expect(api.getCompanyBranding("company-1")).resolves.toEqual(branding);
+    const [companyUrl] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(companyUrl).toBe("/api/v1/meta/branding/companies/company-1");
+  });
+
+  it("uploads and removes brand assets as multipart form data", async () => {
+    const asset = { media_type: "image/png", byte_size: 8, updated_at: "t", url: "/u" };
+    const fetchMock = vi.fn(async () => jsonResponse(asset));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+    const file = new File(["01234567"], "logo.png", { type: "image/png" });
+
+    await expect(api.putBrandAsset("logo", file)).resolves.toEqual(asset);
+    const [putUrl, putInit] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(putUrl).toBe("/api/v1/meta/branding/logo");
+    expect(putInit.method).toBe("PUT");
+    expect(putInit.body).toBeInstanceOf(FormData);
+
+    await api.deleteBrandAsset("favicon");
+    const [deleteUrl, deleteInit] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect(deleteUrl).toBe("/api/v1/meta/branding/favicon");
+    expect(deleteInit.method).toBe("DELETE");
+
+    await api.putCompanyBrandAsset("company-1", "favicon", file);
+    const [companyPutUrl] = fetchMock.mock.calls[2] as unknown as [string, RequestInit];
+    expect(companyPutUrl).toBe("/api/v1/meta/branding/companies/company-1/favicon");
+
+    await api.deleteCompanyBrandAsset("company-1", "logo");
+    const [companyDeleteUrl, companyDeleteInit] = fetchMock.mock.calls[3] as unknown as [
+      string,
+      RequestInit,
+    ];
+    expect(companyDeleteUrl).toBe("/api/v1/meta/branding/companies/company-1/logo");
+    expect(companyDeleteInit.method).toBe("DELETE");
   });
 });
 

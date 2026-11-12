@@ -202,6 +202,29 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/theme/companies/{company_id}": (
+        "test_company_theme_routes_are_tenant_scoped",
+    ),
+    "PUT /api/v1/meta/theme/companies/{company_id}": (
+        "test_company_theme_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/meta/theme/companies/{company_id}": (
+        "test_company_theme_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/meta/branding": ("test_branding_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/branding/{kind}": ("test_branding_routes_are_tenant_scoped",),
+    "DELETE /api/v1/meta/branding/{kind}": ("test_branding_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/branding/{kind}/content": ("test_branding_routes_are_tenant_scoped",),
+    "GET /api/v1/meta/branding/companies/{company_id}": ("test_branding_routes_are_tenant_scoped",),
+    "PUT /api/v1/meta/branding/companies/{company_id}/{kind}": (
+        "test_branding_routes_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/meta/branding/companies/{company_id}/{kind}": (
+        "test_branding_routes_are_tenant_scoped",
+    ),
+    "GET /api/v1/meta/branding/companies/{company_id}/{kind}/content": (
+        "test_branding_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
     "PUT /api/v1/meta/theme/mode": ("test_theme_mode_is_caller_and_tenant_scoped",),
     "GET /api/v1/openapi.json": (
@@ -1443,6 +1466,128 @@ async def test_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
                 tenant["tenant_id"],
             )
         invalidate_all_cached()
+        await admin.close()
+
+
+async def test_company_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """One tenant's company theme never reaches another tenant (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    company_a = uuid.uuid4()
+    company_b = uuid.uuid4()
+    layer = {"extends": "justerp", "radius": {"radius-md": "13px"}}
+    try:
+        for tenant, company in (
+            (seed["tenant_a"], company_a),
+            (seed["tenant_b"], company_b),
+        ):
+            await admin.execute(
+                "INSERT INTO core.company (id, tenant_id, name, company_name)"
+                " VALUES ($1, $2, $3, $4)",
+                company,
+                tenant["tenant_id"],
+                f"iso109co-{company.hex[:8]}",
+                f"Iso109 Co {company.hex[:8]}",
+            )
+        saved_a = await _request(
+            app_a, "PUT", f"/api/v1/meta/theme/companies/{company_a}", json=layer
+        )
+        assert saved_a.status_code == 200, saved_a.text
+
+        # B cannot see or touch A's company: same 404 as unknown.
+        foreign = f"/api/v1/meta/theme/companies/{company_a}"
+        assert (await _request(app_b, "GET", foreign)).status_code == 404
+        assert (await _request(app_b, "PUT", foreign, json=layer)).status_code == 404
+        assert (await _request(app_b, "DELETE", foreign)).status_code == 404
+
+        # Each tenant's own company resolves only its own layer.
+        got_a = await _request(app_a, "GET", f"/api/v1/meta/theme/companies/{company_a}")
+        assert got_a.json()["override"]["radius"] == {"radius-md": "13px"}
+        got_b = await _request(app_b, "GET", f"/api/v1/meta/theme/companies/{company_b}")
+        assert got_b.json()["override"] is None
+        assert got_b.json()["company_layer"] is None
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM meta.customization WHERE target LIKE 'theme/%' AND tenant_id = $1",
+                tenant["tenant_id"],
+            )
+            await admin.execute(
+                "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
+            )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_branding_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """One tenant's brand files never reach another tenant (issue #109)."""
+    admin = await _admin()
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+    company_a = uuid.uuid4()
+    png = (
+        b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        b"\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS"
+        b"\xde\x00\x00\x00\x0cIDATx\x9cc```\x00"
+        b"\x00\x00\x04\x00\x01\xf6\x178U\x00\x00\x00\x00IEN"
+        b"D\xaeB`\x82"
+    )
+    try:
+        await admin.execute(
+            "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
+            company_a,
+            seed["tenant_a"]["tenant_id"],
+            f"iso109brand-{company_a.hex[:8]}",
+            "Iso109 Brand Co",
+        )
+        put = await _request(
+            app_a, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.png", png)}
+        )
+        assert put.status_code == 200, put.text
+        company_put = await _request(
+            app_a,
+            "PUT",
+            f"/api/v1/meta/branding/companies/{company_a}/logo",
+            files={"file": ("l.png", png)},
+        )
+        assert company_put.status_code == 200, company_put.text
+
+        # B sees empty branding and cannot reach A's company or files.
+        assert (await _request(app_b, "GET", "/api/v1/meta/branding")).json() == {
+            "logo": None,
+            "favicon": None,
+        }
+        assert (
+            await _request(app_b, "GET", "/api/v1/meta/branding/logo/content")
+        ).status_code == 404
+        foreign_company = f"/api/v1/meta/branding/companies/{company_a}"
+        assert (await _request(app_b, "GET", foreign_company)).status_code == 404
+        assert (await _request(app_b, "GET", f"{foreign_company}/logo/content")).status_code == 404
+        assert (
+            await _request(app_b, "PUT", f"{foreign_company}/logo", files={"file": ("l.png", png)})
+        ).status_code == 404
+        assert (await _request(app_b, "DELETE", f"{foreign_company}/logo")).status_code == 404
+
+        # A company write in B's own tenant is invisible to A.
+        own_b = await _request(
+            app_b, "PUT", "/api/v1/meta/branding/logo", files={"file": ("l.png", png)}
+        )
+        assert own_b.status_code == 200, own_b.text
+        content_a = await _request(app_a, "GET", "/api/v1/meta/branding/logo/content")
+        assert content_a.status_code == 200
+        assert content_a.content == png
+        company_content = await _request(app_a, "GET", f"{foreign_company}/logo/content")
+        assert company_content.status_code == 200
+        assert company_content.content == png
+    finally:
+        for tenant in (seed["tenant_a"], seed["tenant_b"]):
+            await admin.execute(
+                "DELETE FROM core.tenant_asset WHERE tenant_id = $1", tenant["tenant_id"]
+            )
+            await admin.execute(
+                "DELETE FROM core.company WHERE tenant_id = $1", tenant["tenant_id"]
+            )
         await admin.close()
 
 

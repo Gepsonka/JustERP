@@ -129,14 +129,22 @@ describe("auth shell", () => {
     expect(seen).toContain("Bearer test-token");
   });
 
-  it("signs out back to /login", async () => {
+  it("signs out back to /login and drops the tenant favicon", async () => {
     const user = userEvent.setup();
     fakeAuth.getSession.mockResolvedValue({ data: { session: SESSION }, error: null });
     renderAppRoutes("/app/test.Customer");
 
     expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    // Simulate a tenant favicon installed by the shell.
+    const link = document.createElement("link");
+    link.id = "justerp-favicon";
+    link.rel = "icon";
+    link.href = "blob:previous-tenant";
+    document.head.appendChild(link);
+
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    expect(document.getElementById("justerp-favicon")).toBeNull();
   });
 
   it("returns to the ?next= path after sign-in", async () => {

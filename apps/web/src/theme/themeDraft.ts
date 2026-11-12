@@ -1,8 +1,10 @@
 import {
   bestForeground,
+  mergeThemeLayers,
   type ContrastFailure,
   type PerMode,
   type ResolvedTheme,
+  type ThemeLayer,
   type ThemeOverride,
 } from "@justerp/ui";
 
@@ -16,11 +18,11 @@ import {
 
 /** Elevation presets: None / Soft / Default (= base) / Strong. */
 export const SHADOW_PRESETS: {
-  label: string;
+  labelKey: string;
   values: Record<string, PerMode> | null;
 }[] = [
   {
-    label: "None",
+    labelKey: "theme.shadow_none",
     values: {
       "shadow-xs": "none",
       "shadow-sm": "none",
@@ -29,7 +31,7 @@ export const SHADOW_PRESETS: {
     },
   },
   {
-    label: "Soft",
+    labelKey: "theme.shadow_soft",
     values: {
       "shadow-xs": { light: "0 1px 1px #00000008", dark: "0 1px 1px #00000033" },
       "shadow-sm": { light: "0 1px 2px #0000000a", dark: "0 1px 3px #0000004d" },
@@ -37,9 +39,9 @@ export const SHADOW_PRESETS: {
       "shadow-lg": { light: "0 6px 12px -4px #00000012", dark: "0 8px 16px -4px #00000066" },
     },
   },
-  { label: "Default", values: null },
+  { labelKey: "theme.shadow_default", values: null },
   {
-    label: "Strong",
+    labelKey: "theme.shadow_strong",
     values: {
       "shadow-xs": { light: "0 1px 2px #00000014", dark: "0 1px 2px #00000099" },
       "shadow-sm": { light: "0 2px 4px #00000024", dark: "0 2px 4px #000000b3" },
@@ -51,6 +53,31 @@ export const SHADOW_PRESETS: {
 
 export function emptyDraft(): ThemeOverride {
   return { id: "custom", name: "Custom theme", extends: "justerp" };
+}
+
+/** Identity-free layer for a company without overrides yet (issue 109). */
+export function emptyLayerDraft(): ThemeOverride {
+  // `{ extends }` alone merges to the tenant brand, and saving it clears
+  // the company row instead of storing an empty layer.
+  const layer = mergeThemeLayers({}, { extends: "justerp" });
+  return layer ?? emptyDraft();
+}
+
+/** Canonical draft JSON for dirty-checking (key order independent). */
+export function draftFingerprint(draft: ThemeLayer | null): string | null {
+  if (draft === null) return null;
+  const stable = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (typeof value === "object" && value !== null) {
+      return Object.fromEntries(
+        Object.keys(value as Record<string, unknown>)
+          .sort()
+          .map((key) => [key, stable((value as Record<string, unknown>)[key])]),
+      );
+    }
+    return value;
+  };
+  return JSON.stringify(stable(draft));
 }
 
 /** Seed the draft from the stored override; unknown shapes fall back to empty. */

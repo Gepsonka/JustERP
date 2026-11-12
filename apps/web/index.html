@@ -11,11 +11,17 @@
       // Tenant theme pre-paint (issue #109): repaint the cached tenant
       // CSS before React boots so reloads never flash the built-in
       // theme. Reads only this app's own cache keys; anything missing
-      // or malformed falls through to the built-in theme.
+      // or malformed falls through to the built-in theme. With a company
+      // signed in, the company cache wins; otherwise the tenant cache.
       try {
         var tenant = window.localStorage.getItem("justerp-last-tenant");
         if (tenant) {
-          var raw = window.localStorage.getItem("justerp-tenant-theme:" + tenant);
+          var company = window.localStorage.getItem("justerp-last-company:" + tenant);
+          var key =
+            company !== null && company !== ""
+              ? "justerp-tenant-theme:" + tenant + ":" + company
+              : "justerp-tenant-theme:" + tenant;
+          var raw = window.localStorage.getItem(key);
           if (raw) {
             var cached = JSON.parse(raw);
             if (cached && typeof cached.css === "string") {

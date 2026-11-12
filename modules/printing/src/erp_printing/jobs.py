@@ -13,6 +13,7 @@ twice.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
@@ -42,6 +43,7 @@ from erp_printing.service import (
     page_options_from_format,
     pdf_storage_key,
     render_job_html,
+    theme_for_snapshot,
     upload_pdf_bytes,
     watermark_for_snapshot,
     wrap_document_html,
@@ -89,12 +91,14 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     except LookupError as exc:
         raise RuntimeError(f"print format is gone: {exc}") from exc
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
+    theme = await theme_for_snapshot(ctx.connection, tenant_id, claimed.snapshot, {})
     html = await render_job_html(
         format_row,
         claimed.snapshot,
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         document_version=claimed.document_version,
+        theme=theme,
     )
     renderer = get_pdf_renderer()
     try:
@@ -219,13 +223,24 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     options = page_options_from_format(format_row)
     renderer = get_pdf_renderer()
+    theme_cache: dict[str, dict[str, Any]] = {}
     if claimed.mode == "combined":
         bodies: list[str] = []
         total = len(claimed.snapshots)
         for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
             chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
             for snapshot in chunk:
-                bodies.append(await _render_body(format_row, snapshot, tenant_id, tenant_name))
+                bodies.append(
+                    await _render_body(
+                        format_row,
+                        snapshot,
+                        tenant_id,
+                        tenant_name,
+                        theme=await theme_for_snapshot(
+                            ctx.connection, tenant_id, snapshot, theme_cache
+                        ),
+                    )
+                )
             await update_batch_progress(
                 ctx.connection,
                 batch_id=claimed.id,
@@ -244,6 +259,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             template_version=int(format_row.get("template_version") or 1),
             tenant_id=tenant_id,
             tenant_name=tenant_name,
+            theme=await theme_for_snapshot(ctx.connection, tenant_id, first_ctx_doc, theme_cache),
         )
         header_html = str(format_row.get("header_html") or "")
         footer_html = str(format_row.get("footer_html") or "")
@@ -292,7 +308,13 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
         chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
         for index, snapshot in enumerate(chunk, start=start):
-            body = await _render_body(format_row, snapshot, tenant_id, tenant_name)
+            body = await _render_body(
+                format_row,
+                snapshot,
+                tenant_id,
+                tenant_name,
+                theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, theme_cache),
+            )
             page = wrap_document_html(
                 body,
                 header_html="",
@@ -336,7 +358,12 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
 
 
 async def _render_body(
-    format_row: Any, snapshot: dict[str, Any], tenant_id: UUID, tenant_name: str
+    format_row: Any,
+    snapshot: dict[str, Any],
+    tenant_id: UUID,
+    tenant_name: str,
+    *,
+    theme: Mapping[str, Any] | None,
 ) -> str:
     context = build_template_context(
         snapshot,
@@ -346,6 +373,7 @@ async def _render_body(
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         document_version=int(snapshot.get("version") or 1),
+        theme=theme,
     )
     return await render_html_async(str(format_row.get("template") or ""), context)
 

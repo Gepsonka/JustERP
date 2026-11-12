@@ -7,7 +7,8 @@ semantics:
   in a full page with the ``@page`` rule from the format row.
 - :func:`build_template_context` is the exact variable set a template
   sees: the permission-filtered ``doc`` snapshot, ``format`` facts,
-  ``tenant`` facts, and nothing else.
+  ``tenant`` facts, the ``theme`` brand tokens (issue #109), and nothing
+  else.
 - :func:`emit_render_requested` writes the transactional outbox row that
   wakes the worker (``ARCHITECTURE.md`` §13.1): the API runs as
   ``erp_engine``, which cannot touch pgmq directly, so the handoff goes
@@ -19,6 +20,7 @@ semantics:
 
 from __future__ import annotations
 
+import base64
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -41,10 +43,13 @@ __all__ = [
     "fail_job",
     "finish_job",
     "load_format_for_render",
+    "load_theme_for_print",
     "page_options_from_format",
     "pdf_storage_key",
     "render_job_html",
+    "snapshot_company_id",
     "snapshot_size_ok",
+    "theme_for_snapshot",
     "upload_pdf_bytes",
     "watermark_for_snapshot",
     "wrap_document_html",
@@ -216,13 +221,18 @@ def build_template_context(
     tenant_id: UUID,
     tenant_name: str,
     document_version: int = 1,
+    theme: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
     ``doc`` is the permission-filtered snapshot pinned at request time
     (field and record rules already applied by the single read path), so
     templates can never reach a field the caller could not see. ``tenant``
-    carries only the id and name from ``core.tenant``.
+    carries only the id and name from ``core.tenant``. ``theme`` carries
+    the tenant (or company) brand tokens from :func:`load_theme_for_print`
+    — letterhead colors should come from ``theme.colors`` so print and
+    screen stay consistent (issue #109); ``{}`` when the caller renders
+    without a database (unit previews).
     """
     return {
         "doc": dict(document),
@@ -232,8 +242,66 @@ def build_template_context(
             "template_version": template_version,
         },
         "tenant": {"id": str(tenant_id), "name": tenant_name},
+        "theme": dict(theme) if theme is not None else {},
         "document_version": document_version,
     }
+
+
+def snapshot_company_id(snapshot: Mapping[str, Any]) -> UUID | None:
+    """Best-effort company for a document snapshot (issue #109).
+
+    Letterheads render the snapshot's company layer when the document
+    names one (``company_id`` or a ``company`` link UUID); anything else
+    renders the tenant theme. Only plain UUID strings count, so a hostile
+    snapshot value can never steer the lookup.
+    """
+    for key in ("company_id", "company"):
+        value = snapshot.get(key)
+        if isinstance(value, str) and value:
+            try:
+                return UUID(value)
+            except ValueError:
+                continue
+    return None
+
+
+async def load_theme_for_print(
+    connection: Any, *, tenant_id: UUID, company_id: UUID | None = None
+) -> dict[str, Any]:
+    """Brand tokens for print templates (issue #109, §17.7).
+
+    The shared kernel merge (company layer over tenant, graceful
+    degradation) plus the effective logo as a data URI for letterheads.
+    Never fails a render for a bad stored row — see
+    :func:`erp_core.metadata.theme.brand_tokens` — but an unreadable
+    base theme still raises, exactly like the theme API.
+    """
+    from erp_core.metadata.theme import (
+        brand_tokens,
+        fetch_brand_asset,
+        fetch_theme_layers,
+    )
+
+    tenant_layer, company_layer = await fetch_theme_layers(
+        connection, tenant_id=tenant_id, company_id=company_id
+    )
+    theme = brand_tokens(
+        tenant_layer,
+        company_layer,
+        company_id=str(company_id) if company_id is not None else None,
+    )
+    logo = await fetch_brand_asset(
+        connection,
+        tenant_id=tenant_id,
+        kind="logo",
+        company_id=company_id,
+    )
+    theme["logo"] = (
+        f"data:{logo['media_type']};base64,{base64.b64encode(logo['data']).decode('ascii')}"
+        if logo is not None
+        else None
+    )
+    return theme
 
 
 async def load_format_for_render(
@@ -277,6 +345,28 @@ def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
     )
 
 
+async def theme_for_snapshot(
+    connection: Any,
+    tenant_id: UUID,
+    snapshot: Mapping[str, Any],
+    cache: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    """Brand theme for one snapshot, memoized per company (issue #109).
+
+    Batch renders pin many documents; without the cache every body would
+    repeat the layer + asset reads and the logo base64. The cache maps
+    the company id (or "" for the tenant theme) to the loaded theme, so
+    a mixed-company batch reads each scope once.
+    """
+    company_id = snapshot_company_id(snapshot)
+    key = str(company_id) if company_id is not None else ""
+    if key not in cache:
+        cache[key] = await load_theme_for_print(
+            connection, tenant_id=tenant_id, company_id=company_id
+        )
+    return cache[key]
+
+
 async def render_job_html(
     format_row: Mapping[str, Any],
     snapshot: Mapping[str, Any],
@@ -285,8 +375,15 @@ async def render_job_html(
     tenant_name: str,
     document_version: int = 1,
     timeout: float | None = None,
+    theme: Mapping[str, Any] | None,
 ) -> str:
-    """Render a pinned snapshot through the format into a full HTML page."""
+    """Render a pinned snapshot through the format into a full HTML page.
+
+    ``theme`` is explicit (issue #109): callers with a database load it
+    with :func:`load_theme_for_print` (memoized per company inside
+    batches); unit previews pass ``None`` and ``theme`` renders as
+    ``{}``.
+    """
     from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS
 
     context = build_template_context(
@@ -297,6 +394,7 @@ async def render_job_html(
         tenant_id=tenant_id,
         tenant_name=tenant_name,
         document_version=document_version,
+        theme=theme,
     )
     kwargs: dict[str, Any] = {}
     if timeout is not None:
