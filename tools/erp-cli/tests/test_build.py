@@ -1842,9 +1842,8 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
 
     root = repo_root()
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
-    from packaging.markers import Marker
-
     from erp_cli.build_deps import IMAGE_MARKER_ENVS
+    from packaging.markers import Marker
 
     def applies(marker: object) -> bool:
         """Whether a lock edge applies to any image target (same rule as the build)."""
