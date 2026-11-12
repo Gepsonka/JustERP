@@ -110,28 +110,56 @@ def test_verify_python_imports() -> None:
         verify_python_imports("printing", ("definitely_not_a_real_module_xyz",))
 
 
-def test_installer_env_scrubs_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_installer_env_is_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only locale, proxy/SSL, index config and PATH-like keys reach the child."""
     monkeypatch.setenv("DATABASE_URL", "postgresql://owner:secret@db/x")
     monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sekret")
+    monkeypatch.setenv("MY_DSN", "postgres://x")
+    monkeypatch.setenv("REDIS_URL", "redis://x")
+    monkeypatch.setenv("RESEND_API_KEY", "re_123")
+    monkeypatch.setenv("SMTP_PASS", "smtp-secret")
+    monkeypatch.setenv("SENTRY_DSN", "https://x@sentry/y")
     monkeypatch.setenv("JUSTERP_MODULE_STORE", "/tmp/store")
+    monkeypatch.setenv("UV_INDEX_URL", "https://index.example.com/simple")
+    monkeypatch.setenv("SOME_RANDOM_UNRELATED_VAR", "1")
     env = installer_env()
-    assert "DATABASE_URL" not in env
-    assert "SUPABASE_SERVICE_ROLE_KEY" not in env
+    for leaked in (
+        "DATABASE_URL",
+        "SUPABASE_SERVICE_ROLE_KEY",
+        "MY_DSN",
+        "REDIS_URL",
+        "RESEND_API_KEY",
+        "SMTP_PASS",
+        "SENTRY_DSN",
+        "JUSTERP_MODULE_STORE",
+        "SOME_RANDOM_UNRELATED_VAR",
+    ):
+        assert leaked not in env
     assert "PATH" in env
-    assert env["JUSTERP_MODULE_STORE"] == "/tmp/store"
-    # The planted credential survives nowhere in the child environment.
+    # Private index configuration is the operator's explicit choice and stays.
+    assert env["UV_INDEX_URL"] == "https://index.example.com/simple"
     assert not any("owner:secret" in value for value in env.values())
 
 
-def _make_wheel(links_dir: Path, name: str = "probelib", version: str = "0.1") -> Path:
-    """Hand-built pure-Python wheel (no network, no build backend)."""
-    dist_info = f"{name}-{version}.dist-info"
+def _make_wheel(
+    links_dir: Path,
+    name: str = "probelib",
+    version: str = "0.1",
+    metadata_version: str | None = None,
+) -> Path:
+    """Hand-built pure-Python wheel (no network, no build backend).
+
+    ``metadata_version`` defaults to ``version``; pass a different one to
+    craft a wheel whose filename and METADATA disagree (tamper simulation).
+    """
+    reported = metadata_version if metadata_version is not None else version
+    dist_info = f"{name}-{reported}.dist-info"
     wheel = links_dir / f"{name}-{version}-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as bundle:
         bundle.writestr(f"{name}/__init__.py", "MARKER = 'probe-ok'\n")
         bundle.writestr(
             f"{dist_info}/METADATA",
-            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n",
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {reported}\n",
         )
         bundle.writestr(
             f"{dist_info}/WHEEL",
@@ -166,12 +194,19 @@ def test_install_python_requirements_hermetic(
     assert installed == ["probelib"]
     lib = module_lib_dir("probe")
     assert (lib / "probelib-0.1.dist-info" / "METADATA").is_file()
-    monkeypatch.syspath_prepend(str(lib))
+    # No request file leaks into the installed lib directory.
+    assert not (lib / "requirements.txt").exists()
+    # The installer puts its own target on sys.path, so a post-install
+    # import check sees what was just installed.
+    assert str(lib) in sys.path
     try:
         module = importlib.import_module("probelib")
         assert module.MARKER == "probe-ok"
+        verify_python_imports("probe", ("probelib",))
     finally:
         sys.modules.pop("probelib", None)
+        if str(lib) in sys.path:
+            sys.path.remove(str(lib))
 
 
 def test_install_python_requirements_failure_branch(
@@ -190,6 +225,90 @@ def test_install_python_requirements_failure_branch(
             find_links=(str(tmp_path),),
             no_index=True,
         )
+
+
+def test_install_passes_safety_flags_to_uv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A recording fake uv proves the child gets every safety flag, minus secrets."""
+    import json as _json
+
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://owner:secret@db/x")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "sekret")
+    links = tmp_path / "links"
+    links.mkdir()
+    wheel = _make_wheel(links)
+    lock = _lock_for(wheel)
+    script = tmp_path / "fake-uv.sh"
+    argv_log = tmp_path / "argv.json"
+    env_log = tmp_path / "env.txt"
+    script.write_text(
+        "#!/bin/sh\n"
+        f"python3 -c \"import json,sys; json.dump(sys.argv[1:], open('{argv_log}', 'w'))\" \"$@\"\n"
+        f"env > {env_log}\n"
+        "exit 0\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    with pytest.raises(RuntimeError, match="was not verified"):
+        # Exits 0 without installing: verification must refuse the job.
+        install_python_requirements(
+            "probe", [Requirement("probelib>=0.1")], lock=lock, uv_bin=str(script)
+        )
+    recorded = _json.loads(argv_log.read_text(encoding="utf-8"))
+    for flag in ("--only-binary=:all:", "--no-deps", "--require-hashes", "--target"):
+        assert flag in recorded, recorded
+    child_env = env_log.read_text(encoding="utf-8")
+    assert "DATABASE_URL" not in child_env
+    assert "SUPABASE_SERVICE_ROLE_KEY" not in child_env
+    assert "owner:secret" not in child_env
+
+
+def test_install_python_requirements_tamper_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wheel whose bytes do not match the locked hash is refused."""
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
+    links = tmp_path / "links"
+    links.mkdir()
+    wheel = _make_wheel(links)
+    lock = _lock_for(wheel)
+    wrong = dict(lock)
+    wrong["probelib"] = LockPackage(
+        name="probelib", version="0.1", hashes=("sha256:" + "0" * 64,), deps=()
+    )
+    with pytest.raises(RuntimeError, match="probelib"):
+        install_python_requirements(
+            "probe",
+            [Requirement("probelib>=0.1")],
+            lock=wrong,
+            find_links=(str(links),),
+            no_index=True,
+        )
+
+
+def test_verify_target_checks_dist_info(tmp_path: Path) -> None:
+    """The post-install verifier reads METADATA, not filenames."""
+    from erp_core.modules.runtime import _verify_target
+
+    target = tmp_path / "lib"
+    target.mkdir()
+    dist_info = target / "probelib-0.1.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: probelib\nVersion: 0.1\n", encoding="utf-8"
+    )
+    lock = {"probelib": LockPackage(name="probelib", version="0.1", hashes=(), deps=())}
+    _verify_target(target, lock, module="probe")
+    bad_lock = {
+        "probelib": LockPackage(name="probelib", version="0.2", hashes=(), deps=())
+    }
+    with pytest.raises(RuntimeError, match="was not verified"):
+        _verify_target(target, bad_lock, module="probe")
+    (dist_info / "METADATA").unlink()
+    with pytest.raises(RuntimeError, match="was not verified"):
+        _verify_target(target, lock, module="probe")
 
 
 def test_install_python_requirements_missing_uv(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -223,6 +342,7 @@ def test_install_python_requirements_drift_conflicts(tmp_path: Path) -> None:
     # (the venv wins), so fail with a rebuild hint instead of shadowing.
     with pytest.raises(RuntimeError, match="rebuild the backend image"):
         install_python_requirements("probe", [Requirement("packaging==0.0.1")], lock=lock)
+    assert str(module_lib_dir("probe")) not in sys.path
 
 
 def test_module_lib_dir_validates_name() -> None:

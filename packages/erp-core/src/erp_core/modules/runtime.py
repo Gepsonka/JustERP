@@ -314,47 +314,258 @@ def verify_python_imports(module: str, names: tuple[str, ...]) -> None:
             )
 
 
-def installer_env() -> dict[str, str]:
-    """Scrubbed environment for the child ``uv pip install`` process.
+_KEEP_EXACT = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "LANG",
+        "LC_ALL",
+        "LANGUAGE",
+        "USER",
+        "LOGNAME",
+        "TZ",
+        "NO_COLOR",
+    }
+)
+_KEEP_PREFIXES = ("UV_", "PIP_", "LC_")
+_KEEP_PROXY_SSL = frozenset(
+    {
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "NO_PROXY",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
+    }
+)
 
-    Starts from ``os.environ`` and drops owner secrets and database
-    credentials (``DATABASE_URL``, tokens, passwords, signing keys). Index
-    configuration (``UV_*``/``PIP_*``) and locale/PATH are kept so private
-    indexes keep working. Combined with ``--only-binary=:all:`` (no sdist
-    build scripts ever execute), installer code can neither see nor exfiltrate
-    platform secrets.
+
+def installer_env() -> dict[str, str]:
+    """Allow-listed environment for the child ``uv pip install`` process.
+
+    Only locale, temporary directories, proxy/SSL configuration and
+    ``UV_*``/``PIP_*`` index settings (including an operator-configured
+    ``UV_INDEX_URL`` for private indexes) are passed through. Everything
+    else — database URLs, tokens, passwords, signing keys, tenant
+    configuration — is dropped. Combined with ``--only-binary=:all:``
+    (no sdist build scripts ever execute), installer code can neither
+    see nor exfiltrate platform secrets.
     """
-    sensitive = (
-        "DATABASE_URL",
-        "ENGINE_DATABASE_URL",
-        "WORKER_DATABASE_URL",
-        "WORKER_ENGINE_DATABASE_URL",
-        "SUPABASE_SERVICE_ROLE_KEY",
-        "S3_SECRET_KEY",
-        "S3_ACCESS_KEY",
-        "SECRET",
-        "PASSWORD",
-        "TOKEN",
-        "PRIVATE",
-        "CREDENTIAL",
-        "SIGNING",
-        "AUTH",
-        "JWT",
-    )
-    env = dict(os.environ)
-    for key in list(env):
-        upper = key.upper()
-        if any(token in upper for token in sensitive):
-            del env[key]
+    env: dict[str, str] = {}
+    for key, value in os.environ.items():
+        if key in _KEEP_EXACT or key in _KEEP_PROXY_SSL:
+            env[key] = value
+        elif key.startswith(_KEEP_PREFIXES):
+            env[key] = value
     return env
 
 
 def _installed_version(dist: str) -> str | None:
-    """Installed version of ``dist``, or ``None`` when absent."""
+    """Installed version of ``dist``, or ``None`` when absent.
+
+    Only distributions visible outside the module store count: a library
+    installed by another module must never satisfy this module's closure,
+    or uninstalling that module would silently break this one. Each
+    module directory stays self-contained.
+    """
+    store = os.path.abspath(str(module_store_dir()))
+    for entry in sys.path:
+        if not entry or not os.path.isdir(entry):
+            continue
+        if os.path.abspath(entry) == store or os.path.abspath(entry).startswith(
+            store + os.sep
+        ):
+            continue
+        found = _dist_version_in(entry, dist)
+        if found is not None:
+            return found
+    return None
+
+
+def _dist_version_in(path: str, dist: str) -> str | None:
+    """Version of ``dist`` installed directly in ``path``, if any."""
+    wanted = canonicalize_name(dist)
     try:
-        return importlib.metadata.version(dist)
-    except importlib.metadata.PackageNotFoundError:
+        entries = sorted(os.listdir(path))
+    except OSError:
         return None
+    for entry in entries:
+        if not entry.endswith(".dist-info"):
+            continue
+        try:
+            text = Path(path, entry, "METADATA").read_text(encoding="utf-8")
+        except OSError:
+            continue
+        name = version = ""
+        for line in text.splitlines():
+            if line.startswith("Name: "):
+                name = line[len("Name: ") :].strip()
+            elif line.startswith("Version: "):
+                version = line[len("Version: ") :].strip()
+            if name and version:
+                break
+        if name and version and canonicalize_name(name) == wanted:
+            return version
+    return None
+
+
+def _resolve_install_plan(
+    module: str,
+    pending: list[Requirement],
+    lock: Mapping[str, LockPackage],
+) -> dict[str, LockPackage]:
+    """Locked closure for the missing requirements, minus what the platform provides.
+
+    Distributions already installed at the locked version (outside the
+    module store) are skipped; a different installed version is an
+    environment drift that fails loudly instead of shadowing the platform.
+    """
+    try:
+        closure = resolve_closure(
+            [
+                (
+                    str(canonicalize_name(req.name)),
+                    tuple(sorted({str(canonicalize_name(e)) for e in req.extras})),
+                )
+                for req in pending
+            ],
+            lock,
+            where=f"Module '{module}'",
+            specifiers={
+                str(canonicalize_name(req.name)): req.specifier for req in pending
+            },
+            marker_env=None,
+        )
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    to_install: dict[str, LockPackage] = {}
+    for canonical, entry in closure.items():
+        installed = _installed_version(entry.name)
+        if installed is None:
+            to_install[canonical] = entry
+        elif installed != entry.version:
+            raise RuntimeError(
+                f"module {module!r} needs {canonical}=={entry.version} but the "
+                f"environment provides {installed}: rebuild the backend image "
+                "(or re-sync the dev virtualenv) so it matches the platform lock"
+            )
+    return to_install
+
+
+def _run_uv_install(
+    module: str,
+    target: Path,
+    to_install: Mapping[str, LockPackage],
+    *,
+    python: str | None,
+    uv: str,
+    find_links: tuple[str, ...],
+    no_index: bool,
+) -> None:
+    """Run ``uv pip install --target`` with pinned hashes and a scrubbed env."""
+    import tempfile
+
+    request_file = tempfile.NamedTemporaryFile(
+        mode="w", suffix="-requirements.txt", delete=False
+    )
+    try:
+        request_file.write(render_requirements_txt(to_install))
+        request_file.close()
+        cmd = [
+            uv,
+            "pip",
+            "install",
+            "--python",
+            python or sys.executable,
+            "--target",
+            str(target),
+            "--only-binary=:all:",
+            "--no-deps",
+            "--require-hashes",
+            "-r",
+            request_file.name,
+        ]
+        for link in find_links:
+            cmd.extend(["--find-links", link])
+        if no_index:
+            cmd.append("--no-index")
+        try:
+            proc = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=600, env=installer_env()
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(
+                f"cannot install Python requirements for {module!r}: {exc}"
+            ) from exc
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "uv pip install failed")[:2000]
+            hint = ""
+            lowered = detail.lower()
+            if "only-binary" in lowered or "no binary" in lowered or "sdist" in lowered:
+                hint = (
+                    " (a locked package has no wheel for this platform: rebuild "
+                    "the backend image so the dependency ships in it)"
+                )
+            raise RuntimeError(
+                f"cannot install Python requirements for {module!r}: {detail}{hint}"
+            )
+    finally:
+        try:
+            os.unlink(request_file.name)
+        except OSError:
+            pass
+
+
+def _resolve_install_plan(
+    module: str,
+    pending: list[Requirement],
+    lock: Mapping[str, LockPackage],
+) -> dict[str, LockPackage]:
+    """Locked closure minus what the platform already provides at that version.
+
+    A different installed version is environment drift: installing into
+    the module store could never take effect (the platform copy wins on
+    ``sys.path`` order), so fail loudly instead of shadowing the platform.
+    """
+    try:
+        closure = resolve_closure(
+            [
+                (
+                    str(canonicalize_name(req.name)),
+                    tuple(sorted({str(canonicalize_name(e)) for e in req.extras})),
+                )
+                for req in pending
+            ],
+            lock,
+            where=f"Module '{module}'",
+            specifiers={
+                str(canonicalize_name(req.name)): req.specifier for req in pending
+            },
+            marker_env=None,
+        )
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from exc
+    to_install: dict[str, LockPackage] = {}
+    for canonical, entry in closure.items():
+        installed = _installed_version(entry.name)
+        if installed is None:
+            to_install[canonical] = entry
+        elif installed != entry.version:
+            raise RuntimeError(
+                f"module {module!r} needs {canonical}=={entry.version} but the "
+                f"environment provides {installed}: rebuild the backend image "
+                "(or re-sync the dev virtualenv) so it matches the platform lock"
+            )
+    return to_install
 
 
 def install_python_requirements(
@@ -391,35 +602,7 @@ def install_python_requirements(
     pending = missing_python_packages(requirements)
     if not pending:
         return []
-    try:
-        closure = resolve_closure(
-            [
-                (
-                    str(canonicalize_name(req.name)),
-                    tuple(sorted({str(canonicalize_name(e)) for e in req.extras})),
-                )
-                for req in pending
-            ],
-            lock,
-            where=f"Module '{module}'",
-            specifiers={
-                str(canonicalize_name(req.name)): req.specifier for req in pending
-            },
-            marker_env=None,
-        )
-    except ValueError as exc:
-        raise RuntimeError(str(exc)) from exc
-    to_install: dict[str, LockPackage] = {}
-    for canonical, entry in closure.items():
-        installed = _installed_version(entry.name)
-        if installed is None:
-            to_install[canonical] = entry
-        elif installed != entry.version:
-            raise RuntimeError(
-                f"module {module!r} needs {canonical}=={entry.version} but the "
-                f"environment provides {installed}: rebuild the backend image "
-                "(or re-sync the dev virtualenv) so it matches the platform lock"
-            )
+    to_install = _resolve_install_plan(module, pending, lock)
     if not to_install:
         return []
     uv = uv_bin or shutil.which("uv")
@@ -428,35 +611,28 @@ def install_python_requirements(
             f"cannot install Python requirements for {module!r}: the 'uv' binary "
             "is not available in this environment"
         )
-    target.mkdir(parents=True, exist_ok=True)
-    req_file = target / "requirements.txt"
-    req_file.write_text(render_requirements_txt(to_install), encoding="utf-8")
-    cmd = [
-        uv,
-        "pip",
-        "install",
-        "--python",
-        python or sys.executable,
-        "--target",
-        str(target),
-        "--only-binary=:all:",
-        "--no-deps",
-        "--require-hashes",
-        "-r",
-        str(req_file),
-    ]
-    for link in find_links:
-        cmd.extend(["--find-links", link])
-    if no_index:
-        cmd.append("--no-index")
+    # The directory is created by us for our own use: mode 0755 regardless
+    # of umask, so the store trust check accepts it afterwards.
+    target.mkdir(parents=True, exist_ok=True, mode=0o755)
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=installer_env())
-    except (OSError, subprocess.SubprocessError) as exc:
-        raise RuntimeError(f"cannot install Python requirements for {module!r}: {exc}") from exc
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "uv pip install failed")[:2000]
-        raise RuntimeError(f"cannot install Python requirements for {module!r}: {detail}")
+        os.chmod(target, 0o755)
+    except OSError:
+        pass
+    _run_uv_install(
+        module,
+        target,
+        to_install,
+        python=python,
+        uv=uv,
+        find_links=find_links,
+        no_index=no_index,
+    )
     _verify_target(target, to_install, module=module)
+    # Make the fresh libraries importable in this process too, so the
+    # post-install ``python_import`` check runs against what was installed.
+    entry = str(target)
+    if entry not in sys.path:
+        sys.path.append(entry)
     return sorted(to_install)
 
 
