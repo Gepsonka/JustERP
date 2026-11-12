@@ -456,14 +456,14 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     async with pool.acquire() as connection, connection.transaction():
         await connection.execute("SELECT set_config('app.user_id', $1, true)", str(user_id))
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug, tm.default_company_id"
+            "SELECT t.id, t.name, t.slug,"
+            " core.my_default_company(t.id, $1) AS default_company_id"
             " FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
             " WHERE EXISTS (SELECT 1 FROM core.user_role m"
             " WHERE m.tenant_id = t.id AND m.user_id = $1)"
-            " AND COALESCE((SELECT tm2.is_active FROM core.tenant_member tm2"
-            " WHERE tm2.tenant_id = t.id AND tm2.user_id = $1), TRUE)"
+            " AND COALESCE(tm.is_active, TRUE)"
             " ORDER BY t.name",
             user_id,
         )

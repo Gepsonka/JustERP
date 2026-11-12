@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useSessionStore, type TenantTheme } from "@justerp/engine";
+import { ApiError, useSessionStore, type TenantTheme } from "@justerp/engine";
 import { getApi } from "../app/api.js";
 
 /**
@@ -123,20 +123,24 @@ export function brandForTheme(theme: TenantTheme): string | null {
 
 /**
  * Load the active tenant's theme and keep it applied. `companyId` is the
- * caller's company (their default unless the shell picks another): with
- * one set the loader fetches the company's effective theme — the company
- * layer merged over the tenant theme — under a company-scoped cache key.
- * The cached CSS (if any) paints synchronously on tenant/company change;
- * the ETag fetch then reconciles. A failed fetch keeps the cache — a
- * theme must never break boot. Tenant Admins editing the theme
- * revalidate through the editor's own query; this hook only moves the
- * ETag forward.
+ * caller's company (their default unless the shell picks another):
+ * `undefined` means the company is not known yet, and the effect waits
+ * instead of flashing the tenant theme first and firing an extra
+ * request. With one set the loader fetches the company's effective
+ * theme — the company layer merged over the tenant theme — under a
+ * company-scoped cache key. A stale or deleted company answers 404, and
+ * the loader falls back to the tenant theme (never the built-in one
+ * with no tenant brand). The cached CSS (if any) paints synchronously
+ * on tenant/company change; the ETag fetch then reconciles. A failed
+ * fetch keeps the cache — a theme must never break boot. Tenant Admins
+ * editing the theme revalidate through the editor's own query; this hook
+ * only moves the ETag forward.
  */
 export function useTenantTheme(companyId?: string | null): void {
   const tenantId = useSessionStore((state) => state.tenantId);
   useEffect(() => {
-    if (tenantId === null) return;
-    const company = companyId ?? null;
+    if (tenantId === null || companyId === undefined) return;
+    const company = companyId;
     let cancelled = false;
     writeLastTenant(tenantId);
     writeLastCompany(tenantId, company);
@@ -149,7 +153,16 @@ export function useTenantTheme(companyId?: string | null): void {
     const fetched =
       company === null
         ? getApi().getTheme({ etag: cached?.etag ?? null })
-        : getApi().getCompanyTheme(company, { etag: cached?.etag ?? null });
+        : getApi()
+            .getCompanyTheme(company, { etag: cached?.etag ?? null })
+            .catch((caught: unknown) => {
+              if (caught instanceof ApiError && caught.status === 404) {
+                // Stale or deleted company: resolve the tenant theme
+                // instead of dropping to the built-in one.
+                return getApi().getTheme({ etag: null });
+              }
+              throw caught;
+            });
     void fetched
       .then((result) => {
         if (cancelled || result.notModified) return;

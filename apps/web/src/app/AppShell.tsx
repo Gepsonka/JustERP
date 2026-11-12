@@ -234,8 +234,11 @@ export function AppShell(): JSX.Element {
   // boot request — so hermetic e2e setups keep working: their tenants
   // mock simply carries no default company.
   const tenantsQuery = useTenantMemberships();
-  const companyId =
-    tenantsQuery.data?.find((member) => member.current)?.default_company_id ?? null;
+  // Unknown memberships (still loading) stay `undefined` so the theme
+  // loader waits instead of flashing the tenant theme first; a known
+  // membership without a company resolves to the tenant theme.
+  const membership = tenantsQuery.data?.find((member) => member.current);
+  const companyId = membership === undefined ? undefined : (membership.default_company_id ?? null);
   useTenantTheme(companyId);
   // Brand assets (issue 109): the company logo replaces the tenant
   // initials in the rail header, the favicon follows the same layering.

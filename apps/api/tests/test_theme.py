@@ -526,6 +526,36 @@ async def test_company_theme_delete_resets_to_tenant(
     assert missing.status_code == 404
 
 
+async def test_tenant_save_revalidates_company_layers(
+    seed: dict[str, Any], companies: dict[str, Any]
+) -> None:
+    # A company layer with an explicit foreground passes on its own; a
+    # later tenant primary that kills the pair rejects the tenant save
+    # instead of 400ing every later company read.
+    app = _app_for(seed["tenant_a"])
+    layer = {
+        "extends": "justerp",
+        "colors": {"primary-foreground": {"light": "#eeeeee", "dark": "#04201f"}},
+    }
+    put = await _request(app, "PUT", _company_path(companies["company_a"]), json=layer)
+    assert put.status_code == 200
+    broken = {
+        "id": "acme",
+        "name": "Acme",
+        "extends": "justerp",
+        "colors": {"primary": {"light": "#377a66", "dark": "#7fb0f0"}},
+    }
+    denied = await _request(app, "PUT", "/api/v1/meta/theme", json=broken)
+    assert denied.status_code == 400
+    fields = [error["field"] for error in denied.json()["errors"]]
+    company_id = str(companies["company_a"]["company_id"])
+    assert f"companies/{company_id}.light.primary-foreground-on-primary" in fields
+    # The rejected save changed nothing: the company still resolves.
+    get = await _request(app, "GET", _company_path(companies["company_a"]))
+    assert get.status_code == 200
+    assert get.json()["company_layer"] == layer
+
+
 async def test_company_theme_304_on_etag_match(
     seed: dict[str, Any], companies: dict[str, Any]
 ) -> None:

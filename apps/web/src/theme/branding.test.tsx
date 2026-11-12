@@ -190,4 +190,52 @@ describe("useBranding", () => {
     await waitFor(() => expect(result.current.logoUrl).toBeNull());
     expect(document.getElementById(FAVICON_LINK_ID)).toBeNull();
   });
+
+  it("waits while the company is unknown instead of fetching", async () => {
+    let calls = 0;
+    server.use(
+      http.get("/api/v1/meta/branding", () => {
+        calls += 1;
+        return HttpResponse.json({ logo: LOGO, favicon: null });
+      }),
+      http.get("/api/v1/meta/branding/logo/content", () =>
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+          headers: { "content-type": "image/png" },
+        }),
+      ),
+    );
+    signIn();
+
+    const { result, rerender } = renderHook(({ company }) => useBranding(company), {
+      wrapper,
+      initialProps: { company: undefined as string | null | undefined },
+    });
+    expect(result.current.logoUrl).toBeNull();
+    expect(calls).toBe(0);
+
+    rerender({ company: null });
+    await waitFor(() => expect(result.current.logoUrl).toBe("blob:mock-1"));
+    expect(calls).toBe(1);
+  });
+
+  it("falls back to the tenant files when the company is gone", async () => {
+    server.use(
+      http.get("/api/v1/meta/branding/companies/:id", () =>
+        HttpResponse.json({ title: "not found" }, { status: 404 }),
+      ),
+      http.get("/api/v1/meta/branding", () =>
+        HttpResponse.json({ logo: LOGO, favicon: null }),
+      ),
+      http.get("/api/v1/meta/branding/logo/content", () =>
+        HttpResponse.arrayBuffer(PNG_BYTES.buffer as ArrayBuffer, {
+          headers: { "content-type": "image/png" },
+        }),
+      ),
+    );
+    signIn();
+
+    const { result } = renderHook(() => useBranding("company-gone"), { wrapper });
+
+    await waitFor(() => expect(result.current.logoUrl).toBe("blob:mock-1"));
+  });
 });

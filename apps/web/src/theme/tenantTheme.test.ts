@@ -90,7 +90,7 @@ describe("useTenantTheme", () => {
     );
     signIn();
 
-    renderHook(() => useTenantTheme());
+    renderHook(() => useTenantTheme(null));
 
     // Cached CSS applies synchronously, before the network answers.
     expect(styleElement()?.textContent).toBe(":root{--cached:1}");
@@ -114,7 +114,7 @@ describe("useTenantTheme", () => {
     );
     signIn();
 
-    renderHook(() => useTenantTheme());
+    renderHook(() => useTenantTheme(null));
 
     await waitFor(() => expect(styleElement()?.textContent).toBe(":root-fresh{}"));
     expect(document.documentElement.dataset.brand).toBe("acme");
@@ -130,7 +130,7 @@ describe("useTenantTheme", () => {
     server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 500 })));
     signIn();
 
-    renderHook(() => useTenantTheme());
+    renderHook(() => useTenantTheme(null));
 
     await waitFor(() => expect(styleElement()?.textContent).toBe(""));
     expect(document.documentElement.dataset.brand).toBeUndefined();
@@ -142,7 +142,7 @@ describe("useTenantTheme", () => {
     server.use(http.get("/api/v1/meta/theme", () => new HttpResponse(null, { status: 304 })));
     useSessionStore.getState().setSession({ tenantId: "tenant-a", userId: "user-1" });
 
-    const { rerender } = renderHook(() => useTenantTheme());
+    const { rerender } = renderHook(() => useTenantTheme(null));
     expect(styleElement()?.textContent).toBe(":root-a{}");
 
     useSessionStore.getState().setSession({ tenantId: "tenant-b", userId: "user-1" });
@@ -215,5 +215,65 @@ describe("useTenantTheme", () => {
 
     await waitFor(() => expect(styleElement()?.textContent).toBe(":root-tenant{}"));
     expect(window.localStorage.getItem(`justerp-last-company:${TENANT}`)).toBeNull();
+  });
+
+  it("waits while the company is unknown instead of flashing the tenant theme", async () => {
+    writeCachedTheme(TENANT, { css: ":root-tenant{}", etag: '"t"', brand: null });
+    writeCachedTheme(
+      TENANT,
+      { css: ":root-company{}", etag: '"c"', brand: "acme-berlin" },
+      "company-1",
+    );
+    let calls = 0;
+    server.use(
+      http.get("/api/v1/meta/theme", () => {
+        calls += 1;
+        return new HttpResponse(null, { status: 304 });
+      }),
+    );
+    server.use(
+      http.get("/api/v1/meta/theme/companies/:id", () => {
+        calls += 1;
+        return new HttpResponse(null, { status: 304 });
+      }),
+    );
+    signIn();
+
+    // Unknown company: no paint, no request, no cache pointer.
+    const { rerender } = renderHook(({ company }) => useTenantTheme(company), {
+      initialProps: { company: undefined as string | null | undefined },
+    });
+    expect(styleElement()?.textContent ?? "").not.toBe(":root-tenant{}");
+    expect(styleElement()?.textContent ?? "").not.toBe(":root-company{}");
+    expect(calls).toBe(0);
+    expect(window.localStorage.getItem(`justerp-last-company:${TENANT}`)).toBeNull();
+
+    // Resolving to a company paints its cache and fetches once.
+    rerender({ company: "company-1" });
+    await waitFor(() => expect(styleElement()?.textContent).toBe(":root-company{}"));
+    expect(calls).toBe(1);
+  });
+
+  it("falls back to the tenant theme when the company is gone", async () => {
+    server.use(
+      http.get("/api/v1/meta/theme/companies/:id", () => new HttpResponse(null, { status: 404 })),
+    );
+    server.use(
+      http.get("/api/v1/meta/theme", () =>
+        HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: { extends: "justerp" },
+          css: ":root-tenant-fallback{}",
+          etag: '"t2"',
+        }),
+      ),
+    );
+    signIn();
+
+    renderHook(() => useTenantTheme("company-gone"));
+
+    await waitFor(() => expect(styleElement()?.textContent).toBe(":root-tenant-fallback{}"));
+    expect(document.documentElement.dataset.brand).toBe("acme");
   });
 });

@@ -1515,8 +1515,9 @@ async def get_profile(ctx: CurrentContext, tx: TransactionContext) -> ProfileOut
     ),
     responses={
         200: {"description": "The updated profile."},
-        400: {"description": "Invalid language, time zone or company."},
+        400: {"description": "Invalid language or time zone."},
         401: {"description": "Missing or invalid token."},
+        404: {"description": "Unknown default company."},
     },
 )
 async def update_profile(
@@ -1552,6 +1553,18 @@ async def update_profile(
                 {"field": "time_zone", "message": "expected an IANA name like Europe/Vienna"}
             ],
         )
+    if body.default_company_id is not None:
+        # The default company must be live in the caller's tenant (issue
+        # #109): a stale or foreign id is a 404, never stored, so the
+        # shell never resolves a dead company layer from it.
+        live = await tx.connection.fetchval(
+            "select 1 from core.company"
+            " where tenant_id = $1 and id = $2 and deleted_at is null",
+            tenant_id,
+            body.default_company_id,
+        )
+        if live is None:
+            raise errors.NotFound(f"Unknown company {body.default_company_id}")
     try:
         if body.display_name is not None:
             await tx.connection.execute(

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
+  ApiError,
   useSessionStore,
   type BrandAsset,
   type Branding,
@@ -112,9 +113,11 @@ export function applyFavicon(url: string | null): void {
 
 /**
  * Load the active tenant's (or company's) brand assets and keep the
- * favicon applied. `companyId` is the caller's company; with one set
- * the company file wins and the tenant file is the fallback — the same
- * layering as company themes.
+ * favicon applied. `companyId` is the caller's company; `undefined`
+ * means it is not known yet and the hook waits instead of flashing the
+ * tenant brand first. With one set the company file wins and the tenant
+ * file is the fallback — the same layering as company themes. A stale
+ * or deleted company answers 404 and falls back to the tenant files.
  */
 export function useBranding(companyId?: string | null): { logoUrl: string | null } {
   const tenantId = useSessionStore((state) => state.tenantId);
@@ -123,15 +126,25 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
     queryKey: tenantId === null ? brandingKeys.all : brandingKeys.scope(tenantId, company),
     // Silent on 401 (issue #109): branding degrades to no logo or
     // favicon instead of bouncing the shell.
-    queryFn: (): Promise<BrandingData> =>
-      company === null
-        ? getApi().getBranding({ silentUnauthorized: true })
-        : getApi().getCompanyBranding(company, { silentUnauthorized: true }),
-    enabled: tenantId !== null,
+    queryFn: async (): Promise<BrandingData> => {
+      if (company === null) return getApi().getBranding({ silentUnauthorized: true });
+      try {
+        return await getApi().getCompanyBranding(company, { silentUnauthorized: true });
+      } catch (caught) {
+        if (caught instanceof ApiError && caught.status === 404) {
+          return getApi().getBranding({ silentUnauthorized: true });
+        }
+        throw caught;
+      }
+    },
+    enabled: tenantId !== null && companyId !== undefined,
     retry: false,
     staleTime: 30_000,
   });
   const data = brandingQuery.data ?? null;
+  // A 404 fallback serves tenant files under a company key: resolve the
+  // company only when the response actually carries it.
+  const resolvedCompany = data !== null && "company_id" in data ? company : null;
   const [blobs, setBlobs] = useState<{ logo: string | null; favicon: string | null }>({
     logo: null,
     favicon: null,
@@ -141,11 +154,11 @@ export function useBranding(companyId?: string | null): { logoUrl: string | null
       setBlobs({ logo: null, favicon: null });
       return;
     }
-    const owner = `${tenantId}:${company ?? "tenant"}`;
+    const owner = `${tenantId}:${resolvedCompany ?? "tenant"}`;
     let cancelled = false;
     void Promise.all([
-      brandBlobUrl(effectiveBrandLogo(data, company), `${owner}:logo`),
-      brandBlobUrl(effectiveBrandFavicon(data, company), `${owner}:favicon`),
+      brandBlobUrl(effectiveBrandLogo(data, resolvedCompany), `${owner}:logo`),
+      brandBlobUrl(effectiveBrandFavicon(data, resolvedCompany), `${owner}:favicon`),
     ])
       .then(([logo, favicon]) => {
         if (!cancelled) setBlobs({ logo, favicon });

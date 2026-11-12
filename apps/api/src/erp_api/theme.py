@@ -31,6 +31,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.metadata.theme import (
+    company_id_for_target,
     company_theme_target,
     load_base_theme,
     merge_theme_overrides,
@@ -160,12 +161,57 @@ async def read_theme(
     )
 
 
+async def _revalidate_company_layers(
+    tenant_layer: dict[str, Any], ctx: CurrentContext, tx: TransactionContext
+) -> None:
+    """Re-check every company layer against a new tenant theme (issue #109).
+
+    A company layer that passes on its own can fail once the tenant
+    ground beneath it changes (e.g. an explicit ``primary-foreground``
+    plus a later light tenant primary). Saving the tenant theme would
+    otherwise 400 every later company read while the tenant looks fine,
+    so the tenant write is rejected instead, naming the company and the
+    failing pair.
+    """
+    rows = await tx.connection.fetch(
+        "select target, payload from meta.customization"
+        " where tenant_id = $1::uuid and kind = $2 and target like 'theme/company/%'",
+        ctx.tenant_id,
+        _KIND,
+    )
+    problems: list[dict[str, str]] = []
+    for row in rows:
+        target = str(row["target"])
+        layer = row["payload"]
+        if isinstance(layer, str):
+            try:
+                layer = json.loads(layer)
+            except json.JSONDecodeError as exc:
+                raise errors.IntegrationError("Stored theme is not valid JSON") from exc
+        if not isinstance(layer, dict) or not theme_layer_has_tokens(layer):
+            continue
+        merged = merge_theme_overrides(tenant_layer, dict(layer))
+        try:
+            validate_theme_override(merged)
+        except errors.ValidationError as exc:
+            company = company_id_for_target(target) or target
+            problems.extend(
+                {"field": f"companies/{company}.{error['field']}", "message": error["message"]}
+                for error in exc.field_errors
+            )
+    if problems:
+        raise errors.ValidationError(
+            "Tenant theme breaks company layers",
+            field_errors=problems,
+        )
+
+
 @router.put(
     "",
     response_model=ThemeResponse,
     summary="Replace the tenant's theme (Tenant Admin only)",
     responses={
-        400: {"description": "Invalid tokens or a failing contrast pair (all listed)."},
+        400: {"description": "Invalid tokens, a failing contrast pair, or a broken company layer (all listed)."},
         403: {"description": "Missing the Tenant Admin role."},
     },
 )
@@ -177,8 +223,10 @@ async def write_theme(
 ) -> ThemeResponse:
     """Validate the override and upsert the tenant's theme row."""
     require_admin(ctx, action="Theme writes")
-    # Every issue at once: grammar first, then the contrast pairs.
+    # Every issue at once: grammar first, then the contrast pairs, then
+    # every company layer composed over the new tenant theme.
     resolved = validate_theme_override(body)
+    await _revalidate_company_layers(body, ctx, tx)
     css = theme_to_css(resolved)
     etag = _etag_for(css)
     author = created_by(ctx)
