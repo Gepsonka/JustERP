@@ -37,6 +37,7 @@ from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.modules.activation import plan_disable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.pydeps import LockPackage
 from erp_core.modules.registration import Module
 from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
 from erp_core.platform.modules import (
@@ -1190,7 +1191,7 @@ def _module_system_requirements(
     return debian, system_libraries, python_imports
 
 
-def _platform_lock(modules_dir: Path) -> tuple[dict[str, object], Path | None]:
+def _platform_lock(modules_dir: Path) -> tuple[dict[str, LockPackage], Path | None]:
     """Parse the platform lock next to ``modules_dir`` (best effort).
 
     Returns ``(packages, lock_path)`` with ``lock_path`` ``None`` when no
@@ -1233,9 +1234,7 @@ async def _validate_runtime_system_dependencies(
     """Refuse when a runtime install needs system libraries."""
     from erp_core.modules.runtime import validate_runtime_install
 
-    for target, debian, system_libraries in _modules_needing_system_install(
-        ordered, manifests
-    ):
+    for target, debian, system_libraries in _modules_needing_system_install(ordered, manifests):
         try:
             validate_runtime_install(
                 module=target, debian=debian, system_libraries=system_libraries
@@ -1328,9 +1327,7 @@ def _refuse_missing_system_libraries(
     and shared libraries refuse the preview."""
     from erp_core.modules.runtime import validate_runtime_install
 
-    for target, debian, system_libraries in _modules_needing_system_install(
-        ordered, manifests
-    ):
+    for target, debian, system_libraries in _modules_needing_system_install(ordered, manifests):
         try:
             validate_runtime_install(
                 module=target, debian=debian, system_libraries=system_libraries
