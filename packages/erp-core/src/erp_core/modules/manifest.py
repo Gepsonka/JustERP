@@ -34,6 +34,7 @@ from erp_core.modules.errors import ManifestError
 
 __all__ = [
     "AvailableWhen",
+    "AvailableWhenKind",
     "FeatureFallback",
     "FeatureUse",
     "ModuleManifest",

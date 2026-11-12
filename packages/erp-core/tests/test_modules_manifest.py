@@ -340,7 +340,7 @@ def test_bad_available_when_fails(tmp_path: Path) -> None:
 
 
 def test_system_dependencies_and_new_available_when_kinds(tmp_path: Path) -> None:
-    """Issue #253: debian packages plus python_import/system_library checks load."""
+    """Debian packages plus python_import/system_library checks load."""
     path = write_manifest(
         tmp_path,
         "printing",

@@ -1813,7 +1813,9 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
         for dep in locked_deps.get(name, []):
             assert dep in pinned, f"transitive dep {dep!r} of {name!r} is not pinned"
     if shutil.which("uv") is None:
-        pytest.skip("uv is not on PATH here")
+        pytest.skip("uv is not on PATH here: the dry-run proof needs the uv binary")
+    if os.environ.get("UV_OFFLINE"):
+        pytest.skip("UV_OFFLINE=1 is set: skipping the network resolution step")
     proc = subprocess.run(
         [
             "uv",
