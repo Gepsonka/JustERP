@@ -80,7 +80,7 @@ signed-in tenant member; writes need the Tenant Admin role.
 | -------- | -------------------------------------------------- | ---------------------------------------------------- |
 | `GET`    | `/api/v1/meta/theme`                               | Compiled CSS plus override JSON; `ETag`, `304`       |
 | `PUT`    | `/api/v1/meta/theme`                               | Validate (all issues at once) and upsert; `ETag`     |
-| `DELETE` | `/api/v1/meta/theme`                               | Reset to the built-in default (`204`; `404` empty)   |
+| `DELETE` | `/api/v1/meta/theme`                               | Reset to the built-in default (idempotent `204`)     |
 | `GET`    | `/api/v1/meta/theme/companies/{company_id}`        | Effective theme: company layer over tenant           |
 | `PUT`    | `/api/v1/meta/theme/companies/{company_id}`        | Validate merged, upsert layer (empty clears); `ETag` |
 | `DELETE` | `/api/v1/meta/theme/companies/{company_id}`        | Drop the layer; inherit tenant (`204`; `404` empty)  |

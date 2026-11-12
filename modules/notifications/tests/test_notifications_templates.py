@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import smtplib
+import uuid
 
 import pytest
 from erp_notifications import defaults, templates
@@ -152,3 +153,41 @@ def test_smtp_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert settings.port == 2525
     assert settings.use_starttls is True
     assert os.environ["JUSTERP_SMTP_HOST"] == "relay.test.example"
+
+
+class _BrokenConnection:
+    """Raises like a dead Postgres connection (aborted transaction)."""
+
+    async def fetchrow(self, *_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("connection lost")
+
+    async def fetch(self, *_args: object, **_kwargs: object) -> list[object]:
+        raise RuntimeError("connection lost")
+
+
+async def test_theme_for_email_propagates_infrastructure_errors() -> None:
+    """A broken connection must surface, not degrade to a fake theme.
+
+    After a Postgres error the caller's transaction is already aborted, so
+    swallowing it would hide the failure and let the caller commit a
+    half-broken send.
+    """
+    from erp_notifications.service import _theme_for_email
+
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await _theme_for_email(_BrokenConnection(), uuid.uuid4())
+
+
+async def test_theme_for_email_degrades_only_on_invalid_stored_theme() -> None:
+    """A corrupt *stored* layer degrades to the built-in tokens (logged)."""
+
+    class _CorruptTheme:
+        async def fetchrow(self, *_args: object, **_kwargs: object) -> dict[str, object]:
+            return {"payload": "{not json"}
+
+    from erp_notifications.service import _theme_for_email
+
+    theme = await _theme_for_email(_CorruptTheme(), uuid.uuid4())
+    assert theme["id"] == "justerp"
+    # The built-in brand colors, not a crash and not a bogus fallback.
+    assert theme["colors"]["primary"] == "#0b6168"

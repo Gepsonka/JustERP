@@ -6802,17 +6802,14 @@
     },
     "/api/v1/meta/theme": {
       "delete": {
-        "description": "Remove the theme row; the tenant falls back to the built-in theme.",
+        "description": "Remove the theme row; the tenant falls back to the built-in theme.\n\nIdempotent: deleting a tenant with no stored override is a 204, not a\n404 — \"make sure no override applies\" is the intent, and it already\nholds.",
         "operationId": "delete_theme_api_v1_meta_theme_delete",
         "responses": {
           "204": {
-            "description": "Successful Response"
+            "description": "The built-in theme applies (idempotent)."
           },
           "403": {
             "description": "Missing the Tenant Admin role."
-          },
-          "404": {
-            "description": "No tenant theme is set."
           }
         },
         "security": [

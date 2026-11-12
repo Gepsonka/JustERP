@@ -11,11 +11,12 @@ company's users, and removing it falls back to the tenant file.
 
 Files live in ``core.tenant_asset`` (tenant-scoped RLS, audited like
 theme rows), not in the document attachment flow: brand assets belong
-to the tenant or company, not to a document. Only raster images
-(PNG/JPEG/WebP, sniffed from magic bytes, never trusted from the
-client) and structurally safe SVG (no scripts, handlers, or
-``javascript:`` URLs) are accepted, and both are size-capped so one
-upload cannot bloat the table or the audit row.
+to the tenant or company, not to a document. Only raster images are
+accepted (PNG, JPEG, WebP and ICO, sniffed from magic bytes, never
+trusted from the client); SVG is refused with a clear message, because
+even a sanitized allowlist cannot prove a borrowed SVG carries no
+script or external reference. Uploads are size- and dimension-capped
+so one upload cannot bloat the table or the audit row.
 """
 
 from __future__ import annotations
@@ -205,21 +206,24 @@ def _webp_dimensions(data: bytes) -> tuple[int, int]:
         raise ValueError("not a WebP")
     chunk = data[12:16]
     if chunk == b"VP8 ":
-        if len(data) < 27:
-            raise ValueError("truncated")
-        width = struct.unpack("<H", data[23:25])[0] & 0x3FFF
-        height = struct.unpack("<H", data[25:27])[0] & 0x3FFF
+        # Payload: 3-byte frame tag, 3-byte start code, then width/height.
+        if len(data) < 30 or data[23:26] != b"\x9d\x01\x2a":
+            raise ValueError("truncated VP8 header")
+        width = struct.unpack("<H", data[26:28])[0] & 0x3FFF
+        height = struct.unpack("<H", data[28:30])[0] & 0x3FFF
         return width, height
     if chunk == b"VP8L":
-        if len(data) < 21 or data[20] != 0x2F:
-            raise ValueError("truncated")
+        # Payload: 0x2F signature, then 14-bit width-1 / height-1.
+        if len(data) < 25 or data[20] != 0x2F:
+            raise ValueError("truncated VP8L header")
         packed = struct.unpack("<I", data[21:25])[0]
         return (packed & 0x3FFF) + 1, ((packed >> 14) & 0x3FFF) + 1
     if chunk == b"VP8X":
-        if len(data) < 27:
-            raise ValueError("truncated")
-        width = int.from_bytes(data[21:24], "little") + 1
-        height = int.from_bytes(data[24:27], "little") + 1
+        # Payload: flags(1) + reserved(3) + canvas width-1 / height-1 (3 each).
+        if len(data) < 30:
+            raise ValueError("truncated VP8X header")
+        width = int.from_bytes(data[24:27], "little") + 1
+        height = int.from_bytes(data[27:30], "little") + 1
         return width, height
     raise ValueError("unsupported chunk")
 

@@ -254,6 +254,35 @@ describe("useTenantTheme", () => {
     expect(calls).toBe(1);
   });
 
+  it("paints the tenant cache as interim while a company theme loads", async () => {
+    // Company scope with no company cache: the tenant cache is the
+    // closest correct preview (a company layer extends the tenant
+    // theme), so the built-in theme never flashes for one request.
+    writeCachedTheme(TENANT, { css: ":root::tenant-interim{}", etag: '"t"', brand: "acme" });
+    server.use(
+      http.get("/api/v1/meta/theme/companies/:id", async () => {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        return HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: null,
+          company_layer: null,
+          company_id: "company-1",
+          css: ":root-company-late{}",
+          etag: '"c"',
+        });
+      }),
+    );
+    signIn();
+
+    renderHook(() => useTenantTheme("company-1"));
+
+    // Synchronous paint: the tenant cache, not the built-in theme.
+    expect(styleElement()?.textContent).toBe(":root::tenant-interim{}");
+    expect(document.documentElement.dataset.brand).toBe("acme");
+    await waitFor(() => expect(styleElement()?.textContent).toBe(":root-company-late{}"));
+  });
+
   it("falls back to the tenant theme when the company is gone", async () => {
     server.use(
       http.get("/api/v1/meta/theme/companies/:id", () => new HttpResponse(null, { status: 404 })),

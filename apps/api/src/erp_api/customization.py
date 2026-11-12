@@ -35,6 +35,7 @@ from fastapi import Depends, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
+from erp_api.companies import created_by
 from erp_api.models import STANDARD_COLUMNS
 from erp_api.ratelimit import require_rate_limit
 
@@ -284,10 +285,8 @@ async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext
 
 
 def _created_by(ctx: CurrentContext) -> UUID | None:
-    try:
-        return UUID(ctx.user_id)
-    except ValueError:
-        return None
+    """Audit actor for customization writes (shared kernel helper)."""
+    return created_by(ctx)
 
 
 @router.get(

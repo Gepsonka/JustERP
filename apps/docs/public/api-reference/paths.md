@@ -1207,9 +1207,8 @@ Tags: `theme`
 
 | Status | Description |
 | --- | --- |
-| `204` | Successful Response |
+| `204` | The built-in theme applies (idempotent). |
 | `403` | Missing the Tenant Admin role. |
-| `404` | No tenant theme is set. |
 
 ## `/api/v1/meta/theme/companies/{company_id}`
 

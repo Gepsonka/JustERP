@@ -145,8 +145,13 @@ export function useTenantTheme(companyId?: string | null): void {
     writeLastTenant(tenantId);
     writeLastCompany(tenantId, company);
     const cached = readCachedTheme(tenantId, company);
-    if (cached !== null) {
-      applyTenantTheme(cached.css, cached.brand);
+    // Interim paint while the scope's own fetch resolves: the company
+    // cache, else the tenant cache (the company layer always extends the
+    // tenant theme, so the tenant CSS is the closest correct preview and
+    // avoids flashing the built-in theme for one request).
+    const interim = cached ?? (company === null ? null : readCachedTheme(tenantId, null));
+    if (interim !== null) {
+      applyTenantTheme(interim.css, interim.brand);
     } else {
       applyTenantTheme("", null);
     }

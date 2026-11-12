@@ -235,10 +235,16 @@ export function AppShell(): JSX.Element {
   // mock simply carries no default company.
   const tenantsQuery = useTenantMemberships();
   // Unknown memberships (still loading) stay `undefined` so the theme
-  // loader waits instead of flashing the tenant theme first; a known
-  // membership without a company resolves to the tenant theme.
+  // loader waits instead of flashing the tenant theme first; a failed
+  // memberships request resolves to the tenant theme (never silence the
+  // theme for the rest of the page life); a known membership without a
+  // company also resolves to the tenant theme.
   const membership = tenantsQuery.data?.find((member) => member.current);
-  const companyId = membership === undefined ? undefined : (membership.default_company_id ?? null);
+  const companyId = tenantsQuery.isError
+    ? null
+    : membership === undefined
+      ? undefined
+      : (membership.default_company_id ?? null);
   useTenantTheme(companyId);
   // Brand assets (issue 109): the company logo replaces the tenant
   // initials in the rail header, the favicon follows the same layering.

@@ -30,10 +30,13 @@ interface ThemeScopeState {
  * Tenant/company scope for the theme editor (issue 109, §8).
  *
  * The tenant theme applies to every company; a company layer overrides
- * it for that company's users only. Switching scope never unmounts the
- * editor controls, so keyboard focus stays put; unsaved edits are kept
- * until the admin confirms discarding them. The company list caps at
- * 100 entries (the editor says so when truncated).
+ * it for that company's users only. Committing a switch changes the
+ * scope key, and the editor keeps rendering (the previous document is
+ * placeholder data while the new one loads), so the scope control never
+ * unmounts; the page restores focus to `scopeSelectRef` once the new
+ * document lands. Unsaved edits are kept until the admin confirms
+ * discarding them. The company list caps at 100 entries (the editor
+ * says so when truncated).
  */
 export function useThemeScope(
   isAdmin: boolean,

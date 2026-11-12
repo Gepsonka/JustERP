@@ -250,22 +250,24 @@ async def write_theme(
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Reset the tenant's theme to the built-in default",
     responses={
+        204: {"description": "The built-in theme applies (idempotent)."},
         403: {"description": "Missing the Tenant Admin role."},
-        404: {"description": "No tenant theme is set."},
     },
 )
 async def delete_theme(ctx: CurrentContext, tx: TransactionContext) -> None:
-    """Remove the theme row; the tenant falls back to the built-in theme."""
+    """Remove the theme row; the tenant falls back to the built-in theme.
+
+    Idempotent: deleting a tenant with no stored override is a 204, not a
+    404 — "make sure no override applies" is the intent, and it already
+    holds.
+    """
     require_admin(ctx, action="Theme writes")
-    deleted = await tx.connection.execute(
+    await tx.connection.execute(
         "delete from meta.customization where tenant_id = $1::uuid and target = $2 and kind = $3",
         ctx.tenant_id,
         _TARGET,
         _KIND,
     )
-    # asyncpg DELETE returns e.g. "DELETE 1".
-    if deleted.split()[-1] == "0":
-        raise errors.NotFound("No tenant theme is set")
     return None
 
 

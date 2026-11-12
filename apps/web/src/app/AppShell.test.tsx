@@ -1,5 +1,5 @@
 import { http, HttpResponse } from "msw";
-import { fireEvent, screen, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Session as SupabaseSession, User as SupabaseUser } from "@supabase/supabase-js";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -94,6 +94,37 @@ describe("AppShell", () => {
     expect(screen.getByRole("link", { name: "Customers" }).querySelector("svg")).not.toBeNull();
     expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
     expect(screen.getByRole("button", { name: /sign out/i })).toBeVisible();
+  });
+
+  it("still applies the tenant theme when the memberships request fails", async () => {
+    // A failed /session/tenants must not silence theming for the whole
+    // page life: it resolves to the tenant scope instead of "unknown".
+    useShellBackend();
+    window.localStorage.clear();
+    document.getElementById("justerp-tenant-theme")?.remove();
+    server.use(
+      http.get("/api/v1/session/tenants", () => new HttpResponse(null, { status: 500 })),
+      http.get("/api/v1/meta/theme/mode", () => HttpResponse.json({ mode: "system" })),
+      http.get("/api/v1/meta/theme", () =>
+        HttpResponse.json({
+          id: "acme",
+          name: "Acme",
+          override: { extends: "justerp" },
+          css: ":root { --tenant-fallback: 1; }",
+          etag: '"shell-v1"',
+        }),
+      ),
+      http.get("/api/v1/meta/branding", () => HttpResponse.json({ logo: null, favicon: null })),
+    );
+    renderShell("/app/test.Customer");
+
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+    await waitFor(() =>
+      expect(document.getElementById("justerp-tenant-theme")?.textContent).toContain(
+        "--tenant-fallback",
+      ),
+    );
+    expect(document.documentElement.dataset.brand).toBe("acme");
   });
 
   it("opens the command palette with Cmd+K", async () => {

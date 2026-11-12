@@ -325,8 +325,9 @@ async def test_delete_theme_resets_to_default(seed: dict[str, Any]) -> None:
     assert deleted.status_code == 204
     get = await _request(app, "GET", "/api/v1/meta/theme")
     assert get.json()["override"] is None
+    # Idempotent: deleting when nothing is stored still answers 204.
     missing = await _request(app, "DELETE", "/api/v1/meta/theme")
-    assert missing.status_code == 404
+    assert missing.status_code == 204
 
 
 async def test_delete_theme_requires_admin(seed: dict[str, Any]) -> None:

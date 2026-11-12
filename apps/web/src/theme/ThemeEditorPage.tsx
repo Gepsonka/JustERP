@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, JSX } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
 import {
   Badge,
@@ -206,15 +206,17 @@ function ThemePreview({ brand }: { brand: string }): JSX.Element {
 /**
  * Tenant theme editor (issue 109, section 17.6): brand color pickers,
  * corner-radius and elevation presets, live preview in both modes,
- * contrast warnings with one-click fixes, import/export, and save/reset
- * with one-click fixes, per-token reset, import/export. Save stays
- * disabled while any grammar or contrast rule fails — the server
- * re-validates with the same rules before persisting.
+ * contrast warnings with one-click fixes, per-token reset, and
+ * import/export. Save stays disabled while any grammar or contrast rule
+ * fails — the server re-validates with the same rules before persisting.
  *
  * Scope (issue 109, §8): the tenant theme applies to every company; a
  * company layer overrides it for that company's users only. The preview
  * merges the draft over the tenant theme, and the server validates the
- * same merged result, so both agree on what the company will see.
+ * same merged result, so both agree on what the company will see. A
+ * scope switch keeps the editor mounted (the previous document stays as
+ * placeholder data while the new one loads) and returns focus to the
+ * scope control.
  */
 export function ThemeEditorPage(): JSX.Element {
   const { t } = useI18n();
@@ -222,6 +224,7 @@ export function ThemeEditorPage(): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const queryClient = useQueryClient();
   const importRef = useRef<HTMLInputElement>(null);
+  const switchingRef = useRef(false);
   const [draft, setDraft] = useState<ThemeOverride | null>(null);
   const [serverIssues, setServerIssues] = useState<ThemeIssue[]>([]);
   const [importError, setImportError] = useState<string | null>(null);
@@ -234,8 +237,10 @@ export function ThemeEditorPage(): JSX.Element {
       : false;
 
   const scope = useThemeScope(isAdmin, isDirty, () => {
-    // Commit a scope change: keep the controls mounted (focus stays
-    // put) and reseed the draft when the new scope's theme arrives.
+    // Commit a scope change: the editor stays mounted (the theme query
+    // keeps the previous draft as placeholder data) and the draft is
+    // reseeded when the new scope's theme arrives.
+    switchingRef.current = true;
     setScopeSwitching(true);
     setServerIssues([]);
     setImportError(null);
@@ -245,6 +250,10 @@ export function ThemeEditorPage(): JSX.Element {
   const themeQuery = useQuery({
     queryKey: themeKeys.editor(scopeKey),
     queryFn: () => (companyId === null ? getApi().getTheme() : getApi().getCompanyTheme(companyId)),
+    // A scope switch must not unmount the editor (that threw keyboard
+    // focus to <body>): keep the previous document as placeholder data
+    // while the new scope loads, and mark the area busy until it lands.
+    placeholderData: keepPreviousData,
     retry: false,
   });
   // Tenant layer the company preview merges over (tenant scope edits it
@@ -270,6 +279,10 @@ export function ThemeEditorPage(): JSX.Element {
   useEffect(() => {
     const theme = themeQuery.data?.data;
     if (theme === undefined) return;
+    // Placeholder data belongs to the previous scope: never seed the
+    // draft from it (it would overwrite the user's current draft before
+    // the new scope's document arrives).
+    if (themeQuery.isPlaceholderData) return;
     const stored =
       companyId !== null && theme.company_layer == null
         ? // No company layer yet: seed the identity-free layer so the
@@ -279,7 +292,13 @@ export function ThemeEditorPage(): JSX.Element {
     lastLoadedRef.current = draftFingerprint(stored);
     setDraft(stored);
     setScopeSwitching(false);
-  }, [themeQuery.data, companyId]);
+    if (switchingRef.current) {
+      // A scope switch completed: the control never unmounted, so put
+      // keyboard focus back on it (deferred past the inert release).
+      switchingRef.current = false;
+      window.setTimeout(() => scope.scopeSelectRef.current?.focus(), 0);
+    }
+  }, [themeQuery.data, themeQuery.isPlaceholderData, companyId, scope.scopeSelectRef]);
 
   const live = useMemo(() => {
     if (draft === null) return null;
@@ -384,7 +403,7 @@ export function ThemeEditorPage(): JSX.Element {
     );
   }
 
-  if (themeQuery.isPending || draft === null || live === null) {
+  if (draft === null || live === null) {
     return (
       <div className="p-6">
         <h1 className="text-xl font-semibold">{t("theme.title")}</h1>

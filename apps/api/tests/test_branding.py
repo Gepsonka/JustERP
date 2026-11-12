@@ -11,6 +11,7 @@ the audit rows.
 from __future__ import annotations
 
 import os
+import struct
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -49,7 +50,7 @@ _JPEG = (
     b"\x00\xd2\xcf \xff\xd9"
 )
 
-_WEBP = b"RIFF\x13\x00\x00\x00WEBPVP8 \x07\x00\x00\x00\x9d\x01*\x01\x00\x01\x00"
+_WEBP = b"RIFF\x1a\x00\x00\x00WEBPVP8 \x0e\x00\x00\x00\x00\x00\x00\x9d\x01*\x01\x00\x01\x00"
 
 _ICO = (
     b"\x00\x00\x01\x00\x01\x00\x01\x01\x00\x00\x01\x00 \x00d\x00"
@@ -446,3 +447,78 @@ async def test_branding_write_is_audited(seed: dict[str, Any]) -> None:
     assert len(diff["sha256"]) == 64
     # The redacted row stays small no matter the upload size.
     assert len(_json.dumps(diff)) < 4096
+
+
+def _webp_vp8l(width: int, height: int) -> bytes:
+    """Minimal VP8L header carrying the given canvas size."""
+    packed = ((width - 1) & 0x3FFF) | (((height - 1) & 0x3FFF) << 14)
+    body = b"\x2f" + struct.pack("<I", packed) + b"\x00" * 8
+    chunk = b"VP8L" + struct.pack("<I", len(body)) + body
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def _webp_vp8x(width: int, height: int) -> bytes:
+    """Minimal VP8X header carrying the given canvas size."""
+    body = (
+        b"\x00"  # flags
+        b"\x00\x00\x00"  # reserved
+        + (width - 1).to_bytes(3, "little")
+        + (height - 1).to_bytes(3, "little")
+    )
+    chunk = b"VP8X" + struct.pack("<I", len(body)) + body
+    return b"RIFF" + struct.pack("<I", 4 + len(chunk)) + b"WEBP" + chunk
+
+
+def _jpeg_with_size(width: int, height: int) -> bytes:
+    """JPEG whose SOF0 marker claims the given dimensions."""
+    sof = b"\xff\xc0\x00\x0b\x08" + struct.pack(">HH", height, width) + b"\x01\x01\x11\x00"
+    return (
+        b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00" + sof + b"\xff\xd9"
+    )
+
+
+async def test_branding_rejects_oversized_raster_headers(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    for data, name in [
+        # WebP lossless / extended headers whose decoded canvas exceeds the cap.
+        (_webp_vp8l(4096, 1), "big-vp8l.webp"),
+        (_webp_vp8x(1, 4096), "big-vp8x.webp"),
+        # 25 MP JPEG: within byte caps, over the pixel cap.
+        (_jpeg_with_size(5000, 5000), "big.jpg"),
+    ]:
+        response = await _request(
+            app, "PUT", "/api/v1/meta/branding/logo", files={"file": (name, data)}
+        )
+        assert response.status_code == 400, name
+        assert response.json()["errors"][0]["field"] == "file"
+    # A small VP8L/VP8X still passes (the header parser accepts both).
+    for data, name in [
+        (_webp_vp8l(64, 64), "small-vp8l.webp"),
+        (_webp_vp8x(64, 64), "small-vp8x.webp"),
+    ]:
+        response = await _request(
+            app, "PUT", "/api/v1/meta/branding/logo", files={"file": (name, data)}
+        )
+        assert response.status_code == 200, name
+        assert response.json()["media_type"] == "image/webp"
+
+
+async def test_branding_magic_bytes_beat_the_filename(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"])
+    # A lying extension never smuggles another format in: GIF bytes named
+    # .png are refused, SVG named .png is refused.
+    for data, name in [(_GIF, "logo.png"), (_SVG, "logo.png")]:
+        denied = await _request(
+            app, "PUT", "/api/v1/meta/branding/logo", files={"file": (name, data)}
+        )
+        assert denied.status_code == 400, name
+    # And a real PNG is stored as PNG whatever the filename or client MIME says.
+    for name, mime in [("logo.txt", "text/plain"), ("logo.svg", "image/svg+xml")]:
+        ok = await _request(
+            app,
+            "PUT",
+            "/api/v1/meta/branding/logo",
+            files={"file": (name, _PNG, mime)},
+        )
+        assert ok.status_code == 200, name
+        assert ok.json()["media_type"] == "image/png"

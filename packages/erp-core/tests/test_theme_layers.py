@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from erp_core.metadata.theme import (
     COMPANY_THEME_PREFIX,
     THEME_TARGET,
@@ -198,3 +199,26 @@ async def test_fetch_brand_asset_prefers_company() -> None:
         )
         is None
     )
+
+
+class _BrokenConnection:
+    """Raises like an aborted Postgres transaction."""
+
+    async def fetchrow(self, *_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("connection lost")
+
+
+async def test_fetch_theme_layers_propagates_infrastructure_errors() -> None:
+    """Storage failures must surface, not read as "no theme".
+
+    Swallowing them would let a caller (print render, notification send)
+    believe the tenant has no brand while the transaction is already
+    aborted.
+    """
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await fetch_theme_layers(_BrokenConnection(), tenant_id="t")
+
+
+async def test_fetch_brand_asset_propagates_infrastructure_errors() -> None:
+    with pytest.raises(RuntimeError, match="connection lost"):
+        await fetch_brand_asset(_BrokenConnection(), tenant_id="t", kind="logo")

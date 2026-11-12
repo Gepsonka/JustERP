@@ -835,8 +835,9 @@ export function createApiClient(opts: ApiClientOptions) {
 
     /**
      * Upload a brand file (Tenant Admin only). `kind` is `logo` or
-     * `favicon`; the server sniffs the bytes (PNG/JPEG/WebP/SVG) and
-     * size-caps them, so a wrong client MIME never stores a bad file.
+     * `favicon`; the server sniffs the bytes (PNG/JPEG/WebP/ICO, raster
+     * only — SVG is refused) and size/dimension-caps them, so a wrong
+     * client MIME or a lying filename never stores a bad file.
      */
     putBrandAsset: (kind: "logo" | "favicon", file: File): Promise<BrandAsset> => {
       const form = new FormData();

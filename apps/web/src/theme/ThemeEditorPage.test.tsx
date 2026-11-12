@@ -1,6 +1,6 @@
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "@testing-library/react";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -392,8 +392,11 @@ describe("ThemeEditorPage", () => {
       companies: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
     });
     server.use(
-      http.get("/api/v1/meta/theme/companies/:id", () =>
-        HttpResponse.json({
+      // Slow enough to observe the loading window: the editor must stay
+      // mounted (focus on the scope control) while the new key loads.
+      http.get("/api/v1/meta/theme/companies/:id", async () => {
+        await delay(60);
+        return HttpResponse.json({
           id: "acme",
           name: "Acme",
           override: { extends: "justerp", colors: { primary: "#1d4f91" } },
@@ -401,8 +404,8 @@ describe("ThemeEditorPage", () => {
           company_id: "company-1",
           css: ":root-company{}",
           etag: '"company-v1"',
-        }),
-      ),
+        });
+      }),
     );
     const user = userEvent.setup();
     renderEditor();
@@ -411,7 +414,18 @@ describe("ThemeEditorPage", () => {
     // Clean switch needs no confirmation.
     await user.click(await screen.findByRole("combobox", { name: "Scope" }));
     await user.click(await screen.findByRole("option", { name: "Berlin" }));
+    // While the new scope loads the editor (and its scope control) stays
+    // mounted: no early return to the page-level loading branch.
+    expect(screen.getByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Scope" })).toBeInTheDocument();
     expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
+    // Wait for the document to land (the loading status clears) before
+    // editing: while it loads the grid is inert in a real browser.
+    await waitFor(() =>
+      expect(screen.queryByText(/Loading the tenant theme/)).not.toBeInTheDocument(),
+    );
+    // Focus returns to the scope control once the document lands.
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
 
     // Dirty the layer, then try to switch back: the editor asks first
@@ -441,5 +455,7 @@ describe("ThemeEditorPage", () => {
     await waitFor(() =>
       expect(screen.queryByText(/Editing the Berlin layer/)).not.toBeInTheDocument(),
     );
+    expect(await screen.findByRole("region", { name: "light mode preview" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus());
   });
 });
