@@ -1193,7 +1193,7 @@ Request body: `object`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
-| `400` | Invalid tokens or a failing contrast pair (all listed). |
+| `400` | Invalid tokens, a failing pair, or a broken company layer (listed). |
 | `403` | Missing the Tenant Admin role. |
 | `422` | Validation Error |
 
@@ -2256,8 +2256,9 @@ Request body: `UpdateProfileIn`
 | Status | Description |
 | --- | --- |
 | `200` | The updated profile. |
-| `400` | Invalid language, time zone or company. |
+| `400` | Invalid language or time zone. |
 | `401` | Missing or invalid token. |
+| `404` | Unknown default company. |
 | `422` | Validation Error |
 
 ## `/api/v1/profile/sign-out-everywhere`
