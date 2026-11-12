@@ -229,7 +229,7 @@ def _repo_module_facts(repo_root: Path) -> dict[str, dict[str, object]]:
 
 
 def _module_trace_patterns(
-    name: str, facts: dict[str, object]
+    name: str, facts: dict[str, object], owned: set[str] | None = None
 ) -> list[tuple[str, re.Pattern[str]]]:
     """``(dimension, pattern)`` pairs proving ``name`` leaks (issue #221).
 
@@ -260,16 +260,24 @@ def _module_trace_patterns(
         patterns.append(("frontend package", re.compile(re.escape(frontend_package) + r"(?![\w])")))
     python_package = facts.get("python_package")
     if isinstance(python_package, str) and python_package:
-        patterns.append(
-            ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
-        )
+        # A backend package shared with a selected module is not a leak
+        # trace (``owned`` holds the selected set's names: see
+        # ``_check_generic_traces``).
+        if owned is None or python_package not in owned:
+            patterns.append(
+                ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
+            )
     python_deps = facts.get("python_deps")
     if isinstance(python_deps, list):
         for dep in sorted({str(item) for item in python_deps if isinstance(item, str)}):
+            if owned is not None and dep in owned:
+                continue
             patterns.append(("python dependency", re.compile(rf"(?i)\b{re.escape(dep)}\b")))
     debian = facts.get("debian")
     if isinstance(debian, list):
         for package in sorted({str(item) for item in debian if isinstance(item, str)}):
+            if owned is not None and package in owned:
+                continue
             patterns.append(("system package", re.compile(re.escape(package) + r"(?![\w.+-])")))
     entities = facts.get("entities")
     if isinstance(entities, list):
@@ -576,13 +584,29 @@ def _check_generic_traces(
     facts = _repo_module_facts(repo_root)
     if distribution == "minimal":
         suspects = sorted(facts)
+        allowed: set[str] = set()
         where = "in a minimal build"
     else:
         allowed = allowed_modules(distribution, repo_root)
         suspects = sorted(set(facts) - allowed)
         where = f"(not in distribution '{distribution}')"
+    # Dependency and package names owned by the selected modules are not
+    # leak traces: two modules may legitimately share a library (for
+    # example `openpyxl`, used by both import_export and reporting), so
+    # suspect patterns skip names the allowed set already owns. Module
+    # identity dimensions (name, dir, routes, entities, UI) stay strict.
+    owned: set[str] = set()
+    for mod in allowed:
+        entry = facts.get(mod, {})
+        for key in ("python_deps", "debian"):
+            value = entry.get(key)
+            if isinstance(value, list):
+                owned.update(str(item) for item in value if isinstance(item, str))
+        package = entry.get("python_package")
+        if isinstance(package, str) and package:
+            owned.add(package)
     for name in suspects:
-        for dimension, pattern in _module_trace_patterns(name, facts[name]):
+        for dimension, pattern in _module_trace_patterns(name, facts[name], owned):
             for label, text in scanned:
                 if not text:
                     continue

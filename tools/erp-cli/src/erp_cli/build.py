@@ -1551,7 +1551,7 @@ def render_backend_dockerfile(
             f"--require-hashes -r {third_req}\n"
         )
     requirements_block = ""
-    if render_backend_requirements(order, fetched, staging_prefix) is not None:
+    if render_backend_requirements(order, fetched) is not None:
         req = _ctx_path(out_prefix, "backend-requirements.txt")
         requirements_block = (
             f"COPY {req} ./{req}\n"
@@ -2091,7 +2091,7 @@ def run_build(
         "compose": render_compose(merged, order, fetched, out_prefix, build_context),
         "helm_values": render_helm_values(merged, order, fetched, lock),
     }
-    requirements = render_backend_requirements(order, fetched, staging_prefix)
+    requirements = render_backend_requirements(order, fetched)
     if requirements is not None:
         written["backend_requirements"] = out / "backend-requirements.txt"
         contents["backend_requirements"] = requirements

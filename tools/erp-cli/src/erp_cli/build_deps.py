@@ -252,9 +252,7 @@ def render_backend_thirdparty_requirements(
 
 
 def render_backend_requirements(
-    order: list[str],
-    fetched: Mapping[str, FetchedModuleLike],
-    staging_prefix: str,
+    order: list[str], fetched: Mapping[str, FetchedModuleLike]
 ) -> str | None:
     """Module backends installed from source paths (builtins, path/git kinds).
 

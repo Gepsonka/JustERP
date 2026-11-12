@@ -343,6 +343,46 @@ def test_generic_loop_catches_forbidden_module_in_standard(tmp_path: Path) -> No
     assert any("other" in failure for failure in failures)
 
 
+def test_shared_library_between_selected_and_unselected(tmp_path: Path) -> None:
+    """A library shared with a selected module is not an unselected module's trace."""
+    root = _fake_repo(tmp_path)
+    for name, deps in (("fakeprobe", ["sharedlib", "probelib"]), ("other", ["sharedlib", "otherlib"])):
+        module_dir = root / "modules" / name
+        module_dir.mkdir(parents=True, exist_ok=True)
+        if name == "fakeprobe":
+            (module_dir / "module.yaml").write_text(FAKE_MANIFEST, encoding="utf-8")
+        else:
+            (module_dir / "module.yaml").write_text(
+                "name: other\nversion: 0.1.0\n", encoding="utf-8"
+            )
+        (module_dir / "pyproject.toml").write_text(
+            '[project]\nname = "example-module-' + name + '"\nversion = "0.1.0"\n'
+            "dependencies = [" + ", ".join(f'"{dep}>=1"' for dep in deps) + "]\n",
+            encoding="utf-8",
+        )
+    build = _full_build(tmp_path)
+    snapshot = root / "apps" / "api" / "openapi" / "modules" / "fakeprobe.json"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text("{}", encoding="utf-8")
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "probelib==1.0\n    --hash=sha256:aaa\n"
+        "sharedlib==2.0\n    --hash=sha256:bbb\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert not [f for f in failures if "other" in f and "sharedlib" in f], failures
+    assert failures == [], failures
+    # The unselected module's *unique* library is still caught.
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "otherlib==3.0\n    --hash=sha256:ccc\n"
+        "probelib==1.0\n    --hash=sha256:aaa\n"
+        "sharedlib==2.0\n    --hash=sha256:bbb\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert any("other" in f and "otherlib" in f for f in failures), failures
+
+
 def test_standard_presence_requires_full_module(tmp_path: Path) -> None:
     """A listed module must be fully present: COPY, UI, requirements, snapshot."""
     root = _fake_repo(tmp_path)
