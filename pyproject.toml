@@ -65,7 +65,7 @@ ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema vali
 
 [[tool.mypy.overrides]]
 module = "weasyprint.*"
-ignore_missing_imports = true  # weasyprint ships no stubs/py.typed and is an optional module dep (issue #253); the import is lazy with a clear PdfUnavailableError
+ignore_missing_imports = true  # weasyprint ships no stubs/py.typed and is an optional module dep; the import is lazy with a clear PdfUnavailableError
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

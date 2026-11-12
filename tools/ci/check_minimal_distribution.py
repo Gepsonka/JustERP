@@ -37,9 +37,13 @@ it registers routers), and nothing else may appear.
 Booting the stack stays a documented local check; this script is the
 offline CI gate.
 
-Manifest parsing uses PyYAML (plus stdlib tomllib for pyprojects): the CI
-jobs run this script with `uv run python` after `uv sync`, and contributors
-should do the same locally.
+Manifest parsing uses PyYAML (plus stdlib tomllib for pyprojects), so this
+script MUST run inside the project environment: `uv run python
+tools/ci/check_minimal_distribution.py ...` after `uv sync`. A system
+`python3` has no PyYAML and fails at import.
+
+Exit codes: `0` clean, `1` a failure (each printed as `FAIL: ...`), and
+`SystemExit` with a message when a named distribution chain is broken.
 """
 
 from __future__ import annotations

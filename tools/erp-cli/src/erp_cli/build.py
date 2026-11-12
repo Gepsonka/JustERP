@@ -1769,8 +1769,9 @@ def render_compose(
 # `docker compose run --rm migrate` (never against a shared database).
 # Runtime module installs (Python requirements only — system libraries need
 # a rebuild) land in the shared `module-store` volume both `api` and the
-# `worker` mount (`$JUSTERP_MODULE_STORE`, default /data/module-store):
-# without the shared volume the worker never sees what the API installed.
+# `worker` mount. The path is FIXED at /data/module-store (the image creates
+# and owns it): do not override `JUSTERP_MODULE_STORE` here, or the two
+# containers would write to different, non-persistent directories.
 name: {dist.name}
 services:
   api:
@@ -1782,7 +1783,7 @@ services:
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
-      JUSTERP_MODULE_STORE: ${{JUSTERP_MODULE_STORE:-{store_default}}}
+      JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
     depends_on:
@@ -1795,7 +1796,7 @@ services:
       ERP_ROLE: worker
       WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
-      JUSTERP_MODULE_STORE: ${{JUSTERP_MODULE_STORE:-{store_default}}}
+      JUSTERP_MODULE_STORE: {store_default}
     depends_on:
       - api
     volumes:

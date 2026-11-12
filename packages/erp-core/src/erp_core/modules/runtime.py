@@ -57,9 +57,9 @@ __all__ = [
 
 logger = logging.getLogger(__name__)
 
-#: Workspace distribution prefixes provided by the platform image. Used
-#: only when no workspace root is determinable (scratch dirs in tests);
-#: otherwise the exact workspace member set wins. ``erp-*`` are platform
+#: Distribution prefixes the platform image always provides, applied on top
+#: of the exact workspace member set (which is empty when no workspace root
+#: is determinable, e.g. scratch dirs in tests). ``erp-*`` are platform
 #: packages, ``justerp-module-*`` are fellow modules (wired via ``depends``,
 #: never via pip), and ``justerp`` is the workspace root itself.
 _PLATFORM_PREFIXES = ("erp-", "justerp-module-")
@@ -487,9 +487,6 @@ def _run_uv_install(
     no_index: bool,
 ) -> None:
     """Run ``uv pip install --target`` with pinned hashes and a scrubbed env."""
-    import contextlib
-    import tempfile
-
     # delete=False: the child process re-opens the file by name after we close it.
     with tempfile.NamedTemporaryFile(
         mode="w", suffix="-requirements.txt", delete=False
@@ -540,7 +537,7 @@ def _run_uv_install(
             raise RuntimeError(f"cannot install Python requirements for {module!r}: {detail}{hint}")
     finally:
         with contextlib.suppress(OSError):
-            os.unlink(request_file.name)
+            os.unlink(request_name)
 
 
 def install_python_requirements(

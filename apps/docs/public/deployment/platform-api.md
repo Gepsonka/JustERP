@@ -137,10 +137,11 @@ deployments and make it writable by the app user. Do not rely on
 and is ignored (a world-writable `/tmp` fallback is never trusted).
 Instead run the pods as the owning uid with an initContainer that runs
 `chown -R <uid> /data/module-store && chmod 0755 /data/module-store`
-before the app containers start (the backend image already creates the
-directory owned by `app` with mode `0755`; a fresh named volume or
-persistent volume claim still arrives root-owned and needs the same
-one-time chown). The hosted service
+before the app containers start. The backend image creates the directory
+owned by `app` with mode `0755`, so a Docker **named volume** mounted over
+that path inherits the image's ownership and works as-is. A Kubernetes
+persistent volume claim is provisioned empty and root-owned, so it needs
+the one-time chown (or a storage class that applies the pod's uid). The hosted service
 grows by adding vetted modules at runtime within these limits; self-hosted
 installs normally choose modules at build time and may add trusted modules
 at runtime the same way. Uninstalling a module also removes its directory

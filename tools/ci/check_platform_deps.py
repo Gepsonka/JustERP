@@ -16,6 +16,15 @@ distributions that are not installed here.
 The platform package and source lists are derived from the uv workspace
 members minus ``modules/*`` (``modules/*/src`` counts as module usage),
 so new platform packages are covered without editing this script.
+
+Run it with the **project** environment (``uv run python
+tools/ci/check_platform_deps.py --root .`` after ``uv sync``): the alias
+detection needs the project's installed package metadata.
+
+Exit codes: ``0`` clean, ``1`` at least one leak (printed as
+``NOT ALLOWED``), ``2`` the project's package metadata is not visible to
+this interpreter (the gate cannot be trusted, so it fails instead of
+silently passing).
 """
 
 from __future__ import annotations

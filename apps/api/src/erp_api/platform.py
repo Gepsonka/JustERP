@@ -1345,7 +1345,8 @@ def _refuse_missing_system_libraries(
     """Preview-time refusal when system libraries are missing.
 
     Python imports are installable at job time, so only Debian packages
-    and shared libraries refuse the preview."""
+    and shared libraries refuse the preview.
+    """
     from erp_core.modules.runtime import validate_runtime_install
 
     for target, debian, system_libraries in _modules_needing_system_install(ordered, manifests):
