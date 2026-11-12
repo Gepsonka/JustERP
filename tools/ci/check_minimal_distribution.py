@@ -259,14 +259,17 @@ def _module_trace_patterns(
     if isinstance(frontend_package, str) and frontend_package:
         patterns.append(("frontend package", re.compile(re.escape(frontend_package) + r"(?![\w])")))
     python_package = facts.get("python_package")
-    if isinstance(python_package, str) and python_package:
-        # A backend package shared with a selected module is not a leak
-        # trace (``owned`` holds the selected set's names: see
-        # ``_check_generic_traces``).
-        if owned is None or python_package not in owned:
-            patterns.append(
-                ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
-            )
+    # A backend package shared with a selected module is not a leak trace
+    # (``owned`` holds the selected set's names: see ``_check_generic_traces``).
+    python_package = facts.get("python_package")
+    if (
+        isinstance(python_package, str)
+        and python_package
+        and (owned is None or python_package not in owned)
+    ):
+        patterns.append(
+            ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
+        )
     python_deps = facts.get("python_deps")
     if isinstance(python_deps, list):
         for dep in sorted({str(item) for item in python_deps if isinstance(item, str)}):

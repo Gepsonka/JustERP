@@ -1565,7 +1565,7 @@ def test_thirdparty_unrecorded_extra_fails(tmp_path: Path) -> None:
         pyproject_dependencies=("libx[nope]>=2",),
     )
     fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
-    with pytest.raises(ValueError, match="shop.*no recorded extra 'nope'"):
+    with pytest.raises(ValueError, match=r"shop.*no recorded extra 'nope'"):
         collect_module_python_requirements(["shop"], fetched, repo)
 
 
@@ -1831,42 +1831,6 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
 
 def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
     """A full ``run_build`` writes the locked third-party file for selected modules."""
-    repo = tmp_path / "repo"
-    (repo / "modules").mkdir(parents=True)
-    _write_workspace_pyproject(repo)
-    _write_uv_lock(
-        repo,
-        {
-            "jinja2": ("3.1.6", ["sha256:aaa"], ["markupsafe"]),
-            "markupsafe": ("2.1.5", ["sha256:mmm"]),
-        },
-    )
-    write_module(
-        repo / "modules",
-        "printing",
-        python_package="erp_printing",
-        pyproject=True,
-        pyproject_dependencies=("jinja2>=3.1",),
-    )
-    manifest = write_manifest(
-        tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
-    )
-    written = run_build(
-        manifest=manifest,
-        out=tmp_path / "build",
-        lock_path=tmp_path / "justerp.lock",
-        frozen=False,
-        push=False,
-        repo_root=repo,
-        cache_dir=tmp_path / "cache",
-    )
-    assert "backend_thirdparty_requirements" in written
-    text = written["backend_thirdparty_requirements"].read_text(encoding="utf-8")
-    assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
-
-
-def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
-    """A full build writes the locked third-party file for selected modules."""
     repo = tmp_path / "repo"
     (repo / "modules").mkdir(parents=True)
     _write_workspace_pyproject(repo)

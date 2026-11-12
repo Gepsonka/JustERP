@@ -47,7 +47,6 @@ def test_discover_modules_sees_store_entry_points(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Entry points installed into the store resolve through discovery."""
-    from erp_core.modules import discovery as discovery_module
     from erp_core.modules.discovery import discover_modules
 
     store = tmp_path / "store"

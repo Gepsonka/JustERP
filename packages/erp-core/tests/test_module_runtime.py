@@ -236,9 +236,7 @@ def test_install_python_requirements_failure_branch(
         )
 
 
-def test_install_passes_safety_flags_to_uv(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_install_passes_safety_flags_to_uv(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A recording fake uv proves the child gets every safety flag, minus secrets."""
     import json as _json
 
@@ -310,9 +308,7 @@ def test_verify_target_checks_dist_info(tmp_path: Path) -> None:
     )
     lock = {"probelib": LockPackage(name="probelib", version="0.1", hashes=(), deps=())}
     _verify_target(target, lock, module="probe")
-    bad_lock = {
-        "probelib": LockPackage(name="probelib", version="0.2", hashes=(), deps=())
-    }
+    bad_lock = {"probelib": LockPackage(name="probelib", version="0.2", hashes=(), deps=())}
     with pytest.raises(RuntimeError, match="was not verified"):
         _verify_target(target, bad_lock, module="probe")
     (dist_info / "METADATA").unlink()
@@ -384,13 +380,11 @@ def _make_wheel_with_dep(
         bundle.writestr(f"{name}/__init__.py", code)
         bundle.writestr(
             f"{dist_info}/METADATA",
-            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-            f"Requires-Dist: {requires}\n",
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\nRequires-Dist: {requires}\n",
         )
         bundle.writestr(
             f"{dist_info}/WHEEL",
-            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
-            "Tag: py3-none-any\n",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         )
         bundle.writestr(f"{dist_info}/RECORD", "")
     return wheel
@@ -498,9 +492,7 @@ def test_ensure_module_store_rejects_untrusted_root(
     assert str(lib) not in sys.path
 
 
-def test_debian_package_installed_branches(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_debian_package_installed_branches(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fake dpkg-query covers the installed/missing parse (no dpkg needed)."""
     from erp_core.modules import runtime as runtime_module
 

@@ -42,10 +42,10 @@ from erp_cli.build_deps import (
     collect_module_python_requirements as collect_module_python_requirements,
 )
 from erp_cli.build_deps import (
-    render_backend_requirements,
+    render_backend_package_requirements as render_backend_package_requirements,
 )
 from erp_cli.build_deps import (
-    render_backend_package_requirements as render_backend_package_requirements,
+    render_backend_requirements,
 )
 from erp_cli.build_deps import (
     render_backend_thirdparty_requirements as render_backend_thirdparty_requirements,

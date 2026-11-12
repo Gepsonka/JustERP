@@ -8,8 +8,9 @@ checkout needed. The integration side (real ``uv.lock`` plus a real
 
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
 
+import pytest
 from erp_core.modules.pydeps import LockPackage, resolve_closure
 
 
@@ -125,30 +126,6 @@ def test_missing_and_conflicting_entries_fail() -> None:
             where="Module 'm'",
             specifiers={"pinned": SpecifierSet(">=99")},
         )
-
-
-def test_read_module_requirements_rejects_broken_toml(tmp_path: Path) -> None:
-    from erp_core.modules import pydeps
-
-    module_dir = tmp_path / "badmod"
-    module_dir.mkdir()
-    (module_dir / "pyproject.toml").write_text("[project\ndependencies = [", encoding="utf-8")
-    with pytest.raises(ValueError, match="cannot parse"):
-        pydeps.read_module_requirements(module_dir)
-
-
-def test_read_module_requirements_rejects_url(tmp_path: Path) -> None:
-    from erp_core.modules import pydeps
-
-    module_dir = tmp_path / "urlmod"
-    module_dir.mkdir()
-    (module_dir / "pyproject.toml").write_text(
-        '[project]\nname = "x"\nversion = "0.1.0"\n'
-        'dependencies = ["pwn @ https://example.com/pwn.tar.gz"]\n',
-        encoding="utf-8",
-    )
-    with pytest.raises(ValueError, match="not a plain index"):
-        pydeps.read_module_requirements(module_dir)
 
 
 def test_read_module_requirements_rejects_broken_toml(tmp_path: Path) -> None:

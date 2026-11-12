@@ -18,6 +18,7 @@ from typing import Protocol
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.pydeps import (
     LockPackage,
+    check_requirement_supported,
     parse_uv_lock,
     read_module_requirements,
     render_requirements_txt,
@@ -47,8 +48,8 @@ __all__ = [
     "collect_module_python_requirements",
     "collect_system_dependencies",
     "package_artifact_requirements",
-    "render_backend_requirements",
     "render_backend_package_requirements",
+    "render_backend_requirements",
     "render_backend_thirdparty_requirements",
 ]
 
@@ -203,7 +204,7 @@ def package_artifact_requirements(source_dir: Path, *, where: str) -> list[Requi
                 req = Requirement(raw)
             except Exception as exc:
                 raise ValueError(f"{where}: unparsable package dependency {raw!r}: {exc}") from exc
-            _reject_non_index(req, where=where)
+            check_requirement_supported(req, where=where)
             reqs.append(req)
     for egg_info in sorted(source_dir.rglob("*.egg-info/requires.txt")):
         try:
@@ -218,18 +219,9 @@ def package_artifact_requirements(source_dir: Path, *, where: str) -> list[Requi
                 req = Requirement(line)
             except Exception as exc:
                 raise ValueError(f"{where}: unparsable package dependency {line!r}: {exc}") from exc
-            _reject_non_index(req, where=where)
+            check_requirement_supported(req, where=where)
             reqs.append(req)
     return reqs
-
-
-def _reject_non_index(req: Requirement, *, where: str) -> None:
-    """Reject URL, VCS and path references (no index to resolve or hash)."""
-    if req.url is not None:
-        raise ValueError(
-            f"{where}: package dependency {str(req)!r} is not a plain index "
-            "requirement (URL, VCS and path references cannot be pinned)"
-        )
 
 
 def render_backend_thirdparty_requirements(

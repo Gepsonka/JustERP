@@ -314,9 +314,7 @@ def resolve_closure(
         for dep_name, dep_extras, dep_marker in entry.deps:
             if not _marker_applies(dep_marker, marker_env):
                 continue
-            if dep_name not in closure:
-                stack.append((dep_name, dep_extras))
-            elif set(dep_extras) - activated.setdefault(dep_name, set()):
+            if dep_name not in closure or set(dep_extras) - activated.setdefault(dep_name, set()):
                 stack.append((dep_name, dep_extras))
         for extra in new_extras:
             for gated in optional.get(extra, ()):

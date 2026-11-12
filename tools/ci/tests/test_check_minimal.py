@@ -346,7 +346,9 @@ def test_generic_loop_catches_forbidden_module_in_standard(tmp_path: Path) -> No
 def test_shared_library_between_selected_and_unselected(tmp_path: Path) -> None:
     """A library shared with a selected module is not an unselected module's trace."""
     root = _fake_repo(tmp_path)
-    for name, deps in (("fakeprobe", ["sharedlib", "probelib"]), ("other", ["sharedlib", "otherlib"])):
+    shared = ("fakeprobe", ["sharedlib", "probelib"])
+    unselected = ("other", ["sharedlib", "otherlib"])
+    for name, deps in (shared, unselected):
         module_dir = root / "modules" / name
         module_dir.mkdir(parents=True, exist_ok=True)
         if name == "fakeprobe":
@@ -365,8 +367,7 @@ def test_shared_library_between_selected_and_unselected(tmp_path: Path) -> None:
     snapshot.parent.mkdir(parents=True, exist_ok=True)
     snapshot.write_text("{}", encoding="utf-8")
     (build / "backend-thirdparty-requirements.txt").write_text(
-        "probelib==1.0\n    --hash=sha256:aaa\n"
-        "sharedlib==2.0\n    --hash=sha256:bbb\n",
+        "probelib==1.0\n    --hash=sha256:aaa\nsharedlib==2.0\n    --hash=sha256:bbb\n",
         encoding="utf-8",
     )
     failures = check.check_build(build, "full", root)

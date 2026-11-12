@@ -11,7 +11,6 @@ from __future__ import annotations
 import sys
 
 import pytest
-
 from erp_printing import _rendering_prerequisite as probe
 
 
