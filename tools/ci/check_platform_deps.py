@@ -194,19 +194,26 @@ def run_check(root: Path, import_map: dict[str, set[str]] | None = None) -> list
     return violations
 
 
-def _metadata_available() -> bool:
-    """Whether installed-package metadata is visible to this interpreter.
+#: Import names every project environment maps to a distribution (kernel
+#: dependencies). A non-empty table without these is somebody else's
+#: environment (for example the system interpreter).
+_REQUIRED_IMPORTS = ("packaging", "httpx", "jsonschema")
 
-    The import-to-distribution map comes from ``importlib.metadata``: run
-    under the system interpreter (instead of ``uv run`` after ``uv sync``)
-    the project distributions are invisible and the alias detection would
-    silently pass. Callers fail loudly instead.
+
+def _metadata_available() -> bool:
+    """Whether the PROJECT's package metadata is visible to this interpreter.
+
+    The import-to-distribution map comes from ``importlib.metadata``. A
+    non-empty table is not enough: under the system interpreter the table
+    holds a handful of unrelated packages, so the alias detection would
+    silently pass. Require the kernel's own dependencies to map back to
+    distributions; callers fail loudly when they do not.
     """
     try:
         table = importlib.metadata.packages_distributions()
     except Exception:
         return False
-    return bool(table)
+    return all(table.get(name) for name in _REQUIRED_IMPORTS)
 
 
 def main() -> int:

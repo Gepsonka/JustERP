@@ -258,7 +258,6 @@ def _module_trace_patterns(
     frontend_package = facts.get("frontend_package")
     if isinstance(frontend_package, str) and frontend_package:
         patterns.append(("frontend package", re.compile(re.escape(frontend_package) + r"(?![\w])")))
-    python_package = facts.get("python_package")
     # A backend package shared with a selected module is not a leak trace
     # (``owned`` holds the selected set's names: see ``_check_generic_traces``).
     python_package = facts.get("python_package")

@@ -25,7 +25,10 @@ def _pkg(
         version=version,
         hashes=(f"sha256:{name}-hash",),
         deps=tuple(deps or []),
-        optional_deps=tuple((extra, tuple(names)) for extra, names in (optional or {}).items()),
+        optional_deps=tuple(
+            (extra, tuple((name, None) for name in names))
+            for extra, names in (optional or {}).items()
+        ),
     )
 
 
@@ -99,17 +102,17 @@ def test_markers_are_honoured_per_environment() -> None:
         [("top", ())],
         lock,
         where="t",
-        marker_env={"sys_platform": "linux", "os_name": "posix"},
+        marker_envs=[{"sys_platform": "linux", "os_name": "posix"}],
     )
     assert set(linux) == {"top", "always", "linux-only", "bogus-marker"}
     mac = resolve_closure(
         [("top", ())],
         lock,
         where="t",
-        marker_env={"sys_platform": "darwin", "os_name": "posix"},
+        marker_envs=[{"sys_platform": "darwin", "os_name": "posix"}],
     )
     assert set(mac) == {"top", "always", "bogus-marker"}
-    current = resolve_closure([("top", ())], lock, where="t", marker_env=None)
+    current = resolve_closure([("top", ())], lock, where="t", marker_envs=None)
     assert "always" in current and "bogus-marker" in current
 
 
@@ -150,3 +153,58 @@ def test_read_module_requirements_rejects_url(tmp_path: Path) -> None:
     )
     with pytest.raises(ValueError, match="not a plain index"):
         pydeps.read_module_requirements(module_dir)
+
+
+def test_optional_dependency_markers_are_honoured() -> None:
+    """A marker on an extra-gated dependency is evaluated (PyPy-only dropped)."""
+    lock = {
+        "x": LockPackage(
+            name="x",
+            version="1.0",
+            hashes=(),
+            deps=(),
+            optional_deps=(
+                (
+                    "perf",
+                    (
+                        ("cpython-only", "platform_python_implementation == 'CPython'"),
+                        ("pypy-only", "platform_python_implementation == 'PyPy'"),
+                    ),
+                ),
+            ),
+        ),
+        "cpython-only": _pkg("cpython-only"),
+        "pypy-only": _pkg("pypy-only"),
+    }
+    closure = resolve_closure(
+        [("x", ("perf",))],
+        lock,
+        where="t",
+        marker_envs=[{"platform_python_implementation": "CPython"}],
+    )
+    assert "cpython-only" in closure
+    assert "pypy-only" not in closure
+
+
+def test_marker_kept_when_any_target_applies() -> None:
+    """A dependency gated to one target architecture survives (multi-arch images)."""
+    lock = {
+        "top": _pkg(
+            "top",
+            deps=[
+                ("amd64-lib", (), "platform_machine == 'x86_64'"),
+                ("arm64-lib", (), "platform_machine == 'aarch64'"),
+                ("windows-lib", (), "sys_platform == 'win32'"),
+            ],
+        ),
+        "amd64-lib": _pkg("amd64-lib"),
+        "arm64-lib": _pkg("arm64-lib"),
+        "windows-lib": _pkg("windows-lib"),
+    }
+    targets = [
+        {"sys_platform": "linux", "platform_machine": "x86_64"},
+        {"sys_platform": "linux", "platform_machine": "aarch64"},
+    ]
+    closure = resolve_closure([("top", ())], lock, where="t", marker_envs=targets)
+    assert {"amd64-lib", "arm64-lib"} <= set(closure)
+    assert "windows-lib" not in closure

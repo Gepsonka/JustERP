@@ -144,20 +144,66 @@ def test_tests_only_import_is_ignored(tmp_path: Path) -> None:
     assert check.run_check(root, {}) == []
 
 
-def test_missing_metadata_fails_loudly(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Without installed-package metadata the gate exits 2 instead of passing."""
+def _run_main_expecting_exit(root: Path) -> tuple[int, str, str]:
+    """Run ``main()`` with argv/capture handling; return (code, out, err)."""
+    import contextlib
+    import io
+
+    out, err = io.StringIO(), io.StringIO()
+    old_argv = sys.argv
+    sys.argv = ["check_platform_deps.py", "--root", str(root)]
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = check.main()
+    finally:
+        sys.argv = old_argv
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_project_metadata_required(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A non-empty table without the project's distributions still fails (exit 2).
+
+    The system interpreter reports a few system packages, so a bare
+    "table is non-empty" check would pass; requiring ``erp_core`` to map to
+    a distribution is what makes the gate meaningful.
+    """
+    root = _fixture_root(tmp_path)
+    monkeypatch.setattr(
+        importlib.metadata,
+        "packages_distributions",
+        lambda: {"os": ["foo"], "sys": ["bar"], "packaging": ["packaging"]},
+    )
+    code, _out, err = _run_main_expecting_exit(root)
+    assert code == 2
+    assert "project environment" in err
+
+
+def test_metadata_unavailable_fails_loudly(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A raising metadata backend exits 2 instead of passing."""
     root = _fixture_root(tmp_path)
 
     def _boom() -> dict[str, list[str]]:
         raise RuntimeError("no metadata here")
 
     monkeypatch.setattr(importlib.metadata, "packages_distributions", _boom)
-    old_argv = sys.argv
-    sys.argv = ["check_platform_deps.py", "--root", str(root)]
-    try:
-        assert check.main() == 2
-    finally:
-        sys.argv = old_argv
-    assert "project environment" in capsys.readouterr().err
+    code, _out, err = _run_main_expecting_exit(root)
+    assert code == 2
+    assert "project environment" in err
+
+
+def test_project_environment_metadata_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With the project's distributions visible, a clean tree exits 0."""
+    root = _fixture_root(tmp_path)
+    monkeypatch.setattr(
+        importlib.metadata,
+        "packages_distributions",
+        lambda: {
+            "packaging": ["packaging"],
+            "httpx": ["httpx"],
+            "jsonschema": ["jsonschema"],
+        },
+    )
+    code, out, _err = _run_main_expecting_exit(root)
+    assert code == 0, out

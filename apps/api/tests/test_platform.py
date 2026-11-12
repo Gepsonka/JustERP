@@ -554,6 +554,36 @@ async def test_platform_install_job_installs_python_requirements(
     assert any("definitely-not-installed-xyz" in name for name in calls[0][1])
 
 
+async def test_platform_install_refuses_without_platform_lock(
+    platform_env: dict[str, Any],
+) -> None:
+    """A module needing Python requirements without a platform lock is refused.
+
+    Out-of-tree deployments can point ``JUSTERP_MODULES_DIR`` at a directory
+    with no ``uv.lock`` next to it: the job cannot resolve the closure, so it
+    fails precisely instead of installing unpinned or silently skipping.
+    """
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module_with_system(modules_dir, "plat_nolock", python_import="sys")
+    _write_scratch_pyproject(modules_dir, "plat_nolock", ["definitely-not-installed-xyz>=1"])
+    lock_file = modules_dir.parent / "uv.lock"
+    saved_lock = lock_file.read_text(encoding="utf-8") if lock_file.is_file() else None
+    lock_file.unlink(missing_ok=True)
+    try:
+        app = _platform_app()
+        posted = await _request(
+            app, "POST", "/api/v1/platform/modules/plat_nolock/install", json={}
+        )
+        assert posted.status_code == 202, posted.text
+        final = await _wait_job(app, posted.json()["id"])
+        assert final["state"] == "failed", final
+        assert "no platform lock" in final["error"]
+        assert "uv.lock" in final["error"]
+    finally:
+        if saved_lock is not None:
+            lock_file.write_text(saved_lock, encoding="utf-8")
+
+
 async def test_platform_install_job_fails_when_import_still_missing(
     platform_env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

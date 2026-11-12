@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib
+import os
 import sys
 import zipfile
 from pathlib import Path
@@ -112,11 +113,28 @@ def test_validate_runtime_install_refuses_system_only() -> None:
     validate_runtime_install(module="printing", debian=(), system_libraries=())
 
 
-def test_verify_python_imports() -> None:
+def test_verify_python_imports(tmp_path: Path) -> None:
     verify_python_imports("printing", ("sys",))
     verify_python_imports("printing", ())
     with pytest.raises(ValueError, match=r"import .* still fails"):
         verify_python_imports("printing", ("definitely_not_a_real_module_xyz",))
+    # The subprocess prepends the given lib dirs: a module importable only
+    # from there resolves (this is the post-install store directory).
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "only_in_store.py").write_text("VALUE = 1\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="still fails"):
+        verify_python_imports("printing", ("only_in_store",))
+    verify_python_imports("printing", ("only_in_store",), lib_dirs=(str(lib),))
+
+
+def test_verify_python_imports_survives_aborting_binding(tmp_path: Path) -> None:
+    """A binding that aborts (not raises) cannot kill the caller: subprocess."""
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "aborting_binding.py").write_text("import os\nos.abort()\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="still fails"):
+        verify_python_imports("printing", ("aborting_binding",), lib_dirs=(str(lib),))
 
 
 def test_installer_env_is_allow_list(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -211,7 +229,7 @@ def test_install_python_requirements_hermetic(
     try:
         module = importlib.import_module("probelib")
         assert module.MARKER == "probe-ok"
-        verify_python_imports("probe", ("probelib",))
+        verify_python_imports("probe", ("probelib",), lib_dirs=(str(lib),))
     finally:
         sys.modules.pop("probelib", None)
         if str(lib) in sys.path:
@@ -324,6 +342,47 @@ def test_install_rejects_unrecorded_extra(tmp_path: Path, monkeypatch: pytest.Mo
     }
     with pytest.raises(RuntimeError, match=r"probelib.*no recorded extra 'nope'"):
         install_python_requirements("probe", [Requirement("probelib[nope]>=0.1")], lock=lock)
+
+
+def test_install_sdist_only_package_hints_rebuild(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A locked package with no wheel fails with the rebuild hint (real uv text)."""
+    import tarfile
+
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
+    links = tmp_path / "links"
+    links.mkdir()
+    # A real sdist: --only-binary=:all: refuses it with "no usable wheels".
+    source = tmp_path / "src" / "sdstprobe-1.0"
+    (source / "sdstprobe").mkdir(parents=True)
+    (source / "sdstprobe" / "__init__.py").write_text("MARKER = 'sdist'\n", encoding="utf-8")
+    (source / "PKG-INFO").write_text(
+        "Metadata-Version: 2.1\nName: sdstprobe\nVersion: 1.0\n", encoding="utf-8"
+    )
+    sdist = links / "sdstprobe-1.0.tar.gz"
+    with tarfile.open(sdist, "w:gz") as archive:
+        archive.add(source, arcname="sdstprobe-1.0")
+    import hashlib as _hashlib
+
+    lock = {
+        "sdstprobe": LockPackage(
+            name="sdstprobe",
+            version="1.0",
+            hashes=(f"sha256:{_hashlib.sha256(sdist.read_bytes()).hexdigest()}",),
+            deps=(),
+        )
+    }
+    from packaging.requirements import Requirement
+
+    with pytest.raises(RuntimeError, match="rebuild the backend image"):
+        install_python_requirements(
+            "probe",
+            [Requirement("sdstprobe==1.0")],
+            lock=lock,
+            find_links=(str(links),),
+            no_index=True,
+        )
 
 
 def test_install_python_requirements_missing_uv(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -464,6 +523,62 @@ def test_installed_modules_are_self_contained(
         importlib.invalidate_caches()
 
 
+def test_direct_shared_library_is_installed_per_module(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two modules depending on the SAME library directly each get their own copy.
+
+    The real case is ``import_export`` and ``reporting`` both importing
+    ``openpyxl``. Module A installs ``probeya`` first; the installer appends
+    A's lib to ``sys.path`` in this same process, so a store-blind
+    "is it installed?" check would skip B's copy. B must still get its own.
+    """
+    import hashlib as _hashlib
+
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
+    links = tmp_path / "links"
+    links.mkdir()
+    wheel = _make_wheel(links, name="probeya", version="1.0")
+    lock = {
+        "probeya": LockPackage(
+            name="probeya",
+            version="1.0",
+            hashes=(f"sha256:{_hashlib.sha256(wheel.read_bytes()).hexdigest()}",),
+            deps=(),
+        )
+    }
+    from packaging.requirements import Requirement
+
+    assert install_python_requirements(
+        "moda", [Requirement("probeya>=1")], lock=lock, find_links=(str(links),), no_index=True
+    ) == ["probeya"]
+    # The install appended A's lib to sys.path (same process, before any restart).
+    assert str(module_lib_dir("moda")) in sys.path
+
+    # A direct requirement of the same distribution must still be "missing"
+    # for B: another module's store directory never counts as installed.
+    assert [req.name for req in missing_python_packages([Requirement("probeya>=1")])] == ["probeya"]
+    assert install_python_requirements(
+        "modb", [Requirement("probeya>=1")], lock=lock, find_links=(str(links),), no_index=True
+    ) == ["probeya"]
+    lib_b = module_lib_dir("modb")
+    assert (lib_b / "probeya-1.0.dist-info").is_dir(), "B must carry its own probeya"
+
+    if str(lib_b) in sys.path:
+        sys.path.remove(str(lib_b))
+    assert remove_module_store_dir("moda") is True
+    monkeypatch.syspath_prepend(str(lib_b))
+    try:
+        sys.modules.pop("probeya", None)
+        importlib.invalidate_caches()
+        assert importlib.import_module("probeya").MARKER == "probe-ok"
+    finally:
+        sys.modules.pop("probeya", None)
+        if str(lib_b) in sys.path:
+            sys.path.remove(str(lib_b))
+        importlib.invalidate_caches()
+
+
 def test_ensure_module_store_on_sys_path_adds_libs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -536,6 +651,23 @@ def test_python_import_available_catches_oserror(
         assert sysdeps.python_import_available("broken_native") is False
     finally:
         sys.modules.pop("broken_native", None)
+
+
+def test_ensure_module_store_skips_foreign_owned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store owned by another uid is never trusted (uid check, not just mode)."""
+    store = tmp_path / "store"
+    lib = store / "printing" / "lib"
+    lib.mkdir(parents=True)
+    lib.chmod(0o755)
+    store.chmod(0o755)
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(store))
+    monkeypatch.setattr(os, "geteuid", lambda: os.stat(store).st_uid + 1)
+    with caplog.at_level("WARNING"):
+        assert ensure_module_store_on_sys_path() == []
+    assert "not trusted" in caplog.text
+    assert str(lib) not in sys.path
 
 
 def test_ensure_module_store_skips_untrusted(

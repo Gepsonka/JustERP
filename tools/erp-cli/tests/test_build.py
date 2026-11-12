@@ -1574,6 +1574,85 @@ def test_thirdparty_unrecorded_extra_fails(tmp_path: Path) -> None:
         collect_module_python_requirements(["shop"], fetched, repo)
 
 
+def test_thirdparty_file_is_host_independent(tmp_path: Path) -> None:
+    """The generated file is identical on any generating host (markers per target).
+
+    Markers are evaluated against the image targets (linux amd64 + arm64,
+    CPython 3.12), never the host: a macOS checkout and a Linux CI runner
+    produce the same requirements file.
+    """
+    from erp_cli import build_deps
+    from erp_cli.build_deps import render_backend_thirdparty_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    (repo / "uv.lock").write_text(
+        """version = 1
+
+[[package]]
+name = "libx"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/libx.tar.gz", hash = "sha256:xxx" }
+dependencies = [
+    { name = "linux-lib", marker = "sys_platform == 'linux'" },
+    { name = "arm-lib", marker = "platform_machine == 'aarch64'" },
+    { name = "mac-lib", marker = "sys_platform == 'darwin'" },
+]
+
+[[package]]
+name = "linux-lib"
+version = "2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/linux-lib.tar.gz", hash = "sha256:lll" }
+
+[[package]]
+name = "arm-lib"
+version = "3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/arm-lib.tar.gz", hash = "sha256:aaa" }
+
+[[package]]
+name = "mac-lib"
+version = "4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/mac-lib.tar.gz", hash = "sha256:mmm" }
+""",
+        encoding="utf-8",
+    )
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx>=1",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    first = render_backend_thirdparty_requirements(["shop"], fetched, repo)
+    assert first is not None
+    # Every image target architecture is covered, nothing host-specific.
+    assert "linux-lib==2.0" in first
+    assert "arm-lib==3.0" in first
+    assert "mac-lib" not in first
+    # Simulate a macOS generating host: the output must not change.
+    import platform as _platform
+    import sys as _sys
+
+    original = (_platform.system, _platform.machine, _sys.platform)
+    _platform.system = lambda: "Darwin"  # type: ignore[assignment]
+    _platform.machine = lambda: "arm64"  # type: ignore[assignment]
+    _sys.platform = "darwin"
+    try:
+        second = render_backend_thirdparty_requirements(["shop"], fetched, repo)
+    finally:
+        _platform.system, _platform.machine, _sys.platform = original  # type: ignore[assignment]
+    assert second == first
+    # The image targets are explicit and cover both built architectures.
+    machines = {env["platform_machine"] for env in build_deps.IMAGE_MARKER_ENVS}
+    assert machines == {"x86_64", "aarch64"}
+
+
 def test_thirdparty_missing_lock_entry_fails_the_build(tmp_path: Path) -> None:
     """A dependency absent from ``uv.lock`` fails naming module and requirement."""
     repo = tmp_path / "repo"
@@ -1763,6 +1842,17 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
 
     root = repo_root()
     lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    from packaging.markers import Marker
+
+    from erp_cli.build_deps import IMAGE_MARKER_ENVS
+
+    def applies(marker: object) -> bool:
+        """Whether a lock edge applies to any image target (same rule as the build)."""
+        if not isinstance(marker, str) or not marker:
+            return True
+        parsed_marker = Marker(marker)
+        return any(bool(parsed_marker.evaluate(environment=dict(env))) for env in IMAGE_MARKER_ENVS)
+
     locked_deps: dict[str, list[str]] = {}
     for entry in lock["package"]:
         if not isinstance(entry, dict) or "registry" not in entry.get("source", {}):
@@ -1770,7 +1860,9 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
         names = [
             str(dep["name"]).lower().replace("_", "-").replace(".", "-")
             for dep in entry.get("dependencies", [])
-            if isinstance(dep, dict) and isinstance(dep.get("name"), str)
+            if isinstance(dep, dict)
+            and isinstance(dep.get("name"), str)
+            and applies(dep.get("marker"))
         ]
         optional = entry.get("optional-dependencies", {})
         if isinstance(optional, dict):
@@ -1779,7 +1871,9 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
                     names.extend(
                         str(dep["name"]).lower().replace("_", "-").replace(".", "-")
                         for dep in extra_deps
-                        if isinstance(dep, dict) and isinstance(dep.get("name"), str)
+                        if isinstance(dep, dict)
+                        and isinstance(dep.get("name"), str)
+                        and applies(dep.get("marker"))
                     )
         locked_deps[str(entry["name"]).lower().replace("_", "-").replace(".", "-")] = names
 

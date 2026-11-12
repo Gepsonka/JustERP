@@ -29,19 +29,31 @@ from packaging.requirements import Requirement  # pyright: ignore[reportMissingI
 from packaging.specifiers import SpecifierSet  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 from packaging.utils import canonicalize_name  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 
-#: Marker environment for image builds: the backend image is Linux /
-#: CPython / 3.12 no matter which host generated the files, so markers
-#: evaluate against the target instead of the generating machine.
-IMAGE_MARKER_ENV: dict[str, str] = {
-    "sys_platform": "linux",
-    "platform_system": "Linux",
-    "platform_machine": "x86_64",
-    "os_name": "posix",
-    "platform_python_implementation": "CPython",
-    "implementation_name": "cpython",
-    "python_version": "3.12",
-    "python_full_version": "3.12.0",
-}
+
+def _image_marker_env(machine: str) -> dict[str, str]:
+    """Marker environment for one backend-image target architecture."""
+    return {
+        "sys_platform": "linux",
+        "platform_system": "Linux",
+        "platform_machine": machine,
+        "os_name": "posix",
+        "platform_python_implementation": "CPython",
+        "implementation_name": "cpython",
+        "python_version": "3.12",
+        "python_full_version": "3.12.0",
+    }
+
+
+#: Marker environments for image builds: the backend image is Linux /
+#: CPython / 3.12 (``PYTHON_VERSION`` in the generated Dockerfile) for both
+#: target architectures (``linux/amd64`` and ``linux/arm64``). A dependency
+#: is kept when it applies to ANY of them, so an arch-gated package is never
+#: dropped, and the generated file never depends on the generating host.
+#: Bumping the image's ``PYTHON_VERSION`` means bumping this tuple with it.
+IMAGE_MARKER_ENVS: tuple[dict[str, str], ...] = (
+    _image_marker_env("x86_64"),
+    _image_marker_env("aarch64"),
+)
 
 __all__ = [
     "FetchedModuleLike",
@@ -140,7 +152,7 @@ def collect_module_python_requirements(
                 )
         spec_map = {str(canonicalize_name(k)): SpecifierSet(v) for k, v in specifiers.items()}
         closure = resolve_closure(
-            roots, lock, where=where, specifiers=spec_map, marker_env=IMAGE_MARKER_ENV
+            roots, lock, where=where, specifiers=spec_map, marker_envs=IMAGE_MARKER_ENVS
         )
         if closure:
             per_module[name] = {canonical: entry.version for canonical, entry in closure.items()}

@@ -20,7 +20,6 @@ shadow the platform's libraries).
 from __future__ import annotations
 
 import contextlib
-import importlib.metadata
 import logging
 import os
 import shutil
@@ -40,7 +39,6 @@ from erp_core.modules.pydeps import (
     resolve_closure,
     workspace_python_names,
 )
-from erp_core.modules.sysdeps import python_import_available
 from erp_core.platform import is_valid_module_name
 
 __all__ = [
@@ -195,17 +193,18 @@ def python_requirements_for_module(modules_dir: Path, module: str) -> list[Requi
 
 
 def missing_python_packages(requirements: list[Requirement]) -> list[Requirement]:
-    """Requirements whose distribution is missing or violates its specifier.
+    """Requirements the platform does not already provide.
 
-    Checks the installed distribution (``python-barcode`` provides
-    ``barcode``, so import-name guessing would miss) and the version
-    specifier — presence alone is not enough.
+    Uses the store-excluding lookup (see :func:`_installed_version`), so a
+    library installed into ANOTHER module's store directory never counts:
+    each module's directory stays self-contained, and uninstalling the
+    other module cannot break this one. The version specifier is checked,
+    not just presence.
     """
     missing: list[Requirement] = []
     for req in requirements:
-        try:
-            installed = importlib.metadata.version(req.name)
-        except importlib.metadata.PackageNotFoundError:
+        installed = _installed_version(req.name)
+        if installed is None:
             missing.append(req)
             continue
         if req.specifier and not req.specifier.contains(installed, prereleases=True):
@@ -297,15 +296,36 @@ def validate_runtime_install(
     )
 
 
-def verify_python_imports(module: str, names: tuple[str, ...]) -> None:
+def verify_python_imports(
+    module: str, names: tuple[str, ...], *, lib_dirs: tuple[str, ...] = ()
+) -> None:
     """Fail when a declared Python import still does not import after install.
 
-    Runs a real import (``find_spec`` is not enough: bindings raise at
-    import when their system library is missing). Raises :class:`ValueError`
-    naming the import and pointing at the system-library rebuild.
+    Runs the import in a **subprocess** (``python -I`` with the module's
+    store libraries prepended to ``sys.path``) under the scrubbed installer
+    environment: a native binding that aborts on a missing system library
+    kills that throwaway interpreter, not the API, and a slow import never
+    blocks the event loop (callers run this off-loop). Raises
+    :class:`ValueError` naming the import and the rebuild remedy.
     """
+    env = installer_env()
+    # ``python -I`` ignores PYTHONPATH, so the store libraries are passed as
+    # argv and prepended to ``sys.path`` inside the throwaway interpreter.
     for name in names:
-        if not python_import_available(name):
+        if not isinstance(name, str) or not name:
+            continue
+        try:
+            script = f"import sys\nsys.path[:0] = sys.argv[1:]\nimport {name}\n"
+            proc = subprocess.run(
+                [sys.executable, "-I", "-c", script, *lib_dirs],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=env,
+            )
+        except (OSError, subprocess.SubprocessError):
+            proc = None
+        if proc is None or proc.returncode != 0:
             raise ValueError(
                 f"module {module!r} installed its Python requirements but import "
                 f"{name!r} still fails (it likely needs a system library): rebuild "
@@ -438,7 +458,7 @@ def _resolve_install_plan(
             lock,
             where=f"Module '{module}'",
             specifiers={str(canonicalize_name(req.name)): req.specifier for req in pending},
-            marker_env=None,
+            marker_envs=None,
         )
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
@@ -505,7 +525,14 @@ def _run_uv_install(
             detail = (proc.stderr or proc.stdout or "uv pip install failed")[:2000]
             hint = ""
             lowered = detail.lower()
-            if "only-binary" in lowered or "no binary" in lowered or "sdist" in lowered:
+            # uv's real wording when a locked package has no wheel: "X has no
+            # usable wheels" / "building from source is disabled".
+            if (
+                "no usable wheels" in lowered
+                or "building from source is disabled" in lowered
+                or "only-binary" in lowered
+                or "no binary" in lowered
+            ):
                 hint = (
                     " (a locked package has no wheel for this platform: rebuild "
                     "the backend image so the dependency ships in it)"

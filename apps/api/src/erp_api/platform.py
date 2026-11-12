@@ -1236,8 +1236,12 @@ async def _validate_runtime_system_dependencies(
 
     for target, debian, system_libraries in _modules_needing_system_install(ordered, manifests):
         try:
-            validate_runtime_install(
-                module=target, debian=debian, system_libraries=system_libraries
+            # dpkg-query runs per package (up to 10 s each): keep it off-loop.
+            await asyncio.to_thread(
+                validate_runtime_install,
+                module=target,
+                debian=debian,
+                system_libraries=system_libraries,
             )
         except ValueError as exc:
             await _append_log(conn, job_id, f"refused: {exc}"[:500])
@@ -1280,9 +1284,13 @@ async def _install_runtime_python_requirements(
             raise PlatformModuleError(
                 f"module {target!r} needs Python requirements "
                 f"{', '.join(str(r) for r in requirements)} but no platform lock "
-                f"was found next to {modules_dir}"
+                f"was found next to {modules_dir} (expected "
+                f"{modules_dir.parent / 'uv.lock'}): rebuild the image with the "
+                "module included instead of installing it at runtime"
             )
-        missing = missing_python_packages(requirements)
+        # Distribution-presence and dpkg checks touch the filesystem/system
+        # tools: keep them off the event loop.
+        missing = await asyncio.to_thread(missing_python_packages, requirements)
         if missing:
             await _append_log(
                 conn,
@@ -1310,8 +1318,21 @@ async def _install_runtime_python_requirements(
         if manifest is not None:
             _, _, python_imports = _module_system_requirements(manifest)
             if python_imports:
+                from erp_core.modules.runtime import module_lib_dir
+
                 try:
-                    verify_python_imports(target, python_imports)
+                    lib_dir = str(module_lib_dir(target))
+                except ValueError:
+                    lib_dir = ""
+                try:
+                    # Subprocess + off-loop: a native binding that aborts on a
+                    # missing system library cannot take the API down.
+                    await asyncio.to_thread(
+                        verify_python_imports,
+                        target,
+                        python_imports,
+                        lib_dirs=(lib_dir,) if lib_dir else (),
+                    )
                 except ValueError as exc:
                     await _append_log(conn, job_id, f"refused: {exc}"[:500])
                     raise PlatformModuleError(str(exc)) from exc
