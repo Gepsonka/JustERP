@@ -24,6 +24,7 @@ import argparse
 import ast
 import importlib.metadata
 import re
+import sys
 import tomllib
 from pathlib import Path
 
@@ -193,10 +194,32 @@ def run_check(root: Path, import_map: dict[str, set[str]] | None = None) -> list
     return violations
 
 
+def _metadata_available() -> bool:
+    """Whether installed-package metadata is visible to this interpreter.
+
+    The import-to-distribution map comes from ``importlib.metadata``: run
+    under the system interpreter (instead of ``uv run`` after ``uv sync``)
+    the project distributions are invisible and the alias detection would
+    silently pass. Callers fail loudly instead.
+    """
+    try:
+        table = importlib.metadata.packages_distributions()
+    except Exception:
+        return False
+    return bool(table)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", default=".", help="Repository root")
     args = parser.parse_args()
+    if not _metadata_available():
+        print(
+            "error: installed package metadata is not visible to this interpreter; "
+            "run with the project environment (`uv run python ...` after `uv sync`)",
+            file=sys.stderr,
+        )
+        return 2
     root = Path(args.root).resolve()
     platform_deps = _platform_deps(root)
     violations = run_check(root)

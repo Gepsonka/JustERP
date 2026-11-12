@@ -7,6 +7,7 @@ shared-dependency path cannot rely on whatever happens to be installed).
 
 from __future__ import annotations
 
+import importlib.metadata
 import importlib.util
 import sys
 import tempfile
@@ -141,3 +142,22 @@ def test_tests_only_import_is_ignored(tmp_path: Path) -> None:
     tests_dir.mkdir(parents=True)
     (tests_dir / "test_client.py").write_text("import httpx\n", encoding="utf-8")
     assert check.run_check(root, {}) == []
+
+
+def test_missing_metadata_fails_loudly(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without installed-package metadata the gate exits 2 instead of passing."""
+    root = _fixture_root(tmp_path)
+
+    def _boom() -> dict[str, list[str]]:
+        raise RuntimeError("no metadata here")
+
+    monkeypatch.setattr(importlib.metadata, "packages_distributions", _boom)
+    old_argv = sys.argv
+    sys.argv = ["check_platform_deps.py", "--root", str(root)]
+    try:
+        assert check.main() == 2
+    finally:
+        sys.argv = old_argv
+    assert "project environment" in capsys.readouterr().err

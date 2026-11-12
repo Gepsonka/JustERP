@@ -573,7 +573,9 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: uv run python tools/license-check/check_licenses.py
       - name: platform packages must not depend on module-only libraries
-        run: python3 tools/ci/check_platform_deps.py --root .
+        # uv run (not system python3): the import-to-distribution map comes
+        # from installed project metadata, which only the project venv has.
+        run: uv run python tools/ci/check_platform_deps.py --root .
 
   security:
     if: inputs.licenses
