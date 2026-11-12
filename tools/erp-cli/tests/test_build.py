@@ -1498,6 +1498,11 @@ def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
     )
     assert "backend-thirdparty-requirements.txt" in docker
     assert "uv pip install --python /app/.venv/bin/python --require-hashes -r" in docker
+    # The runtime stage ships uv and prepares the shared module store.
+    assert "COPY --from=uv /uv /bin/" in docker
+    assert "ENV JUSTERP_MODULE_STORE=/data/module-store" in docker
+    assert "mkdir -p /data/module-store && chown app:app /data/module-store" in docker
+    assert "USER app" in docker
     # The runtime stage ships uv so Platform API install jobs can
     # ``uv pip install --target`` into the shared module store.
     assert "COPY --from=uv /uv /bin/" in docker

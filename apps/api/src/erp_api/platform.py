@@ -1205,6 +1205,25 @@ def _platform_lock(modules_dir: Path) -> tuple[dict[str, object], Path | None]:
     return parse_uv_lock(candidate), candidate
 
 
+def _modules_needing_system_install(
+    ordered: list[str], manifests: dict[str, ModuleManifest]
+) -> list[tuple[str, tuple[str, ...], tuple[str, ...]]]:
+    """``(module, debian, shared libs)`` for modules with system prerequisites.
+
+    Python imports are installable at job time, so they are not part of
+    this precondition — see ``verify_python_imports`` after the install.
+    """
+    needing: list[tuple[str, tuple[str, ...], tuple[str, ...]]] = []
+    for target in ordered:
+        manifest = manifests.get(target)
+        if manifest is None:
+            continue
+        debian, system_libraries, _ = _module_system_requirements(manifest)
+        if debian or system_libraries:
+            needing.append((target, debian, system_libraries))
+    return needing
+
+
 async def _validate_runtime_system_dependencies(
     conn: asyncpg.Connection,
     job_id: UUID,
@@ -1214,13 +1233,9 @@ async def _validate_runtime_system_dependencies(
     """Refuse when a runtime install needs system libraries."""
     from erp_core.modules.runtime import validate_runtime_install
 
-    for target in ordered:
-        manifest = manifests.get(target)
-        if manifest is None:
-            continue
-        debian, system_libraries, _ = _module_system_requirements(manifest)
-        if not debian and not system_libraries:
-            continue
+    for target, debian, system_libraries in _modules_needing_system_install(
+        ordered, manifests
+    ):
         try:
             validate_runtime_install(
                 module=target, debian=debian, system_libraries=system_libraries
@@ -1313,13 +1328,9 @@ def _refuse_missing_system_libraries(
     and shared libraries refuse the preview."""
     from erp_core.modules.runtime import validate_runtime_install
 
-    for target in ordered:
-        manifest = manifests.get(target)
-        if manifest is None:
-            continue
-        debian, system_libraries, _ = _module_system_requirements(manifest)
-        if not debian and not system_libraries:
-            continue
+    for target, debian, system_libraries in _modules_needing_system_install(
+        ordered, manifests
+    ):
         try:
             validate_runtime_install(
                 module=target, debian=debian, system_libraries=system_libraries
