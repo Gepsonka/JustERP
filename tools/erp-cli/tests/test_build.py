@@ -1508,6 +1508,67 @@ def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
     assert "jinja2" not in kernel_docker and "weasyprint" not in kernel_docker.lower()
 
 
+def test_thirdparty_direct_extras_join_closure(tmp_path: Path) -> None:
+    """A module requiring ``libx[feat]`` pulls the extra-gated deps."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    # The [package.optional-dependencies] table attaches to the preceding
+    # [[package]] (libx), recording its `feat` extra.
+    (repo / "uv.lock").write_text(
+        "version = 1\n"
+        "\n"
+        "[[package]]\n"
+        'name = "libx"\n'
+        'version = "2.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        'sdist = { url = "https://example/libx.tar.gz", hash = "sha256:xxx" }\n'
+        "\n"
+        "[package.optional-dependencies]\n"
+        'feat = [{ name = "liby" }]\n'
+        "\n"
+        "[[package]]\n"
+        'name = "liby"\n'
+        'version = "3.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        'sdist = { url = "https://example/liby.tar.gz", hash = "sha256:yyy" }\n',
+        encoding="utf-8",
+    )
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx[feat]>=2",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    per, pinned = collect_module_python_requirements(["shop"], fetched, repo)
+    assert per == {"shop": {"libx": "2.0", "liby": "3.1"}}
+    assert set(pinned) == {"libx", "liby"}
+
+
+def test_thirdparty_unrecorded_extra_fails(tmp_path: Path) -> None:
+    """A direct extra the lock does not record fails naming module and extra."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"libx": ("2.0", ["sha256:xxx"])})
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx[nope]>=2",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    with pytest.raises(ValueError, match="shop.*no recorded extra 'nope'"):
+        collect_module_python_requirements(["shop"], fetched, repo)
+
+
 def test_thirdparty_missing_lock_entry_fails_the_build(tmp_path: Path) -> None:
     """A dependency absent from ``uv.lock`` fails naming module and requirement."""
     repo = tmp_path / "repo"

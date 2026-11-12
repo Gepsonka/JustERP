@@ -83,14 +83,12 @@ ReadJob = Annotated[RequestContext, Depends(require_permission(JOB, "read"))]
 async def _require_render_available(tx: TransactionContext) -> None:
     """Raise 503 with the computed reason when ``printing.render`` is off.
 
-    Issue #253: without Pango/WeasyPrint the manifest ``available_when``
-    (``python_import: weasyprint``) or the Python probe (S3 plus a working
-    PDF backend, which needs Pango for WeasyPrint) makes the feature
-    unavailable; without S3 the probe does. Surfacing ``status.reason``
-    (instead of a hardcoded S3 message) names the actual cause so a
-    bare-metal install degrades with a clear message. When the backend
-    itself is broken (Pango missing but the feature still looks available),
-    surface the backend's actionable message too.
+    The feature probe imports the configured backend: without Pango or
+    WeasyPrint it returns the backend's actionable message, without S3 it
+    reports the missing storage. Surfacing ``status.reason`` names the
+    actual cause so a bare-metal install degrades with a clear message.
+    A final ``get_pdf_renderer()`` call guards the render itself in case
+    the backend broke after the status was computed.
     """
     from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
 

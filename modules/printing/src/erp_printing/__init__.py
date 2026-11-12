@@ -24,7 +24,7 @@ from erp_printing.fixtures import ensure_default_formats
 __all__ = ["PrintingModule", "ensure_default_formats", "module"]
 
 
-def _storage_configured(_tenant_id: str) -> bool | str:
+def _rendering_prerequisite(_tenant_id: str) -> bool | str:
     """Availability probe for ``printing.render``: S3 plus a working PDF backend.
 
     Finished PDFs need S3 (somewhere to put them) and a backend that can
@@ -55,7 +55,7 @@ class PrintingModule(Module):
         """Mount the API router, expose the job, provide the feature."""
         ctx.routers.add(router)
         ctx.jobs.load(_jobs)
-        ctx.features.provide("printing.render", check=_storage_configured)
+        ctx.features.provide("printing.render", check=_rendering_prerequisite)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
         """Seed default formats for the tenant's entities (idempotent)."""

@@ -391,10 +391,22 @@ def install_python_requirements(
     pending = missing_python_packages(requirements)
     if not pending:
         return []
-    specifiers = {str(canonicalize_name(r.name)): r.specifier for r in pending}
-    roots = [str(canonicalize_name(r.name)) for r in pending]
     try:
-        closure = resolve_closure(roots, lock, where=f"Module '{module}'", specifiers=specifiers)
+        closure = resolve_closure(
+            [
+                (
+                    str(canonicalize_name(req.name)),
+                    tuple(sorted({str(canonicalize_name(e)) for e in req.extras})),
+                )
+                for req in pending
+            ],
+            lock,
+            where=f"Module '{module}'",
+            specifiers={
+                str(canonicalize_name(req.name)): req.specifier for req in pending
+            },
+            marker_env=None,
+        )
     except ValueError as exc:
         raise RuntimeError(str(exc)) from exc
     to_install: dict[str, LockPackage] = {}

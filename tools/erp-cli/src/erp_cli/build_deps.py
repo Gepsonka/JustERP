@@ -27,6 +27,20 @@ from packaging.requirements import Requirement  # pyright: ignore[reportMissingI
 from packaging.specifiers import SpecifierSet  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 from packaging.utils import canonicalize_name  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
 
+#: Marker environment for image builds: the backend image is Linux /
+#: CPython / 3.12 no matter which host generated the files, so markers
+#: evaluate against the target instead of the generating machine.
+IMAGE_MARKER_ENV: dict[str, str] = {
+    "sys_platform": "linux",
+    "platform_system": "Linux",
+    "platform_machine": "x86_64",
+    "os_name": "posix",
+    "platform_python_implementation": "CPython",
+    "implementation_name": "cpython",
+    "python_version": "3.12",
+    "python_full_version": "3.12.0",
+}
+
 __all__ = [
     "FetchedModuleLike",
     "collect_module_python_requirements",
@@ -53,22 +67,23 @@ class FetchedModuleLike(Protocol):
 
 def _direct_requirements(
     source_dir: Path, *, where: str, workspace: set[str]
-) -> tuple[list[str], dict[str, str]]:
-    """Validated third-party dependency names plus ``{name: specifier}`` for one module.
+) -> tuple[list[tuple[str, tuple[str, ...]]], dict[str, str]]:
+    """Validated ``(name, extras)`` roots plus ``{name: specifier}`` for one module.
 
     Workspace siblings are provided by the platform and excluded. Raises
     ``ValueError`` naming the module and requirement for anything invalid.
     """
-    names: list[str] = []
+    roots: list[tuple[str, tuple[str, ...]]] = []
     specifiers: dict[str, str] = {}
     for req in read_module_requirements(source_dir):
-        canonical = canonicalize_name(req.name)
+        canonical = str(canonicalize_name(req.name))
         if canonical in workspace:
             continue
-        names.append(str(canonical))
+        extras = tuple(sorted({str(canonicalize_name(e)) for e in req.extras}))
+        roots.append((canonical, extras))
         if str(req.specifier):
             specifiers[canonical] = str(req.specifier)
-    return names, specifiers
+    return roots, specifiers
 
 
 def collect_module_python_requirements(
@@ -122,7 +137,9 @@ def collect_module_python_requirements(
                     "missing or has no registry packages (run `uv lock`)"
                 )
         spec_map = {str(canonicalize_name(k)): SpecifierSet(v) for k, v in specifiers.items()}
-        closure = resolve_closure(roots, lock, where=where, specifiers=spec_map)
+        closure = resolve_closure(
+            roots, lock, where=where, specifiers=spec_map, marker_env=IMAGE_MARKER_ENV
+        )
         if closure:
             per_module[name] = {canonical: entry.version for canonical, entry in closure.items()}
             for canonical, entry in closure.items():
@@ -132,15 +149,16 @@ def collect_module_python_requirements(
 
 def _package_roots(
     source_dir: Path, workspace: set[str], *, where: str
-) -> tuple[list[str], dict[str, str]]:
-    """Dependency names + specifiers from a fetched package artifact's metadata."""
-    names: list[str] = []
+) -> tuple[list[tuple[str, tuple[str, ...]]], dict[str, str]]:
+    """Dependency ``(name, extras)`` roots + specifiers from artifact metadata."""
+    names: list[tuple[str, tuple[str, ...]]] = []
     specifiers: dict[str, str] = {}
     for req in package_artifact_requirements(source_dir, where=where):
-        canonical = canonicalize_name(req.name)
+        canonical = str(canonicalize_name(req.name))
         if canonical in workspace:
             continue
-        names.append(str(canonical))
+        extras = tuple(sorted({str(canonicalize_name(e)) for e in req.extras}))
+        names.append((canonical, extras))
         if str(req.specifier):
             # First specifier wins; duplicates across artifacts are AND-ed by
             # resolve order (the lock is single-version, so any conflict fails).

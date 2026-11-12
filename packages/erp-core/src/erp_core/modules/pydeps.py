@@ -41,8 +41,8 @@ class LockPackage:
     name: str
     version: str
     hashes: tuple[str, ...] = ()
-    #: ``(dependency, extras to activate on it)`` from ``dependencies``.
-    deps: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    #: ``(dependency, extras to activate on it, marker)`` from ``dependencies``.
+    deps: tuple[tuple[str, tuple[str, ...], str | None], ...] = ()
     #: ``extra -> dependency names`` from ``[package.optional-dependencies]``
     #: (e.g. fonttools' ``woff`` extra pulls brotli/brotlicffi/zopfli).
     optional_deps: tuple[tuple[str, tuple[str, ...]], ...] = ()
@@ -177,7 +177,7 @@ def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
             for wheel in wheels:
                 if isinstance(wheel, dict) and isinstance(wheel.get("hash"), str):
                     hashes.append(str(wheel["hash"]))
-        deps: list[tuple[str, tuple[str, ...]]] = []
+        deps: list[tuple[str, tuple[str, ...], str | None]] = []
         for dep in entry.get("dependencies", []) or []:
             if isinstance(dep, dict) and isinstance(dep.get("name"), str):
                 raw_extra = dep.get("extra", ())
@@ -188,7 +188,14 @@ def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
                     extras = tuple(str(e) for e in raw_extra if isinstance(e, str))
                 else:
                     extras = ()
-                deps.append((canonicalize_name(str(dep["name"])), extras))
+                marker = dep.get("marker")
+                deps.append(
+                    (
+                        canonicalize_name(str(dep["name"])),
+                        extras,
+                        str(marker) if isinstance(marker, str) else None,
+                    )
+                )
         optional: list[tuple[str, tuple[str, ...]]] = []
         raw_optional = entry.get("optional-dependencies")
         if isinstance(raw_optional, dict):
@@ -212,14 +219,33 @@ def parse_uv_lock(lock_path: Path) -> dict[str, LockPackage]:
     return packages
 
 
+def _marker_applies(marker: str | None, env: Mapping[str, str] | None) -> bool:
+    """Whether a lock dependency marker holds (unparsable markers fail open)."""
+    if not marker:
+        return True
+    try:
+        from packaging.markers import Marker  # pyright: ignore[reportMissingImports]  # provided by project venv (typed)
+
+        parsed = Marker(marker)
+    except Exception:
+        return True
+    try:
+        if env is None:
+            return bool(parsed.evaluate())
+        return bool(parsed.evaluate(environment=dict(env)))
+    except Exception:
+        return True
+
+
 def resolve_closure(
-    roots: Iterable[str],
+    roots: Iterable[tuple[str, Iterable[str]]],
     locked: Mapping[str, LockPackage],
     *,
     where: str,
     specifiers: Mapping[str, SpecifierSet] | None = None,
+    marker_env: Mapping[str, str] | None = None,
 ) -> dict[str, LockPackage]:
-    """Transitive locked closure for ``roots`` (canonical names or Requirement names).
+    """Transitive locked closure for ``roots`` (``(canonical name, extras)``).
 
     Every node must exist in the lock and every given specifier must accept
     the locked version; anything else fails loudly naming the module and
@@ -229,17 +255,25 @@ def resolve_closure(
     :param specifiers: Optional ``{canonical name: SpecifierSet}`` checked
         against each locked version (direct requirements always checked by
         the caller through ``Requirement``).
+    :param marker_env: Environment markers are evaluated against. ``None``
+        evaluates in the current process (correct for a runtime install
+        running in its own environment); pass the image target (Linux /
+        CPython / 3.12) when resolving for the backend image so the file
+        is identical no matter which host generated it.
     :raises ValueError: With the module context and the offending requirement.
     """
     specifiers = specifiers or {}
     closure: dict[str, LockPackage] = {}
+    # Activated extras per package: a package reached again with a new
+    # extra is re-processed so the extra's gated dependencies join the
+    # closure no matter in which order roots were listed.
+    activated: dict[str, set[str]] = {}
     # Work items are (package, extras to activate on it): ``uv.lock``
     # records extra-gated edges (``extra = ["woff"]``) with the optional
-    # dependencies in ``[package.optional-dependencies]``. Markers are
-    # ignored on purpose — the file is a portable superset and pip skips
-    # by marker while every line stays pinned and hashed.
+    # dependencies in ``[package.optional-dependencies]``.
     stack: list[tuple[str, tuple[str, ...]]] = [
-        (str(canonicalize_name(root)), ()) for root in roots
+        (str(canonicalize_name(name)), tuple(str(canonicalize_name(e)) for e in extras))
+        for name, extras in roots
     ]
     while stack:
         name, want_extras = stack.pop()
@@ -261,14 +295,26 @@ def resolve_closure(
             raise ValueError(
                 f"{where}: locked version {entry.version!r} for {name!r} does not satisfy {spec}"
             )
-        if name in closure:
-            continue
-        closure[name] = entry
         optional: dict[str, tuple[str, ...]] = dict(entry.optional_deps)
-        for dep_name, dep_extras in entry.deps:
+        for extra in want_extras:
+            if extra not in optional:
+                raise ValueError(
+                    f"{where}: {name!r} has no recorded extra {extra!r} in the "
+                    "platform lock (the lock does not provide it)"
+                )
+        new_extras = set(want_extras) - activated.setdefault(name, set())
+        if name in closure and not new_extras:
+            continue
+        activated[name].update(want_extras)
+        closure[name] = entry
+        for dep_name, dep_extras, dep_marker in entry.deps:
+            if not _marker_applies(dep_marker, marker_env):
+                continue
             if dep_name not in closure:
                 stack.append((dep_name, dep_extras))
-        for extra in want_extras:
+            elif set(dep_extras) - activated.setdefault(dep_name, set()):
+                stack.append((dep_name, dep_extras))
+        for extra in new_extras:
             for gated in optional.get(extra, ()):
                 if gated not in closure:
                     stack.append((gated, ()))
