@@ -72,10 +72,19 @@ def test_missing_python_packages_checks_specifier() -> None:
     ] == ["definitely-not-installed-xyz"]
 
 
-def test_missing_system_libraries_ignores_python_imports() -> None:
-    # Python imports are installable: never a precondition here.
+def test_missing_system_libraries_reports_only_system_prerequisites(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Python imports are installable at runtime, so they are never reported
+    # here, even when the import would fail. PATH is emptied so no dpkg is
+    # found and the test behaves the same with or without a system dpkg.
+    monkeypatch.setenv("PATH", str(tmp_path))
     assert missing_system_libraries() == {}
     assert missing_system_libraries(debian=(), system_libraries=()) == {}
+    assert missing_system_libraries(
+        debian=("libpango-1.0-0",),
+        system_libraries=("definitely-not-a-real-lib-xyz",),
+    ) == {"system_libraries": ["definitely-not-a-real-lib-xyz"]}
 
 
 def test_missing_system_libraries_shared_library() -> None:
@@ -361,6 +370,94 @@ def test_remove_module_store_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     (lib / "x.py").write_text("x = 1\n", encoding="utf-8")
     assert remove_module_store_dir("probe") is True
     assert not (tmp_path / "store" / "probe").exists()
+
+
+def _make_wheel_with_dep(
+    links_dir: Path, name: str, version: str, requires: str, code: str
+) -> Path:
+    """Hand-built wheel whose METADATA declares a dependency."""
+    import zipfile
+
+    dist_info = f"{name}-{version}.dist-info"
+    wheel = links_dir / f"{name}-{version}-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as bundle:
+        bundle.writestr(f"{name}/__init__.py", code)
+        bundle.writestr(
+            f"{dist_info}/METADATA",
+            f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+            f"Requires-Dist: {requires}\n",
+        )
+        bundle.writestr(
+            f"{dist_info}/WHEEL",
+            "Wheel-Version: 1.0\nGenerator: test\nRoot-Is-Purelib: true\n"
+            "Tag: py3-none-any\n",
+        )
+        bundle.writestr(f"{dist_info}/RECORD", "")
+    return wheel
+
+
+def test_installed_modules_are_self_contained(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """B keeps working after A is uninstalled: no shared store dependencies.
+
+    B requires zb which requires ya; A requires ya directly. Both installs
+    land their own copy of ya, so removing A's directory cannot break B.
+    """
+    import hashlib as _hashlib
+    import sys as _sys
+
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(tmp_path / "store"))
+    links = tmp_path / "links"
+    links.mkdir()
+    ya = _make_wheel(links, name="ya", version="1.0")
+    zb = _make_wheel_with_dep(
+        links,
+        name="zb",
+        version="1.0",
+        requires="ya>=1",
+        code="import ya\nMARKER = 'zb-ok:' + ya.MARKER\n",
+    )
+    lock = {
+        "ya": LockPackage(
+            name="ya",
+            version="1.0",
+            hashes=(f"sha256:{_hashlib.sha256(ya.read_bytes()).hexdigest()}",),
+            deps=(),
+        ),
+        "zb": LockPackage(
+            name="zb",
+            version="1.0",
+            hashes=(f"sha256:{_hashlib.sha256(zb.read_bytes()).hexdigest()}",),
+            deps=(("ya", (), None),),
+        ),
+    }
+    from packaging.requirements import Requirement
+
+    assert install_python_requirements(
+        "moda", [Requirement("ya>=1")], lock=lock, find_links=(str(links),), no_index=True
+    ) == ["ya"]
+    assert sorted(
+        install_python_requirements(
+            "modb", [Requirement("zb")], lock=lock, find_links=(str(links),), no_index=True
+        )
+    ) == ["ya", "zb"]
+    lib_b = module_lib_dir("modb")
+    assert (lib_b / "ya-1.0.dist-info").is_dir(), "B must carry its own copy of ya"
+    assert remove_module_store_dir("moda") is True
+    monkeypatch.syspath_prepend(str(lib_b))
+    try:
+        for cached in [name for name in list(_sys.modules) if name in ("zb", "ya")]:
+            _sys.modules.pop(cached, None)
+        importlib.invalidate_caches()
+        loaded_zb = importlib.import_module("zb")
+        assert loaded_zb.MARKER == "zb-ok:probe-ok"
+    finally:
+        for cached in [name for name in list(_sys.modules) if name in ("zb", "ya")]:
+            _sys.modules.pop(cached, None)
+        if str(lib_b) in _sys.path:
+            _sys.path.remove(str(lib_b))
+        importlib.invalidate_caches()
 
 
 def test_ensure_module_store_on_sys_path_adds_libs(

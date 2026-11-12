@@ -1865,6 +1865,42 @@ def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
     assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
 
 
+def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
+    """A full build writes the locked third-party file for selected modules."""
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(
+        repo,
+        {
+            "jinja2": ("3.1.6", ["sha256:aaa"], ["markupsafe"]),
+            "markupsafe": ("2.1.5", ["sha256:mmm"]),
+        },
+    )
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1",),
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    assert "backend_thirdparty_requirements" in written
+    text = written["backend_thirdparty_requirements"].read_text(encoding="utf-8")
+    assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
+
+
 def test_workspace_sibling_is_not_installed_as_third_party(tmp_path: Path) -> None:
     """A module depending on a workspace package gets no third-party pin for it."""
     from erp_cli.build_deps import collect_module_python_requirements

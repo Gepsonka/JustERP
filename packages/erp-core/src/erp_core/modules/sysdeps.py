@@ -19,8 +19,9 @@ __all__ = ["python_import_available", "system_library_available"]
 def python_import_available(name: str) -> bool:
     """Whether ``import name`` succeeds in this process.
 
-    Catches ``ImportError`` and ``OSError`` (missing system library behind
-    a binding package). An empty name is never available.
+    Any import failure counts as unavailable, including the ``OSError`` a
+    binding package raises when its system library is missing. An empty
+    name is never available.
     """
     if not isinstance(name, str) or not name:
         return False
