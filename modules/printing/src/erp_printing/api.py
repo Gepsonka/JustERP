@@ -82,6 +82,37 @@ DeleteFormat = Annotated[RequestContext, Depends(require_permission(FORMAT, "del
 ReadJob = Annotated[RequestContext, Depends(require_permission(JOB, "read"))]
 
 
+async def _require_render_available(tx: TransactionContext) -> None:
+    """Raise 503 with the computed reason when ``printing.render`` is off.
+
+    The feature probe imports the configured backend: without Pango or
+    WeasyPrint it returns the backend's actionable message, without S3 it
+    reports the missing storage. Surfacing ``status.reason`` names the
+    actual cause so a bare-metal install degrades with a clear message.
+    A final ``get_pdf_renderer()`` call guards the render itself in case
+    the backend broke after the status was computed.
+    """
+    from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
+
+    status = await tx.features.status("printing.render")
+    if not status.available:
+        raise errors.FeatureUnavailable(
+            f"PDF rendering is unavailable: {status.reason}",
+            feature="printing.render",
+            provider="printing",
+            reason=status.reason,
+        )
+    try:
+        get_pdf_renderer()
+    except PdfUnavailableError as exc:
+        raise errors.FeatureUnavailable(
+            f"PDF rendering is unavailable: {exc}",
+            feature="printing.render",
+            provider="printing",
+            reason=str(exc),
+        ) from exc
+
+
 router = APIRouter()
 
 
@@ -1087,13 +1118,7 @@ async def render_document(
         raise errors.ValidationError(
             f"document snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot be pinned"
         )
-    if not await tx.features.available("printing.render"):
-        raise errors.FeatureUnavailable(
-            "PDF rendering is unavailable: file storage (S3) is not configured",
-            feature="printing.render",
-            provider="printing",
-            reason="s3_not_configured",
-        )
+    await _require_render_available(tx)
     tenant_id = UUID(ctx.tenant_id)
     document_version = int(document.get("version") or 1)
     format_version = int(format_row["template_version"] or 1)
@@ -1381,13 +1406,7 @@ async def render_list(
         raise errors.ValidationError("unknown list mode")
     if body.columns is not None and len(body.columns) > 50:
         raise errors.ValidationError("at most 50 columns per list print")
-    if not await tx.features.available("printing.render"):
-        raise errors.FeatureUnavailable(
-            "PDF rendering is unavailable: file storage (S3) is not configured",
-            feature="printing.render",
-            provider="printing",
-            reason="s3_not_configured",
-        )
+    await _require_render_available(tx)
     rows, columns = await _collect_list_rows(
         engine,
         body.entity,
@@ -1486,13 +1505,7 @@ async def render_batch(
         raise errors.ConflictError(f"no enabled print format for {body.entity}")
     engine = _engine(ctx, tx, registries)
     await _require_document_print(engine, body.entity)
-    if not await tx.features.available("printing.render"):
-        raise errors.FeatureUnavailable(
-            "PDF rendering is unavailable: file storage (S3) is not configured",
-            feature="printing.render",
-            provider="printing",
-            reason="s3_not_configured",
-        )
+    await _require_render_available(tx)
     snapshots: list[dict[str, Any]] = []
     for document_id in body.document_ids:
         snapshot = await _read_document_snapshot(engine, body.entity, document_id)

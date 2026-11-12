@@ -7,7 +7,9 @@ requires-python = ">=3.12"
 # moves with the module (issue #224: strict absence keeps the schema out of
 # a build without this module). The kernel still needs jsonschema for
 # manifests and metadata sync, so it stays installed everywhere; this entry
-# documents the module's own edge.
+# documents the module's own edge. `typer` is CLI-only: the module's
+# `erp.cli` entry point runs inside the erp-cli environment, which
+# provides it.
 dependencies = ["jsonschema>=4.26.0"]
 
 [project.entry-points."erp.modules"]

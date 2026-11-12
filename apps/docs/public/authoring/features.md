@@ -54,6 +54,36 @@ available_when:
 tenant setting. For richer checks, pass `check=` to `provide` — a sync or
 async callable receiving the tenant id.
 
+System-backed features degrade the same way. When your feature
+needs a Python package that itself needs a system library (for example
+WeasyPrint, which dlopens Pango at import), declare it so a machine
+without the library degrades instead of failing:
+
+```yaml
+available_when:
+  - python_import: weasyprint # a real import must succeed
+  # - system_library: pango-1.0  # or check the shared library directly
+```
+
+`python_import` does a real import (`find_spec` is not enough: binding
+packages raise at import when their system library is missing);
+`system_library` names a shared library checked via
+`ctypes.util.find_library`. The kernel's reason stays generic (which
+package or library is missing); return a reason string from your
+`provide(..., check=...)` probe for the module-specific hint (which
+library, and the fix). Callers gating on `available()` / `status()` see
+that reason instead of a generic failure.
+Pair this with `system_dependencies` in the same `module.yaml` so `erp build`
+installs the Debian packages for selected modules only (see
+[Choosing a distribution](../deployment/choosing-modules.md)).
+
+`python_import` is a post-install check at runtime, not a precondition:
+the Platform API install job installs a module's Python requirements
+first and only refuses afterwards when the import still fails (which
+means a system library is missing). Never gate a pure-Python
+requirement behind `python_import` to block the install — the install is
+what provides it.
+
 ## Use a feature
 
 Declare what you would like to use, with the fallback contract that

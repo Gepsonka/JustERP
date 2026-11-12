@@ -251,7 +251,7 @@ class BoundFeatures:
         fn: Callable[..., object] | None = None,
         *,
         available_when: tuple[AvailableWhen, ...] = (),
-        check: Callable[[str], bool | Awaitable[bool]] | None = None,
+        check: Callable[[str], bool | str | Awaitable[bool | str | None] | None] | None = None,
     ) -> None:
         """Offer ``feature`` from this module (``ARCHITECTURE.md`` §9.12).
 
@@ -259,6 +259,9 @@ class BoundFeatures:
         (``None`` for availability-only flags such as view renderers);
         ``available_when`` adds declarative checks on top of the manifest's
         own; ``check`` is an optional Python probe receiving the tenant id.
+        The probe returns ``False`` for unavailable, a ``str`` for
+        unavailable with that reason (name the missing library and the
+        fix), anything else for available.
         """
         self._registry.provide(
             feature, module=self._module, fn=fn, available_when=available_when, probe=check

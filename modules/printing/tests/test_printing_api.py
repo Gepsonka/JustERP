@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -593,6 +594,31 @@ async def test_unavailable_storage_is_503(
             json={"entity": CUSTOMER, "document_id": customer["id"]},
         )
         assert response.status_code == 503, response.text
+        assert "file storage (S3)" in response.text
+    finally:
+        invalidate_feature_cache()
+
+
+async def test_pango_missing_degrades_with_precise_reason(
+    tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Pango-less host degrades ``printing.render`` naming Pango, not generically."""
+    admin_app = _app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(admin_app, "Acme Corp")
+    created = await _seed_format(admin_app)
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", "weasyprint")
+    # ``import weasyprint`` halts: the real import raises on Pango-less hosts.
+    monkeypatch.setitem(sys.modules, "weasyprint", None)
+    invalidate_feature_cache()
+    try:
+        response = await _request(
+            admin_app,
+            "POST",
+            f"{FORMATS}/{created['id']}/render",
+            json={"entity": CUSTOMER, "document_id": customer["id"]},
+        )
+        assert response.status_code == 503, response.text
+        assert "Pango" in response.text
     finally:
         invalidate_feature_cache()
 

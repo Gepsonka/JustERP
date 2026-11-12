@@ -237,8 +237,12 @@ class WeasyPrintPdfRenderer:
     name = "weasyprint"
 
     def __init__(self) -> None:
+        # Imported (not merely found) so a Pango-less host fails here:
+        # WeasyPrint dlopens Pango at import, so the import itself raises
+        # ``OSError`` without the system library and callers degrade with
+        # the actionable message below instead of queueing unrenderable jobs.
         try:
-            import weasyprint  # type: ignore[import-not-found]  # noqa: F401
+            import weasyprint  # noqa: F401
         except Exception as exc:
             raise PdfUnavailableError(
                 "WeasyPrint is unavailable (it needs the Pango system library):"

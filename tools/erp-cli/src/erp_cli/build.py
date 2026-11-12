@@ -38,6 +38,18 @@ from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
 
+from erp_cli.build_deps import (
+    collect_module_python_requirements as collect_module_python_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_package_requirements as render_backend_package_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_requirements,
+)
+from erp_cli.build_deps import (
+    render_backend_thirdparty_requirements as render_backend_thirdparty_requirements,
+)
 from erp_cli.common import repo_root as default_repo_root
 
 DEPLOY_SCHEMA_FILENAME = "justerp.deploy.schema.json"
@@ -1282,8 +1294,27 @@ def write_lock(
     fetched: dict[str, FetchedModule],
     origins: dict[str, str] | None = None,
     base_distribution: str | None = None,
+    repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Write ``justerp.lock`` and return the lock data."""
+    """Write ``justerp.lock`` and return the lock data (including per-module pins)."""
+    try:
+        per_module, _ = (
+            collect_module_python_requirements(order, fetched, repo_root)
+            if repo_root is not None
+            else ({}, {})
+        )
+    except ValueError as exc:
+        raise BuildError(str(exc)) from exc
+    manifests = _load_fetched_manifests(fetched)
+    modules: dict[str, dict[str, Any]] = {}
+    for name in order:
+        entry: dict[str, Any] = {"kind": fetched[name].kind, **fetched[name].pin}
+        if name in per_module:
+            entry["python_requirements"] = per_module[name]
+        manifest = manifests.get(name)
+        if manifest is not None and manifest.system_dependencies:
+            entry["system_dependencies"] = {"debian": list(manifest.system_dependencies)}
+        modules[name] = entry
     data: dict[str, Any] = {
         "lockVersion": 1,
         "manifest": manifest_path.name,
@@ -1291,7 +1322,7 @@ def write_lock(
         "distribution": dist.name,
         "distribution_version": dist.version,
         "platform": platform_version(),
-        "modules": {name: {"kind": fetched[name].kind, **fetched[name].pin} for name in order},
+        "modules": modules,
     }
     if base_distribution is not None:
         data["base_distribution"] = base_distribution
@@ -1343,10 +1374,15 @@ def check_lock_fresh(
             want = {"kind": fetched_module.kind, **fetched_module.pin}
             have = locked[name]
             # Locks written by old releases store exactly kind+pin; new locks
-            # add an `origins` top-level map (and never per-module `origin`), so
-            # strip any informational keys before comparing for freshness.
+            # add an `origins` top-level map (and never per-module `origin`), plus
+            # informational per-module pins (`python_requirements`/`system_dependencies`),
+            # so strip informational keys before comparing for freshness.
             if isinstance(have, dict):
-                have = {k: v for k, v in have.items() if k != "origin"}
+                have = {
+                    k: v
+                    for k, v in have.items()
+                    if k not in ("origin", "python_requirements", "system_dependencies")
+                }
             if have != want:
                 problems.append(f"module '{name}' changed")
                 break
@@ -1390,44 +1426,16 @@ def _copy_lines(
     ]
 
 
-def render_backend_requirements(
-    order: list[str], fetched: dict[str, FetchedModule], staging_prefix: str
-) -> str | None:
-    """Pip requirements for module backends the image sync does not install.
+# Module dependency resolution lives in ``erp_cli.build_deps`` (imported
+# above). The renderers are re-exported here under their historic names so
+# tests and CI scripts keep importing them from ``erp_cli.build``.
 
-    ``uv sync --package erp-api ...`` installs only the platform packages
-    and their dependencies, so a listed module that ships its own Python
-    package is installed here from the module path (a wheel is built from
-    that path during the image build, exactly like ``path`` sources).
-    Builtins without a ``pyproject.toml`` need nothing: their code is the
-    platform itself.
-    """
-    lines: list[str] = []
-    for name in order:
-        fetched_module = fetched[name]
-        if not fetched_module.has_backend:
-            continue
-        if fetched_module.kind == "builtin":
-            source_dir = fetched_module.source_dir
-            if (source_dir / "backend" / "pyproject.toml").is_file():
-                lines.append(f"./modules/{name}/backend")
-            elif (source_dir / "pyproject.toml").is_file():
-                lines.append(f"./modules/{name}")
-            # else: platform-provided backend.
-            continue
-        if fetched_module.kind == "package":
-            artifact = fetched_module.pin.get("artifact", "")
-            sha256 = fetched_module.pin.get("sha256", "")
-            if artifact and sha256:
-                lines.append(f"./{staging_prefix}/artifacts/{artifact} \\")
-                lines.append(f"    --hash=sha256:{sha256}")
-            else:
-                lines.append(fetched_module.pin.get("spec", name))
-        else:
-            lines.append(f"./modules/{name}/backend")
-    if not lines:
-        return None
-    return "".join(f"{line}\n" for line in lines)
+
+def collect_system_dependencies(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
+    """Sorted Debian packages for the selected modules."""
+    from erp_cli.build_deps import collect_system_dependencies as _collect
+
+    return _collect(order, _load_fetched_manifests(fetched))
 
 
 def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
@@ -1526,13 +1534,48 @@ def render_backend_dockerfile(
     runtime_modules = "".join(
         f"COPY --from=builder /src/modules/{name} ./modules/{name}\n" for name in order
     )
+    # Third-party Python deps live in each module's own pyproject and are
+    # pinned against uv.lock (no drift, none of an unselected module's).
+    # Each file installs into the build venv (``/app/.venv``, which the
+    # runtime stage copies): the full locked closure with hashes first,
+    # then the module backends themselves with ``--no-deps`` (their
+    # dependencies are already pinned above, so uv reuses them instead of
+    # resolving fresh from the index).
+    thirdparty_block = ""
+    if render_backend_thirdparty_requirements(order, fetched, repo_root) is not None:
+        third_req = _ctx_path(out_prefix, "backend-thirdparty-requirements.txt")
+        thirdparty_block = (
+            f"COPY {third_req} ./{third_req}\n"
+            "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
+            "  uv pip install --python /app/.venv/bin/python "
+            f"--require-hashes -r {third_req}\n"
+        )
     requirements_block = ""
-    if render_backend_requirements(order, fetched, staging_prefix) is not None:
+    if render_backend_requirements(order, fetched) is not None:
         req = _ctx_path(out_prefix, "backend-requirements.txt")
         requirements_block = (
             f"COPY {req} ./{req}\n"
             "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
-            f"  uv pip install --system --require-hashes -r {req}\n"
+            "  uv pip install --python /app/.venv/bin/python --no-deps "
+            f"-r {req}\n"
+        )
+    package_block = ""
+    if render_backend_package_requirements(order, fetched, staging_prefix) is not None:
+        pkg_req = _ctx_path(out_prefix, "backend-package-requirements.txt")
+        package_block = (
+            f"COPY {pkg_req} ./{pkg_req}\n"
+            "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
+            "  uv pip install --python /app/.venv/bin/python --no-deps "
+            f"--require-hashes -r {pkg_req}\n"
+        )
+    # System libraries from selected modules' manifests only.
+    system_packages = collect_system_dependencies(order, fetched)
+    apt_block = ""
+    if system_packages:
+        joined = " ".join(system_packages)
+        apt_block = (
+            "RUN apt-get update && apt-get install -y --no-install-recommends "
+            f"{joined} && rm -rf /var/lib/apt/lists/*\n"
         )
     return f"""# {_header(dist)}
 # Context: repo root; build with `docker build -f {_ctx_path(out_prefix, "Dockerfile.backend")} .`.
@@ -1552,9 +1595,22 @@ COPY tools/erp-cli ./tools/erp-cli
 {builtins}
 {staged}RUN --mount=type=cache,target=/root/.cache/uv \\
   uv sync --locked --no-dev --no-editable --package erp-api --package erp-worker --package erp-cli
-{requirements_block}FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+{thirdparty_block}{requirements_block}{package_block}
+FROM python:${{PYTHON_VERSION}}-slim-bookworm AS runtime
+# uv ships in the runtime stage too so Platform API install jobs can
+# ``uv pip install --target`` a runtime module's Python requirements into
+# the shared module store (system libraries still need a rebuild).
+COPY --from=uv /uv /bin/
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PATH="/app/.venv/bin:$PATH"
-RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app
+# The module store lives at a fixed path in the image so the API and the
+# worker share it (compose mounts a persistent `module-store` volume here).
+# Created and owned by the app user up front: a fresh named volume would
+# otherwise be root-owned and the background install could neither write
+# nor trust it. Mode 0755 regardless of umask (see `_is_trusted_dir`).
+ENV JUSTERP_MODULE_STORE=/data/module-store
+{apt_block}RUN useradd --uid 10000 --create-home --shell /usr/sbin/nologin app \
+  && mkdir -p /data/module-store && chown app:app /data/module-store \
+  && chmod 0755 /data/module-store
 WORKDIR /app
 COPY --from=builder /app/.venv ./.venv
 COPY --from=builder /src/packages ./packages
@@ -1700,6 +1756,7 @@ def render_compose(
         else ""
     )
     modules_comment = ", ".join(order)
+    store_default = "/data/module-store"
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack against a local `supabase start` (Postgres 54322,
@@ -1710,6 +1767,11 @@ def render_compose(
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Run the database upgrade once with
 # `docker compose run --rm migrate` (never against a shared database).
+# Runtime module installs (Python requirements only — system libraries need
+# a rebuild) land in the shared `module-store` volume both `api` and the
+# `worker` mount. The path is FIXED at /data/module-store (the image creates
+# and owns it): do not override `JUSTERP_MODULE_STORE` here, or the two
+# containers would write to different, non-persistent directories.
 name: {dist.name}
 services:
   api:
@@ -1721,18 +1783,24 @@ services:
       JWT_JWKS_URL: ${{JWT_JWKS_URL:-{jwks_default}}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-http://127.0.0.1:54321/auth/v1}}
+      JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
     depends_on:
       - rustfs
+    volumes:
+      - module-store:{store_default}
   worker:
     image: {backend_tag(dist)}
     environment:
       ERP_ROLE: worker
       WORKER_DATABASE_URL: ${{WORKER_DATABASE_URL:-{worker_default}}}
       ENGINE_DATABASE_URL: ${{ENGINE_DATABASE_URL:-{engine_default}}}
+      JUSTERP_MODULE_STORE: {store_default}
     depends_on:
       - api
+    volumes:
+      - module-store:{store_default}
   web:
     image: {web_tag(dist)}
 {web_build}    ports:
@@ -1754,6 +1822,7 @@ services:
       - rustfs-data:/data
 volumes:
   rustfs-data:
+  module-store:
 """
 
 
@@ -1785,6 +1854,17 @@ def render_helm_values(
         "remoteModules": [{"url": url} for url in dist.remote_modules],
         "supabase": {"url": "", "jwtSecretRef": "supabase-jwt"},
         "rustfs": {"enabled": False},
+        "moduleStore": {
+            "mountPath": "/data/module-store",
+            "volumeSize": "1Gi",
+            "description": (
+                "Shared persistent volume both backend replicas mount: the API "
+                "installs runtime module Python requirements here and the "
+                "worker imports them after a rolling restart. The chart must "
+                "mount the same ReadWriteMany (or per-replica ReadWriteOnce "
+                "with a shared backend) volume at mountPath for api and worker."
+            ),
+        },
     }
     header = f"# {_header(dist)}\n"
     dumped: str = yaml.safe_dump(values, sort_keys=True)
@@ -1966,6 +2046,7 @@ def run_build(
             fetched=fetched,
             origins=origins,
             base_distribution=base_name,
+            repo_root=repo_root,
         )
     assert lock is not None
     out.mkdir(parents=True, exist_ok=True)
@@ -1985,6 +2066,14 @@ def run_build(
     staging_prefix = _ctx_path(out_prefix, "staging")
     staging = out / "staging"
     _stage_sources(order, fetched, staging=staging)
+    try:
+        docker_backend = render_backend_dockerfile(
+            merged, order, fetched, out_prefix, staging_prefix, repo_root
+        )
+        thirdparty = render_backend_thirdparty_requirements(order, fetched, repo_root)
+        package_requirements = render_backend_package_requirements(order, fetched, staging_prefix)
+    except ValueError as exc:
+        raise BuildError(str(exc)) from exc
     written = {
         "backend_dockerfile": out / "Dockerfile.backend",
         "web_dockerfile": out / "Dockerfile.web",
@@ -1994,9 +2083,7 @@ def run_build(
         "helm_values": out / "helm-values.yaml",
     }
     contents = {
-        "backend_dockerfile": render_backend_dockerfile(
-            merged, order, fetched, out_prefix, staging_prefix, repo_root
-        ),
+        "backend_dockerfile": docker_backend,
         "web_dockerfile": render_web_dockerfile(
             merged, order, fetched, out_prefix, staging_prefix, repo_root
         ),
@@ -2005,10 +2092,16 @@ def run_build(
         "compose": render_compose(merged, order, fetched, out_prefix, build_context),
         "helm_values": render_helm_values(merged, order, fetched, lock),
     }
-    requirements = render_backend_requirements(order, fetched, staging_prefix)
+    requirements = render_backend_requirements(order, fetched)
     if requirements is not None:
         written["backend_requirements"] = out / "backend-requirements.txt"
         contents["backend_requirements"] = requirements
+    if thirdparty is not None:
+        written["backend_thirdparty_requirements"] = out / "backend-thirdparty-requirements.txt"
+        contents["backend_thirdparty_requirements"] = thirdparty
+    if package_requirements is not None:
+        written["backend_package_requirements"] = out / "backend-package-requirements.txt"
+        contents["backend_package_requirements"] = package_requirements
     for key, target in written.items():
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(contents[key], encoding="utf-8", newline="\n")
@@ -2138,6 +2231,8 @@ def build(
         "compose",
         "helm_values",
         "backend_requirements",
+        "backend_thirdparty_requirements",
+        "backend_package_requirements",
     ):
         if key in written:
             typer.echo(f"wrote {written[key]}")

@@ -367,8 +367,14 @@ name = "justerp-module-quality"
 version = "0.1.0"
 description = "JustERP quality module: inspection tracking"
 requires-python = ">=3.12"
-# No runtime dependencies: a module backend runs inside the platform
-# virtualenv, and image builds cannot resolve workspace packages from an index.
+# Third-party libraries your backend imports live here.
+# Workspace packages (`erp-core` and friends) are provided by the platform
+# and are never listed. Only plain index requirements are accepted here
+# (no URLs, VCS references, paths or option lines): the runtime installer
+# refuses anything else. `erp build` installs each selected module's full
+# locked closure — including transitive dependencies, pinned with hashes
+# from the platform lock (no drift, none of an unselected module's); the
+# lock records the closure and the license check covers it.
 dependencies = []
 
 [project.entry-points."erp.modules"]
@@ -843,6 +849,16 @@ uv run erp build --manifest justerp.deploy.yaml --out dist/
 `erp build` resolves each source, installs the backend package into the
 image, and bundles the metadata, migrations and frontend. `ref` should be
 a tag, never a branch: a distribution must rebuild byte-identically.
+
+Out-of-tree modules (a `path`, `git` or `package` source outside the
+platform workspace) carry one constraint: every third-party library they
+import must already be pinned in the platform lock, because the build
+resolves each dependency against it and fails loudly otherwise. Add the
+library to the platform (a first-party module or an explicit platform
+dependency) or vendor a wheel of your own into the module package. The
+lock constraint also pins transitive versions, so an out-of-tree module
+cannot drift the shared environment at build time — and at runtime the
+installer refuses anything the lock does not know.
 
 ## Versions and upgrades
 

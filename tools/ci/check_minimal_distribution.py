@@ -37,7 +37,13 @@ it registers routers), and nothing else may appear.
 Booting the stack stays a documented local check; this script is the
 offline CI gate.
 
-Standard library only, so it runs before any dependency is installed.
+Manifest parsing uses PyYAML (plus stdlib tomllib for pyprojects), so this
+script MUST run inside the project environment: `uv run python
+tools/ci/check_minimal_distribution.py ...` after `uv sync`. A system
+`python3` has no PyYAML and fails at import.
+
+Exit codes: `0` clean, `1` a failure (each printed as `FAIL: ...`), and
+`SystemExit` with a message when a named distribution chain is broken.
 """
 
 from __future__ import annotations
@@ -45,7 +51,10 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tomllib
 from pathlib import Path
+
+import yaml  # PyYAML; the CI jobs run this script with `uv run python` after `uv sync`.
 
 #: Modules that must never appear in a minimal build: the first business
 #: module and the sales/accounting names from ARCHITECTURE.md §9.7 are the
@@ -108,14 +117,6 @@ def _read(path: Path) -> str:
         raise SystemExit(f"error: cannot read {path}: {exc}") from exc
 
 
-def _single(pattern: str, text: str) -> str | None:
-    """First ``^key: value`` match, quotes stripped (stdlib-only YAML skim)."""
-    match = re.search(pattern, text, re.MULTILINE)
-    if match is None:
-        return None
-    return match.group(1).strip().strip("'\"") or None
-
-
 def _module_facts(module_yaml: Path) -> dict[str, object]:
     """Skim one ``module.yaml`` for the absence-proof patterns (issue #221).
 
@@ -133,52 +134,74 @@ def _module_facts(module_yaml: Path) -> dict[str, object]:
         "nav_refs": [],
     }
     try:
-        text = module_yaml.read_text(encoding="utf-8")
-    except OSError:
+        data = yaml.safe_load(module_yaml.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
         return facts
-    facts["api_prefix"] = _single(r"^api_prefix:\s*(\S+)\s*$", text)
-    facts["frontend_package"] = _single(r"^frontend_package:\s*['\"]?(\S+?)['\"]?\s*$", text)
-    facts["python_package"] = _single(r"^python_package:\s*['\"]?(\S+?)['\"]?\s*$", text)
+    if not isinstance(data, dict):
+        return facts
+    for key in ("api_prefix", "frontend_package", "python_package"):
+        value = data.get(key)
+        facts[key] = str(value) if isinstance(value, str) and value else None
+    provides = data.get("provides")
     entities: list[str] = []
-    flow = re.search(r"^\s*entities:\s*\[(.*?)\]\s*$", text, re.MULTILINE)
-    if flow is not None:
-        entities.extend(item.strip().strip("'\"") for item in flow.group(1).split(","))
-    lines = text.splitlines()
-    in_provides = False
-    provides_indent = 0
-    in_entities = False
-    entities_indent = 0
-    for line in lines:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        indent = len(line) - len(line.lstrip())
-        if re.match(r"provides:\s*$", stripped):
-            in_provides, provides_indent, in_entities = True, indent, False
-            continue
-        if in_provides and indent <= provides_indent:
-            in_provides, in_entities = False, False
-        if in_provides and re.match(r"entities:\s*$", stripped):
-            in_entities, entities_indent = True, indent
-            continue
-        if in_entities:
-            if indent <= entities_indent:
-                in_entities = False
-            else:
-                item = re.match(r"-\s*(\S+)\s*$", stripped)
-                if item is not None:
-                    entities.append(item.group(1))
+    if isinstance(provides, dict):
+        raw_entities = provides.get("entities", [])
+        if isinstance(raw_entities, list):
+            entities.extend(str(item) for item in raw_entities if isinstance(item, str))
     facts["entities"] = [item for item in dict.fromkeys(entities) if item]
     nav_refs: list[str] = []
-    for line in lines:
-        entity = re.match(r"\s*entity:\s*(\S+)\s*$", line)
-        if entity is not None:
-            nav_refs.append(entity.group(1))
-        ref_path = re.match(r"\s*path:\s*(\S+)\s*$", line)
-        if ref_path is not None and ref_path.group(1).startswith("/api/"):
-            nav_refs.append(ref_path.group(1))
+    navigation = data.get("navigation", [])
+    if isinstance(navigation, list):
+        for entry in navigation:
+            if not isinstance(entry, dict):
+                continue
+            entity = entry.get("entity")
+            if isinstance(entity, str) and entity:
+                nav_refs.append(entity)
+            path = entry.get("path")
+            if isinstance(path, str) and path.startswith("/api/"):
+                nav_refs.append(path)
     facts["nav_refs"] = nav_refs
+    facts["python_deps"] = _pyproject_deps(module_yaml.parent)
+    facts["debian"] = _module_debian(data)
     return facts
+
+
+def _module_debian(data: dict[str, object]) -> list[str]:
+    """Debian packages from a parsed ``system_dependencies: {debian: [...]}`` mapping."""
+    system = data.get("system_dependencies")
+    if not isinstance(system, dict):
+        return []
+    raw = system.get("debian", [])
+    if not isinstance(raw, list):
+        return []
+    return sorted({str(item) for item in raw if isinstance(item, str) and item})
+
+
+def _pyproject_deps(module_dir: Path) -> list[str]:
+    """Third-party distribution names from a module's ``pyproject.toml``."""
+    for candidate in (module_dir / "pyproject.toml", module_dir / "backend" / "pyproject.toml"):
+        if not candidate.is_file():
+            continue
+        try:
+            project = tomllib.loads(candidate.read_text(encoding="utf-8")).get("project", {})
+        except (OSError, tomllib.TOMLDecodeError, ValueError):
+            return []
+        if not isinstance(project, dict):
+            return []
+        raw = project.get("dependencies", [])
+        if not isinstance(raw, list):
+            return []
+        names: list[str] = []
+        for item in raw:
+            if not isinstance(item, str) or not item.strip():
+                continue
+            base = item.strip().split(";")[0].strip().split()[0].split("[")[0]
+            match = re.match(r"^[A-Za-z0-9_.-]+", base)
+            if match:
+                names.append(match.group(0).lower().replace("_", "-").replace(".", "-"))
+        return sorted(set(names))
+    return []
 
 
 def _module_has_routers(module_dir: Path) -> bool:
@@ -210,7 +233,7 @@ def _repo_module_facts(repo_root: Path) -> dict[str, dict[str, object]]:
 
 
 def _module_trace_patterns(
-    name: str, facts: dict[str, object]
+    name: str, facts: dict[str, object], owned: set[str] | None = None
 ) -> list[tuple[str, re.Pattern[str]]]:
     """``(dimension, pattern)`` pairs proving ``name`` leaks (issue #221).
 
@@ -239,11 +262,29 @@ def _module_trace_patterns(
     frontend_package = facts.get("frontend_package")
     if isinstance(frontend_package, str) and frontend_package:
         patterns.append(("frontend package", re.compile(re.escape(frontend_package) + r"(?![\w])")))
+    # A backend package shared with a selected module is not a leak trace
+    # (``owned`` holds the selected set's names: see ``_check_generic_traces``).
     python_package = facts.get("python_package")
-    if isinstance(python_package, str) and python_package:
+    if (
+        isinstance(python_package, str)
+        and python_package
+        and (owned is None or python_package not in owned)
+    ):
         patterns.append(
             ("backend package name", re.compile(rf"(?i)\b{re.escape(python_package)}\b"))
         )
+    python_deps = facts.get("python_deps")
+    if isinstance(python_deps, list):
+        for dep in sorted({str(item) for item in python_deps if isinstance(item, str)}):
+            if owned is not None and dep in owned:
+                continue
+            patterns.append(("python dependency", re.compile(rf"(?i)\b{re.escape(dep)}\b")))
+    debian = facts.get("debian")
+    if isinstance(debian, list):
+        for package in sorted({str(item) for item in debian if isinstance(item, str)}):
+            if owned is not None and package in owned:
+                continue
+            patterns.append(("system package", re.compile(re.escape(package) + r"(?![\w.+-])")))
     entities = facts.get("entities")
     if isinstance(entities, list):
         for entity in sorted({str(item) for item in entities if isinstance(item, str)}):
@@ -264,55 +305,31 @@ def _repo_modules(repo_root: Path) -> list[str]:
 
 
 def _parse_named_modules(path: Path) -> tuple[str | None, list[str]]:
-    """Minimal YAML parse of a named distribution (stdlib only).
+    """Parse a named distribution (PyYAML; CI runs this under ``uv run``).
 
-    Returns ``(extends, [module names])``. Supports ``- name: x``, ``- x``
-    and ``{name: x}``/``{name: x, source: ...}`` spellings; anything else is
-    ignored (schema validation happens in the CLI tests, not here).
+    Returns ``(extends, [module names])``. Accepts ``- name: x``, ``- x``
+    and mapping entries (anything else is ignored; schema validation
+    happens in the CLI tests, not here).
     """
     try:
-        text = path.read_text(encoding="utf-8")
-    except OSError:
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
         return None, []
-    extends: str | None = None
+    if not isinstance(data, dict):
+        return None, []
+    extends = data.get("extends")
+    extends_name = str(extends) if isinstance(extends, str) and extends else None
     modules: list[str] = []
-    in_modules = False
-    for raw_line in text.splitlines():
-        line = raw_line.split("#", 1)[0].rstrip()
-        if not line.strip():
-            continue
-        stripped = line.strip()
-        if stripped.startswith("extends:"):
-            extends = stripped.split(":", 1)[1].strip().strip("'\"")
-            in_modules = False
-            continue
-        if stripped.startswith("modules:"):
-            rest = stripped.split(":", 1)[1].strip()
-            if rest == "[]":
-                in_modules = False
-                continue
-            in_modules = True
-            continue
-        if in_modules:
-            if not (line.startswith(" ") or line.startswith("-") or stripped.startswith("-")):
-                # Dedent: modules list ended (e.g. `image:` is never in named files).
-                in_modules = False
-                continue
-            match = re.search(r"name\s*:\s*['\"]?([a-z0-9_]+)['\"]?", stripped)
-            if match:
-                modules.append(match.group(1))
-                continue
-            match = re.match(r"-\s*['\"]?([a-z0-9_]+)['\"]?\s*$", stripped)
-            if match:
-                modules.append(match.group(1))
-    # Dedupe, preserve order.
-    seen: set[str] = set()
-    ordered: list[str] = []
-    for name in modules:
-        if name not in seen:
-            seen.add(name)
-            ordered.append(name)
-    return extends, ordered
+    raw_modules = data.get("modules", [])
+    if isinstance(raw_modules, list):
+        for entry in raw_modules:
+            if isinstance(entry, str) and re.fullmatch(r"[a-z0-9_]+", entry):
+                modules.append(entry)
+            elif isinstance(entry, dict):
+                name = entry.get("name")
+                if isinstance(name, str) and re.fullmatch(r"[a-z0-9_]+", name):
+                    modules.append(name)
+    return extends_name, modules
 
 
 def allowed_modules(distribution: str, repo_root: Path) -> set[str]:
@@ -476,6 +493,9 @@ def check_build(
 
     requirements = build_dir / "backend-requirements.txt"
     req_text = _read(requirements) if requirements.is_file() else ""
+    # Third-party pins live in a separate file from the module backend paths.
+    thirdparty = build_dir / "backend-thirdparty-requirements.txt"
+    thirdparty_text = _read(thirdparty) if thirdparty.is_file() else ""
     helm_text = _read(helm)
     entrypoint = build_dir / "entrypoint.sh"
     entrypoint_text = _read(entrypoint) if entrypoint.is_file() else ""
@@ -486,6 +506,7 @@ def check_build(
         ("compose file", compose_text),
         ("helm values", helm_text),
         ("backend requirements", req_text),
+        ("backend third-party requirements", thirdparty_text),
         ("entrypoint", entrypoint_text),
     ]
     if distribution == "minimal":
@@ -507,6 +528,21 @@ def check_build(
             failures.append(
                 "backend requirements mention openpyxl: the XLSX dependency is"
                 " module-level (issue #223) and must not ship in a minimal build"
+            )
+        # Kernel-only images carry no module libraries and no system
+        # packages: third-party pins and apt installs are selected-only.
+        # Per-module leak dimensions come from the generic repo-derived
+        # loop below (`python dependency` / `system package` trace
+        # patterns); the two checks here are distribution-level invariants.
+        if re.search(r"(?i)apt-get install", backend_text):
+            failures.append(
+                "Dockerfile.backend installs system libraries in a minimal build:"
+                " system packages ship for selected modules only"
+            )
+        if thirdparty_text.strip():
+            failures.append(
+                "backend third-party requirements are non-empty in a minimal build:"
+                " kernel-only images carry no module libraries"
             )
     elif req_text:
         for forbidden in forbidden_mods:
@@ -554,13 +590,29 @@ def _check_generic_traces(
     facts = _repo_module_facts(repo_root)
     if distribution == "minimal":
         suspects = sorted(facts)
+        allowed: set[str] = set()
         where = "in a minimal build"
     else:
         allowed = allowed_modules(distribution, repo_root)
         suspects = sorted(set(facts) - allowed)
         where = f"(not in distribution '{distribution}')"
+    # Dependency and package names owned by the selected modules are not
+    # leak traces: two modules may legitimately share a library (for
+    # example `openpyxl`, used by both import_export and reporting), so
+    # suspect patterns skip names the allowed set already owns. Module
+    # identity dimensions (name, dir, routes, entities, UI) stay strict.
+    owned: set[str] = set()
+    for mod in allowed:
+        entry = facts.get(mod, {})
+        for key in ("python_deps", "debian"):
+            value = entry.get(key)
+            if isinstance(value, list):
+                owned.update(str(item) for item in value if isinstance(item, str))
+        package = entry.get("python_package")
+        if isinstance(package, str) and package:
+            owned.add(package)
     for name in suspects:
-        for dimension, pattern in _module_trace_patterns(name, facts[name]):
+        for dimension, pattern in _module_trace_patterns(name, facts[name], owned):
             for label, text in scanned:
                 if not text:
                     continue

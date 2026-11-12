@@ -48,6 +48,20 @@ def test_manifest_shape() -> None:
     assert "PrintJob" in manifest.provides_entities
 
 
+def test_manifest_system_dependencies_and_degradation() -> None:
+    """Pango system libs are declared; the probe (not the manifest) degrades bare metal."""
+    manifest = load_manifest(MODULE_DIR / "module.yaml")
+    assert manifest.system_dependencies == (
+        "libpango-1.0-0",
+        "libpangoft2-1.0-0",
+        "libharfbuzz-subset0",
+    )
+    # No manifest `available_when`: the feature probe imports the configured
+    # backend, so `test-double` needs nothing while WeasyPrint degrades with
+    # its precise reason on Pango-less hosts.
+    assert manifest.available_when == ()
+
+
 def test_print_format_entity_shape() -> None:
     metadata = load_module_metadata("printing", REPO_ROOT)
     keys = {entity.key for entity in metadata.entities}

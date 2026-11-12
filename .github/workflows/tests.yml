@@ -532,7 +532,7 @@ jobs:
       - name: build minimal distribution (offline)
         run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
       - name: assert no module content (kernel only)
-        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
+        run: uv run python tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
 
   standard:
     if: inputs.standard
@@ -549,7 +549,7 @@ jobs:
       - name: build standard distribution (offline)
         run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
       - name: assert only listed modules present
-        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
+        run: uv run python tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
 
   licenses:
     if: inputs.licenses
@@ -572,6 +572,10 @@ jobs:
       - run: uv sync --all-packages --all-groups
       - run: pnpm install --frozen-lockfile
       - run: uv run python tools/license-check/check_licenses.py
+      - name: platform packages must not depend on module-only libraries
+        # uv run (not system python3): the import-to-distribution map comes
+        # from installed project metadata, which only the project venv has.
+        run: uv run python tools/ci/check_platform_deps.py --root .
 
   security:
     if: inputs.licenses

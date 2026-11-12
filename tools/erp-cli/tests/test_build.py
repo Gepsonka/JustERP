@@ -22,6 +22,8 @@ from erp_cli.build import (
     fetch_modules,
     load_distribution,
     load_lock,
+    render_backend_dockerfile,
+    render_backend_package_requirements,
     resolve_distribution,
     run_build,
 )
@@ -46,6 +48,9 @@ def write_module(
     frontend_package: str | None = None,
     python_package: str | None = None,
     pyproject: bool = False,
+    pyproject_dependencies: tuple[str, ...] | None = None,
+    system_dependencies: tuple[str, ...] | None = None,
+    available_when: list[dict[str, str]] | None = None,
     api_prefix: str | None = None,
     entities: dict[str, str] | None = None,
     views: dict[str, str] | None = None,
@@ -65,11 +70,26 @@ def write_module(
         lines.append(f"python_package: {python_package!r}")
     if api_prefix is not None:
         lines.append(f"api_prefix: {api_prefix}")
+    if system_dependencies is not None:
+        lines.append("system_dependencies:")
+        lines.append("  debian:")
+        for package in system_dependencies:
+            lines.append(f"    - {package}")
+    if available_when is not None:
+        lines.append("available_when:")
+        for entry in available_when:
+            # Single-key mappings like {python_import: weasyprint}.
+            key, value = next(iter(entry.items()))
+            lines.append(f"  - {key}: {value}")
     module_dir.mkdir(parents=True, exist_ok=True)
     (module_dir / "module.yaml").write_text("\n".join(lines) + "\n", encoding="utf-8")
     if pyproject:
+        deps_block = ""
+        if pyproject_dependencies is not None:
+            quoted = ", ".join(f'"{dep}"' for dep in pyproject_dependencies)
+            deps_block = f"dependencies = [{quoted}]\n"
         (module_dir / "pyproject.toml").write_text(
-            '[project]\nname = "example-module-' + name + '"\nversion = "0.1.0"\n',
+            '[project]\nname = "example-module-' + name + '"\nversion = "0.1.0"\n' + deps_block,
             encoding="utf-8",
         )
     for kind, files in (
@@ -505,7 +525,9 @@ def test_builtin_backend_installed_when_listed(tmp_path: Path) -> None:
     )
     backend = (tmp_path / "build" / "Dockerfile.backend").read_text(encoding="utf-8")
     assert "backend-requirements.txt" in backend
-    assert "uv pip install --system --require-hashes -r" in backend
+    # Module backends install into the build venv with --no-deps (local paths
+    # carry no hash; their dependencies are pinned in the third-party file).
+    assert "uv pip install --python /app/.venv/bin/python --no-deps" in backend
     requirements = written["backend_requirements"].read_text(encoding="utf-8")
     assert "./modules/gamma\n" in requirements
     assert "alpha" not in requirements
@@ -530,7 +552,7 @@ def test_builtin_backend_missing_when_not_listed(tmp_path: Path) -> None:
     )
     backend = (tmp_path / "build" / "Dockerfile.backend").read_text(encoding="utf-8")
     assert "backend-requirements" not in backend
-    assert "uv pip install" not in backend
+    assert "uv pip install --python" not in backend
     assert not (tmp_path / "build" / "backend-requirements.txt").exists()
 
 
@@ -632,6 +654,22 @@ def test_generated_compose_uses_known_variables(tmp_path: Path) -> None:
     for service in ("api", "worker", "migrate"):
         variables = set(compose["services"][service]["environment"])
         assert variables <= known, f"{service} uses unknown variables: {sorted(variables - known)}"
+
+
+def test_compose_module_store_is_fixed_and_shared() -> None:
+    """Both backend containers mount the same store at the image's fixed path."""
+    rendered = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )
+    services = rendered["services"]
+    for name in ("api", "worker"):
+        assert services[name]["environment"]["JUSTERP_MODULE_STORE"] == "/data/module-store"
+        assert "module-store:/data/module-store" in services[name]["volumes"]
+    assert "module-store" in rendered["volumes"]
+    # The path is fixed: no ${...} interpolation that could point the
+    # containers at different, non-persistent directories.
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    assert "JUSTERP_MODULE_STORE: ${" not in text
 
 
 def test_render_compose_build_sections() -> None:
@@ -1320,3 +1358,753 @@ def test_excluding_colliding_module_unbreaks_build(tmp_path: Path) -> None:
     write_module(modules_dir, "alpha", api_prefix="/api/v1/things")
     write_module(modules_dir, "beta", api_prefix="/api/v1/things/hooks")
     check_api_prefix_collisions(["alpha"], _fetched(modules_dir, "alpha", "beta"))
+
+
+def _write_uv_lock(
+    repo: Path, packages: dict[str, tuple[str, list[str]] | tuple[str, list[str], list[str]]]
+) -> None:
+    """Minimal ``uv.lock`` for dependency tests.
+
+    ``{name: (version, [hashes])}`` or ``{name: (version, [hashes], [deps])}``
+    where ``deps`` are locked dependency names (``extra`` edges are not
+    needed for the unit closure walks).
+    """
+    lines = ["version = 1"]
+    for name in sorted(packages):
+        entry = packages[name]
+        version: str = entry[0]
+        hashes: list[str] = entry[1]
+        deps: list[str] = list(entry[2]) if len(entry) > 2 else []
+        lines.append("")
+        lines.append("[[package]]")
+        lines.append(f'name = "{name}"')
+        lines.append(f'version = "{version}"')
+        lines.append('source = { registry = "https://pypi.org/simple" }')
+        if deps:
+            lines.append("dependencies = [")
+            for dep in sorted(deps):
+                lines.append(f'    {{ name = "{dep}" }},')
+            lines.append("]")
+        for digest in hashes:
+            lines.append(f'sdist = {{ url = "https://example/{name}.tar.gz", hash = "{digest}" }}')
+            break
+        if hashes:
+            lines.append("wheels = [")
+            for digest in hashes:
+                lines.append(f'    {{ url = "https://example/{name}.whl", hash = "{digest}" }},')
+            lines.append("]")
+    (repo / "uv.lock").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_workspace_pyproject(repo: Path) -> None:
+    """Minimal workspace root so module deps resolve as third-party."""
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "test-root"\nversion = "0.1.0"\n'
+        '[tool.uv.workspace]\nmembers = ["modules/*"]\n',
+        encoding="utf-8",
+    )
+
+
+def _fetched_stub(name: str, source_dir: Path, *, kind: str = "builtin") -> FetchedModule:
+    return FetchedModule(
+        name=name,
+        version="0.1.0",
+        kind=kind,
+        source_dir=source_dir,
+        pin={} if kind == "builtin" else {"spec": name, "version": "0.1.0"},
+        frontend_package=None,
+        has_backend=True,
+    )
+
+
+def _demo_distribution() -> Distribution:
+    return Distribution(
+        name="demo",
+        version="0.1.0",
+        platform="==0.1.0",
+        modules=(),
+        remote_modules=(),
+        enabled_for_new_tenants=(),
+        registry="local",
+        image_name="demo",
+        platforms=("linux/amd64",),
+        extends=None,
+    )
+
+
+def _parse_requirements_txt(text: str) -> list[tuple[str, str, list[str]]]:
+    """Parse generated requirements back into ``(name, version, [hashes])``.
+
+    Joins ``\\`` continuations first, so a missing trailing backslash (or a
+    hash line without one) fails here instead of in a Docker build.
+    """
+    logical: list[str] = []
+    current = ""
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip("\n")
+        if line.endswith("\\"):
+            current += line[:-1]
+            continue
+        current += line
+        logical.append(current)
+        current = ""
+    assert not current, f"dangling continuation at end of file: {current!r}"
+    parsed: list[tuple[str, str, list[str]]] = []
+    for entry in logical:
+        requirement, _, hash_blob = entry.partition(" --hash=")
+        requirement = requirement.strip()
+        name, sep, version = requirement.partition("==")
+        assert sep == "==" and name and version, f"unpinned requirement: {entry!r}"
+        assert "--" not in name, f"malformed requirement: {entry!r}"
+        hashes = [chunk.strip() for chunk in hash_blob.split(" --hash=")] if hash_blob else []
+        hashes = [digest for digest in hashes if digest]
+        assert hashes, f"pin {name}=={version} carries no hash"
+        parsed.append((name, version, hashes))
+    return parsed
+
+
+def test_thirdparty_closure_only_selected(tmp_path: Path) -> None:
+    """Only selected modules' full locked closures ship, pinned with hashes."""
+    from erp_cli.build import (
+        collect_module_python_requirements,
+        render_backend_dockerfile,
+        render_backend_thirdparty_requirements,
+    )
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(
+        repo,
+        {
+            "jinja2": ("3.1.6", ["sha256:aaa", "sha256:bbb"], ["markupsafe"]),
+            "markupsafe": ("2.1.5", ["sha256:mmm"]),
+            "weasyprint": ("70.0", ["sha256:ccc"]),
+        },
+    )
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1", "weasyprint>=62"),
+    )
+    write_module(repo / "modules", "crm", python_package="erp_crm", pyproject=True)
+    fetched = {
+        "printing": _fetched_stub("printing", repo / "modules" / "printing"),
+        "crm": _fetched_stub("crm", repo / "modules" / "crm"),
+    }
+    per, pinned = collect_module_python_requirements(["printing"], fetched, repo)
+    # Full closure: direct deps plus the transitive markupsafe.
+    assert per == {"printing": {"jinja2": "3.1.6", "markupsafe": "2.1.5", "weasyprint": "70.0"}}
+    assert set(pinned) == {"jinja2", "markupsafe", "weasyprint"}
+    thirdparty = render_backend_thirdparty_requirements(["printing"], fetched, repo)
+    assert thirdparty is not None
+    parsed = _parse_requirements_txt(thirdparty)
+    assert [(name, version) for name, version, _ in parsed] == [
+        ("jinja2", "3.1.6"),
+        ("markupsafe", "2.1.5"),
+        ("weasyprint", "70.0"),
+    ]
+    # An unselected module's deps never appear: kernel-only has neither.
+    assert render_backend_thirdparty_requirements([], fetched, repo) is None
+    assert render_backend_thirdparty_requirements(["crm"], fetched, repo) is None
+    docker = render_backend_dockerfile(
+        _demo_distribution(), ["printing"], fetched, "build", "build/staging", repo
+    )
+    assert "backend-thirdparty-requirements.txt" in docker
+    assert "uv pip install --python /app/.venv/bin/python --require-hashes -r" in docker
+    # The runtime stage ships uv and prepares the shared module store.
+    assert "COPY --from=uv /uv /bin/" in docker
+    assert "ENV JUSTERP_MODULE_STORE=/data/module-store" in docker
+    assert "mkdir -p /data/module-store && chown app:app /data/module-store" in docker
+    assert "USER app" in docker
+    # The runtime stage ships uv so Platform API install jobs can
+    # ``uv pip install --target`` into the shared module store.
+    assert "COPY --from=uv /uv /bin/" in docker
+    kernel_docker = render_backend_dockerfile(
+        _demo_distribution(), [], fetched, "build", "build/staging", repo
+    )
+    assert "backend-thirdparty-requirements" not in kernel_docker
+    assert "jinja2" not in kernel_docker and "weasyprint" not in kernel_docker.lower()
+
+
+def test_thirdparty_direct_extras_join_closure(tmp_path: Path) -> None:
+    """A module requiring ``libx[feat]`` pulls the extra-gated deps."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    # The [package.optional-dependencies] table attaches to the preceding
+    # [[package]] (libx), recording its `feat` extra.
+    (repo / "uv.lock").write_text(
+        "version = 1\n"
+        "\n"
+        "[[package]]\n"
+        'name = "libx"\n'
+        'version = "2.0"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        'sdist = { url = "https://example/libx.tar.gz", hash = "sha256:xxx" }\n'
+        "\n"
+        "[package.optional-dependencies]\n"
+        'feat = [{ name = "liby" }]\n'
+        "\n"
+        "[[package]]\n"
+        'name = "liby"\n'
+        'version = "3.1"\n'
+        'source = { registry = "https://pypi.org/simple" }\n'
+        'sdist = { url = "https://example/liby.tar.gz", hash = "sha256:yyy" }\n',
+        encoding="utf-8",
+    )
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx[feat]>=2",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    per, pinned = collect_module_python_requirements(["shop"], fetched, repo)
+    assert per == {"shop": {"libx": "2.0", "liby": "3.1"}}
+    assert set(pinned) == {"libx", "liby"}
+
+
+def test_thirdparty_unrecorded_extra_fails(tmp_path: Path) -> None:
+    """A direct extra the lock does not record fails naming module and extra."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"libx": ("2.0", ["sha256:xxx"])})
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx[nope]>=2",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    with pytest.raises(ValueError, match=r"shop.*no recorded extra 'nope'"):
+        collect_module_python_requirements(["shop"], fetched, repo)
+
+
+def test_thirdparty_file_is_host_independent(tmp_path: Path) -> None:
+    """The generated file is identical on any generating host (markers per target).
+
+    Markers are evaluated against the image targets (linux amd64 + arm64,
+    CPython 3.12), never the host: a macOS checkout and a Linux CI runner
+    produce the same requirements file.
+    """
+    from erp_cli import build_deps
+    from erp_cli.build_deps import render_backend_thirdparty_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    (repo / "uv.lock").write_text(
+        """version = 1
+
+[[package]]
+name = "libx"
+version = "1.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/libx.tar.gz", hash = "sha256:xxx" }
+dependencies = [
+    { name = "linux-lib", marker = "sys_platform == 'linux'" },
+    { name = "arm-lib", marker = "platform_machine == 'aarch64'" },
+    { name = "mac-lib", marker = "sys_platform == 'darwin'" },
+]
+
+[[package]]
+name = "linux-lib"
+version = "2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/linux-lib.tar.gz", hash = "sha256:lll" }
+
+[[package]]
+name = "arm-lib"
+version = "3.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/arm-lib.tar.gz", hash = "sha256:aaa" }
+
+[[package]]
+name = "mac-lib"
+version = "4.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://example/mac-lib.tar.gz", hash = "sha256:mmm" }
+""",
+        encoding="utf-8",
+    )
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("libx>=1",),
+    )
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    first = render_backend_thirdparty_requirements(["shop"], fetched, repo)
+    assert first is not None
+    # Every image target architecture is covered, nothing host-specific.
+    assert "linux-lib==2.0" in first
+    assert "arm-lib==3.0" in first
+    assert "mac-lib" not in first
+    # Simulate a macOS generating host: the output must not change.
+    import platform as _platform
+    import sys as _sys
+
+    original = (_platform.system, _platform.machine, _sys.platform)
+    _platform.system = lambda: "Darwin"
+    _platform.machine = lambda: "arm64"
+    _sys.platform = "darwin"
+    try:
+        second = render_backend_thirdparty_requirements(["shop"], fetched, repo)
+    finally:
+        _platform.system, _platform.machine, _sys.platform = original
+    assert second == first
+    # The image targets are explicit and cover both built architectures.
+    machines = {env["platform_machine"] for env in build_deps.IMAGE_MARKER_ENVS}
+    assert machines == {"x86_64", "aarch64"}
+
+
+def test_thirdparty_missing_lock_entry_fails_the_build(tmp_path: Path) -> None:
+    """A dependency absent from ``uv.lock`` fails naming module and requirement."""
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1", "not-in-the-lock>=1"),
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
+    )
+    with pytest.raises(BuildError, match=r"printing.*not-in-the-lock.*uv lock"):
+        run_build(
+            manifest=manifest,
+            out=tmp_path / "build",
+            lock_path=tmp_path / "justerp.lock",
+            frozen=False,
+            push=False,
+            repo_root=repo,
+            cache_dir=tmp_path / "cache",
+        )
+
+
+def test_thirdparty_specifier_conflict_fails(tmp_path: Path) -> None:
+    """A locked version outside the required specifier fails the build."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=99",),
+    )
+    fetched = {"printing": _fetched_stub("printing", repo / "modules" / "printing")}
+    with pytest.raises(ValueError, match=r"locked version '3.1.6' for 'jinja2'"):
+        collect_module_python_requirements(["printing"], fetched, repo)
+
+
+def test_thirdparty_unparsable_and_url_requirements_fail(tmp_path: Path) -> None:
+    """Unparsable lines and URL/VCS/path references are refused loudly."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "badreq",
+        python_package="erp_badreq",
+        pyproject=True,
+        pyproject_dependencies=("!!!not-a-requirement",),
+    )
+    fetched = {"badreq": _fetched_stub("badreq", repo / "modules" / "badreq")}
+    with pytest.raises(ValueError, match=r"badreq.*unparsable"):
+        collect_module_python_requirements(["badreq"], fetched, repo)
+    write_module(
+        repo / "modules",
+        "urlreq",
+        python_package="erp_urlreq",
+        pyproject=True,
+        pyproject_dependencies=("pwn @ https://example.com/pwn.tar.gz",),
+    )
+    fetched_url = {"urlreq": _fetched_stub("urlreq", repo / "modules" / "urlreq")}
+    with pytest.raises(ValueError, match=r"urlreq.*not a plain index"):
+        collect_module_python_requirements(["urlreq"], fetched_url, repo)
+
+
+def test_package_artifact_metadata_pins_closure(tmp_path: Path) -> None:
+    """Package-kind modules pin their artifact metadata deps against the lock."""
+
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(
+        repo,
+        {
+            "jinja2": ("3.1.6", ["sha256:aaa"], ["markupsafe"]),
+            "markupsafe": ("2.1.5", ["sha256:mmm"]),
+        },
+    )
+    artifact_dir = repo / "pkg"
+    artifact_dir.mkdir()
+    (artifact_dir / "module.yaml").write_text("name: pay\nversion: 0.3.0\n", encoding="utf-8")
+    dist_info = artifact_dir / "pay-0.3.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\nRequires-Dist: jinja2>=3.1\n",
+        encoding="utf-8",
+    )
+    fetched = {
+        "pay": FetchedModule(
+            name="pay",
+            version="0.3.0",
+            kind="package",
+            source_dir=artifact_dir,
+            pin={"spec": "pay==0.3.0", "version": "0.3.0"},
+            frontend_package=None,
+            has_backend=True,
+        )
+    }
+    per, pinned = collect_module_python_requirements(["pay"], fetched, repo)
+    assert per == {"pay": {"jinja2": "3.1.6", "markupsafe": "2.1.5"}}
+    assert set(pinned) == {"jinja2", "markupsafe"}
+    package_reqs = render_backend_package_requirements(["pay"], fetched, "build/staging")
+    assert package_reqs == "pay==0.3.0\n"  # no artifact hash on the pin: plain spec line
+    pinned_artifact = dict(fetched["pay"].pin, artifact="pay-0.3.0.zip", sha256="ab" * 32)
+    fetched_pkg = {
+        "pay": FetchedModule(
+            name="pay",
+            version="0.3.0",
+            kind="package",
+            source_dir=artifact_dir,
+            pin=pinned_artifact,
+            frontend_package=None,
+            has_backend=True,
+        )
+    }
+    hashed = render_backend_package_requirements(["pay"], fetched_pkg, "build/staging")
+    assert hashed is not None and "--hash=sha256:" in hashed
+    docker = render_backend_dockerfile(
+        _demo_distribution(), ["pay"], fetched_pkg, "build", "build/staging", repo
+    )
+    assert "backend-package-requirements.txt" in docker
+    assert "--no-deps --require-hashes -r" in docker
+
+
+def test_package_artifact_unknown_metadata_dep_fails(tmp_path: Path) -> None:
+    """A package artifact depending on an unlocked library fails naming it."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    artifact_dir = repo / "pkg"
+    artifact_dir.mkdir()
+    (artifact_dir / "module.yaml").write_text("name: pay\nversion: 0.3.0\n", encoding="utf-8")
+    dist_info = artifact_dir / "pay-0.3.0.dist-info"
+    dist_info.mkdir()
+    (dist_info / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: pay\nVersion: 0.3.0\nRequires-Dist: mystery-lib>=2\n",
+        encoding="utf-8",
+    )
+    fetched = {
+        "pay": FetchedModule(
+            name="pay",
+            version="0.3.0",
+            kind="package",
+            source_dir=artifact_dir,
+            pin={"spec": "pay==0.3.0", "version": "0.3.0"},
+            frontend_package=None,
+            has_backend=True,
+        )
+    }
+    with pytest.raises(ValueError, match=r"pay.*mystery-lib"):
+        collect_module_python_requirements(["pay"], fetched, repo)
+
+
+def test_thirdparty_real_lock_closure_and_dry_run() -> None:
+    """The real ``uv.lock`` closure parses, pins everything, and dry-run installs.
+
+    Guards the exact round-1 failure: continuations after every hash line,
+    at least one hash per pin, every locked dependency of a pinned package
+    also pinned, and ``uv pip install --dry-run --require-hashes`` succeeds
+    on the generated file.
+    """
+    import shutil
+    import subprocess
+    import sys
+    import tomllib
+
+    from erp_cli.build import FetchedModule, render_backend_thirdparty_requirements
+    from erp_cli.common import repo_root
+
+    root = repo_root()
+    lock = tomllib.loads((root / "uv.lock").read_text(encoding="utf-8"))
+    from erp_cli.build_deps import IMAGE_MARKER_ENVS
+    from packaging.markers import Marker
+
+    def applies(marker: object) -> bool:
+        """Whether a lock edge applies to any image target (same rule as the build)."""
+        if not isinstance(marker, str) or not marker:
+            return True
+        parsed_marker = Marker(marker)
+        return any(bool(parsed_marker.evaluate(environment=dict(env))) for env in IMAGE_MARKER_ENVS)
+
+    locked_deps: dict[str, list[str]] = {}
+    for entry in lock["package"]:
+        if not isinstance(entry, dict) or "registry" not in entry.get("source", {}):
+            continue
+        names = [
+            str(dep["name"]).lower().replace("_", "-").replace(".", "-")
+            for dep in entry.get("dependencies", [])
+            if isinstance(dep, dict)
+            and isinstance(dep.get("name"), str)
+            and applies(dep.get("marker"))
+        ]
+        optional = entry.get("optional-dependencies", {})
+        if isinstance(optional, dict):
+            for extra_deps in optional.values():
+                if isinstance(extra_deps, list):
+                    names.extend(
+                        str(dep["name"]).lower().replace("_", "-").replace(".", "-")
+                        for dep in extra_deps
+                        if isinstance(dep, dict)
+                        and isinstance(dep.get("name"), str)
+                        and applies(dep.get("marker"))
+                    )
+        locked_deps[str(entry["name"]).lower().replace("_", "-").replace(".", "-")] = names
+
+    def fetched(name: str) -> FetchedModule:
+        return FetchedModule(
+            name=name,
+            version="0.1.0",
+            kind="builtin",
+            source_dir=root / "modules" / name,
+            pin={"version": "0.1.0"},
+            frontend_package=None,
+            has_backend=True,
+        )
+
+    order = ["printing", "reporting", "import_export", "config_as_code"]
+    fetched_map = {name: fetched(name) for name in order}
+    text = render_backend_thirdparty_requirements(order, fetched_map, root)
+    assert text is not None
+    parsed = _parse_requirements_txt(text)
+    assert {name for name, _, _ in parsed} >= {
+        "jinja2",
+        "markupsafe",
+        "weasyprint",
+        "openpyxl",
+        "et-xmlfile",
+        "sqlglot",
+        "jsonschema",
+    }
+    pinned = {name for name, _, _ in parsed}
+    for name, _, _ in parsed:
+        for dep in locked_deps.get(name, []):
+            assert dep in pinned, f"transitive dep {dep!r} of {name!r} is not pinned"
+    if shutil.which("uv") is None:
+        pytest.skip("uv is not on PATH here: the dry-run proof needs the uv binary")
+    if os.environ.get("UV_OFFLINE"):
+        pytest.skip("UV_OFFLINE=1 is set: skipping the network resolution step")
+    proc = subprocess.run(
+        [
+            "uv",
+            "pip",
+            "install",
+            "--dry-run",
+            "--python",
+            sys.executable,
+            "--require-hashes",
+            "-r",
+            "-",
+        ],
+        input=text,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert proc.returncode == 0, f"uv dry-run failed:\n{proc.stderr[-2000:]}"
+
+
+def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
+    """A full ``run_build`` writes the locked third-party file for selected modules."""
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(
+        repo,
+        {
+            "jinja2": ("3.1.6", ["sha256:aaa"], ["markupsafe"]),
+            "markupsafe": ("2.1.5", ["sha256:mmm"]),
+        },
+    )
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1",),
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    assert "backend_thirdparty_requirements" in written
+    text = written["backend_thirdparty_requirements"].read_text(encoding="utf-8")
+    assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
+
+
+def test_workspace_sibling_is_not_installed_as_third_party(tmp_path: Path) -> None:
+    """A module depending on a workspace package gets no third-party pin for it."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    (repo / "packages" / "erp-core").mkdir(parents=True)
+    (repo / "packages" / "erp-core" / "pyproject.toml").write_text(
+        '[project]\nname = "erp-core"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "test-root"\nversion = "0.1.0"\n'
+        '[tool.uv.workspace]\nmembers = ["modules/*", "packages/erp-core"]\n',
+        encoding="utf-8",
+    )
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("erp-core", "jinja2>=3.1"),
+    )
+    # erp-core is not in the synthetic lock either: exclusion must happen
+    # before lock resolution, or the build would fail on the workspace name.
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    per, pinned = collect_module_python_requirements(["shop"], fetched, repo)
+    assert per == {"shop": {"jinja2": "3.1.6"}}
+    assert set(pinned) == {"jinja2"}
+
+
+def test_system_dependencies_only_selected(tmp_path: Path) -> None:
+    """Debian packages ship for selected modules only."""
+    from erp_cli.build import collect_system_dependencies, render_backend_dockerfile
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        system_dependencies=("libpango-1.0-0", "libpangoft2-1.0-0"),
+    )
+    write_module(repo / "modules", "crm")
+    printing_dir = repo / "modules" / "printing"
+    crm_dir = repo / "modules" / "crm"
+    fetched = {
+        "printing": _fetched_stub("printing", printing_dir),
+        "crm": FetchedModule(
+            name="crm",
+            version="0.1.0",
+            kind="builtin",
+            source_dir=crm_dir,
+            pin={},
+            frontend_package=None,
+            has_backend=False,
+        ),
+    }
+    assert collect_system_dependencies(["printing"], fetched) == [
+        "libpango-1.0-0",
+        "libpangoft2-1.0-0",
+    ]
+    assert collect_system_dependencies(["crm"], fetched) == []
+    assert collect_system_dependencies([], fetched) == []
+    with_printing = render_backend_dockerfile(
+        _demo_distribution(), ["printing"], fetched, "build", "build/staging", tmp_path
+    )
+    assert "libpango-1.0-0" in with_printing and "apt-get install" in with_printing
+    kernel_only = render_backend_dockerfile(
+        _demo_distribution(), [], fetched, "build", "build/staging", tmp_path
+    )
+    assert "libpango" not in kernel_only and "apt-get install" not in kernel_only
+
+
+def test_lock_records_python_and_system_dependencies(tmp_path: Path) -> None:
+    """``justerp.lock`` records pinned Python reqs and Debian packages."""
+    from erp_cli.build import write_lock
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1",),
+        system_dependencies=("libpango-1.0-0",),
+    )
+    source_dir = repo / "modules" / "printing"
+    fetched = {
+        "printing": FetchedModule(
+            name="printing",
+            version="0.1.0",
+            kind="builtin",
+            source_dir=source_dir,
+            pin={"version": "0.1.0"},
+            frontend_package=None,
+            has_backend=True,
+        )
+    }
+    manifest = write_manifest(tmp_path / "justerp.deploy.yaml", [])
+    dist = load_distribution(manifest)
+    lock_path = tmp_path / "justerp.lock"
+    data = write_lock(
+        lock_path,
+        manifest_path=manifest,
+        dist=dist,
+        order=["printing"],
+        fetched=fetched,
+        repo_root=repo,
+    )
+    entry = data["modules"]["printing"]
+    assert entry["python_requirements"] == {"jinja2": "3.1.6"}
+    assert entry["system_dependencies"] == {"debian": ["libpango-1.0-0"]}
+    # Frozen rebuilds stay fresh (informational keys are ignored for freshness).
+    from erp_cli.build import check_lock_fresh
+
+    check_lock_fresh(
+        load_lock(lock_path),
+        lock_path=lock_path,
+        manifest_path=manifest,
+        dist=dist,
+        fetched=fetched,
+    )

@@ -339,6 +339,61 @@ def test_bad_available_when_fails(tmp_path: Path) -> None:
         load_manifest(path)
 
 
+def test_system_dependencies_and_new_available_when_kinds(tmp_path: Path) -> None:
+    """Debian packages plus python_import/system_library checks load."""
+    path = write_manifest(
+        tmp_path,
+        "printing",
+        "version: 1.0.0\nprovides:\n  features: [printing.render]\n"
+        "available_when:\n  - python_import: weasyprint\n  - system_library: pango-1.0\n"
+        "system_dependencies:\n  debian: [libpango-1.0-0, libpangoft2-1.0-0]\n",
+    )
+    manifest = load_manifest(path)
+    assert manifest.system_dependencies == ("libpango-1.0-0", "libpangoft2-1.0-0")
+    kinds = {check.kind: check.name for check in manifest.available_when}
+    assert kinds == {"python_import": "weasyprint", "system_library": "pango-1.0"}
+
+
+def test_bad_system_dependencies_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path,
+        "printing",
+        "version: 1.0.0\nsystem_dependencies:\n  debian: [NOT-A-PACKAGE!!]\n",
+    )
+    with pytest.raises(ManifestError, match="system_dependencies"):
+        load_manifest(path)
+
+
+def test_bad_new_available_when_kind_fails(tmp_path: Path) -> None:
+    path = write_manifest(
+        tmp_path, "sender", "version: 1.0.0\navailable_when:\n  - env: SMTP_HOST\n"
+    )
+    with pytest.raises(ManifestError, match="available_when"):
+        load_manifest(path)
+
+
+def test_system_dependencies_branches(tmp_path: Path) -> None:
+    """Non-mapping, non-debian key and duplicates are rejected or deduped."""
+    non_mapping = write_manifest(
+        tmp_path, "badmap", "version: 1.0.0\nsystem_dependencies: [libpango-1.0-0]\n"
+    )
+    with pytest.raises(ManifestError, match="system_dependencies"):
+        load_manifest(non_mapping)
+    non_debian = write_manifest(
+        tmp_path,
+        "baddistro",
+        "version: 1.0.0\nsystem_dependencies:\n  rpm: [pango]\n",
+    )
+    with pytest.raises(ManifestError, match="debian"):
+        load_manifest(non_debian)
+    dupes = write_manifest(
+        tmp_path,
+        "dupes",
+        "version: 1.0.0\nsystem_dependencies:\n  debian: [libpango-1.0-0, libpango-1.0-0]\n",
+    )
+    assert load_manifest(dupes).system_dependencies == ("libpango-1.0-0",)
+
+
 def test_legacy_core_dependency_warns_but_loads(tmp_path: Path) -> None:
     """Legacy ``depends: [core]`` loads with a DeprecationWarning (§9.11)."""
     import warnings

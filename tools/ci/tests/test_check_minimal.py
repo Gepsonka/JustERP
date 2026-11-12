@@ -194,6 +194,39 @@ def test_openpyxl_in_minimal_requirements_is_reported(tmp_path: Path) -> None:
     assert any("openpyxl" in failure for failure in failures)
 
 
+def test_jinja_in_minimal_thirdparty_is_reported(tmp_path: Path) -> None:
+    """A printing-module library in a minimal build names the module and dimension."""
+    build = _clean_build(tmp_path)
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "jinja2==3.1.6\n    --hash=sha256:aaa\n", encoding="utf-8"
+    )
+    failures = check.check_build(build)
+    assert any("jinja2" in failure and "python dependency" in failure for failure in failures)
+
+
+def test_nonempty_thirdparty_in_minimal_is_reported(tmp_path: Path) -> None:
+    """Any third-party content at all fails a minimal build, even unknown libs."""
+    build = _clean_build(tmp_path)
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "someotherlib==1.0\n    --hash=sha256:aaa\n", encoding="utf-8"
+    )
+    failures = check.check_build(build)
+    assert any("non-empty" in failure for failure in failures)
+
+
+def test_apt_install_in_minimal_is_reported(tmp_path: Path) -> None:
+    """System libraries ship for selected modules only."""
+    build = _clean_build(tmp_path)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "RUN apt-get update && apt-get install -y --no-install-recommends libpango-1.0-0\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build)
+    assert any("system" in failure.lower() and "minimal" in failure for failure in failures)
+
+
 # ---------------------------------------------------------------------------
 # Generic repo-derived loop (issue #221): any module, any dimension
 # ---------------------------------------------------------------------------
@@ -308,6 +341,125 @@ def test_generic_loop_catches_forbidden_module_in_standard(tmp_path: Path) -> No
     )
     failures = check.check_build(build, "full", root)
     assert any("other" in failure for failure in failures)
+
+
+def test_shared_library_between_selected_and_unselected(tmp_path: Path) -> None:
+    """A library shared with a selected module is not an unselected module's trace."""
+    root = _fake_repo(tmp_path)
+    shared = ("fakeprobe", ["sharedlib", "probelib"])
+    unselected = ("other", ["sharedlib", "otherlib"])
+    for name, deps in (shared, unselected):
+        module_dir = root / "modules" / name
+        module_dir.mkdir(parents=True, exist_ok=True)
+        if name == "fakeprobe":
+            (module_dir / "module.yaml").write_text(FAKE_MANIFEST, encoding="utf-8")
+        else:
+            (module_dir / "module.yaml").write_text(
+                "name: other\nversion: 0.1.0\n", encoding="utf-8"
+            )
+        (module_dir / "pyproject.toml").write_text(
+            '[project]\nname = "example-module-' + name + '"\nversion = "0.1.0"\n'
+            "dependencies = [" + ", ".join(f'"{dep}>=1"' for dep in deps) + "]\n",
+            encoding="utf-8",
+        )
+    build = _full_build(tmp_path)
+    snapshot = root / "apps" / "api" / "openapi" / "modules" / "fakeprobe.json"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text("{}", encoding="utf-8")
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "probelib==1.0\n    --hash=sha256:aaa\nsharedlib==2.0\n    --hash=sha256:bbb\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert not [f for f in failures if "other" in f and "sharedlib" in f], failures
+    assert failures == [], failures
+    # The unselected module's *unique* library is still caught.
+    (build / "backend-thirdparty-requirements.txt").write_text(
+        "otherlib==3.0\n    --hash=sha256:ccc\n"
+        "probelib==1.0\n    --hash=sha256:aaa\n"
+        "sharedlib==2.0\n    --hash=sha256:bbb\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert any("other" in f and "otherlib" in f for f in failures), failures
+
+
+def _full_repo_with_other(tmp_path: Path, other_manifest: str) -> Path:
+    """Fake repo whose unselected module has ``other_manifest``."""
+    root = _fake_repo(tmp_path)
+    other = root / "modules" / "other"
+    other.mkdir(parents=True, exist_ok=True)
+    (other / "module.yaml").write_text(other_manifest, encoding="utf-8")
+    return root
+
+
+def _passing_full_build(tmp_path: Path, root: Path) -> Path:
+    """The ``full`` build with the fakeprobe snapshot committed (passes as-is)."""
+    build = _full_build(tmp_path)
+    snapshot = root / "apps" / "api" / "openapi" / "modules" / "fakeprobe.json"
+    snapshot.parent.mkdir(parents=True, exist_ok=True)
+    snapshot.write_text("{}", encoding="utf-8")
+    return build
+
+
+def test_shared_debian_package_between_selected_and_unselected(tmp_path: Path) -> None:
+    """A system package shared with a selected module is not a leak trace."""
+    root = _full_repo_with_other(
+        tmp_path,
+        "name: other\nversion: 0.1.0\nsystem_dependencies:\n  debian: [libshared1, libonly2]\n",
+    )
+    (root / "modules" / "fakeprobe" / "module.yaml").write_text(
+        FAKE_MANIFEST.rstrip("\n") + "\nsystem_dependencies:\n  debian: [libshared1]\n",
+        encoding="utf-8",
+    )
+    build = _passing_full_build(tmp_path, root)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "RUN apt-get install -y --no-install-recommends libshared1\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert not [f for f in failures if "libshared1" in f], failures
+    # The unselected module's unique system package is still caught.
+    backend.write_text(
+        backend.read_text(encoding="utf-8")
+        + "RUN apt-get install -y --no-install-recommends libonly2\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert any("other" in f and "libonly2" in f for f in failures), failures
+
+
+def test_shared_backend_package_between_selected_and_unselected(tmp_path: Path) -> None:
+    """A backend package shared with a selected module is not a leak trace."""
+    shared_manifest = "name: other\nversion: 0.1.0\npython_package: erp_shared\n"
+    root = _full_repo_with_other(tmp_path, shared_manifest)
+    (root / "modules" / "fakeprobe" / "module.yaml").write_text(
+        FAKE_MANIFEST.replace("python_package: erp_fakeprobe", "python_package: erp_shared"),
+        encoding="utf-8",
+    )
+    build = _passing_full_build(tmp_path, root)
+    backend = build / "Dockerfile.backend"
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "RUN python -c 'import erp_shared'\n",
+        encoding="utf-8",
+    )
+    failures = check.check_build(build, "full", root)
+    assert not [f for f in failures if "erp_shared" in f], failures
+    # A backend package unique to the unselected module is still caught.
+    (root / "modules" / "other" / "module.yaml").write_text(
+        shared_manifest + "icon: Box\n", encoding="utf-8"
+    )
+    backend.write_text(
+        backend.read_text(encoding="utf-8") + "RUN python -c 'import erp_other_only'\n",
+        encoding="utf-8",
+    )
+    (root / "modules" / "other" / "module.yaml").write_text(
+        "name: other\nversion: 0.1.0\npython_package: erp_other_only\n", encoding="utf-8"
+    )
+    failures = check.check_build(build, "full", root)
+    assert any("other" in f and "erp_other_only" in f for f in failures), failures
 
 
 def test_standard_presence_requires_full_module(tmp_path: Path) -> None:

@@ -240,6 +240,100 @@ async def test_status_config_check() -> None:
     assert present.available is True
 
 
+async def test_status_python_import_checks() -> None:
+    """Missing Python packages degrade with a generic kernel reason."""
+    from erp_core.modules.features import resolve_feature_status
+    from erp_core.modules.manifest import AvailableWhen
+
+    registry = FeatureRegistry()
+    registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(
+            AvailableWhen(kind="python_import", name="definitely_not_a_real_module_xyz"),
+        ),
+    )
+    missing = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=registry, enabled={"printing"}
+    )
+    assert missing.available is False
+    assert "definitely_not_a_real_module_xyz" in (missing.reason or "")
+    assert "Python package" in (missing.reason or "")
+    # Module knowledge (which library, which backend flag) stays out of
+    # the kernel reason: the module's own probe adds that hint.
+    assert "Pango" not in (missing.reason or "")
+    assert "test-double" not in (missing.reason or "")
+
+    present_registry = FeatureRegistry()
+    present_registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(AvailableWhen(kind="python_import", name="sys"),),
+    )
+    present = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=present_registry, enabled={"printing"}
+    )
+    assert present.available is True
+
+
+async def test_status_system_library_checks() -> None:
+    """Missing shared libraries degrade, present ones stay available."""
+    from erp_core.modules.features import resolve_feature_status
+    from erp_core.modules.manifest import AvailableWhen
+
+    registry = FeatureRegistry()
+    registry.provide(
+        "printing.render",
+        module="printing",
+        available_when=(
+            AvailableWhen(kind="system_library", name="definitely-not-a-real-lib-xyz"),
+        ),
+    )
+    missing = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=registry, enabled={"printing"}
+    )
+    assert missing.available is False
+    assert "definitely-not-a-real-lib-xyz" in (missing.reason or "")
+    assert "system library" in (missing.reason or "")
+
+    present_registry = FeatureRegistry()
+    present_registry.provide(
+        "printing.render",
+        module="printing",
+        # The C library every CPython links against is always findable.
+        available_when=(AvailableWhen(kind="system_library", name="c"),),
+    )
+    present = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=present_registry, enabled={"printing"}
+    )
+    assert present.available is True
+
+
+async def test_status_probe_returns_reason() -> None:
+    """A probe returning a string becomes the feature's unavailability reason."""
+    from erp_core.modules.features import resolve_feature_status
+
+    registry = FeatureRegistry()
+    registry.provide(
+        "printing.render",
+        module="printing",
+        probe=lambda _tenant_id: "WeasyPrint needs the Pango system library",
+    )
+    status = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=registry, enabled={"printing"}
+    )
+    assert status.available is False
+    assert status.reason == "WeasyPrint needs the Pango system library"
+
+    generic_registry = FeatureRegistry()
+    generic_registry.provide("printing.render", module="printing", probe=lambda _tenant_id: False)
+    generic = await resolve_feature_status(
+        "printing.render", tenant_id="t1", registry=generic_registry, enabled={"printing"}
+    )
+    assert generic.available is False
+    assert "reports feature" in (generic.reason or "")
+
+
 async def test_status_setting_and_probe_checks() -> None:
     registry = FeatureRegistry()
 
