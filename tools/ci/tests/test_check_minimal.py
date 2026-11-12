@@ -215,7 +215,7 @@ def test_nonempty_thirdparty_in_minimal_is_reported(tmp_path: Path) -> None:
 
 
 def test_apt_install_in_minimal_is_reported(tmp_path: Path) -> None:
-    """System libraries ship for selected modules only (issue #253)."""
+    """System libraries ship for selected modules only."""
     build = _clean_build(tmp_path)
     backend = build / "Dockerfile.backend"
     backend.write_text(

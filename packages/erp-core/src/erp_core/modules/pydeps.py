@@ -90,9 +90,13 @@ def read_module_requirements(source_dir: Path) -> list[Requirement]:
         if not candidate.is_file():
             continue
         try:
-            data = tomllib.loads(candidate.read_text(encoding="utf-8"))
-        except (OSError, tomllib.TOMLDecodeError):
+            text = candidate.read_text(encoding="utf-8")
+        except OSError:
             return []
+        try:
+            data = tomllib.loads(text)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"cannot parse {candidate}: {exc}") from exc
         project = data.get("project")
         if not isinstance(project, dict):
             return []

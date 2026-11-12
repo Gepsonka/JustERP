@@ -1,4 +1,4 @@
-"""Module dependency resolution for ``erp build`` (issue #253, split from ``build.py``).
+"""Module dependency resolution for ``erp build`` (split from ``build.py``).
 
 Third-party Python libraries live in each module's own ``pyproject.toml``;
 ``erp build`` installs the full locked closure of every selected module
@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Protocol
 
+from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.pydeps import (
     LockPackage,
     parse_uv_lock,
@@ -46,7 +47,7 @@ __all__ = [
     "collect_module_python_requirements",
     "collect_system_dependencies",
     "package_artifact_requirements",
-    "render_backend_local_requirements",
+    "render_backend_requirements",
     "render_backend_package_requirements",
     "render_backend_thirdparty_requirements",
 ]
@@ -250,7 +251,7 @@ def render_backend_thirdparty_requirements(
     return render_requirements_txt(pinned)
 
 
-def render_backend_local_requirements(
+def render_backend_requirements(
     order: list[str],
     fetched: Mapping[str, FetchedModuleLike],
     staging_prefix: str,
@@ -314,7 +315,7 @@ def render_backend_package_requirements(
 
 def collect_system_dependencies(
     order: list[str],
-    manifests: Mapping[str, object],
+    manifests: Mapping[str, ModuleManifest],
 ) -> list[str]:
     """Sorted Debian packages for the selected modules."""
     seen: dict[str, None] = {}
@@ -322,6 +323,6 @@ def collect_system_dependencies(
         manifest = manifests.get(name)
         if manifest is None:
             continue
-        for package in getattr(manifest, "system_dependencies", ()):
+        for package in manifest.system_dependencies:
             seen.setdefault(package)
     return sorted(seen)

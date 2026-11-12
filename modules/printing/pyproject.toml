@@ -5,7 +5,7 @@ description = "JustERP print formats module: sandboxed Jinja templates rendered 
 requires-python = ">=3.12"
 # Runtime dependencies: the module backend runs inside the platform
 # virtualenv, but every third-party library it imports lives here
-# (ARCHITECTURE.md §9.11, issue #253): the platform never carries a
+# (ARCHITECTURE.md §9.11): the platform never carries a
 # module's libraries. `jinja2` (BSD-3-Clause) renders the sandboxed
 # templates, `segno` (BSD-3-Clause) encodes real QR Model 2 codes and
 # `python-barcode` (MIT) real Code 128 barcodes for the sandboxed

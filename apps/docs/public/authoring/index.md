@@ -850,6 +850,16 @@ uv run erp build --manifest justerp.deploy.yaml --out dist/
 image, and bundles the metadata, migrations and frontend. `ref` should be
 a tag, never a branch: a distribution must rebuild byte-identically.
 
+Out-of-tree modules (a `path`, `git` or `package` source outside the
+platform workspace) carry one constraint: every third-party library they
+import must already be pinned in the platform lock, because the build
+resolves each dependency against it and fails loudly otherwise. Add the
+library to the platform (a first-party module or an explicit platform
+dependency) or vendor a wheel of your own into the module package. The
+lock constraint also pins transitive versions, so an out-of-tree module
+cannot drift the shared environment at build time — and at runtime the
+installer refuses anything the lock does not know.
+
 ## Versions and upgrades
 
 - Bump `version` in `module.yaml` (and the backend `pyproject.toml`) for

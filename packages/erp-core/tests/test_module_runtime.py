@@ -383,6 +383,62 @@ def test_ensure_module_store_on_sys_path_adds_libs(
     assert module_store_dir() == store
 
 
+def test_ensure_module_store_rejects_untrusted_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A world-writable store root is skipped entirely (never trusted)."""
+    import stat as stat_module
+
+    store = tmp_path / "store"
+    lib = store / "printing" / "lib"
+    lib.mkdir(parents=True)
+    store.chmod(0o777)
+    assert bool(store.stat().st_mode & stat_module.S_IWOTH)
+    monkeypatch.setenv("JUSTERP_MODULE_STORE", str(store))
+    with caplog.at_level("WARNING"):
+        assert ensure_module_store_on_sys_path() == []
+    assert "not trusted" in caplog.text
+    assert str(lib) not in sys.path
+
+
+def test_debian_package_installed_branches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A fake dpkg-query covers the installed/missing parse (no dpkg needed)."""
+    from erp_core.modules import runtime as runtime_module
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "dpkg-query"
+    script.write_text(
+        "#!/bin/sh\n"
+        'if [ "$3" = "present-pkg" ]; then echo "install ok installed"; exit 0; fi\n'
+        'echo "no packages found matching $3"; exit 1\n',
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    assert runtime_module._debian_package_installed("present-pkg") is True
+    assert runtime_module._debian_package_installed("absent-pkg") is False
+
+
+def test_python_import_available_catches_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An import raising OSError (missing system lib) reports unavailable."""
+    from erp_core.modules import sysdeps
+
+    assert sysdeps.python_import_available("sys") is True
+    assert sysdeps.python_import_available("definitely_not_a_real_module_xyz") is False
+    broken = tmp_path / "broken_native.py"
+    broken.write_text("raise OSError('libfoo.so: cannot open shared object')\n", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    try:
+        assert sysdeps.python_import_available("broken_native") is False
+    finally:
+        sys.modules.pop("broken_native", None)
+
+
 def test_ensure_module_store_skips_untrusted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

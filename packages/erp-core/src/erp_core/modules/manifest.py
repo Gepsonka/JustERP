@@ -23,7 +23,7 @@ import re
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import jsonschema  # pyright: ignore[reportMissingTypeStubs]  # no py.typed; see mypy override
 import yaml  # pyright: ignore[reportMissingTypeStubs]  # no stubs; see mypy override
@@ -76,6 +76,13 @@ class FeatureUse:
     reason: str | None = None
 
 
+#: Declarative availability-check kinds: a required environment variable,
+#: a truthy tenant setting, an importable Python module (a real import is
+#: attempted, since extension bindings can fail at import when their system
+#: library is missing), or a shared library resolved via ``ctypes``.
+AvailableWhenKind = Literal["config", "setting", "python_import", "system_library"]
+
+
 @dataclass(frozen=True, slots=True)
 class AvailableWhen:
     """One declarative availability check for a provided feature (§9.12).
@@ -83,15 +90,12 @@ class AvailableWhen:
     ``config`` names a deployment setting (an environment variable such as
     ``S3_ENDPOINT_URL``) that must be non-empty; ``setting`` names a tenant
     setting that must be truthy; ``python_import`` names a Python module
-    that must be importable (issue #253: e.g. ``weasyprint``, which needs
-    the Pango system library — a bare-metal install without it degrades
-    instead of failing); ``system_library`` names a shared library that
-    must be present (checked via ``ctypes.util.find_library``).
-    Providers with richer needs register a Python check callable alongside
-    these (see ``features.py``).
+    that must import cleanly; ``system_library`` names a shared library
+    that must resolve. Providers with richer needs register a Python check
+    callable alongside these (see ``features.py``).
     """
 
-    kind: Literal["config", "setting", "python_import", "system_library"]
+    kind: AvailableWhenKind
     name: str
 
 
@@ -145,7 +149,7 @@ class ModuleManifest:
     provides_features: tuple[str, ...] = ()
     uses: tuple[FeatureUse, ...] = ()
     available_when: tuple[AvailableWhen, ...] = ()
-    #: Debian/Ubuntu system packages the module needs (issue #253).
+    #: Debian/Ubuntu system packages the module needs.
     #: Parsed from ``system_dependencies: {debian: [...]}``; installed by
     #: ``erp build`` for selected modules only, validated (not installed)
     #: by runtime installs. Empty when the module needs no system library.
@@ -364,13 +368,12 @@ def _feature_uses(value: object, source: Path) -> tuple[FeatureUse, ...]:
 
 
 def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
-    """Parse ``available_when:`` (issue #253 adds ``python_import``/``system_library``)."""
+    """Parse ``available_when:`` (``python_import``/``system_library`` included)."""
     if value is None:
         return ()
     if not isinstance(value, list):
         raise ManifestError(f"Manifest {source}: 'available_when' must be a list of entries.")
     checks: list[AvailableWhen] = []
-    allowed = ("config", "setting", "python_import", "system_library")
     for index, raw in enumerate(value):
         where = f"Manifest {source}: 'available_when[{index}]'"
         if not isinstance(raw, dict) or set(raw) not in (
@@ -385,15 +388,15 @@ def _available_when(value: object, source: Path) -> tuple[AvailableWhen, ...]:
                 f"'{{system_library: LIB}}', got {raw!r}."
             )
         kind, name = next(iter(raw.items()))
-        assert kind in allowed
         if not isinstance(name, str) or not name:
             raise ManifestError(f"{where} '{kind}' must be a non-empty string.")
-        checks.append(AvailableWhen(kind=kind, name=name))
+        # `set(raw)` above already proved `kind` is one of the four keys.
+        checks.append(AvailableWhen(kind=cast(AvailableWhenKind, kind), name=name))
     return tuple(checks)
 
 
 def _system_dependencies(value: object, source: Path) -> tuple[str, ...]:
-    """Parse ``system_dependencies: {debian: [...]}`` (issue #253)."""
+    """Parse ``system_dependencies: {debian: [...]}``."""
     if value is None:
         return ()
     if not isinstance(value, dict):

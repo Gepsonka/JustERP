@@ -639,24 +639,7 @@ def install_python_requirements(
 def _verify_target(target: Path, installed: Mapping[str, LockPackage], *, module: str) -> None:
     """Check every installed distribution's ``dist-info`` in ``target``."""
     for canonical, entry in installed.items():
-        found = False
-        for dist_info in target.glob("*.dist-info"):
-            try:
-                text = (dist_info / "METADATA").read_text(encoding="utf-8")
-            except OSError:
-                continue
-            name = version = ""
-            for line in text.splitlines():
-                if line.startswith("Name: "):
-                    name = line[len("Name: ") :].strip()
-                elif line.startswith("Version: "):
-                    version = line[len("Version: ") :].strip()
-                if name and version:
-                    break
-            if canonicalize_name(name) == canonical and version == entry.version:
-                found = True
-                break
-        if not found:
+        if _dist_version_in(str(target), canonical) != entry.version:
             raise RuntimeError(
                 f"module {module!r}: {canonical}=={entry.version} was not verified "
                 f"in {target} after install"

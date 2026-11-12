@@ -1829,6 +1829,73 @@ def test_thirdparty_real_lock_closure_and_dry_run() -> None:
     assert proc.returncode == 0, f"uv dry-run failed:\n{proc.stderr[-2000:]}"
 
 
+def test_run_build_writes_thirdparty_requirements(tmp_path: Path) -> None:
+    """A full ``run_build`` writes the locked third-party file for selected modules."""
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    _write_workspace_pyproject(repo)
+    _write_uv_lock(
+        repo,
+        {
+            "jinja2": ("3.1.6", ["sha256:aaa"], ["markupsafe"]),
+            "markupsafe": ("2.1.5", ["sha256:mmm"]),
+        },
+    )
+    write_module(
+        repo / "modules",
+        "printing",
+        python_package="erp_printing",
+        pyproject=True,
+        pyproject_dependencies=("jinja2>=3.1",),
+    )
+    manifest = write_manifest(
+        tmp_path / "justerp.deploy.yaml", [{"name": "printing", "source": "builtin"}]
+    )
+    written = run_build(
+        manifest=manifest,
+        out=tmp_path / "build",
+        lock_path=tmp_path / "justerp.lock",
+        frozen=False,
+        push=False,
+        repo_root=repo,
+        cache_dir=tmp_path / "cache",
+    )
+    assert "backend_thirdparty_requirements" in written
+    text = written["backend_thirdparty_requirements"].read_text(encoding="utf-8")
+    assert "jinja2==3.1.6" in text and "markupsafe==2.1.5" in text
+
+
+def test_workspace_sibling_is_not_installed_as_third_party(tmp_path: Path) -> None:
+    """A module depending on a workspace package gets no third-party pin for it."""
+    from erp_cli.build_deps import collect_module_python_requirements
+
+    repo = tmp_path / "repo"
+    (repo / "modules").mkdir(parents=True)
+    (repo / "packages" / "erp-core").mkdir(parents=True)
+    (repo / "packages" / "erp-core" / "pyproject.toml").write_text(
+        '[project]\nname = "erp-core"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    (repo / "pyproject.toml").write_text(
+        '[project]\nname = "test-root"\nversion = "0.1.0"\n'
+        '[tool.uv.workspace]\nmembers = ["modules/*", "packages/erp-core"]\n',
+        encoding="utf-8",
+    )
+    _write_uv_lock(repo, {"jinja2": ("3.1.6", ["sha256:aaa"])})
+    write_module(
+        repo / "modules",
+        "shop",
+        python_package="erp_shop",
+        pyproject=True,
+        pyproject_dependencies=("erp-core", "jinja2>=3.1"),
+    )
+    # erp-core is not in the synthetic lock either: exclusion must happen
+    # before lock resolution, or the build would fail on the workspace name.
+    fetched = {"shop": _fetched_stub("shop", repo / "modules" / "shop")}
+    per, pinned = collect_module_python_requirements(["shop"], fetched, repo)
+    assert per == {"shop": {"jinja2": "3.1.6"}}
+    assert set(pinned) == {"jinja2"}
+
+
 def test_system_dependencies_only_selected(tmp_path: Path) -> None:
     """Debian packages ship for selected modules only."""
     from erp_cli.build import collect_system_dependencies, render_backend_dockerfile

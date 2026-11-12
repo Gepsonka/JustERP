@@ -532,7 +532,7 @@ jobs:
       - name: build minimal distribution (offline)
         run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/minimal-build --distribution minimal
       - name: assert no module content (kernel only)
-        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
+        run: uv run python tools/ci/check_minimal_distribution.py --build-dir /tmp/minimal-build --distribution minimal
 
   standard:
     if: inputs.standard
@@ -549,7 +549,7 @@ jobs:
       - name: build standard distribution (offline)
         run: uv run erp build --manifest examples/minimal/justerp.deploy.yaml --out /tmp/standard-build --distribution standard
       - name: assert only listed modules present
-        run: python3 tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
+        run: uv run python tools/ci/check_minimal_distribution.py --build-dir /tmp/standard-build --distribution standard
 
   licenses:
     if: inputs.licenses

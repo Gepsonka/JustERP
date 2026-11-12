@@ -1,11 +1,11 @@
 """Host capability probes shared by features, installs and backends.
 
-``python_import_available`` does a real import (``find_spec`` is not
-enough: extension bindings such as WeasyPrint dlopen their system library
-at import time, so the spec exists while the import raises ``OSError``).
-``system_library_available`` checks a shared library via
-``ctypes.util.find_library``. Both are pure process-local checks with no
-I/O beyond the loader and ``ldconfig``.
+``python_import_available`` does a real import rather than a spec lookup:
+native extension bindings can raise ``OSError`` at import time when their
+system library is missing, so a spec that merely exists would wrongly
+report the capability as available. ``system_library_available`` checks a
+shared library name via ``ctypes.util.find_library``. Both are pure
+process-local checks with no I/O beyond the loader and ``ldconfig``.
 """
 
 from __future__ import annotations
@@ -26,8 +26,6 @@ def python_import_available(name: str) -> bool:
         return False
     try:
         importlib.import_module(name)
-    except (ImportError, OSError):
-        return False
     except Exception:
         return False
     return True

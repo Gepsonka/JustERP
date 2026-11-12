@@ -1211,7 +1211,7 @@ async def _validate_runtime_system_dependencies(
     ordered: list[str],
     manifests: dict[str, ModuleManifest],
 ) -> None:
-    """Refuse when a runtime install needs system libraries (issue #253)."""
+    """Refuse when a runtime install needs system libraries."""
     from erp_core.modules.runtime import validate_runtime_install
 
     for target in ordered:

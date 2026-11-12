@@ -49,7 +49,7 @@ def test_manifest_shape() -> None:
 
 
 def test_manifest_system_dependencies_and_degradation() -> None:
-    """Issue #253: Pango system libs + python_import degradation for bare metal."""
+    """Pango system libs are declared; the probe (not the manifest) degrades bare metal."""
     manifest = load_manifest(MODULE_DIR / "module.yaml")
     assert manifest.system_dependencies == (
         "libpango-1.0-0",

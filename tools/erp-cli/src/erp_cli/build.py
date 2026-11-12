@@ -42,7 +42,7 @@ from erp_cli.build_deps import (
     collect_module_python_requirements as collect_module_python_requirements,
 )
 from erp_cli.build_deps import (
-    render_backend_local_requirements as render_backend_requirements,
+    render_backend_requirements,
 )
 from erp_cli.build_deps import (
     render_backend_package_requirements as render_backend_package_requirements,
@@ -1296,7 +1296,7 @@ def write_lock(
     base_distribution: str | None = None,
     repo_root: Path | None = None,
 ) -> dict[str, Any]:
-    """Write ``justerp.lock`` and return the lock data (issue #253 records deps)."""
+    """Write ``justerp.lock`` and return the lock data (including per-module pins)."""
     try:
         per_module, _ = (
             collect_module_python_requirements(order, fetched, repo_root)
@@ -1375,7 +1375,7 @@ def check_lock_fresh(
             have = locked[name]
             # Locks written by old releases store exactly kind+pin; new locks
             # add an `origins` top-level map (and never per-module `origin`), plus
-            # informational `python_requirements`/`system_dependencies` (issue #253),
+            # informational per-module pins (`python_requirements`/`system_dependencies`),
             # so strip informational keys before comparing for freshness.
             if isinstance(have, dict):
                 have = {
@@ -1426,13 +1426,9 @@ def _copy_lines(
     ]
 
 
-"""Module dependency resolution lives in ``erp_cli.build_deps`` (imported above).
-
-The renderers are re-exported here under their historic names so tests and
-CI scripts keep importing them from ``erp_cli.build``; the logic lives in
-``build_deps`` so the runtime installer (``erp_core.modules.runtime``)
-resolves the same closure from the same lock.
-"""
+# Module dependency resolution lives in ``erp_cli.build_deps`` (imported
+# above). The renderers are re-exported here under their historic names so
+# tests and CI scripts keep importing them from ``erp_cli.build``.
 
 
 def collect_system_dependencies(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
@@ -1531,7 +1527,7 @@ def render_backend_dockerfile(
     staging_prefix: str,
     repo_root: Path | None = None,
 ) -> str:
-    """Multi-stage Dockerfile: one image for api, worker, and migrate (issue #253)."""
+    """Multi-stage Dockerfile: one image for api, worker, and migrate."""
     staged = "".join(f"{line}\n" for line in _copy_lines(order, fetched, staging_prefix))
     extra_uv, _ = _workspace_builder_copies(repo_root) if repo_root is not None else ([], [])
     builtins = _builder_modules_copy() + "".join(f"{line}\n" for line in extra_uv)
@@ -1572,7 +1568,7 @@ def render_backend_dockerfile(
             "  uv pip install --python /app/.venv/bin/python --no-deps "
             f"--require-hashes -r {pkg_req}\n"
         )
-    # Issue #253: system libraries from selected modules' manifests only.
+    # System libraries from selected modules' manifests only.
     system_packages = collect_system_dependencies(order, fetched)
     apt_block = ""
     if system_packages:

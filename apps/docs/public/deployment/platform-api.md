@@ -128,7 +128,19 @@ decides what is installed in the database and enabled per tenant
 
 Limits: runtime Python installs are per-module (no shared upgrade) and need
 a rolling restart to take effect (entry points are discovered from
-`sys.path`); system libraries always need a rebuild. The hosted service
+`sys.path`); system libraries always need a rebuild.
+
+On Kubernetes, mount the same persistent volume at the store mount path
+(`mountPath: /data/module-store`) into both the `api` and `worker`
+deployments and make it writable by the app user. Do not rely on
+`fsGroup`: a group-writable store directory fails the ownership check
+and is ignored (a world-writable `/tmp` fallback is never trusted).
+Instead run the pods as the owning uid with an initContainer that runs
+`chown -R <uid> /data/module-store && chmod 0755 /data/module-store`
+before the app containers start (the backend image already creates the
+directory owned by `app` with mode `0755`; a fresh named volume or
+persistent volume claim still arrives root-owned and needs the same
+one-time chown). The hosted service
 grows by adding vetted modules at runtime within these limits; self-hosted
 installs normally choose modules at build time and may add trusted modules
 at runtime the same way. Uninstalling a module also removes its directory
