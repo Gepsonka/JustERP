@@ -188,7 +188,9 @@ async def test_put_then_get_round_trip(seed: dict[str, Any]) -> None:
     assert body["id"] == "acme"
     assert body["override"]["radius"] == {"radius-md": "8px"}
     assert ':root[data-brand="acme"]' in body["css"]
-    assert "--color-primary: #1d4f91;" in body["css"]
+    assert "--primary: #1d4f91;" in body["css"]
+    assert "--radius-md: 8px;" in body["css"]
+    assert ":not([data-theme=\"light\"])" in body["css"]
     assert put.headers["ETag"] == body["etag"]
 
     get = await _request(app, "GET", "/api/v1/meta/theme")

@@ -1,6 +1,8 @@
 import type { Mode, ResolvedTheme } from "./types.js";
 
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+// `$` matches before a trailing newline; an id with one could break out
+// of the `:root[data-brand="..."]` selector.
 
 function block(selector: string, vars: Record<string, string>, colorScheme: Mode): string {
   const lines = Object.entries(vars).map(([name, value]) => `  --${name}: ${value};`);
@@ -13,9 +15,12 @@ function block(selector: string, vars: Record<string, string>, colorScheme: Mode
  * The default theme sits on `:root`; any other theme is scoped to `:root[data-brand="<id>"]` and
  * written in full for both modes, so it never mixes with the default's values. Mode follows the OS
  * (`prefers-color-scheme`) unless `data-theme="light"` or `data-theme="dark"` is set on <html>.
+ * `isDefault` defaults from the id (`justerp` is the built-in theme),
+ * the same rule the Python server port applies, so both compile one
+ * input to one stylesheet.
  */
-export function themeToCss(theme: ResolvedTheme, { isDefault = false } = {}): string {
-  if (!ID.test(theme.id))
+export function themeToCss(theme: ResolvedTheme, { isDefault = theme.id === "justerp" } = {}): string {
+  if (typeof theme.id !== "string" || theme.id.includes("\n") || theme.id.includes("\r") || !ID.test(theme.id))
     throw new Error(`theme id "${theme.id}" must be lowercase letters, digits and hyphens`);
   const root = isDefault ? ":root" : `:root[data-brand="${theme.id}"]`;
   const fonts = Object.fromEntries(Object.entries(theme.fonts).map(([k, v]) => [`font-${k}`, v]));

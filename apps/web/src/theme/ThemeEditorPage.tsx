@@ -47,11 +47,11 @@ import {
   baseShadowKeys,
   draftFromServer,
   emptyDraft,
-  mergeThemeLayers,
   perModeOf,
   suggestFix,
   toColorInput,
 } from "./themeDraft.js";
+import { mergeThemeLayers } from "@justerp/ui";
 
 const BASE_THEME = baseThemeJson as ThemeConfig;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ThemeOverride } from "@justerp/ui";
-import { mergeThemeLayers } from "./themeDraft.js";
+import { mergeThemeLayers } from "@justerp/ui";
 
 /**
  * Layer merging in the theme editor (issue 109): the TypeScript mirror
