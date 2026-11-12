@@ -259,9 +259,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             template_version=int(format_row.get("template_version") or 1),
             tenant_id=tenant_id,
             tenant_name=tenant_name,
-            theme=await theme_for_snapshot(
-                ctx.connection, tenant_id, first_ctx_doc, theme_cache
-            ),
+            theme=await theme_for_snapshot(ctx.connection, tenant_id, first_ctx_doc, theme_cache),
         )
         header_html = str(format_row.get("header_html") or "")
         footer_html = str(format_row.get("footer_html") or "")
@@ -315,9 +313,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
                 snapshot,
                 tenant_id,
                 tenant_name,
-                theme=await theme_for_snapshot(
-                    ctx.connection, tenant_id, snapshot, theme_cache
-                ),
+                theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, theme_cache),
             )
             page = wrap_document_html(
                 body,

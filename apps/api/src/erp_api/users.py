@@ -1558,8 +1558,7 @@ async def update_profile(
         # #109): a stale or foreign id is a 404, never stored, so the
         # shell never resolves a dead company layer from it.
         live = await tx.connection.fetchval(
-            "select 1 from core.company"
-            " where tenant_id = $1 and id = $2 and deleted_at is null",
+            "select 1 from core.company where tenant_id = $1 and id = $2 and deleted_at is null",
             tenant_id,
             body.default_company_id,
         )

@@ -13,6 +13,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
+
 from erp_api.access import ADMIN_ROLES
 
 
@@ -32,8 +33,7 @@ async def require_live_company(
 ) -> None:
     """404 unless the company is live in the caller's tenant."""
     exists = await tx.connection.fetchval(
-        "select 1 from core.company"
-        " where tenant_id = $1::uuid and id = $2 and deleted_at is null",
+        "select 1 from core.company where tenant_id = $1::uuid and id = $2 and deleted_at is null",
         ctx.tenant_id,
         company_id,
     )

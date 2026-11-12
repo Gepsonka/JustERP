@@ -10,6 +10,7 @@ exits are ``ValidationError`` (with field errors) or a resolved theme.
 
 from __future__ import annotations
 
+import contextlib
 import random
 from typing import Any
 
@@ -17,7 +18,7 @@ import pytest
 from erp_core import errors
 from erp_core.metadata.theme import load_base_theme, resolve_theme, validate_theme_override
 
-_CASES: list[tuple[str, dict[str, Any], list[str]]] = [
+_CASES: list[tuple[str, Any, list[str]]] = [
     ("non-dict-top", ["not", "a", "dict"], ["theme"]),
     (
         "unknown-top-level-key",
@@ -207,9 +208,9 @@ def test_fuzz_never_500s_and_always_names_fields() -> None:
             validate_theme_override(payload)
         except errors.ValidationError as exc:
             assert exc.field_errors, payload
-            assert all(
-                isinstance(e.get("field"), str) and e["field"] for e in exc.field_errors
-            ), payload
+            assert all(isinstance(e.get("field"), str) and e["field"] for e in exc.field_errors), (
+                payload
+            )
         else:
             resolved = validate_theme_override(payload)
             assert isinstance(resolved.id, str)
@@ -227,7 +228,5 @@ def test_fuzz_resolve_paths_never_raise_bare() -> None:
             payload["name"] = rng.choice([456, None, ["y"], "N" * 500])
         from erp_core.metadata.theme import ThemeValidationError
 
-        try:
+        with contextlib.suppress(ThemeValidationError):
             resolve_theme(base, payload)
-        except ThemeValidationError:
-            pass

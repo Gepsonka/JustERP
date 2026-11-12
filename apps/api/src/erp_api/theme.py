@@ -211,7 +211,7 @@ async def _revalidate_company_layers(
     response_model=ThemeResponse,
     summary="Replace the tenant's theme (Tenant Admin only)",
     responses={
-        400: {"description": "Invalid tokens, a failing contrast pair, or a broken company layer (all listed)."},
+        400: {"description": "Invalid tokens, a failing pair, or a broken company layer (listed)."},
         403: {"description": "Missing the Tenant Admin role."},
     },
 )

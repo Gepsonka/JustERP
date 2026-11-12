@@ -307,6 +307,8 @@ async def test_list_tenants_returns_memberships_with_current_flag(
             assert row["name"].startswith("Session5 ")
             assert row["current"] == (row["id"] == str(session_seed["tenant_a"]))
             assert row["default_company_id"] is None
+
+
 async def test_list_tenants_reports_default_company(
     session_seed: dict[str, UUID],
 ) -> None:
@@ -316,8 +318,7 @@ async def test_list_tenants_reports_default_company(
         tenant_id = session_seed["tenant_a"]
         company_id = uuid.uuid4()
         await admin.execute(
-            "INSERT INTO core.company (id, tenant_id, name, company_name)"
-            " VALUES ($1, $2, $3, $4)",
+            "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
             company_id,
             tenant_id,
             f"sess5co-{company_id.hex[:8]}",
@@ -335,9 +336,7 @@ async def test_list_tenants_reports_default_company(
         try:
             app = _authed_app(_ctx_for(session_seed))
             transport = httpx.ASGITransport(app=app)
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 response = await client.get("/api/v1/session/tenants")
 
             assert response.status_code == 200
@@ -349,14 +348,13 @@ async def test_list_tenants_reports_default_company(
             await admin.execute(
                 "UPDATE core.company SET deleted_at = now() WHERE id = $1", company_id
             )
-            async with httpx.AsyncClient(
-                transport=transport, base_url="http://test"
-            ) as client:
+            async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
                 reread = await client.get("/api/v1/session/tenants")
             assert reread.status_code == 200
-            assert {
-                row["id"]: row["default_company_id"] for row in reread.json()
-            } == {str(tenant_id): None, str(session_seed["tenant_b"]): None}
+            assert {row["id"]: row["default_company_id"] for row in reread.json()} == {
+                str(tenant_id): None,
+                str(session_seed["tenant_b"]): None,
+            }
         finally:
             await admin.execute("DELETE FROM core.company WHERE id = $1", company_id)
     finally:

@@ -263,12 +263,8 @@ async def test_theme_for_snapshot_reads_each_scope_once() -> None:
     connection = _CountingConnection({_tenant_target(): {"extends": "justerp"}}, assets={})
     cache: dict[str, dict[str, Any]] = {}
     tenant_id = uuid.uuid4()
-    first = await theme_for_snapshot(
-        connection, tenant_id, {"company_id": str(company)}, cache
-    )
-    again = await theme_for_snapshot(
-        connection, tenant_id, {"company_id": str(company)}, cache
-    )
+    first = await theme_for_snapshot(connection, tenant_id, {"company_id": str(company)}, cache)
+    again = await theme_for_snapshot(connection, tenant_id, {"company_id": str(company)}, cache)
     plain = await theme_for_snapshot(connection, tenant_id, {"name": "X"}, cache)
     assert first is again
     assert plain is not first

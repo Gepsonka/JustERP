@@ -863,8 +863,7 @@ async def test_profile_read_and_update(setup: dict[str, Any]) -> None:
     admin = await asyncpg.connect(ADMIN_DSN)
     company_id = uuid.uuid4()
     await admin.execute(
-        "INSERT INTO core.company (id, tenant_id, name, company_name)"
-        " VALUES ($1, $2, $3, $4)",
+        "INSERT INTO core.company (id, tenant_id, name, company_name) VALUES ($1, $2, $3, $4)",
         company_id,
         tenant["tenant_id"],
         f"u215-co-{company_id.hex[:8]}",
@@ -876,7 +875,9 @@ async def test_profile_read_and_update(setup: dict[str, Any]) -> None:
         ) as client:
             profile = await client.get("/api/v1/profile")
             assert profile.status_code == 200
-            assert profile.json()["email"] == f"u215-a-member-{tenant['member_id'].hex}@test.example"
+            assert (
+                profile.json()["email"] == f"u215-a-member-{tenant['member_id'].hex}@test.example"
+            )
             assert profile.json()["roles"] == ["Sales User"]
 
             updated = await client.patch(
@@ -900,13 +901,13 @@ async def test_profile_read_and_update(setup: dict[str, Any]) -> None:
                 "/api/v1/profile", json={"default_company_id": str(uuid.uuid4())}
             )
             assert ghost.status_code == 404
-            assert (await client.patch("/api/v1/profile", json={"language": "xx!"})).status_code == 400
+            assert (
+                await client.patch("/api/v1/profile", json={"language": "xx!"})
+            ).status_code == 400
             assert (
                 await client.patch("/api/v1/profile", json={"time_zone": "nowhere;bad"})
             ).status_code == 400
-        await admin.execute(
-            "UPDATE core.company SET deleted_at = now() WHERE id = $1", company_id
-        )
+        await admin.execute("UPDATE core.company SET deleted_at = now() WHERE id = $1", company_id)
         async with _client_for(
             _ctx_for(tenant["tenant_id"], tenant["member_id"], admin=False)
         ) as client:

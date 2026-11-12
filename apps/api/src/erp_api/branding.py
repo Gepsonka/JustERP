@@ -25,6 +25,7 @@ import struct
 from datetime import datetime
 from typing import Annotated, Any, Final
 from uuid import UUID
+
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
 from erp_core.deps import CurrentContext, TransactionContext
@@ -32,7 +33,6 @@ from fastapi import Depends, File, Request, Response, UploadFile, status
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from erp_api.access import ADMIN_ROLES
 from erp_api.companies import parse_company_id, require_admin, require_live_company
 from erp_api.ratelimit import require_rate_limit
 
@@ -246,9 +246,7 @@ async def _read_upload(kind: str, file: UploadFile) -> tuple[bytes, str]:
         media_type = "image/x-icon"
     if media_type is None:
         if data.lstrip()[:200].lower().startswith((b"<svg", b"<?xml")):
-            raise _asset_error(
-                kind, "SVG is not accepted: upload a PNG, JPEG, WebP or ICO file"
-            )
+            raise _asset_error(kind, "SVG is not accepted: upload a PNG, JPEG, WebP or ICO file")
         raise _asset_error(kind, "file is not a PNG, JPEG, WebP or ICO image")
     _image_dimensions(data, media_type)
     return data, media_type
@@ -296,7 +294,7 @@ async def _branding(ctx: CurrentContext, tx: TransactionContext) -> BrandingResp
 
 async def _store_asset(
     kind: str, data: bytes, media_type: str, ctx: CurrentContext, tx: TransactionContext
-) -> None:
+) -> Any:
     row = await tx.connection.fetchrow(
         "insert into core.tenant_asset"
         " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"
@@ -324,7 +322,7 @@ async def _store_company_asset(
     company_id: UUID,
     ctx: CurrentContext,
     tx: TransactionContext,
-) -> None:
+) -> Any:
     row = await tx.connection.fetchrow(
         "insert into core.tenant_asset"
         " (tenant_id, company_id, kind, media_type, data, byte_size, sha256)"

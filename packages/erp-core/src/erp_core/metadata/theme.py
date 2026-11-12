@@ -347,9 +347,7 @@ def _mapping_section(
     if section is None:
         return {}
     if not isinstance(section, dict):
-        issues.append(
-            ThemeIssue(path=group, message=f'"{group}" must be an object of tokens')
-        )
+        issues.append(ThemeIssue(path=group, message=f'"{group}" must be an object of tokens'))
         return {}
     return section
 
@@ -372,7 +370,7 @@ def _check_identity(
         issues.append(
             ThemeIssue(
                 path="id",
-                message='id must be 1-63 lowercase letters, digits and hyphens',
+                message="id must be 1-63 lowercase letters, digits and hyphens",
             )
         )
         theme_id = base["id"]
@@ -574,17 +572,12 @@ def merge_theme_overrides(
                     base_value = section.get(token)
                     if isinstance(base_value, dict) and isinstance(value, dict):
                         section[token] = {
-                            k: v
-                            for d in (base_value, value)
-                            for k, v in d.items()
-                            if v is not None
+                            k: v for d in (base_value, value) for k, v in d.items() if v is not None
                         }
                     else:
                         section[token] = value
             else:
-                section.update(
-                    {k: v for k, v in high_section.items() if v is not None}
-                )
+                section.update({k: v for k, v in high_section.items() if v is not None})
         if section:
             merged[group] = section
     return merged
@@ -670,6 +663,7 @@ async def fetch_theme_layers(
     propagate (a failed statement would abort the caller's transaction,
     so swallowing them would lie); only data decoding is defensive.
     """
+
     async def layer(target: str) -> dict[str, Any] | None:
         row = await connection.fetchrow(
             "select payload from meta.customization"
