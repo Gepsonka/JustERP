@@ -31,7 +31,10 @@ features, no invented screens. Anything that is not built yet is listed on
 
 ## Modules
 
-- [CRM](modules/crm.md) — the Customer record.
+- [CRM](modules/crm.md) — customers, contacts, leads, and opportunities.
+- [Sales](modules/sales.md) — quotations, sales orders, delivery notes, item prices.
+- [Purchasing](modules/purchasing.md) — suppliers, purchase orders, purchase receipts.
+- [Inventory](modules/inventory.md) — items, warehouses, and the stock ledger.
 
 ## Self-hosting
 

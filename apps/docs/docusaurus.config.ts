@@ -19,8 +19,11 @@ function ssrElkStub(): Plugin {
 
 const config: Config = {
   title: "JustERP docs",
-  url: "https://justerp.example.com",
-  baseUrl: "/",
+  // Deployed to GitHub Pages by .github/workflows/docs-deploy.yml, which
+  // sets DOCS_URL/DOCS_BASE_URL from the repository (owner + name), so the
+  // same config serves local preview (`pnpm start`) and Pages hosting.
+  url: process.env.DOCS_URL ?? "https://justerp.example.com",
+  baseUrl: process.env.DOCS_BASE_URL ?? "/",
   favicon: "img/favicon.ico",
   organizationName: "justerp",
   projectName: "justerp",

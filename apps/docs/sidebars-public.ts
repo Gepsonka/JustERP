@@ -34,6 +34,8 @@ const sidebars: SidebarsConfig = {
       link: { type: "doc", id: "modules/crm" },
       items: [
         "modules/crm",
+        "modules/sales",
+        "modules/purchasing",
         "modules/masterdata",
         "modules/inventory",
         "modules/accounting",
@@ -96,7 +98,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Deployment",
       link: { type: "doc", id: "deployment/choosing-modules" },
-      items: ["deployment/choosing-modules", "deployment/self-hosting", "deployment/kubernetes", "deployment/upgrading"],
+      items: ["deployment/choosing-modules", "deployment/self-hosting", "deployment/kubernetes", "deployment/platform-api", "deployment/upgrading", "deployment/docs-site"],
     },
     { type: "doc", id: "not-available-yet" },
   ],
