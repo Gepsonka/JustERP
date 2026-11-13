@@ -1,0 +1,17 @@
+# Non-secret configuration for every backend container. Secrets arrive
+# via SecretKeyRefs (see the Deployments); JWT keys arrive via the
+# `supabase.jwtSecretRef` Secret (keys JWT_JWKS_URL/AUD/ISS).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "justerp.fullname" . }}-config
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+data:
+  SUPABASE_URL: {{ .Values.supabase.url | quote }}
+  S3_ENDPOINT_URL: {{ include "justerp.s3endpoint" . | quote }}
+  S3_BUCKET: {{ .Values.s3.bucket | quote }}
+  S3_REGION: {{ .Values.s3.region | quote }}
+  JUSTERP_MODULE_STORE: {{ .Values.moduleStore.mountPath | quote }}
+  DISTRIBUTION_NAME: {{ .Values.distribution.name | quote }}
+  DISTRIBUTION_VERSION: {{ .Values.distribution.version | quote }}

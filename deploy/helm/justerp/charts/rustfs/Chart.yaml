@@ -1,0 +1,12 @@
+apiVersion: v2
+name: rustfs
+description: Optional S3-compatible storage for JustERP
+type: application
+version: 0.1.0
+appVersion: "1.0.4"
+keywords:
+  - s3
+  - storage
+home: https://github.com/Gepsonka/JustERP
+sources:
+  - https://github.com/Gepsonka/JustERP

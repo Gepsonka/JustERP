@@ -1,0 +1,170 @@
+# Helm chart CI (issue #86): lint, install + upgrade on kind, GHCR publish.
+name: Helm
+
+on:
+  pull_request:
+    paths:
+      - deploy/helm/**
+      - apps/web/nginx.conf
+      - .github/workflows/helm.yml
+  push:
+    branches: [master]
+    paths:
+      - deploy/helm/**
+      - apps/web/nginx.conf
+      - .github/workflows/helm.yml
+    tags: ["helm-v*", "charts-justerp-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CHART_DIR: deploy/helm/justerp
+  # Pinned action versions (Renovate tracks the `# vX` comments).
+
+jobs:
+  lint:
+    name: helm lint + template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
+        with:
+          version: v3.16.3
+      - name: helm lint
+        run: helm lint "$CHART_DIR"
+      - name: render with generated-values shape
+        run: |
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --validate --output-dir /tmp/rendered-kind
+          test -f /tmp/rendered-kind/justerp/templates/api-deployment.yaml
+      - name: default render has HPA, PDBs, hook and Ingress
+        run: |
+          out=$(helm template justerp "$CHART_DIR" \
+            --set supabase.url=https://xyz.supabase.co \
+            --set ingress.hosts[0].host=erp.example.com)
+          echo "$out" | grep -q "kind: HorizontalPodAutoscaler"
+          echo "$out" | grep -q "kind: PodDisruptionBudget"
+          echo "$out" | grep -q "helm.sh/hook"
+          echo "$out" | grep -q "kind: Ingress"
+          echo "$out" | grep -q "kind: ExternalSecret" && exit 1 || true
+      - name: externalsecrets + rustfs render
+        run: |
+          out=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set externalSecrets.enabled=true \
+            --set rustfs.enabled=true)
+          echo "$out" | grep -q "kind: ExternalSecret"
+          echo "$out" | grep -q "kind: Deployment"
+      - name: schema rejects bad values
+        run: |
+          if helm template justerp "$CHART_DIR" \
+            --set backend.repository='' 2>/tmp/schema-err.log; then
+            echo "::error::schema accepted an empty backend.repository"
+            exit 1
+          fi
+
+  kind:
+    name: install + upgrade on kind
+    needs: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
+        with:
+          version: v3.16.3
+      - uses: helm/kind-action@a4e3fd62741eb8080a200d18975de163d3052d # v1
+        with:
+          cluster_name: justerp-helm
+          wait: 120s
+      - name: build stub images
+        run: |
+          docker build -f "$CHART_DIR/ci/Dockerfile.backend-stub" \
+            -t justerp-backend-stub:test "$CHART_DIR/ci"
+          docker build -f "$CHART_DIR/ci/Dockerfile.web-stub" \
+            -t justerp-web-stub:test "$CHART_DIR/ci"
+          kind load docker-image justerp-backend-stub:test \
+            --name justerp-helm
+          kind load docker-image justerp-web-stub:test \
+            --name justerp-helm
+      - name: pre-create secrets
+        run: |
+          kubectl create secret generic justerp-backend \
+            --from-literal=engineUrl='postgresql://engine:x@db/postgres' \
+            --from-literal=workerUrl='postgresql://worker:x@db/postgres' \
+            --from-literal=anonKey='dummy' \
+            --from-literal=serviceRoleKey='dummy' \
+            --from-literal=s3AccessKey='dummy' \
+            --from-literal=s3SecretKey='dummy'
+          kubectl create secret generic supabase-jwt \
+            --from-literal=JWT_JWKS_URL='http://sts:54321/jwks.json' \
+            --from-literal=JWT_AUD='authenticated' \
+            --from-literal=JWT_ISS='http://sts:54321/auth/v1'
+          kubectl create secret generic justerp-migrate \
+            --from-literal=databaseUrl='postgresql://dba:x@db/postgres'
+      - name: fresh install
+        run: |
+          helm install justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" --wait --timeout 5m
+          kubectl rollout status deployment/justerp-api --timeout=180s
+          kubectl wait --for=condition=complete \
+            job/justerp-migrate --timeout=180s
+          kubectl get hpa,pdb -l app.kubernetes.io/instance=justerp
+      - name: probes answer on /health
+        run: |
+          kubectl run probe-api --image=curlimages/curl:8.5.0 \
+            --restart=Never --rm -i \
+            -- curl -sf http://justerp-api:8000/health
+          kubectl run probe-web --image=curlimages/curl:8.5.0 \
+            --restart=Never --rm -i \
+            -- curl -sf http://justerp-web/health
+      - name: upgrade re-runs migrations first
+        run: |
+          before=$(kubectl get job justerp-migrate \
+            -o jsonpath='{.status.completionTime}')
+          helm upgrade justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set distribution.version=test-upgrade \
+            --wait --timeout 5m
+          kubectl wait --for=condition=complete \
+            job/justerp-migrate --timeout=180s
+          after=$(kubectl get job justerp-migrate \
+            -o jsonpath='{.status.completionTime}')
+          test "$before" != "$after"
+      - name: uninstall
+        if: always()
+        run: helm uninstall justerp --wait || true
+
+  publish:
+    name: publish chart to GHCR
+    needs: kind
+    if: >
+      startsWith(github.ref, 'refs/tags/helm-v') ||
+      startsWith(github.ref, 'refs/tags/charts-justerp-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
+        with:
+          version: v3.16.3
+      - name: login to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login \
+            ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: package and push
+        run: |
+          version="${GITHUB_REF_NAME#helm-v}"
+          version="${version#charts-justerp-v}"
+          sed -i "s/^version: .*/version: $version/" \
+            "$CHART_DIR/Chart.yaml"
+          helm package "$CHART_DIR"
+          helm push "justerp-$version.tgz" \
+            "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"

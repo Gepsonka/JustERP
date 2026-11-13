@@ -1,0 +1,14 @@
+apiVersion: v2
+name: justerp
+description: JustERP distribution built by `erp build`
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+keywords:
+  - erp
+home: https://github.com/Gepsonka/JustERP
+sources:
+  - https://github.com/Gepsonka/JustERP
+maintainers:
+  - name: JustERP maintainers
+    url: https://github.com/Gepsonka/JustERP

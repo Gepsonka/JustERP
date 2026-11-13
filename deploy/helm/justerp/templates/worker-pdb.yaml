@@ -1,0 +1,21 @@
+{{- range .Values.workerPools -}}
+{{- $pool := . -}}
+{{- if $pool.pdb.enabled -}}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "justerp.fullname" $ }}-worker-{{ $pool.name }}
+  labels:
+    {{- include "justerp.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    justerp.io/queue-pool: {{ $pool.name | quote }}
+spec:
+  maxUnavailable: {{ $pool.pdb.maxUnavailable }}
+  selector:
+    matchLabels:
+      {{- include "justerp.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: worker
+      justerp.io/queue-pool: {{ $pool.name }}
+{{- end -}}
+{{- end -}}

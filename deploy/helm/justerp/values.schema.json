@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "justerp chart values",
+  "type": "object",
+  "properties": {
+    "backend": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "type": "string" }
+      },
+      "required": ["repository", "tag"]
+    },
+    "web": {
+      "type": "object",
+      "properties": {
+        "repository": { "type": "string", "minLength": 1 },
+        "tag": { "type": "string" },
+        "pullPolicy": { "type": "string" }
+      },
+      "required": ["repository", "tag"]
+    },
+    "supabase": {
+      "type": "object",
+      "properties": {
+        "url": { "type": "string" },
+        "jwtSecretRef": { "type": "string", "minLength": 1 }
+      },
+      "required": ["jwtSecretRef"]
+    },
+    "workerPools": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "queues": {
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string", "minLength": 1 }
+          },
+          "replicaCount": { "type": "integer", "minimum": 0 }
+        },
+        "required": ["name", "queues"]
+      }
+    }
+  },
+  "required": ["backend", "web"]
+}

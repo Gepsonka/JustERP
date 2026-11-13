@@ -1,0 +1,70 @@
+---
+# Values for kind acceptance (CI + local). Uses the `ci/` stub images,
+# a single ReadWriteOnce module-store (kind's local-path provisioner has
+# no ReadWriteMany), no autoscaling (no metrics-server on kind), and
+# keeps succeeded migrate Jobs so the run order stays inspectable.
+# Secrets are dummy placeholders created by the test script.
+backend:
+  repository: justerp-backend-stub
+  tag: test
+  pullPolicy: Never
+web:
+  repository: justerp-web-stub
+  tag: test
+  pullPolicy: Never
+  replicaCount: 1
+supabase:
+  url: http://supabase-stub:54321
+moduleStore:
+  accessModes: [ReadWriteOnce]
+api:
+  replicaCount: 1
+  autoscaling:
+    enabled: false
+workerPools:
+  - name: default
+    queues: [default]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: long
+    queues: [long]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: events
+    queues: [events]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: webhooks
+    queues: [webhooks]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+migrate:
+  # Keep succeeded Jobs: the test asserts the migrate Job completed
+  # BEFORE the new pods started.
+  hookDeletePolicy: before-hook-creation
+ingress:
+  enabled: false

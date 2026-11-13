@@ -1,0 +1,288 @@
+# Default values for the justerp chart.
+#
+# Deploy a distribution built by `erp build` (ARCHITECTURE.md 21):
+#
+#   helm install justerp deploy/helm/justerp \
+#     -f build/helm-values.yaml \
+#     -f my-env-values.yaml
+#
+# `build/helm-values.yaml` carries the distribution (images, modules);
+# `my-env-values.yaml` carries the environment (Supabase, S3, host).
+# Secrets are never in values: pre-create the Secrets below, or let
+# the chart create External Secrets (see `externalSecrets`).
+
+# -- Overrides for the chart-managed resource names.
+nameOverride: ""
+fullnameOverride: ""
+
+# -- Distribution identity, from `erp build` (`helm-values.yaml`).
+distribution:
+  name: justerp
+  version: 0.1.0
+  platform: ""
+
+# -- Backend image (`api`, `worker`, `migrate`), from `erp build`.
+backend:
+  repository: ghcr.io/example/justerp-backend
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+
+# -- Web deployment. Image comes from `erp build` (`helm-values.yaml`).
+web:
+  repository: ghcr.io/example/justerp-web
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+  replicaCount: 2
+  resources: {}
+  pdb:
+    enabled: true
+    minAvailable: 1
+  livenessProbe:
+    path: /health
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- Image pull secrets for private registries.
+imagePullSecrets: []
+
+# -- Installed modules, from `erp build`. Informational: the image
+# already contains these modules.
+modules: []
+# -- Modules enabled for new tenants, from `erp build`.
+enabledForNewTenants: []
+# -- Remote (out-of-process) modules, from `erp build`.
+remoteModules: []
+
+# -- External Supabase project (Cloud or self-hosted). Always external.
+supabase:
+  # -- Public URL, e.g. https://xyz.supabase.co.
+  url: ""
+  # -- Existing Secret with JWT verification keys (matches `erp build`).
+  # Keys: `JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`.
+  jwtSecretRef: supabase-jwt
+
+# -- Database URLs, one per role. Each entry names an existing
+# Secret + key holding the full Postgres URL (never a URL in values).
+database:
+  engineUrl:
+    existingSecret:
+      name: justerp-database
+      key: engine
+  workerUrl:
+    existingSecret:
+      name: justerp-database
+      key: worker
+  migrateUrl:
+    existingSecret:
+      name: justerp-database
+      key: migrate
+
+# -- External object storage (S3 API). Endpoint, bucket and region are
+# plain values; credentials live in an existing Secret.
+s3:
+  # -- S3 endpoint. Empty with `rustfs.enabled: true` uses the subchart.
+  endpointUrl: ""
+  bucket: justerp
+  region: us-east-1
+  accessKey:
+    existingSecret:
+      name: justerp-s3
+      key: access-key
+  secretKey:
+    existingSecret:
+      name: justerp-s3
+      key: secret-key
+
+# -- Optional RustFS subchart (S3-compatible storage in-cluster).
+rustfs:
+  enabled: false
+  image:
+    repository: rustfs/rustfs
+    tag: 1.0.4
+    pullPolicy: IfNotPresent
+  storage:
+    size: 10Gi
+    storageClassName: ""
+  resources: {}
+  console:
+    enabled: true
+    port: 9001
+
+# -- Shared module-store volume (ARCH 9.8): the image installs runtime
+# module Python requirements here; `api` and workers share it.
+# Multi-replica production needs ReadWriteMany (EFS, Filestore, ...).
+moduleStore:
+  mountPath: /data/module-store
+  size: 1Gi
+  accessModes: [ReadWriteMany]
+  storageClassName: ""
+
+# -- Credentials wiring. Deployments reference two existing Secrets
+# with fixed keys; `externalSecrets` optionally creates them via ESO.
+secrets:
+  # -- Secret for api/worker. Keys: `engineUrl`, `workerUrl`,
+  # `anonKey`, `serviceRoleKey`, `s3AccessKey`, `s3SecretKey`.
+  backend: justerp-backend
+  # -- Secret for the migrate Job. Keys: `databaseUrl`.
+  migrate: justerp-migrate
+
+# -- Create ExternalSecret objects (needs External Secrets Operator)
+# that materialize `secrets.backend` / `secrets.migrate`.
+externalSecrets:
+  enabled: false
+  secretStoreRef:
+    name: cluster-secret-store
+    kind: ClusterSecretStore
+  refreshInterval: 1h
+  # -- Remote reference per Secret key (Secret name, then Secret key).
+  backend:
+    engineUrl:
+      remoteKey: justerp-backend
+      property: engine-url
+    workerUrl:
+      remoteKey: justerp-backend
+      property: worker-url
+    anonKey:
+      remoteKey: justerp-backend
+      property: supabase-anon-key
+    serviceRoleKey:
+      remoteKey: justerp-backend
+      property: supabase-service-role-key
+    s3AccessKey:
+      remoteKey: justerp-backend
+      property: s3-access-key
+    s3SecretKey:
+      remoteKey: justerp-backend
+      property: s3-secret-key
+  migrate:
+    databaseUrl:
+      remoteKey: justerp-migrate
+      property: database-url
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+
+podSecurityContext: {}
+securityContext: {}
+
+service:
+  api:
+    type: ClusterIP
+    port: 8000
+  web:
+    type: ClusterIP
+    port: 80
+
+api:
+  replicaCount: 2
+  resources: {}
+  autoscaling:
+    enabled: true
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+    targetMemoryUtilizationPercentage: null
+  pdb:
+    enabled: true
+    minAvailable: 1
+  livenessProbe:
+    path: /health
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+  readinessProbe:
+    path: /health
+    initialDelaySeconds: 5
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+# -- One Deployment per queue pool (ARCH 24): `long` is isolated from
+# `events`, and every pool scales independently. `queues` renders as
+# the JSON `WORKER_QUEUES` env var (pydantic-settings needs JSON).
+workerPools:
+  - name: default
+    queues: [default]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: long
+    queues: [long]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: events
+    queues: [events]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+  - name: webhooks
+    queues: [webhooks]
+    replicaCount: 1
+    resources: {}
+    pdb:
+      enabled: true
+      maxUnavailable: 1
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+
+# -- Migrations (`erp modules upgrade --all`) as a Helm pre-install /
+# pre-upgrade hook, so the schema migrates before new pods take
+# traffic (ARCH 9.8: old pods keep serving on the expanded schema).
+migrate:
+  backoffLimit: 3
+  activeDeadlineSeconds: 600
+  resources: {}
+  # -- Extra args appended to `erp modules upgrade --all`.
+  args: []
+  # -- Hook deletion: `hook-succeeded` keeps history clean; drop it
+  # while debugging to inspect the finished Job.
+  hookDeletePolicy: before-hook-creation,hook-succeeded
+  nodeSelector: {}
+  tolerations: []
+
+ingress:
+  enabled: true
+  className: ""
+  annotations: {}
+  hosts:
+    - host: justerp.local
+      paths:
+        - path: /api
+          pathType: Prefix
+        - path: /
+          pathType: Prefix
+  tls: []

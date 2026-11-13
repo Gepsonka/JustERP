@@ -1,0 +1,9 @@
+# Test fixture for kind acceptance (CI + local). These images mimic the
+# `erp build` backend contract just enough to prove chart mechanics:
+# `ERP_ROLE=api` serves `/health`, `worker` idles, `migrate` exits 0.
+# They are NEVER published or used outside tests.
+FROM python:3.12-slim-bookworm
+COPY health-stub.py /srv/health-stub.py
+COPY entrypoint-stub.sh /srv/entrypoint-stub.sh
+RUN chmod +x /srv/entrypoint-stub.sh
+ENTRYPOINT ["/srv/entrypoint-stub.sh"]
