@@ -41,15 +41,15 @@ ingress:
 Secrets never live in values. Every secret env var references an
 existing Secret via `secretKeyRef`:
 
-| Consumer | Value | Default Secret / key |
-| --- | --- | --- |
-| api `ENGINE_DATABASE_URL` | `database.engineUrl.existingSecret` | `justerp-backend` / `engineUrl` |
-| worker `WORKER_DATABASE_URL` | `database.workerUrl.existingSecret` | `justerp-backend` / `workerUrl` |
-| worker `ENGINE_DATABASE_URL` | `database.engineUrl.existingSecret` | `justerp-backend` / `engineUrl` |
-| api `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | `secrets.backend` | `justerp-backend` / `anonKey`, `serviceRoleKey` |
-| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
-| migrate `DATABASE_URL` | `database.migrateUrl.existingSecret` | `justerp-migrate` / `databaseUrl` |
-| api JWT keys (`JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`) | `supabase.jwtSecretRef` | `supabase-jwt` |
+| Consumer                                              | Value                                             | Default Secret / key                             |
+| ----------------------------------------------------- | ------------------------------------------------- | ------------------------------------------------ |
+| api `ENGINE_DATABASE_URL`                             | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
+| worker `WORKER_DATABASE_URL`                          | `database.workerUrl.existingSecret`               | `justerp-backend` / `workerUrl`                  |
+| worker `ENGINE_DATABASE_URL`                          | `database.engineUrl.existingSecret`               | `justerp-backend` / `engineUrl`                  |
+| api `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | `secrets.backend`                                 | `justerp-backend` / `anonKey`, `serviceRoleKey`  |
+| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY`          | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
+| migrate `DATABASE_URL`                                | `database.migrateUrl.existingSecret`              | `justerp-migrate` / `databaseUrl`                |
+| api JWT keys (`JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`)   | `supabase.jwtSecretRef`                           | `supabase-jwt`                                   |
 
 Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
