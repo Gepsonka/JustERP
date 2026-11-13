@@ -74,22 +74,31 @@ supabase:
 
 # -- Database URLs, one per role. Each entry names an existing
 # Secret + key holding the full Postgres URL (never a URL in values).
+# The api/worker Deployments and the migrate Job reference these
+# directly via secretKeyRef. Defaults point at `secrets.backend` /
+# `secrets.migrate` (which `externalSecrets` materializes), so ESO
+# users need no extra config; point them anywhere to use your own
+# Secrets.
 database:
   engineUrl:
     existingSecret:
-      name: justerp-database
-      key: engine
+      name: justerp-backend
+      key: engineUrl
   workerUrl:
     existingSecret:
-      name: justerp-database
-      key: worker
+      name: justerp-backend
+      key: workerUrl
   migrateUrl:
     existingSecret:
-      name: justerp-database
-      key: migrate
+      name: justerp-migrate
+      key: databaseUrl
 
 # -- External object storage (S3 API). Endpoint, bucket and region are
-# plain values; credentials live in an existing Secret.
+# plain values; credentials live in existing Secrets (never in values).
+# The api/worker Deployments reference these directly via secretKeyRef.
+# With `rustfs.enabled: true`, point both entries at the subchart's
+# `authSecret` (default `justerp-s3`) so the app logs in to in-cluster
+# RustFS with matching credentials.
 s3:
   # -- S3 endpoint. Empty with `rustfs.enabled: true` uses the subchart.
   endpointUrl: ""
@@ -97,12 +106,12 @@ s3:
   region: us-east-1
   accessKey:
     existingSecret:
-      name: justerp-s3
-      key: access-key
+      name: justerp-backend
+      key: s3AccessKey
   secretKey:
     existingSecret:
-      name: justerp-s3
-      key: secret-key
+      name: justerp-backend
+      key: s3SecretKey
 
 # -- Optional RustFS subchart (S3-compatible storage in-cluster).
 rustfs:
@@ -128,11 +137,16 @@ moduleStore:
   accessModes: [ReadWriteMany]
   storageClassName: ""
 
-# -- Credentials wiring. Deployments reference two existing Secrets
-# with fixed keys; `externalSecrets` optionally creates them via ESO.
+# -- Credentials wiring. `secrets.backend` holds the Supabase
+# anon/service-role keys (keys `anonKey`, `serviceRoleKey`, read by the
+# api Deployment) and is the default home of the database and S3
+# credentials referenced above; `externalSecrets` optionally creates
+# both Secrets via ESO. To rename a Secret, change the `database.*` /
+# `s3.*` entries (and `supabase.jwtSecretRef`); keep them pointed at
+# `secrets.*` while `externalSecrets.enabled: true`.
 secrets:
-  # -- Secret for api/worker. Keys: `engineUrl`, `workerUrl`,
-  # `anonKey`, `serviceRoleKey`, `s3AccessKey`, `s3SecretKey`.
+  # -- Secret for api/worker Supabase keys. Keys: `anonKey`,
+  # `serviceRoleKey` (+ the default database/S3 credentials above).
   backend: justerp-backend
   # -- Secret for the migrate Job. Keys: `databaseUrl`.
   migrate: justerp-migrate

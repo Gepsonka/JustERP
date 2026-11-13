@@ -38,10 +38,24 @@ ingress:
 
 ## Secrets
 
-Pre-create three Secrets (or set `externalSecrets.enabled: true` with
+Secrets never live in values. Every secret env var references an
+existing Secret via `secretKeyRef`:
+
+| Consumer | Value | Default Secret / key |
+| --- | --- | --- |
+| api `ENGINE_DATABASE_URL` | `database.engineUrl.existingSecret` | `justerp-backend` / `engineUrl` |
+| worker `WORKER_DATABASE_URL` | `database.workerUrl.existingSecret` | `justerp-backend` / `workerUrl` |
+| worker `ENGINE_DATABASE_URL` | `database.engineUrl.existingSecret` | `justerp-backend` / `engineUrl` |
+| api `SUPABASE_ANON_KEY` / `SUPABASE_SERVICE_ROLE_KEY` | `secrets.backend` | `justerp-backend` / `anonKey`, `serviceRoleKey` |
+| api/worker `S3_ACCESS_KEY` / `S3_SECRET_KEY` | `s3.accessKey` / `s3.secretKey` `.existingSecret` | `justerp-backend` / `s3AccessKey`, `s3SecretKey` |
+| migrate `DATABASE_URL` | `database.migrateUrl.existingSecret` | `justerp-migrate` / `databaseUrl` |
+| api JWT keys (`JWT_JWKS_URL`, `JWT_AUD`, `JWT_ISS`) | `supabase.jwtSecretRef` | `supabase-jwt` |
+
+Pre-create the Secrets (or set `externalSecrets.enabled: true` with
 External Secrets Operator installed — the chart then creates
-ExternalSecret objects that materialize the same two Secrets from
-your `SecretStore`):
+ExternalSecret objects that materialize `secrets.backend` /
+`secrets.migrate` from your `SecretStore`, matching the defaults
+above, so no extra config is needed):
 
 ```bash
 kubectl create secret generic justerp-backend \
@@ -59,8 +73,10 @@ kubectl create secret generic justerp-migrate \
   --from-literal=databaseUrl='postgresql://postgres:…@…/postgres'
 ```
 
-Names are configurable (`secrets.*`, `supabase.jwtSecretRef`,
-`database.*`, `s3.*`).
+To use your own Secrets, point the `database.*.existingSecret` /
+`s3.*.existingSecret` entries (and `supabase.jwtSecretRef`) at them —
+the Deployments and the migrate Job pick up whatever names you set.
+Keep them pointed at `secrets.*` while `externalSecrets.enabled: true`.
 
 ## Upgrade
 
@@ -85,8 +101,10 @@ rustfs:
 ```
 
 With no `s3.endpointUrl`, the chart wires `S3_ENDPOINT_URL` to the
-subchart service. Credentials still come from the `justerp-s3` Secret
-(see `charts/rustfs/values.yaml`: `authSecret`).
+subchart service. The subchart itself reads its root credentials from
+its `authSecret` (default `justerp-s3`, keys `access-key`/`secret-key`);
+point `s3.accessKey` / `s3.secretKey` `.existingSecret` at that same
+Secret so the app logs in with matching credentials.
 
 ## Dedicated tenant tier (ARCH §5)
 
@@ -101,7 +119,21 @@ helm install tenant-acme deploy/helm/justerp \
 
 ## Publishing (GHCR OCI)
 
-Releases push the packaged chart to GHCR (see `.github/workflows/helm.yml`):
+Release flow: push a chart tag and `.github/workflows/helm-publish.yml`
+packages the chart at the tag version and pushes it to GHCR (OCI).
+Either prefix works (`helm-v` or `charts-justerp-v`); the prefix is
+stripped for the chart version:
+
+```bash
+git tag helm-v0.2.0 && git push origin helm-v0.2.0
+# -> oci://ghcr.io/<owner>/charts/justerp:0.2.0
+```
+
+The publish workflow is separate from `.github/workflows/helm.yml` on
+purpose: a `push` block that combines `paths` with `tags` never fires
+on tag pushes (a tag push carries no file diff for the paths filter
+to match), so the tag trigger lives alone in `helm-publish.yml` with
+no `paths` filter. To publish by hand:
 
 ```bash
 helm package deploy/helm/justerp

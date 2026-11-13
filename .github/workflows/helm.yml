@@ -1,4 +1,7 @@
-# Helm chart CI (issue #86): lint, install + upgrade on kind, GHCR publish.
+# Helm chart CI (issue #86): lint, install + upgrade on kind.
+# Chart publishing lives in helm-publish.yml: `paths` filters do not
+# match tag pushes (a tag push carries no file diff), so a
+# paths-filtered `push` block can never fire the tag publish.
 name: Helm
 
 on:
@@ -13,7 +16,6 @@ on:
       - deploy/helm/**
       - apps/web/nginx.conf
       - .github/workflows/helm.yml
-    tags: ["helm-v*", "charts-justerp-v*"]
   workflow_dispatch:
 
 permissions:
@@ -35,12 +37,37 @@ jobs:
           version: v3.16.3
       - name: helm lint
         run: helm lint "$CHART_DIR"
+      # NOTE: no `helm template --validate` here: the lint job has no
+      # cluster, and --validate requires one (it exits 1 and would block
+      # kind/publish). Server-side validation happens in the `kind` job's
+      # live `helm install --wait` below.
       - name: render with generated-values shape
         run: |
           helm template justerp "$CHART_DIR" \
             -f "$CHART_DIR/ci/kind-values.yaml" \
-            --validate --output-dir /tmp/rendered-kind
+            --output-dir /tmp/rendered-kind
           test -f /tmp/rendered-kind/justerp/templates/api-deployment.yaml
+      - name: existingSecret wiring render
+        run: |
+          out=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set database.engineUrl.existingSecret.name=custom-db \
+            --set database.engineUrl.existingSecret.key=engine-url \
+            --set database.workerUrl.existingSecret.name=custom-db \
+            --set database.workerUrl.existingSecret.key=worker-url \
+            --set database.migrateUrl.existingSecret.name=custom-migrate \
+            --set database.migrateUrl.existingSecret.key=database-url \
+            --set s3.accessKey.existingSecret.name=custom-s3 \
+            --set s3.accessKey.existingSecret.key=access-key \
+            --set s3.secretKey.existingSecret.name=custom-s3 \
+            --set s3.secretKey.existingSecret.key=secret-key)
+          echo "$out" | grep -q "name: custom-db"
+          echo "$out" | grep -q "key: engine-url"
+          echo "$out" | grep -q "key: worker-url"
+          echo "$out" | grep -q "name: custom-migrate"
+          echo "$out" | grep -q "key: database-url"
+          echo "$out" | grep -q "name: custom-s3"
+          echo "$out" | grep -q "key: secret-key"
       - name: default render has HPA, PDBs, hook and Ingress
         run: |
           out=$(helm template justerp "$CHART_DIR" \
@@ -139,32 +166,4 @@ jobs:
         if: always()
         run: helm uninstall justerp --wait || true
 
-  publish:
-    name: publish chart to GHCR
-    needs: kind
-    if: >
-      startsWith(github.ref, 'refs/tags/helm-v') ||
-      startsWith(github.ref, 'refs/tags/charts-justerp-v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
-        with:
-          version: v3.16.3
-      - name: login to GHCR
-        run: |
-          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login \
-            ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - name: package and push
-        run: |
-          version="${GITHUB_REF_NAME#helm-v}"
-          version="${version#charts-justerp-v}"
-          sed -i "s/^version: .*/version: $version/" \
-            "$CHART_DIR/Chart.yaml"
-          helm package "$CHART_DIR"
-          helm push "justerp-$version.tgz" \
-            "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"
+  # Publish moved to helm-publish.yml (tag trigger, no paths filter).

@@ -44,8 +44,8 @@ spec:
             - name: ENGINE_DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.backend }}
-                  key: engineUrl
+                  name: {{ .Values.database.engineUrl.existingSecret.name }}
+                  key: {{ .Values.database.engineUrl.existingSecret.key }}
             - name: SUPABASE_ANON_KEY
               valueFrom:
                 secretKeyRef:
@@ -59,13 +59,13 @@ spec:
             - name: S3_ACCESS_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.backend }}
-                  key: s3AccessKey
+                  name: {{ .Values.s3.accessKey.existingSecret.name }}
+                  key: {{ .Values.s3.accessKey.existingSecret.key }}
             - name: S3_SECRET_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.secrets.backend }}
-                  key: s3SecretKey
+                  name: {{ .Values.s3.secretKey.existingSecret.name }}
+                  key: {{ .Values.s3.secretKey.existingSecret.key }}
           envFrom:
             - configMapRef:
                 name: {{ include "justerp.fullname" . }}-config
