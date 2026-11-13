@@ -17,5 +17,5 @@ spec:
       {{- include "justerp.selectorLabels" $ | nindent 6 }}
       app.kubernetes.io/component: worker
       justerp.io/queue-pool: {{ $pool.name }}
-{{- end -}}
-{{- end -}}
+{{ end }}
+{{ end }}

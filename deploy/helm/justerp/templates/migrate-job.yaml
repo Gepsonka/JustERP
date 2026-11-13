@@ -24,7 +24,9 @@ spec:
         app.kubernetes.io/component: migrate
     spec:
       restartPolicy: OnFailure
-      serviceAccountName: {{ include "justerp.serviceAccountName" . }}
+      # No serviceAccountName: hooks run before the chart ServiceAccount
+      # exists, and migrations need no Kubernetes API access.
+      automountServiceAccountToken: false
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}

@@ -12,3 +12,8 @@ sources:
 maintainers:
   - name: JustERP maintainers
     url: https://github.com/Gepsonka/JustERP
+dependencies:
+  - name: rustfs
+    version: 0.1.0
+    repository: file://charts/rustfs
+    condition: rustfs.enabled
