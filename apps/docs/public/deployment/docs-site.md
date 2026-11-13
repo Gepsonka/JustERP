@@ -50,10 +50,13 @@ pnpm --filter @justerp/docs exec docusaurus docs:version:public <tag>
 ```
 
 This snapshots the current `public/` pages under
-`public_versioned_docs/version-<tag>/` and records the version in
-`versions.json`; commit the result in the release. Afterwards the
-site serves the current docs at `/` and each released version under
-`/version-<tag>/`, with a version dropdown in the navbar.
+`public_versioned_docs/version-<tag>/`, the sidebar under
+`public_versioned_sidebars/version-<tag>-sidebars.json`, and records the
+version in `public_versions.json`; commit all of it in the release.
+(Dry-run proven with a throwaway `99.0-dryrun` version: only those three
+new paths appear, no tracked file is modified.) Afterwards the site
+serves the newest released version at `/` and the in-development docs
+under `/next/`, with a version dropdown in the navbar.
 
 Rules for later releases:
 

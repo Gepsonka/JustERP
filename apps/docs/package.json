@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "start": "node scripts/copy-root-docs.mjs && docusaurus start --port 3149",
-    "build": "node scripts/copy-root-docs.mjs && docusaurus build",
+    "build": "node scripts/check-public-coverage.mjs && node scripts/copy-root-docs.mjs && docusaurus build",
     "serve": "docusaurus serve --port 3149",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "lint": "echo lint-ok"
