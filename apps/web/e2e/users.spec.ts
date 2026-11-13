@@ -74,7 +74,7 @@ const ASSIGNABLES = {
 
 async function installBackend(
   page: Page,
-  seen?: { patchBodies: unknown[]; deactivated: boolean },
+  seen?: { patchBodies: unknown[]; deactivated?: boolean },
 ): Promise<void> {
   // No Supabase stack in CI: stub the realtime channel (see icon-shell.spec.ts).
   await page.routeWebSocket("**/realtime/v1/websocket**", (ws) => {
@@ -108,7 +108,7 @@ async function installBackend(
     if (url.pathname === "/api/v1/users") {
       return json(route, 200, { users: [ADMIN_MEMBER, MEMBER], total: 2 });
     }
-    return route.continue();
+    return route.fallback();
   });
   await page.route("**/api/v1/users/assignables", async (route) => json(route, 200, ASSIGNABLES));
   await page.route("**/api/v1/users/invite", async (route) =>

@@ -281,7 +281,16 @@ test.describe("tenant theme editor", () => {
         next_cursor: null,
       }),
     );
-    const companyTheme = {
+    interface CompanyTheme {
+      id: string;
+      name: string;
+      override: { extends: string; colors: { sidebar: string } };
+      company_layer: Record<string, unknown>;
+      company_id: string;
+      css: string;
+      etag: string;
+    }
+    const companyTheme: CompanyTheme = {
       id: "berlin",
       name: "Berlin",
       override: { extends: "justerp", colors: { sidebar: "#101010" } },

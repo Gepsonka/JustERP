@@ -107,6 +107,7 @@ export async function stubSharesGranted(page: Page): Promise<void> {
     await route.fallback();
   });
 }
+
 /**
  * Stub the tenant-theme fetch (`GET /api/v1/meta/theme`, issue #109) with
  * the built-in theme (empty CSS, no brand). Without this an unmocked

@@ -1,5 +1,5 @@
-import { expect, type Page, type Route } from "@playwright/test";
-import { test } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 
@@ -208,18 +208,22 @@ test("generate, close and reopen flow through the close panel", async ({ page })
   await page.getByRole("button", { name: "Generate periods" }).click();
   await expect(page.getByRole("button", { name: "Close period 2026-01" })).toBeVisible();
   await page.getByRole("button", { name: "Close period 2026-01" }).click();
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByText("periods closed")).toBeVisible();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
+  // The period action flips to Reopen only after the close request lands;
+  // "periods closed" is already on screen before it.
+  await expect(page.getByRole("button", { name: "Reopen period 2026-01" })).toBeVisible();
 
   // Closing the year needs a retained account picked from the combobox.
   await page.getByRole("combobox").click();
   await page.getByPlaceholder("Retained-earnings account id").fill("3200");
   await page.getByRole("option", { name: /Retained Earnings/ }).click();
   await page.getByRole("button", { name: "Close period", exact: true }).click();
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
-  await expect(page.getByText("Reopen period")).toBeVisible();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
+  // Exact, or the period's "Reopen period 2026-01" button also matches
+  // (and can satisfy the wait before the year-close response lands).
+  await expect(page.getByRole("button", { name: "Reopen period", exact: true })).toBeVisible();
   expect(state.closes).toBe(1);
   await page.getByRole("button", { name: "Reopen period", exact: true }).click();
-  await page.getByRole("button", { name: "Confirm", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirm", exact: true }).click();
   await expect(page.getByRole("button", { name: "Close period", exact: true })).toBeVisible();
 });

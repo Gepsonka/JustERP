@@ -7,7 +7,8 @@
  * in light and dark (`PLAYWRIGHT_PORT` keeps parallel checkouts apart).
  */
 import { readFile } from "node:fs/promises";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { customerListView, customerMeta, customerRecords } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 

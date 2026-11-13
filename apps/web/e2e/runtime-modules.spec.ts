@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { build, type BuildOptions } from "esbuild";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubFeatureVerdicts } from "./fixtures.js";

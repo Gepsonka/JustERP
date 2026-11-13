@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
 
@@ -122,6 +123,14 @@ async function installBackend(page: Page, state: EditorState): Promise<void> {
       content_security_policy: "default-src 'none'",
     });
   });
+  await page.route("**/api/v1/m/printing/formats/fmt-1/versions", async (route) =>
+    json(route, 200, []),
+  );
+  // Module navigation entries are not under `/app/`, so the shell's record
+  // breadcrumb probes this non-entity path. 404 keeps the generic crumb.
+  await page.route("**/api/v1/resource/**", async (route) =>
+    json(route, 404, { title: "not an entity record" }),
+  );
   await page.route("**/api/v1/m/printing/formats/fmt-1", async (route) => {
     const method = route.request().method();
     if (method === "PATCH") {

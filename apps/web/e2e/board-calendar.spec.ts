@@ -104,9 +104,21 @@ function matchesCondition(
     case "is_null":
       return actual === null || actual === undefined || actual === "";
     case ">=":
-      return actual !== null && actual !== undefined && actual >= (condition.value as never);
+      if (typeof actual === "number" && typeof condition.value === "number") {
+        return actual >= condition.value;
+      }
+      if (typeof actual === "string" && typeof condition.value === "string") {
+        return actual >= condition.value;
+      }
+      return false;
     case "<":
-      return actual !== null && actual !== undefined && actual < (condition.value as never);
+      if (typeof actual === "number" && typeof condition.value === "number") {
+        return actual < condition.value;
+      }
+      if (typeof actual === "string" && typeof condition.value === "string") {
+        return actual < condition.value;
+      }
+      return false;
     case "like":
       if (typeof actual !== "string" || typeof condition.value !== "string") return false;
       return new RegExp(`^${(condition.value as string).replace(/%/g, ".*")}$`, "i").test(actual);

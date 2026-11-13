@@ -403,11 +403,15 @@ describe("ThemeEditorPage", () => {
       companies: [{ id: "company-1", name: "berlin", company_name: "Berlin" }],
     });
     const writes: { scope: "tenant" | "company"; body: Record<string, unknown> }[] = [];
+    // Hold the company document open until the wrong-scope save was attempted:
+    // a fixed delay races the user-event steps on a slow machine.
+    let releaseCompany: () => void = () => {};
+    const companyDocument = new Promise<void>((resolve) => {
+      releaseCompany = resolve;
+    });
     server.use(
-      // Slow company document: the switch stays in its loading window
-      // long enough to attempt the wrong-scope saves below.
       http.get("/api/v1/meta/theme/companies/:id", async () => {
-        await delay(80);
+        await companyDocument;
         return HttpResponse.json({
           id: "acme",
           name: "Acme",
@@ -457,12 +461,14 @@ describe("ThemeEditorPage", () => {
 
     // ...and try to write during the load window: the toolbar is disabled,
     // so the stale tenant draft can never land in the Berlin layer.
+    expect(await screen.findByText(/Loading the tenant theme/)).toBeInTheDocument();
     const save = screen.getByRole("button", { name: "Save theme" });
     expect(save).toBeDisabled();
     expect(screen.getByRole("button", { name: "Import theme JSON" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Reset to default" })).toBeDisabled();
     await user.click(save);
     expect(writes).toEqual([]);
+    releaseCompany();
 
     // Once Berlin's document lands the switch completes and a save goes to
     // the company scope with the company draft (no tenant colors).
