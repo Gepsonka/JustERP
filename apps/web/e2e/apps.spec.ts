@@ -472,7 +472,9 @@ test("platform operator upgrades an app with job progress (desktop, light)", asy
   await expect(dialog.getByText("applying 1 of 2")).toBeVisible();
   await expect(page.getByText("upgrade crm succeeded.")).toHaveCount(2);
   await expect(dialog.getByText("upgrade crm succeeded.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  // Two "Close" buttons live in the dialog (footer plus the X):
+  // the footer one dismisses the finished job view.
+  await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
   await expect(dialog).toHaveCount(0);
   expect(errors).toEqual([]);
 });
