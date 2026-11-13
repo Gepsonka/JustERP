@@ -1,0 +1,76 @@
+{{/*
+Shared helpers for the justerp chart.
+*/}}
+
+{{- define "justerp.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "justerp.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "justerp.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{- define "justerp.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "justerp.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end -}}
+
+{{- define "justerp.labels" -}}
+helm.sh/chart: {{ include "justerp.chart" . }}
+{{ include "justerp.selectorLabels" . }}
+{{- if .Chart.AppVersion }}
+app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ .Release.Service }}
+distribution.justerp.io/name: {{ .Values.distribution.name | quote }}
+distribution.justerp.io/version: {{ .Values.distribution.version | quote }}
+{{- end -}}
+
+{{- define "justerp.serviceAccountName" -}}
+{{- if .Values.serviceAccount.create -}}
+{{- default (include "justerp.fullname" .) .Values.serviceAccount.name -}}
+{{- else -}}
+{{- default "default" .Values.serviceAccount.name -}}
+{{- end -}}
+{{- end -}}
+
+{{- define "justerp.backendImage" -}}
+{{- printf "%s:%s" .Values.backend.repository (.Values.backend.tag | toString) -}}
+{{- end -}}
+
+{{- define "justerp.webImage" -}}
+{{- printf "%s:%s" .Values.web.repository (.Values.web.tag | toString) -}}
+{{- end -}}
+
+{{/*
+S3 endpoint: the RustFS subchart service when enabled and no external
+endpoint is set, otherwise the external endpoint from values.
+*/}}
+{{- define "justerp.s3endpoint" -}}
+{{- if and .Values.rustfs.enabled (eq (.Values.s3.endpointUrl | toString) "") -}}
+{{- printf "http://%s-rustfs:9000" (include "justerp.fullname" .) -}}
+{{- else -}}
+{{- .Values.s3.endpointUrl -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+WORKER_QUEUES must be JSON: pydantic-settings rejects bare (`default`) and
+comma-separated (`default,long`) values for tuple fields.
+*/}}
+{{- define "justerp.workerQueues" -}}
+{{- .queues | toJson | quote -}}
+{{- end -}}

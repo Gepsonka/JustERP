@@ -1,0 +1,66 @@
+# Helm chart publish (issue #86): package + push the chart to GHCR (OCI)
+# when a chart tag is pushed.
+#
+# Kept separate from helm.yml on purpose: a `push` block that combines
+# `paths` with `tags` never fires on tag pushes (a tag push carries no
+# file diff, so the paths filter cannot match). This workflow therefore
+# triggers on tags only, with no `paths` filter.
+name: Helm publish
+
+on:
+  push:
+    tags: ["helm-v*", "charts-justerp-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CHART_DIR: deploy/helm/justerp
+  # Pinned action versions (Renovate tracks the `# vX` comments).
+
+jobs:
+  validate:
+    name: helm lint + template
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
+        with:
+          version: v3.16.3
+      - name: helm lint
+        run: helm lint "$CHART_DIR"
+      - name: render with generated-values shape
+        run: |
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --output-dir /tmp/rendered-kind
+          test -f /tmp/rendered-kind/justerp/templates/api-deployment.yaml
+
+  publish:
+    name: package and push chart to GHCR
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: azure/setup-helm@1d0a541314fb74252b3297d25323356c82ed7f896 # v4
+        with:
+          version: v3.16.3
+      - name: login to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login \
+            ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: package and push
+        run: |
+          version="${GITHUB_REF_NAME#helm-v}"
+          version="${version#charts-justerp-v}"
+          sed -i "s/^version: .*/version: $version/" \
+            "$CHART_DIR/Chart.yaml"
+          helm package "$CHART_DIR"
+          helm push "justerp-$version.tgz" \
+            "oci://ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts"

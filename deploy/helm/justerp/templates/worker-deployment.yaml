@@ -1,0 +1,97 @@
+{{- range .Values.workerPools -}}
+{{- $pool := . -}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "justerp.fullname" $ }}-worker-{{ $pool.name }}
+  labels:
+    {{- include "justerp.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: worker
+    justerp.io/queue-pool: {{ $pool.name | quote }}
+spec:
+  replicas: {{ $pool.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "justerp.selectorLabels" $ | nindent 6 }}
+      app.kubernetes.io/component: worker
+      justerp.io/queue-pool: {{ $pool.name }}
+  template:
+    metadata:
+      labels:
+        {{- include "justerp.selectorLabels" $ | nindent 8 }}
+        app.kubernetes.io/component: worker
+        justerp.io/queue-pool: {{ $pool.name | quote }}
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") $ | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "justerp.serviceAccountName" $ }}
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $.Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "justerp.backendImage" $ | quote }}
+          imagePullPolicy: {{ $.Values.backend.pullPolicy }}
+          env:
+            - name: ERP_ROLE
+              value: worker
+            # JSON: pydantic-settings rejects bare/comma-separated tuples.
+            - name: WORKER_QUEUES
+              value: {{ include "justerp.workerQueues" $pool }}
+            - name: WORKER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.database.workerUrl.existingSecret.name }}
+                  key: {{ $.Values.database.workerUrl.existingSecret.key }}
+            - name: ENGINE_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.database.engineUrl.existingSecret.name }}
+                  key: {{ $.Values.database.engineUrl.existingSecret.key }}
+            - name: S3_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.s3.accessKey.existingSecret.name }}
+                  key: {{ $.Values.s3.accessKey.existingSecret.key }}
+            - name: S3_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.s3.secretKey.existingSecret.name }}
+                  key: {{ $.Values.s3.secretKey.existingSecret.key }}
+          envFrom:
+            - configMapRef:
+                name: {{ include "justerp.fullname" $ }}-config
+          {{- with $pool.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: module-store
+              mountPath: {{ $.Values.moduleStore.mountPath }}
+      volumes:
+        - name: module-store
+          persistentVolumeClaim:
+            claimName: {{ include "justerp.fullname" $ }}-module-store
+      {{- with $pool.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pool.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{ end }}

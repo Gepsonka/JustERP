@@ -1,0 +1,5 @@
+# Test fixture for kind acceptance (CI + local). nginx serving a static
+# page plus `/health` (the probe path the chart expects). NEVER published.
+FROM nginx:alpine
+COPY web-stub.conf /etc/nginx/conf.d/default.conf
+COPY index-stub.html /usr/share/nginx/html/index.html

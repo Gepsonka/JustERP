@@ -1,0 +1,49 @@
+{{- if .Values.ingress.enabled -}}
+{{- $apiName := printf "%s-api" (include "justerp.fullname" .) -}}
+{{- $apiPort := .Values.service.api.port -}}
+{{- $webName := printf "%s-web" (include "justerp.fullname" .) -}}
+{{- $webPort := .Values.service.web.port -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "justerp.fullname" . }}
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className | quote }}
+  {{- end }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          {{- range .paths }}
+          {{- if eq .path "/api" }}
+          - path: {{ .path | quote }}
+            pathType: {{ .pathType | quote }}
+            backend:
+              service:
+                name: {{ $apiName }}
+                port:
+                  number: {{ $apiPort }}
+          {{- else }}
+          - path: {{ .path | quote }}
+            pathType: {{ .pathType | quote }}
+            backend:
+              service:
+                name: {{ $webName }}
+                port:
+                  number: {{ $webPort }}
+          {{- end }}
+          {{- end }}
+    {{- end }}
+{{- end -}}

@@ -1,0 +1,26 @@
+# Values for the vendored rustfs subchart. The parent chart's `rustfs`
+# block merges over these defaults; `enabled` arrives the same way, so
+# every template guards on `.Values.enabled`.
+# Rendered only when the parent sets `rustfs.enabled: true` (merged
+# into `.Values.enabled` by Helm). Standalone default: off.
+enabled: false
+
+image:
+  repository: rustfs/rustfs
+  tag: 1.0.4
+  pullPolicy: IfNotPresent
+
+# Existing Secret (in the release namespace) holding the console/root
+# credentials. Keys: `access-key`, `secret-key`. Defaults to the
+# parent chart's S3 credential Secret.
+authSecret: justerp-s3
+
+storage:
+  size: 10Gi
+  storageClassName: ""
+
+resources: {}
+
+console:
+  enabled: true
+  port: 9001

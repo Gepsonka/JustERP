@@ -96,7 +96,7 @@ const sidebars: SidebarsConfig = {
       type: "category",
       label: "Deployment",
       link: { type: "doc", id: "deployment/choosing-modules" },
-      items: ["deployment/choosing-modules", "deployment/self-hosting", "deployment/upgrading"],
+      items: ["deployment/choosing-modules", "deployment/self-hosting", "deployment/kubernetes", "deployment/upgrading"],
     },
     { type: "doc", id: "not-available-yet" },
   ],

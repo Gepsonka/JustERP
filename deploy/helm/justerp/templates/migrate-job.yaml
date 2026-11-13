@@ -1,0 +1,70 @@
+# Database migrations (`erp modules upgrade --all`) as a Helm hook.
+# Helm runs pre-install / pre-upgrade hooks to completion before the new
+# Deployments roll out, so the schema migrates before new pods take
+# traffic. Old pods keep serving on the expanded schema meanwhile
+# (ARCH 9.8: migrations follow the expand/contract rule).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ include "justerp.fullname" . }}-migrate
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: migrate
+  annotations:
+    "helm.sh/hook": pre-install,pre-upgrade
+    "helm.sh/hook-weight": "-5"
+    "helm.sh/hook-delete-policy": {{ .Values.migrate.hookDeletePolicy | quote }}
+spec:
+  backoffLimit: {{ .Values.migrate.backoffLimit }}
+  activeDeadlineSeconds: {{ .Values.migrate.activeDeadlineSeconds }}
+  template:
+    metadata:
+      labels:
+        {{- include "justerp.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: migrate
+    spec:
+      restartPolicy: OnFailure
+      # No serviceAccountName: hooks run before the chart ServiceAccount
+      # exists, and migrations need no Kubernetes API access.
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: migrate
+          image: {{ include "justerp.backendImage" . | quote }}
+          imagePullPolicy: {{ .Values.backend.pullPolicy }}
+          env:
+            - name: ERP_ROLE
+              value: migrate
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.database.migrateUrl.existingSecret.name }}
+                  key: {{ .Values.database.migrateUrl.existingSecret.key }}
+          args:
+            - --all
+            {{- range .Values.migrate.args }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- with .Values.migrate.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.migrate.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.migrate.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

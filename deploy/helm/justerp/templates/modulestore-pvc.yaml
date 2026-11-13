@@ -1,0 +1,19 @@
+# Shared module-store volume (ARCH 9.8): api and every worker mount the
+# same volume at `moduleStore.mountPath`. Production with replicas on
+# multiple nodes needs ReadWriteMany (EFS, Filestore, Azure Files, ...).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "justerp.fullname" . }}-module-store
+  labels:
+    {{- include "justerp.labels" . | nindent 4 }}
+    app.kubernetes.io/component: module-store
+spec:
+  accessModes:
+    {{- toYaml .Values.moduleStore.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ .Values.moduleStore.size | quote }}
+  {{- if .Values.moduleStore.storageClassName }}
+  storageClassName: {{ .Values.moduleStore.storageClassName | quote }}
+  {{- end }}
