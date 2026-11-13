@@ -185,7 +185,6 @@ export function PlatformActionDialog({
               </Button>
               <ConfirmButton
                 mode={mode}
-                moduleName={moduleName}
                 preview={preview}
                 launching={launching}
                 uninstallAcknowledged={uninstallAcknowledged}
@@ -357,7 +356,6 @@ function PreviewBody({
 
 interface ConfirmButtonProps {
   mode: PlatformActionMode;
-  moduleName: string;
   preview: ReturnType<typeof useQuery<ModulePlan | UninstallPreview>>;
   launching: boolean;
   uninstallAcknowledged: boolean;
