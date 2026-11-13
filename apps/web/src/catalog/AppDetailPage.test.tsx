@@ -9,6 +9,8 @@ import {
   type DisableResult,
   type EnableResult,
   type ModuleDetail,
+  type ModulePlan,
+  type PlatformJob,
 } from "@justerp/engine";
 import { AppDetailPage } from "./AppDetailPage.js";
 import { renderWithProviders } from "../test/render.js";
@@ -55,9 +57,38 @@ const DISABLE_PREVIEW: DisableResult = {
   applied: false,
 };
 
-interface PostedCall {
-  url: string;
-  body: unknown;
+const UPGRADE_PREVIEW: ModulePlan = {
+  module: "crm",
+  to_install: ["crm", "stock"],
+  already_installed: [],
+  pending_migrations: { crm: 2 },
+  applied: false,
+};
+
+function stubPlatform(): void {
+  const job: PlatformJob = {
+    id: "job-1",
+    operation: "upgrade",
+    module: "crm",
+    state: "succeeded",
+    progress: { step: "done" },
+    log: "crm: done",
+    error: null,
+    requested_by: "user-1",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+    finished_at: "2026-01-01T00:00:00Z",
+  };
+  server.use(
+    http.post("/api/v1/platform/modules/:name/:operation", async ({ request }) => {
+      const url = new URL(request.url);
+      if (url.searchParams.get("preview") === "true") {
+        return HttpResponse.json(UPGRADE_PREVIEW);
+      }
+      return HttpResponse.json({ ...job, state: "queued" }, { status: 202 });
+    }),
+    http.get("/api/v1/platform/jobs/:id", () => HttpResponse.json(job)),
+  );
 }
 
 function stubBackend(current: ModuleDetail, posted: PostedCall[]): void {
@@ -92,6 +123,11 @@ function renderDetail(name = "crm"): void {
   );
 }
 
+interface PostedCall {
+  url: string;
+  body: unknown;
+}
+
 function asAdmin(): void {
   useSessionStore.getState().setSession({
     tenantId: "tenant-1",
@@ -99,6 +135,17 @@ function asAdmin(): void {
     email: "admin@example.com",
     accessToken: "token",
     roles: ["Tenant Admin"],
+  });
+}
+
+function asPlatformAdmin(): void {
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "operator@example.com",
+    accessToken: "token",
+    roles: ["Tenant Admin"],
+    platformAdmin: true,
   });
 }
 
@@ -182,7 +229,10 @@ describe("AppDetailPage", () => {
     renderDetail();
 
     expect(await screen.findByRole("heading", { name: "CRM" })).toBeVisible();
-    expect(screen.getByRole("note")).toHaveTextContent("Only tenant admins can enable or disable");
+    const notes = screen.getAllByRole("note");
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toHaveTextContent("Only tenant admins can enable or disable");
+    expect(notes[1]).toHaveTextContent("platform operations");
     expect(screen.queryByRole("button", { name: "Enable" })).not.toBeInTheDocument();
   });
 
@@ -264,5 +314,56 @@ describe("AppDetailPage", () => {
 
     expect(await screen.findByRole("alert")).toHaveTextContent('No app named "nope" was found.');
     expect(screen.getByRole("link", { name: "Back to Apps" })).toBeVisible();
+  });
+
+  it("offers Install to platform operators for not-installed modules", async () => {
+    stubBackend(detail({ installed: false, enabled: false }), []);
+    renderDetail();
+    asPlatformAdmin();
+
+    await userEvent.click(await screen.findByRole("button", { name: "Install" }));
+    expect(await screen.findByRole("dialog", { name: "Install CRM?" })).toBeVisible();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("offers Upgrade and Uninstall to platform operators", async () => {
+    stubBackend(detail({ enabled: true }), []);
+    renderDetail();
+    asPlatformAdmin();
+
+    expect(await screen.findByRole("heading", { name: "CRM" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Upgrade" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Uninstall" })).toBeVisible();
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+  });
+
+  it("hides platform actions from tenant admins with the platform note", async () => {
+    stubBackend(detail({ enabled: true }), []);
+    renderDetail();
+    asAdmin();
+
+    expect(await screen.findByRole("heading", { name: "CRM" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Upgrade" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Uninstall" })).not.toBeInTheDocument();
+    expect(screen.getByRole("note")).toHaveTextContent("platform operations");
+  });
+
+  it("upgrades end to end through the job view with a result toast", async () => {
+    stubBackend(detail({ enabled: true }), []);
+    stubPlatform();
+    const user = userEvent.setup();
+    renderDetail();
+    asPlatformAdmin();
+
+    await user.click(await screen.findByRole("button", { name: "Upgrade" }));
+    const dialog = await screen.findByRole("dialog", { name: "Upgrade CRM?" });
+    expect(await within(dialog).findByText("stock")).toBeVisible();
+    expect(within(dialog).getByText("Pending migrations: 2.")).toBeVisible();
+
+    await user.click(within(dialog).getByRole("button", { name: "Upgrade" }));
+    expect(await within(dialog).findByText("upgrade crm succeeded.")).toBeVisible();
+    await waitFor(() => {
+      expect(successToasts()).toContain("upgrade crm succeeded.");
+    });
   });
 });

@@ -247,13 +247,15 @@ export type {
   TimelineItem,
   TimelineResponse,
 } from "./api-client.js";
-export { useIsTenantAdmin, useSessionStore } from "./store/session.js";
+export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";
 export {
   UNCATEGORIZED,
   canDisable,
   canEnable,
   filterModules,
+  isPlatformJobActive,
+  isPlatformJobSucceeded,
   moduleCategories,
   moduleCategory,
   moduleStateLabel,
@@ -264,6 +266,9 @@ export type {
   ModuleDetail,
   ModuleFeatureUse,
   ModuleFilter,
+  ModulePlan,
   ModuleSummary,
+  PlatformJob,
   UnmetUse,
+  UninstallPreview,
 } from "./modules.js";

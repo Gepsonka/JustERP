@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  isPlatformJobActive,
+  isPlatformJobSucceeded,
   moduleKeys,
   navigationKeys,
   useSessionStore,
@@ -7,7 +9,10 @@ import {
   type DisableResult,
   type EnableResult,
   type ModuleDetail,
+  type ModulePlan,
   type ModuleSummary,
+  type PlatformJob,
+  type UninstallPreview,
 } from "@justerp/engine";
 import { getApi } from "../app/api.js";
 
@@ -93,3 +98,105 @@ export function useDisableModule() {
     },
   });
 }
+
+/**
+ * One platform module job with progress polling (issue #84): while
+ * the job is `queued`/`running` the query refetches every second — the
+ * job progress view — and stops on the terminal `succeeded`/`failed`
+ * state. Platform-only: a tenant admin call fails with 403.
+ */
+export function usePlatformJob(jobId: string | null) {
+  return useQuery<PlatformJob>({
+    queryKey: [...moduleKeys.all, "platform-job", jobId ?? "none"],
+    enabled: jobId !== null,
+    refetchInterval: (query) => {
+      const data = query.state.data;
+      return data !== undefined && isPlatformJobActive(data) ? 1000 : false;
+    },
+    queryFn: async ({ signal }): Promise<PlatformJob> =>
+      getApi().getPlatformJob(jobId ?? "", { signal }),
+  });
+}
+
+interface PlatformLaunch {
+  /** Fresh background job the launch call answered with (202). */
+  job: PlatformJob;
+}
+
+function usePlatformLaunch(
+  launch: (name: string) => Promise<PlatformJob>,
+  startedTitle: (name: string) => string,
+  failedTitle: string,
+) {
+  const queryClient = useQueryClient();
+  const pushToast = useUiStore((state) => state.pushToast);
+  return useMutation({
+    mutationFn: async (name: string): Promise<PlatformLaunch> => ({
+      job: await launch(name),
+    }),
+    onSuccess: (_result, name) => {
+      // The start notification; the terminal result notification lands
+      // once polling observes `succeeded`/`failed` (see job hooks).
+      pushToast({ variant: "info", title: startedTitle(name) });
+      void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
+    },
+    onError: (error: unknown) => {
+      pushToast({
+        variant: "error",
+        title: error instanceof Error ? error.message : failedTitle,
+      });
+    },
+  });
+}
+
+/**
+ * Toast the terminal result of a platform job (the result
+ * notification): success refreshes the catalog plus the sidebar
+ * navigation — install/upgrade/uninstall change what the sidebar
+ * shows — while failure surfaces the job's error.
+ */
+export function usePlatformJobResult() {
+  const queryClient = useQueryClient();
+  const pushToast = useUiStore((state) => state.pushToast);
+  return (job: PlatformJob): void => {
+    if (isPlatformJobSucceeded(job)) {
+      pushToast({ variant: "success", title: `${job.operation} ${job.module} succeeded.` });
+      void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
+      void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
+    } else {
+      pushToast({
+        variant: "error",
+        title: job.error ?? `${job.operation} ${job.module} failed.`,
+      });
+    }
+  };
+}
+
+/** Install a module at database level as a background job (202). */
+export function useInstallModule() {
+  return usePlatformLaunch(
+    (name) => getApi().installModule(name),
+    (name) => `Install of ${name} started.`,
+    "Install failed to start.",
+  );
+}
+
+/** Upgrade a module at database level as a background job (202). */
+export function useUpgradeModule() {
+  return usePlatformLaunch(
+    (name) => getApi().upgradeModule(name),
+    (name) => `Upgrade of ${name} started.`,
+    "Upgrade failed to start.",
+  );
+}
+
+/** Uninstall a module at database level as a background job (202). */
+export function useUninstallModule() {
+  return usePlatformLaunch(
+    (name) => getApi().uninstallModule(name),
+    (name) => `Uninstall of ${name} started.`,
+    "Uninstall failed to start.",
+  );
+}
+
+export type { ModulePlan, PlatformJob, UninstallPreview };
