@@ -1,6 +1,7 @@
-import { screen } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect } from "react";
+import { useIsFetching } from "@tanstack/react-query";
 import { Route, Routes, useLocation } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import { http, HttpResponse } from "msw";
@@ -46,6 +47,12 @@ function useSettingsBackend(
   );
 }
 
+/** In-flight query count: lets a negative assertion wait for the form to settle. */
+function FetchingProbe() {
+  const fetching = useIsFetching();
+  return <span data-testid="fetching-queries">{fetching}</span>;
+}
+
 function ToastProbe() {
   const toasts = useUiStore((state) => state.toasts);
   return (
@@ -75,6 +82,7 @@ function renderRoutes(route: string, seen: string[]) {
         <Route path="/app/:entity/new" element={<FormPage />} />
         <Route path="/app/settings/:entity" element={<SettingsPage />} />
       </Routes>
+      <FetchingProbe />
       <ToastProbe />
     </>,
     { route },
@@ -134,10 +142,10 @@ describe("<SettingsPage>", () => {
     renderRoutes(SETTINGS_PATH, []);
 
     // The form loads (a mount-fired probe would have gone out long before
-    // the document below resolves), plus a small settle window, then the
-    // recorder must still be empty.
+    // the document below resolves), then wait until no query is in flight:
+    // any delayed probe would still be counted and recorded by then.
     expect(await screen.findByDisplayValue("ops@example.com")).toBeInTheDocument();
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await waitFor(() => expect(screen.getByTestId("fetching-queries")).toHaveTextContent("0"));
     expect(probed).toEqual([]);
   });
 

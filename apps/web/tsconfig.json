@@ -7,6 +7,7 @@
     "vitest.config.ts",
     "playwright.config.ts",
     "playwright.live.config.ts",
+    "e2e",
     "e2e-live"
   ]
 }

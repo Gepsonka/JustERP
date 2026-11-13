@@ -1,5 +1,5 @@
-import { expect, type Page, type Route } from "@playwright/test";
-import { test } from "@playwright/test";
+import { type Page, type Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { stubFeatureVerdicts } from "./fixtures.js";
 
 const SUPABASE_USER = {

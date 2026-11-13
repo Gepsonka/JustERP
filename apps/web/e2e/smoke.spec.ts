@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 
 /** Signed-out visitors land on the login page (see `e2e/crud.spec.ts` for flows). */
 test("signed-out root redirects to login", async ({ page }) => {

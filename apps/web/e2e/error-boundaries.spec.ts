@@ -177,8 +177,19 @@ async function runThrowingWidget(page: Page, width: number): Promise<void> {
   // Every other field stays editable and the form stays saveable.
   const nameField = page.getByLabel(/Customer name/);
   await nameField.fill("Initech");
+  await expect(page.getByText("Unsaved changes")).toBeVisible();
+
+  const saved = page.waitForResponse(
+    (response) => response.request().method() === "PATCH" && response.url().endsWith(`/${DOC}`),
+  );
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByText("Saved", { exact: true })).toBeVisible();
+  expect((await saved).ok()).toBe(true);
+
+  // Sonner renders the confirmation from a deferred timer, which full-suite
+  // load can postpone past the expectation window. The form adopting the
+  // saved server state is the deterministic save signal (issue #308).
+  await expect(page.getByText("Unsaved changes")).toBeHidden();
+  await expect(nameField).toHaveValue("Initech");
 }
 
 interface HomeGroups {

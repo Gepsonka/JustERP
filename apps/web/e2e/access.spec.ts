@@ -1,4 +1,5 @@
-import { expect, test, type Page, type Route } from "@playwright/test";
+import type { Page, Route } from "@playwright/test";
+import { expect, test } from "./hermetic.js";
 import { customerFormView, customerListView, customerMeta } from "../src/test/fixtures.js";
 import { stubEmptyActivity } from "./activity-stubs.js";
 
@@ -423,7 +424,8 @@ test.describe("access management", () => {
     await page.getByRole("menuitem", { name: "Share…" }).click();
     await page.getByLabel("Share with everyone in the tenant").click();
     await page.getByRole("button", { name: "Share", exact: true }).click();
-    await expect(page.getByText("Everyone in the tenant")).toBeVisible();
+    // Exact row text: the dialog label also contains "Everyone in the tenant".
+    await expect(page.getByText("Everyone in the tenant — read", { exact: true })).toBeVisible();
   });
 
   test("mobile dark: roles and module profiles", async ({ page }) => {
