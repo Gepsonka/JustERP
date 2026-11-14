@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { JSX } from "react";
 import { Link, useParams } from "react-router-dom";
 import { LayoutGrid } from "lucide-react";
-import { ApiError, canDisable, canEnable, useI18n, useIsTenantAdmin } from "@justerp/engine";
+import { ApiError, canDisable, canEnable, useI18n, useIsPlatformAdmin, useIsTenantAdmin } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -14,23 +14,26 @@ import {
   Skeleton,
 } from "@justerp/ui";
 import { ModuleActionDialog, type ModuleActionMode } from "./ModuleActionDialog.js";
+import { PlatformActionDialog, type PlatformActionMode } from "./PlatformActionDialog.js";
 import { useModuleDetail } from "./useModules.js";
 
 /**
  * App detail page (issue #84): description, version, dependencies and
- * state for one module, with Enable and Disable behind their
- * dependency-impact previews. Installing and upgrading stay with the
- * platform operator (no API yet): modules that are not installed show
- * the operator note instead of an Enable button. Only tenant admins
- * may change state; everyone else sees an explanatory note and the
- * backend still enforces the role on a direct call (403).
+ * state for one module. Enable and Disable are tenant admin actions
+ * behind their dependency-impact previews; Install, Upgrade and
+ * Uninstall are platform operator actions that run as background jobs
+ * with progress and result notifications. Platform-only actions stay
+ * hidden from other users, and the backend still enforces both roles
+ * on a direct call (403).
  */
 export function AppDetailPage(): JSX.Element {
   const { t } = useI18n();
   const { name = "" } = useParams();
   const detail = useModuleDetail(name);
   const isAdmin = useIsTenantAdmin();
+  const isPlatformAdmin = useIsPlatformAdmin();
   const [action, setAction] = useState<ModuleActionMode | null>(null);
+  const [platformAction, setPlatformAction] = useState<PlatformActionMode | null>(null);
 
   if (detail.isPending) {
     return (
@@ -84,10 +87,14 @@ export function AppDetailPage(): JSX.Element {
   }
 
   const module = detail.data;
-  const showOperatorNote = !module.installed;
+  const showOperatorNote = !module.installed && !isPlatformAdmin;
+  const showInstall = !module.installed && isPlatformAdmin;
   const showEnable = canEnable(module) && isAdmin;
   const showDisable = canDisable(module) && isAdmin;
+  const showUpgrade = module.installed && isPlatformAdmin;
+  const showUninstall = module.installed && isPlatformAdmin;
   const showAdminNote = (canEnable(module) || canDisable(module)) && !isAdmin;
+  const showPlatformNote = module.installed && !isPlatformAdmin;
 
   return (
     <div className="space-y-6">
@@ -292,9 +299,39 @@ export function AppDetailPage(): JSX.Element {
                   Disable
                 </Button>
               )}
+              {showInstall && (
+                <Button type="button" onClick={() => setPlatformAction("install")} className="min-h-[44px]">
+                  {t("catalog.dialog.install")}
+                </Button>
+              )}
+              {showUpgrade && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setPlatformAction("upgrade")}
+                  className="min-h-[44px]"
+                >
+                  {t("catalog.dialog.upgrade")}
+                </Button>
+              )}
+              {showUninstall && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setPlatformAction("uninstall")}
+                  className="min-h-[44px]"
+                >
+                  {t("catalog.dialog.uninstall")}
+                </Button>
+              )}
               {showAdminNote && (
                 <p role="note" className="text-sm text-muted-foreground">
                   {t("catalog.detail.admin_note")}
+                </p>
+              )}
+              {showPlatformNote && (
+                <p role="note" className="text-sm text-muted-foreground">
+                  {t("catalog.detail.platform_note")}
                 </p>
               )}
             </div>
@@ -309,6 +346,17 @@ export function AppDetailPage(): JSX.Element {
             if (!open) setAction(null);
           }}
           mode={action}
+          moduleName={module.name}
+          moduleTitle={module.title}
+        />
+      )}
+      {platformAction !== null && (
+        <PlatformActionDialog
+          open={platformAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setPlatformAction(null);
+          }}
+          mode={platformAction}
           moduleName={module.name}
           moduleTitle={module.title}
         />

@@ -82,6 +82,10 @@ const BASE_MODULES: StubModule[] = [
 interface AppsBackend {
   /** `preview: true` on POST answers 403 (role revoked mid-session). */
   forbidPreview: boolean;
+  /** `/api/v1/me` carries the `platform_admin` claim (operator). */
+  platformAdmin: boolean;
+  /** Platform previews answer 403 (tenant admin calling operator routes). */
+  forbidPlatform?: boolean;
 }
 
 function summaryOf(module: StubModule): Record<string, unknown> {
@@ -111,7 +115,12 @@ async function installAppsBackend(page: Page, backend: AppsBackend): Promise<voi
     route.fulfill({ status: 204, body: "" }),
   );
   await page.route("**/api/v1/me", async (route) =>
-    json(route, 200, { user_id: "user-1", tenant_id: "tenant-1", roles: ["Tenant Admin"] }),
+    json(route, 200, {
+      user_id: "user-1",
+      tenant_id: "tenant-1",
+      roles: ["Tenant Admin"],
+      platform_admin: backend.platformAdmin,
+    }),
   );
   await page.route("**/api/v1/session/tenants", async (route) =>
     json(route, 200, [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }]),
@@ -139,6 +148,99 @@ async function installAppsBackend(page: Page, backend: AppsBackend): Promise<voi
       }
     }
     return json(route, 200, { navigation });
+  });
+  // Platform-only module operations: `?preview=true` plans (200) while
+  // the launch answers 202 with a job the dialog polls. The first job
+  // poll is still running; the next one has succeeded.
+  let jobPolls = 0;
+  let launchedOperation = "upgrade";
+  let launchedModule = "crm";
+  await page.route("**/api/v1/platform/**", async (route) => {
+    const url = new URL(route.request().url());
+    const match = /^\/api\/v1\/platform\/modules\/([^/]+)\/(install|upgrade|uninstall)$/.exec(
+      url.pathname,
+    );
+    if (match !== null && route.request().method() === "POST") {
+      const target = match[1] ?? "";
+      const operation = match[2] ?? "";
+      if (backend.forbidPlatform === true) {
+        return json(route, 403, { title: "Platform operators only." });
+      }
+      if (url.searchParams.get("preview") === "true") {
+        if (operation === "uninstall") {
+          const dependents =
+            target === "stock" ? modules.filter((item) => item.name === "crm") : [];
+          const enabledTenants = modules
+            .filter((item) => item.name === target && item.enabled)
+            .map(() => "acme");
+          return json(route, 200, {
+            module: target,
+            dependents: dependents.map((item) => item.name),
+            enabled_tenants: enabledTenants,
+            enabled_tenants_count: enabledTenants.length,
+            requires_confirm: target,
+            applied: false,
+          });
+        }
+        const ordered = target === "crm" ? ["crm", "stock"] : [target];
+        return json(route, 200, {
+          module: target,
+          to_install: ordered,
+          already_installed: [],
+          pending_migrations: { [target]: operation === "upgrade" ? 2 : 1 },
+          applied: false,
+        });
+      }
+      launchedOperation = operation;
+      launchedModule = target;
+      return json(route, 202, {
+        id: "job-1",
+        operation,
+        module: target,
+        state: "queued",
+        progress: {},
+        log: "",
+        error: null,
+        requested_by: "user-1",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        finished_at: null,
+      });
+    }
+    if (url.pathname === "/api/v1/platform/jobs/job-1") {
+      jobPolls += 1;
+      const jobOperation = launchedOperation;
+      const jobModule = launchedModule;
+      if (jobPolls === 1) {
+        return json(route, 200, {
+          id: "job-1",
+          operation: jobOperation,
+          module: jobModule,
+          state: "running",
+          progress: { step: "migrations", detail: "applying 1 of 2" },
+          log: `${jobModule}: locked\n${jobModule}: migrating`,
+          error: null,
+          requested_by: "user-1",
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+          finished_at: null,
+        });
+      }
+      return json(route, 200, {
+        id: "job-1",
+        operation: jobOperation,
+        module: jobModule,
+        state: "succeeded",
+        progress: { step: "done", detail: `${jobOperation} ${jobModule} succeeded` },
+        log: `${jobModule}: locked\n${jobModule}: migrating\n${jobModule}: done`,
+        error: null,
+        requested_by: "user-1",
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+        finished_at: new Date().toISOString(),
+      });
+    }
+    return route.fallback();
   });
   await page.route("**/api/v1/modules**", async (route) => {
     const url = new URL(route.request().url());
@@ -235,7 +337,7 @@ async function collectConsoleErrors(page: Page, ignore?: RegExp): Promise<string
 test("tenant admin enables an app end to end (desktop, light)", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = await collectConsoleErrors(page);
-  await installAppsBackend(page, { forbidPreview: false });
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: false });
   await signIn(page);
 
   // The sidebar offers the catalog to tenant admins.
@@ -285,7 +387,7 @@ test("disabling previews the cascade and needs acknowledgement (desktop, dark)",
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 1280, height: 800 });
   const errors = await collectConsoleErrors(page);
-  await installAppsBackend(page, { forbidPreview: false });
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: false });
   await signIn(page);
 
   await page.goto("/apps/stock");
@@ -312,7 +414,7 @@ test("disabling previews the cascade and needs acknowledgement (desktop, dark)",
 test("catalog and detail render at 375px (light)", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   const errors = await collectConsoleErrors(page);
-  await installAppsBackend(page, { forbidPreview: false });
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: false });
   await signIn(page);
 
   await page.goto("/apps");
@@ -332,7 +434,7 @@ test("a 403 preview explains the missing role", async ({ page }) => {
   // The refused preview is the point of this test: the browser still
   // logs the 403 response, so it does not count as an app error.
   const errors = await collectConsoleErrors(page, /status of 403/);
-  await installAppsBackend(page, { forbidPreview: true });
+  await installAppsBackend(page, { forbidPreview: true, platformAdmin: false });
   await signIn(page);
 
   await page.goto("/apps/crm");
@@ -341,5 +443,115 @@ test("a 403 preview explains the missing role", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "Enable CRM?" });
   await expect(dialog.getByRole("alert")).toContainText("Only tenant admins");
   await expect(dialog.getByRole("button", { name: "Enable", exact: true })).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("platform operator upgrades an app with job progress (desktop, light)", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = await collectConsoleErrors(page);
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: true });
+  await signIn(page);
+
+  await page.goto("/apps/crm");
+  await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
+
+  // Platform-only actions are visible to the operator alongside the
+  // tenant Enable button.
+  await page.getByRole("button", { name: "Upgrade", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Upgrade CRM?" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("stock", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Pending migrations: 2.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Upgrade", exact: true }).click();
+
+  // The job starts queued, shows running progress, then the terminal
+  // result lands twice: as a toast notification and in the dialog.
+  await expect(dialog.getByText("running", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("applying 1 of 2")).toBeVisible();
+  await expect(page.getByText("upgrade crm succeeded.")).toHaveCount(2);
+  await expect(dialog.getByText("upgrade crm succeeded.")).toBeVisible();
+  // Two "Close" buttons live in the dialog (footer plus the X):
+  // the footer one dismisses the finished job view.
+  await dialog.getByRole("button", { name: "Close", exact: true }).first().click();
+  await expect(dialog).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test("platform-only actions stay hidden from tenant admins", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = await collectConsoleErrors(page);
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: false });
+  await signIn(page);
+
+  await page.goto("/apps/stock");
+  await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  // Tenant admins see Disable but no Upgrade/Uninstall, plus the note
+  // pointing at the platform operator.
+  await expect(page.getByRole("button", { name: "Disable", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Upgrade", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Uninstall", exact: true })).toHaveCount(0);
+  await expect(page.getByText("platform operator")).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
+test("a 403 platform preview explains the operator role", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  // The refused preview is the point of this test: the browser still
+  // logs the 403 response, so it does not count as an app error.
+  const errors = await collectConsoleErrors(page, /status of 403/);
+  await installAppsBackend(page, {
+    forbidPreview: false,
+    platformAdmin: true,
+    forbidPlatform: true,
+  });
+  await signIn(page);
+
+  await page.goto("/apps/crm");
+  await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
+  // The operator UI renders (the claim is present) but the server still
+  // enforces the route: the preview refusal names the operator role and
+  // confirmation stays disabled.
+  await page.getByRole("button", { name: "Upgrade", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Upgrade CRM?" });
+  await expect(dialog.getByRole("alert")).toContainText("need the platform operator role");
+  await expect(dialog.getByRole("button", { name: "Upgrade", exact: true })).toBeDisabled();
+  expect(errors).toEqual([]);
+});
+
+test("uninstall needs acknowledgement and blocks on dependents (desktop, dark)", async ({
+  page,
+}) => {
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const errors = await collectConsoleErrors(page);
+  await installAppsBackend(page, { forbidPreview: false, platformAdmin: true });
+  await signIn(page);
+
+  // Stock has the enabled dependent crm: the dialog explains the block
+  // and confirmation stays disabled (the backend would answer 409).
+  await page.goto("/apps/stock");
+  await expect(page.getByRole("heading", { name: "Inventory", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const blocked = page.getByRole("dialog", { name: "Uninstall Inventory?" });
+  await expect(blocked.getByText("crm", { exact: true })).toBeVisible();
+  await expect(
+    blocked.getByRole("button", { name: "Uninstall", exact: true }),
+  ).toBeDisabled();
+  await blocked.getByRole("button", { name: "Cancel", exact: true }).click();
+
+  // CRM has no dependents: acknowledge, confirm, and the job succeeds.
+  await page.goto("/apps/crm");
+  await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Uninstall", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Uninstall CRM?" });
+  await expect(dialog).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Uninstall", exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/I understand/).click();
+  await confirm.click();
+  await expect(page.getByText("uninstall crm succeeded.")).toHaveCount(2);
+  await expect(dialog.getByText("uninstall crm succeeded.")).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -2,8 +2,10 @@
  * Apps catalog types and pure filter helpers (`ARCHITECTURE.md` §9.7,
  * issue #84). Shapes mirror `GET /api/v1/modules` /
  * `GET /api/v1/modules/{name}` / `POST .../enable` / `POST .../disable`
- * (`apps/api/src/erp_api/modules.py`); the API stays the authority and
- * the UI never invents install/upgrade/uninstall operations.
+ * (`apps/api/src/erp_api/modules.py`) plus the platform-only
+ * install/upgrade/uninstall job endpoints
+ * (`apps/api/src/erp_api/platform.py`); the API stays the authority and
+ * the UI never invents operations outside these contracts.
  */
 
 /** One `uses` entry with no provider in the build (read-only, §9.12). */
@@ -69,6 +71,61 @@ export interface DisableResult {
   to_disable: string[];
   unaffected: string[];
   applied: boolean;
+}
+
+/**
+ * Preview of a database-level install/upgrade (`ModulePlanOut`): the
+ * dependency-ordered `to_install` set plus pending migration counts.
+ * `applied` is always false — previews run nothing.
+ */
+export interface ModulePlan {
+  module: string;
+  to_install: string[];
+  already_installed: string[];
+  pending_migrations: Record<string, number>;
+  applied: boolean;
+}
+
+/**
+ * Preview of a database-level uninstall (`UninstallPreviewOut`): the
+ * installed dependents that block the uninstall plus the tenants that
+ * still have the module enabled. `applied` is always false.
+ */
+export interface UninstallPreview {
+  module: string;
+  dependents: string[];
+  enabled_tenants: string[];
+  enabled_tenants_count: number;
+  requires_confirm: string;
+  applied: boolean;
+}
+
+/**
+ * One platform module job (`JobOut`). `state` is `queued` / `running`
+ * while work is in flight and `succeeded` / `failed` once terminal.
+ */
+export interface PlatformJob {
+  id: string;
+  operation: string;
+  module: string;
+  state: string;
+  progress: Record<string, unknown>;
+  log: string;
+  error: string | null;
+  requested_by: string | null;
+  created_at: string;
+  updated_at: string;
+  finished_at: string | null;
+}
+
+/** A platform job still needs polling (`queued` or `running`). */
+export function isPlatformJobActive(job: Pick<PlatformJob, "state">): boolean {
+  return job.state === "queued" || job.state === "running";
+}
+
+/** A platform job finished successfully. */
+export function isPlatformJobSucceeded(job: Pick<PlatformJob, "state">): boolean {
+  return job.state === "succeeded";
 }
 
 /** Label for modules without a manifest category. */

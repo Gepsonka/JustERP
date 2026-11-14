@@ -3,11 +3,14 @@ import {
   canDisable,
   canEnable,
   filterModules,
+  isPlatformJobActive,
+  isPlatformJobSucceeded,
   moduleCategories,
   moduleCategory,
   moduleStateLabel,
   UNCATEGORIZED,
   type ModuleSummary,
+  type PlatformJob,
 } from "../src/modules.js";
 
 function row(overrides: Partial<ModuleSummary> = {}): ModuleSummary {
@@ -139,5 +142,37 @@ describe("filterModules", () => {
     expect(
       filterModules(catalog, { query: "track", category: "Inventory", appsOnly: true }),
     ).toHaveLength(0);
+  });
+});
+
+describe("platform job states (issue #84)", () => {
+  function job(overrides: Partial<PlatformJob> = {}): PlatformJob {
+    return {
+      id: "job-1",
+      operation: "upgrade",
+      module: "crm",
+      state: "queued",
+      progress: {},
+      log: "",
+      error: null,
+      requested_by: "user-1",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+      finished_at: null,
+      ...overrides,
+    };
+  }
+
+  it("treats queued and running as active", () => {
+    expect(isPlatformJobActive(job({ state: "queued" }))).toBe(true);
+    expect(isPlatformJobActive(job({ state: "running" }))).toBe(true);
+    expect(isPlatformJobActive(job({ state: "succeeded" }))).toBe(false);
+    expect(isPlatformJobActive(job({ state: "failed" }))).toBe(false);
+  });
+
+  it("treats only succeeded as succeeded", () => {
+    expect(isPlatformJobSucceeded(job({ state: "succeeded" }))).toBe(true);
+    expect(isPlatformJobSucceeded(job({ state: "failed" }))).toBe(false);
+    expect(isPlatformJobSucceeded(job({ state: "running" }))).toBe(false);
   });
 });

@@ -9,6 +9,12 @@ export interface Session {
   accessToken?: string;
   /** Role names from `GET /api/v1/me` (e.g. `"Tenant Admin"`). Never logged. */
   roles?: string[];
+  /**
+   * `platform_admin` claim from `GET /api/v1/me`: the operator bit
+   * that gates database-level module install/upgrade/uninstall
+   * (`ARCHITECTURE.md` §9.7, issue #84). Never logged.
+   */
+  platformAdmin?: boolean;
 }
 
 interface SessionState {
@@ -17,6 +23,7 @@ interface SessionState {
   email: string | null;
   accessToken: string | null;
   roles: string[];
+  platformAdmin: boolean;
   setSession: (session: Session) => void;
   clearSession: () => void;
 }
@@ -28,6 +35,7 @@ export const useSessionStore = create<SessionState>()((set) => ({
   email: null,
   accessToken: null,
   roles: [],
+  platformAdmin: false,
   setSession: (session) =>
     set({
       tenantId: session.tenantId,
@@ -35,9 +43,17 @@ export const useSessionStore = create<SessionState>()((set) => ({
       email: session.email ?? null,
       accessToken: session.accessToken ?? null,
       roles: session.roles ?? [],
+      platformAdmin: session.platformAdmin ?? false,
     }),
   clearSession: () =>
-    set({ tenantId: null, userId: null, email: null, accessToken: null, roles: [] }),
+    set({
+      tenantId: null,
+      userId: null,
+      email: null,
+      accessToken: null,
+      roles: [],
+      platformAdmin: false,
+    }),
 }));
 
 /**
@@ -51,4 +67,13 @@ export function useIsTenantAdmin(): boolean {
       (role) => role === "Tenant Admin" || role === "Administrator" || role === "System Manager",
     ),
   );
+}
+
+/**
+ * Whether the signed-in user is a platform operator (issue #84): the
+ * `platform_admin` JWT claim gates database-level module
+ * install/upgrade/uninstall. Platform-only UI stays hidden otherwise.
+ */
+export function useIsPlatformAdmin(): boolean {
+  return useSessionStore((state) => state.platformAdmin);
 }

@@ -4,7 +4,15 @@ import { parseNavigationResponse } from "./navigation.js";
 import type { NavigationResponse } from "./navigation.js";
 import { parseFrontendModulesResponse } from "./runtime-modules.js";
 import type { FrontendModulesResponse } from "./runtime-modules.js";
-import type { DisableResult, EnableResult, ModuleDetail, ModuleSummary } from "./modules.js";
+import type {
+  DisableResult,
+  EnableResult,
+  ModuleDetail,
+  ModulePlan,
+  ModuleSummary,
+  PlatformJob,
+  UninstallPreview,
+} from "./modules.js";
 import type {
   CompiledView,
   ConflictDetails,
@@ -35,7 +43,6 @@ import type {
   UserList,
   UserListOptions,
   UserProfile,
-  UserSession,
   UserSessions,
   ViewPatch,
   ViewPatchCreate,
@@ -629,8 +636,18 @@ export function createApiClient(opts: ApiClientOptions) {
   };
 
   return {
-    getMe: (): Promise<{ user_id: string; tenant_id: string; roles: string[] }> =>
-      request<{ user_id: string; tenant_id: string; roles: string[] }>("/api/v1/me"),
+    getMe: (): Promise<{
+      user_id: string;
+      tenant_id: string;
+      roles: string[];
+      platform_admin: boolean;
+    }> =>
+      request<{
+        user_id: string;
+        tenant_id: string;
+        roles: string[];
+        platform_admin: boolean;
+      }>("/api/v1/me"),
 
     /**
      * Shell navigation for the tenant's enabled modules
@@ -670,7 +687,6 @@ export function createApiClient(opts: ApiClientOptions) {
      * backend) resolves to an empty module list.
      */
     getFrontendModules: async (options?: RequestOptions): Promise<FrontendModulesResponse> => {
-      let payload: unknown;
       const empty: FrontendModulesResponse = {
         modules: [],
         signing: { required: false, key_id: null, public_key: null },
@@ -1410,6 +1426,69 @@ export function createApiClient(opts: ApiClientOptions) {
         method: "POST",
         body: JSON.stringify({ force: options?.force ?? false }),
       }),
+
+    /**
+     * Platform-only module operations (`ARCHITECTURE.md` §9.7, issue
+     * #84): database-level install/upgrade/uninstall run as background
+     * jobs. Every route needs the `platform_admin` JWT claim — a tenant
+     * admin call fails with 403, which surfaces as `ApiError` for the UI
+     * to explain. `?preview=true` plans (200, `applied` false) run
+     * nothing; the launch call answers 202 with the fresh `PlatformJob`.
+     * Poll `getPlatformJob` until the job reaches a terminal state
+     * (`succeeded` / `failed`).
+     */
+    previewInstall: (name: string): Promise<ModulePlan> =>
+      request<ModulePlan>(`/api/v1/platform/modules/${name}/install?preview=true`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /** Install a module at database level as a background job (202). */
+    installModule: (name: string): Promise<PlatformJob> =>
+      request<PlatformJob>(`/api/v1/platform/modules/${name}/install`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /** Preview a database-level upgrade (plan only, runs nothing). */
+    previewUpgrade: (name: string): Promise<ModulePlan> =>
+      request<ModulePlan>(`/api/v1/platform/modules/${name}/upgrade?preview=true`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /** Upgrade a module at database level as a background job (202). */
+    upgradeModule: (name: string): Promise<PlatformJob> =>
+      request<PlatformJob>(`/api/v1/platform/modules/${name}/upgrade`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /**
+     * Preview a database-level uninstall: installed dependents plus
+     * the tenants that have the module enabled (runs nothing).
+     */
+    previewUninstall: (name: string): Promise<UninstallPreview> =>
+      request<UninstallPreview>(`/api/v1/platform/modules/${name}/uninstall?preview=true`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      }),
+
+    /**
+     * Uninstall a module at database level as a background job (202).
+     * `confirm` must name the module explicitly; uninstalling while
+     * installed dependents remain fails with 409. Data is kept — the
+     * module is disabled for every tenant and marked `to_remove`.
+     */
+    uninstallModule: (name: string): Promise<PlatformJob> =>
+      request<PlatformJob>(`/api/v1/platform/modules/${name}/uninstall`, {
+        method: "POST",
+        body: JSON.stringify({ confirm: name }),
+      }),
+
+    /** One platform job: state, progress, safe log, failure reason. */
+    getPlatformJob: (jobId: string, options?: RequestOptions): Promise<PlatformJob> =>
+      request<PlatformJob>(`/api/v1/platform/jobs/${jobId}`, { signal: options?.signal }),
 
     /**
      * Member directory (issue 215, Tenant Admins only): id, email,

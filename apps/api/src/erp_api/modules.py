@@ -12,10 +12,12 @@ diverge.
 
 Auth: reading the catalog needs any authenticated tenant member;
 enabling or disabling needs the ``Tenant Admin`` role (same gate as the
-customization endpoints). Install/upgrade/uninstall stay platform-admin
-CLI operations until the background-job API lands (follow-up): the
-catalog marks modules that are not installed so the UI never offers to
-enable them.
+customization endpoints). Install/upgrade/uninstall are platform-admin
+operations served by the background-job endpoints in ``platform.py``
+(``POST /api/v1/platform/modules/...``); the catalog marks modules
+that are not installed so tenant admins are never offered to enable
+them, and platform operators get Install/Upgrade/Uninstall actions
+with the same dependency-impact previews.
 
 Manifests are read fresh on every request (no cache): the catalog is an
 admin screen, not a hot path, and tests point ``JUSTERP_MODULES_DIR`` at
