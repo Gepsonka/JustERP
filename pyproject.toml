@@ -16,6 +16,7 @@ members = [
   "modules/accounting",
   "modules/crm",
   "modules/inventory",
+  "modules/invoicing",
   "modules/masterdata",
   "modules/printing",
   "modules/purchasing",

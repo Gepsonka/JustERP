@@ -1,0 +1,121 @@
+---
+title: "Invoicing: what it posts"
+sidebar_position: 8
+---
+
+# Invoicing: what it posts
+
+The optional `invoicing` module (`modules/invoicing`) owns Sales
+Invoices and Purchase Invoices. It is a consumer of the accounting
+posting contract described in [Posting to the general
+ledger](./accounting.md): the module never imports `erp_accounting`,
+never writes `accounting.gl_entry` directly, and refuses to submit when
+the posting service or a needed account is missing. Accounting is a
+**hard dependency** of the module (`module.yaml` `depends`): an invoice
+is a voucher, so a build without the ledger cannot create one. Sales,
+Purchasing, CRM, Inventory and Master data stay optional `uses`
+features: the module falls back to two-decimal rounding and a
+document-supplied exchange rate without Master data, and the
+order/delivery conversions are simply unavailable without Sales or
+Purchasing.
+
+## The voucher
+
+Submitting an invoice resolves every account, builds plain mapping legs
+and calls the `accounting.posting` service once, in the document's
+transaction. `voucher_type` is `invoicing.SalesInvoice` or
+`invoicing.PurchaseInvoice`, `voucher_id` is the invoice id, and the
+posting date is the invoice's posting date. The deferred
+`gl_voucher_balanced` trigger re-checks the voucher at commit, so a
+partially posted invoice can never commit.
+
+**Sales Invoice** (debit receivable; credit income and tax payable):
+
+| Leg                     | Debit               | Credit          |
+| ----------------------- | ------------------- | --------------- |
+| Receivable account      | invoice grand total |                 |
+| Income account per line |                     | line net amount |
+| Tax account             |                     | tax total       |
+
+**Purchase Invoice** (debit expense and tax receivable; credit payable):
+
+| Leg                      | Debit           | Credit              |
+| ------------------------ | --------------- | ------------------- |
+| Payable account          |                 | invoice grand total |
+| Expense account per line | line net amount |                     |
+| Tax receivable account   | tax total       |                     |
+
+A line's own `income_account`/`expense_account` and the invoice's
+`tax_account` override the Invoice Settings defaults. Accounts resolve
+in this order: the setting, then the first live enabled leaf of the
+matching `account_type` (`receivable`, `payable`, `tax`) or `root_type`
+(`Income`, `Expense`); none found is a 400 naming the setting and the
+chart rule, raised before anything posts.
+
+## Multi-currency
+
+The party leg (debit receivable / credit payable) carries the
+transaction currency, amount and six-decimal rate when the invoice
+currency differs from the tenant's base currency; the income/expense
+and tax legs are base amounts. The party leg's base amount is
+`round(grand_total × rate, 2)` — exactly the conversion rule the
+posting service re-checks. The remaining base total (grand total minus
+tax) is distributed across the income/expense group accounts by largest
+remainder in whole cents, so the legs always add up to the party leg
+even when several lines round differently. Zero-cent legs are dropped,
+and an invoice whose total converts to zero is refused.
+
+The transaction amounts themselves follow the currency's own
+`decimal_places` and `rounding` from `masterdata.currency` when that
+module is enabled (2 places half-up otherwise). The exchange rate comes
+from `masterdata.currency_rate` at the posting date (inverse pair
+allowed), and a document rate wins when the tenant negotiated one.
+
+## Tax
+
+Tax is the module's small, replaceable seam until the tax engine and
+country packs arrive: every line carries a percentage on its own net
+amount, each line tax is rounded with the currency's places, and the
+document tax total is their sum, posted to one tax account. The
+calculation is a pure function in `erp_invoicing.money`, so a provider
+can replace it without changing the posting contract or the stored
+documents.
+
+## Billed quantities
+
+Invoice lines may name the source order/delivery (sales) or
+order/receipt (purchasing) line they bill as plain UUID text. A line
+that names only a delivery/receipt line still counts against the order
+line that document line fulfils: the submit path derives the effective
+order line server-side (its own order link when present, else the
+delivery/receipt line's link) and never trusts the stored shape. It
+sums every non-cancelled invoice line against both source lines
+(drafts allocate; cancelled invoices free their quantity), locks all
+referenced order and document rows `FOR UPDATE` in id order so
+concurrent submits serialize, and refuses a total above either
+quantity. The open-line queries use the same derived expression, so an
+order conversion sees quantities billed through a delivery-only
+invoice. The conversion routes pre-check the same rule for a clear
+409/400, but the submit hook is authoritative. Source links are plain
+data, not links: the optional modules may be absent from the build.
+
+## Cancelling
+
+Cancelling appends reversals through
+`erp_core.ledger.reverse_entries` (idempotent) — never an update — and
+moves the status to `Cancelled`. The reversal is subject to the same
+closed-period rules as any posting: cancelling an invoice of a closed
+period refuses with a message to reopen it. Amending a cancelled
+invoice copies its rows into a fresh draft (status `Draft`, totals
+recomputed) that posts its own voucher.
+
+## Testing a consumer
+
+`modules/invoicing/tests` proves the contract end to end: submit posts
+a balanced voucher for both documents, cancel nets the accounts to
+zero, receipts/deliveries bill partially and never twice, JPY and KWD
+amounts keep their places, and tenant isolation, permissions,
+concurrent submits and the submitted-document freeze hold through the
+real API. Platform tests never reference this module; a module that
+wants to post invoices should consume the same `accounting.posting`
+service instead of reusing the invoicing tables.

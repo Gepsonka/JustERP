@@ -1,0 +1,122 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Invoice: the supplier-facing payable document (issue #60,
+# ARCHITECTURE.md §20). Submittable: submitting posts one balanced
+# general-ledger voucher (debit expense or the line's own expense
+# account and tax receivable, credit payable) and freezes the document;
+# cancelling appends reversals. The party, source Purchase Order /
+# Purchase Receipt and currency are plain data for the same reason as
+# the Sales Invoice: Purchasing, Inventory and Master data are optional
+# feature dependencies. Stock valuation stays out of scope: purchase
+# invoices debit the configured expense account (documented in the
+# authoring guide), not an inventory asset.
+entity: PurchaseInvoice
+module: invoicing
+table: invoicing.purchase_invoice
+label: Purchase Invoice
+submittable: true
+naming:
+  series: "PINV-.YYYY.-.#####"
+title_field: name
+search_fields: [name, supplier, source_reference]
+fields:
+  - name: supplier
+    type: data
+    label: Supplier
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: supplier_id
+    type: data
+    label: Supplier id
+    description: Optional id of the source supplier record (filled by a conversion)
+
+  - name: posting_date
+    type: date
+    label: Posting date
+    required: true
+    in_list_view: true
+    in_filter: true
+
+  - name: due_date
+    type: date
+    label: Due date
+    in_list_view: true
+    in_filter: true
+
+  - name: currency_code
+    type: data
+    label: Currency
+    default: USD
+    in_list_view: true
+
+  - name: exchange_rate
+    type: decimal
+    label: Exchange rate
+    description: Invoice currency to base currency; resolved from Currency Rate when left empty
+
+  - name: base_currency
+    type: data
+    label: Base currency
+    read_only: true
+    in_list_view: true
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Draft, Unpaid, Paid, Cancelled] }
+    default: Draft
+    allow_on_submit: true
+    read_only: true
+    in_list_view: true
+    in_filter: true
+
+  - name: purchase_order
+    type: data
+    label: Purchase order
+    description: UUID of the source Purchase Order, when invoiced from one
+    in_filter: true
+
+  - name: purchase_receipt
+    type: data
+    label: Purchase receipt
+    description: UUID of the source Purchase Receipt, when invoiced from one
+    in_filter: true
+
+  - name: source_reference
+    type: data
+    label: Source reference
+    description: Display name of the source document (for example PUR-ORD-00001)
+    in_list_view: true
+
+  - name: tax_account
+    type: link
+    target: accounting.Account
+    label: Tax account
+    description: Debited by the invoice tax; falls back to the settings tax receivable account
+
+  - name: lines
+    type: table
+    target: invoicing.PurchaseInvoiceLine
+    label: Lines
+
+  - name: subtotal
+    type: currency
+    label: Subtotal
+    read_only: true
+    in_list_view: true
+
+  - name: tax_total
+    type: currency
+    label: Tax total
+    read_only: true
+
+  - name: grand_total
+    type: currency
+    label: Grand total
+    read_only: true
+    in_list_view: true
+
+  - name: remarks
+    type: text
+    label: Remarks

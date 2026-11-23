@@ -1,0 +1,18 @@
+# Invoice Settings form view (ARCHITECTURE.md §7.4, issue #37).
+view: InvoiceSettings.form
+entity: invoicing.InvoiceSettings
+type: form
+layout:
+  - section: { id: sec_currency, columns: 2 }
+    children:
+      - field: { id: f_base_currency, field: base_currency }
+  - section: { id: sec_sales, label: Sales invoices, columns: 2 }
+    children:
+      - field: { id: f_receivable_account, field: receivable_account }
+      - field: { id: f_income_account, field: income_account }
+      - field: { id: f_tax_payable_account, field: tax_payable_account }
+  - section: { id: sec_purchase, label: Purchase invoices, columns: 2 }
+    children:
+      - field: { id: f_payable_account, field: payable_account }
+      - field: { id: f_expense_account, field: expense_account }
+      - field: { id: f_tax_receivable_account, field: tax_receivable_account }

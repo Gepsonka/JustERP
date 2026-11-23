@@ -1,0 +1,28 @@
+{
+  "_meta": {
+    "language": "en",
+    "source": "en",
+    "provenance": "Source language: authored with the module, reviewed in pull requests.",
+    "completeness": "complete",
+    "namespace": "invoicing",
+    "cldr": "47"
+  },
+  "invoicing.sales.create_action": "Create Sales Invoice",
+  "invoicing.sales.dialog_title": "Create sales invoice",
+  "invoicing.sales.dialog_description": "Bill the quantities of this sales order that are not invoiced yet.",
+  "invoicing.sales.delivery_dialog_title": "Create invoice for delivery",
+  "invoicing.sales.delivery_dialog_description": "Bill the quantities of this delivery note that are not invoiced yet.",
+  "invoicing.purchase.create_action": "Create Purchase Invoice",
+  "invoicing.purchase.dialog_title": "Create purchase invoice",
+  "invoicing.purchase.dialog_description": "Bill the quantities of this purchase order that are not invoiced yet.",
+  "invoicing.purchase.receipt_dialog_title": "Create invoice for receipt",
+  "invoicing.purchase.receipt_dialog_description": "Bill the quantities of this purchase receipt that are not invoiced yet.",
+  "invoicing.dialog.posting_date": "Posting date",
+  "invoicing.dialog.due_date": "Due date",
+  "invoicing.dialog.exchange_rate": "Exchange rate",
+  "invoicing.dialog.exchange_rate_hint": "Leave empty to use the Currency Rate for the posting date.",
+  "invoicing.dialog.cancel": "Cancel",
+  "invoicing.dialog.create": "Create invoice",
+  "invoicing.dialog.no_posting_date": "Choose a posting date.",
+  "invoicing.dialog.create_failed": "Could not create the invoice."
+}

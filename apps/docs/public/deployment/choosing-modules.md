@@ -10,8 +10,9 @@ A distribution is the set of modules built into one deployment
 optional modules every business deployment wants: master data, webhooks,
 import/export and configuration as code — notifications joins it as it is
 extracted into a module), `crm` (`standard` plus CRM), and `accounting`
-(the kernel plus reference data and accounting: masterdata and the
-chart of accounts, general ledger, journal entries and fiscal years).
+(the kernel plus reference data and accounting: masterdata, the chart
+of accounts, general ledger, journal entries and fiscal years, and the
+sales and purchase invoices that post to them).
 A deployment's
 `justerp.deploy.yaml` can `extends:` a named distribution and then add
 `modules:`, and every command also accepts an explicit list.

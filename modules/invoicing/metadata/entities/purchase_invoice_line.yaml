@@ -1,0 +1,55 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Purchase Invoice Line: one billed item on a supplier invoice (issue
+# #60). A child table: rows are written only through the parent
+# invoice's `lines` field and freeze once the invoice submits.
+# `expense_account` overrides the Invoice Settings expense account for
+# this line; source line ids are plain data.
+entity: PurchaseInvoiceLine
+module: invoicing
+table: invoicing.purchase_invoice_line
+label: Purchase Invoice Line
+is_child: true
+fields:
+  - name: item
+    type: data
+    label: Item
+    required: true
+
+  - name: item_id
+    type: data
+    label: Item id
+    description: Optional id of the source item record (filled by a conversion)
+
+  - name: qty
+    type: quantity
+    label: Quantity
+    required: true
+
+  - name: rate
+    type: currency
+    label: Rate
+
+  - name: amount
+    type: currency
+    label: Amount
+    read_only: true
+
+  - name: expense_account
+    type: link
+    target: accounting.Account
+    label: Expense account
+
+  - name: tax_rate
+    type: percent
+    label: Tax rate %
+    default: 0
+
+  - name: purchase_order_line
+    type: data
+    label: Purchase order line
+    description: UUID of the source purchase order line this row bills
+
+  - name: purchase_receipt_line
+    type: data
+    label: Purchase receipt line
+    description: UUID of the source purchase receipt line this row bills

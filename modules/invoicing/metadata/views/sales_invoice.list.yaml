@@ -1,0 +1,14 @@
+# Sales Invoice list view (ARCHITECTURE.md §7.4).
+view: SalesInvoice.list
+entity: invoicing.SalesInvoice
+type: list
+layout:
+  - table:
+      id: tbl_sales_invoices
+      default_sort_field: modified_at
+      default_sort_direction: desc
+    children:
+      - column: { id: c_customer, field: customer }
+      - column: { id: c_posting_date, field: posting_date }
+      - column: { id: c_status, field: status }
+      - column: { id: c_grand_total, field: grand_total }

@@ -1,0 +1,325 @@
+"""Invoicing document helpers: kinds, stored lines and draft totals.
+
+The engine hands controllers only the parent columns on create and
+update (``erp_api.resource.write``), while the lines land in the child
+table after ``before_insert`` — so the line math cannot run in
+``validate``. These helpers run from the module's ``after_insert`` /
+``after_update`` hooks instead: they read the stored lines in the same
+transaction, resolve the base currency and exchange rate, price every
+line and persist the line amounts plus the header totals. Raising rolls
+the whole write back, so a refused invoice leaves no trace.
+
+Sales and purchase invoices share one implementation; the
+:class:`InvoiceKind` mapping names their tables and the account field a
+line overrides. Nothing here touches another optional module's Python
+package (§9.11): the currency reads are feature-gated SQL.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Any, Final
+from uuid import UUID
+
+import asyncpg
+from erp_core import errors
+
+from erp_invoicing.currency import (
+    DEFAULT_CURRENCY,
+    RATE_PLACES,
+    base_currency,
+    currency_info,
+    quote_rate,
+    valid_currency_code,
+)
+from erp_invoicing.money import (
+    DEFAULT_PLACES,
+    DEFAULT_ROUNDING,
+    MAX_AMOUNT,
+    InvoiceTotals,
+    compute_totals,
+    to_decimal,
+)
+
+__all__ = [
+    "INVOICE_KINDS",
+    "PURCHASE_INVOICE",
+    "PURCHASE_INVOICE_LINE",
+    "SALES_INVOICE",
+    "SALES_INVOICE_LINE",
+    "InvoiceKind",
+    "kind_for",
+    "load_invoice",
+    "load_lines",
+    "normalize_currency",
+    "recalculate",
+    "stored_rate",
+    "to_date",
+]
+
+#: Entity keys owned by this module.
+SALES_INVOICE: Final = "invoicing.SalesInvoice"
+SALES_INVOICE_LINE: Final = "invoicing.SalesInvoiceLine"
+PURCHASE_INVOICE: Final = "invoicing.PurchaseInvoice"
+PURCHASE_INVOICE_LINE: Final = "invoicing.PurchaseInvoiceLine"
+INVOICE_SETTINGS: Final = "invoicing.InvoiceSettings"
+
+
+@dataclass(frozen=True, slots=True)
+class InvoiceKind:
+    """How one invoice entity maps to its tables and account column."""
+
+    entity: str
+    parent_table: str
+    line_table: str
+    party_field: str
+    party_type: str
+    line_account_field: str
+    header_sources: tuple[str, ...]
+    line_sources: tuple[str, ...]
+    receivable: bool
+
+
+#: The two invoice documents and where their rows live.
+INVOICE_KINDS: Final = {
+    SALES_INVOICE: InvoiceKind(
+        entity=SALES_INVOICE,
+        parent_table="invoicing.sales_invoice",
+        line_table="invoicing.sales_invoice_line",
+        party_field="customer",
+        party_type="Customer",
+        line_account_field="income_account",
+        header_sources=("sales_order", "delivery_note"),
+        line_sources=("sales_order_line", "delivery_note_line"),
+        receivable=True,
+    ),
+    PURCHASE_INVOICE: InvoiceKind(
+        entity=PURCHASE_INVOICE,
+        parent_table="invoicing.purchase_invoice",
+        line_table="invoicing.purchase_invoice_line",
+        party_field="supplier",
+        party_type="Supplier",
+        line_account_field="expense_account",
+        header_sources=("purchase_order", "purchase_receipt"),
+        line_sources=("purchase_order_line", "purchase_receipt_line"),
+        receivable=False,
+    ),
+}
+
+
+def kind_for(entity: str) -> InvoiceKind:
+    """The mapping for ``entity`` (``KeyError`` is a wiring bug)."""
+    return INVOICE_KINDS[entity]
+
+
+def normalize_currency(value: object) -> str:
+    """Uppercase ISO currency code, an empty value reading as the default."""
+    return valid_currency_code(value) or DEFAULT_CURRENCY
+
+
+def stored_rate(value: object, *, field: str = "exchange_rate") -> Decimal | None:
+    """Validate a document exchange rate: positive, finite, at most six places."""
+    if value is None:
+        return None
+    try:
+        rate = to_decimal(value)
+    except (InvalidOperation, ValueError, TypeError) as exc:
+        raise errors.ValidationError(
+            f"Invalid exchange rate {value!r}",
+            field_errors=[{"field": field, "message": "must be a decimal number"}],
+        ) from exc
+    if not rate.is_finite() or rate <= 0:
+        raise errors.ValidationError(
+            f"Invalid exchange rate {rate}",
+            field_errors=[{"field": field, "message": "must be greater than zero"}],
+        )
+    exponent = rate.as_tuple().exponent
+    if not isinstance(exponent, int) or -exponent > RATE_PLACES:
+        raise errors.ValidationError(
+            f"Invalid exchange rate {rate}: at most {RATE_PLACES} decimals",
+            field_errors=[{"field": field, "message": f"at most {RATE_PLACES} decimals"}],
+        )
+    return rate
+
+
+async def load_invoice(
+    connection: asyncpg.Connection, *, tenant_id: UUID, kind: InvoiceKind, invoice_id: UUID
+) -> dict[str, Any]:
+    """Load one invoice header tenant-scoped."""
+    row = await connection.fetchrow(
+        f"SELECT * FROM {kind.parent_table}"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        invoice_id,
+        tenant_id,
+    )
+    if row is None:
+        raise errors.NotFound(f"Unknown {kind.entity} document {invoice_id}")
+    return dict(row)
+
+
+async def load_lines(
+    connection: asyncpg.Connection, *, tenant_id: UUID, kind: InvoiceKind, invoice_id: UUID
+) -> list[dict[str, Any]]:
+    """Load the invoice's item lines in display order."""
+    rows = await connection.fetch(
+        f"SELECT * FROM {kind.line_table}"
+        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
+        " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
+        tenant_id,
+        invoice_id,
+    )
+    return [dict(row) for row in rows]
+
+
+def to_date(value: object, *, field: str = "posting_date") -> date:
+    """Coerce a stored date column (or its ISO text) to :class:`date`."""
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError as exc:
+        raise errors.ValidationError(
+            f"Invalid {field}",
+            field_errors=[{"field": field, "message": "is not a valid date"}],
+        ) from exc
+
+
+def _line_error(where: str, field: str, message: str) -> errors.ValidationError:
+    return errors.ValidationError(
+        f"Invalid line {where}: {message}",
+        field_errors=[{"field": f"{where}.{field}", "message": message}],
+    )
+
+
+def _validate_and_price_lines(
+    lines: Sequence[Mapping[str, Any]], *, places: int, rounding: str
+) -> InvoiceTotals:
+    """Validate stored lines and price them within the database's bounds.
+
+    The money checks mirror the column CHECK constraints (finite values
+    below 1e16) so a hostile quantity or rate is a 400 naming the line
+    instead of a database error surfacing as a 500. Tax per line cannot
+    exceed its net amount because the rate is capped at 100%.
+    """
+    for index, line in enumerate(lines):
+        where = f"lines[{index}]"
+        qty = to_decimal(line.get("qty"))
+        rate = to_decimal(line.get("rate"))
+        tax_rate = to_decimal(line.get("tax_rate"))
+        for value, field in ((qty, "qty"), (rate, "rate"), (tax_rate, "tax_rate")):
+            if not value.is_finite():
+                raise _line_error(where, field, "must be a finite number")
+        if qty <= 0:
+            raise _line_error(where, "qty", "must be greater than zero")
+        if qty >= MAX_AMOUNT:
+            raise _line_error(where, "qty", "is too large")
+        if rate < 0:
+            raise _line_error(where, "rate", "must not be negative")
+        if rate >= MAX_AMOUNT:
+            raise _line_error(where, "rate", "is too large")
+        if tax_rate < 0 or tax_rate > 100:
+            raise _line_error(where, "tax_rate", "must be between 0 and 100")
+    totals = compute_totals(lines, places=places, rounding=rounding)
+    for index, amount in enumerate(totals.line_amounts):
+        if not amount.is_finite() or amount >= MAX_AMOUNT:
+            raise _line_error(f"lines[{index}]", "rate", "the line amount is too large")
+    for field, value in (
+        ("subtotal", totals.subtotal),
+        ("tax_total", totals.tax_total),
+        ("grand_total", totals.grand_total),
+    ):
+        if not value.is_finite() or value >= MAX_AMOUNT:
+            raise errors.ValidationError(
+                f"Invalid invoice: the {field} is too large",
+                field_errors=[{"field": field, "message": "the document total is too large"}],
+            )
+    return totals
+
+
+async def recalculate(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    invoice_id: UUID,
+    features: Any = None,
+) -> InvoiceTotals:
+    """Recompute one draft invoice's rates, line amounts and totals.
+
+    Runs in the document's transaction after the row and its child rows
+    exist. Resolves the tenant's base currency and, for a foreign
+    currency, the posting-date quote when the document carries no rate;
+    then prices every line with the invoice currency's own places and
+    persists the amounts plus the header totals. At least one line is
+    required: an invoice with nothing on it is never valid.
+    """
+    header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
+    if not lines:
+        raise errors.ValidationError(
+            f"Invalid {kind.entity} document: at least one line is required",
+            field_errors=[{"field": "lines", "message": "at least one line is required"}],
+        )
+    base = await base_currency(connection, tenant_id=tenant_id)
+    currency = normalize_currency(header.get("currency_code"))
+    info = await currency_info(connection, tenant_id=tenant_id, features=features, code=currency)
+    if info is None:
+        enabled = features is not None and await features.available("masterdata.currency")
+        if enabled:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: unknown currency {currency}",
+                field_errors=[
+                    {"field": "currency_code", "message": "no active master data currency"}
+                ],
+            )
+        places, rounding = DEFAULT_PLACES, DEFAULT_ROUNDING
+    else:
+        places, rounding = info
+    rate = stored_rate(header.get("exchange_rate"))
+    if currency == base:
+        rate = Decimal(1)
+    elif rate is None:
+        rate = await quote_rate(
+            connection,
+            tenant_id=tenant_id,
+            features=features,
+            from_code=currency,
+            to_code=base,
+            on_date=to_date(header.get("posting_date")),
+        )
+        if rate is None:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: no exchange rate for {currency} to {base}",
+                field_errors=[
+                    {
+                        "field": "exchange_rate",
+                        "message": ("provide the rate or add a Currency Rate for the posting date"),
+                    }
+                ],
+            )
+    totals = _validate_and_price_lines(lines, places=places, rounding=rounding)
+    for line, amount in zip(lines, totals.line_amounts, strict=True):
+        await connection.execute(
+            f"UPDATE {kind.line_table} SET amount = $1 WHERE id = $2 AND tenant_id = $3",
+            amount,
+            line["id"],
+            tenant_id,
+        )
+    await connection.execute(
+        f"UPDATE {kind.parent_table}"
+        " SET currency_code = $1, base_currency = $2, exchange_rate = $3,"
+        " subtotal = $4, tax_total = $5, grand_total = $6, modified_at = now()"
+        " WHERE id = $7 AND tenant_id = $8",
+        currency,
+        base,
+        rate,
+        totals.subtotal,
+        totals.tax_total,
+        totals.grand_total,
+        invoice_id,
+        tenant_id,
+    )
+    return totals

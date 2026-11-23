@@ -231,6 +231,9 @@ async def test_get_creates_document_from_defaults(seed: dict[str, Any]) -> None:
     document = response.json()
     assert document["mode"] == "auto"
     assert document["max_open"] == 5
+    # An optional field without a compiled default creates as NULL instead
+    # of an explicit null the write model refuses (issue #60).
+    assert document["note"] is None
     assert document["version"] == 1
     assert document["name"] == "T37-SETTINGS"
 
@@ -246,6 +249,29 @@ async def test_get_creates_document_from_defaults(seed: dict[str, Any]) -> None:
         assert reread["id"] == document["id"]
     finally:
         await admin.close()
+
+
+async def test_optional_setting_field_refuses_an_explicit_null(
+    seed: dict[str, Any],
+) -> None:
+    """The seed fix omits null defaults; an explicit null is still a 400.
+
+    ``note`` has no compiled default, so the lazy create leaves it NULL
+    instead of validating an explicit null (which the write model refuses
+    for plain columns, issue #60). Sending null through PATCH must keep
+    failing: the write model stayed strict.
+    """
+    app = _app_for(seed["tenant_a"], ("Tenant Admin",))
+    document = (await _settings(app)).json()
+    assert document["note"] is None
+    response = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/settings/{SETTINGS}",
+        json={"version": document["version"], "note": None},
+    )
+    assert response.status_code == 400, response.text
+    assert any(error["field"] == "note" for error in response.json()["errors"])
 
 
 async def test_resource_routes_reject_singleton(seed: dict[str, Any]) -> None:

@@ -1,0 +1,350 @@
+"""Invoicing lifecycle hooks: totals, status, posting and reversal (issue #60).
+
+All hooks run inside the document's transaction (``ARCHITECTURE.md``
+§10.3): raising rolls the write back, so a refused total, an
+over-billed source line or a missing posting account leaves no trace.
+
+Totals run in ``after_insert`` / ``after_update`` rather than in
+``validate``: the engine hands ``validate`` only the parent columns (the
+child rows land after ``before_insert``), so the math needs the stored
+lines. Submitting validates and posts the ledger voucher in the same
+transaction through the accounting posting service; cancelling appends
+the reversals. The server-managed ``status`` moves only here (Draft ->
+Unpaid on submit, Cancelled on cancel) — clients cannot write it.
+
+One factory builds the hooks per invoice entity so the two registrations
+stay identical; the entity travels with the closure instead of the eight
+near-duplicate functions. The submit plan is built once in
+``before_submit`` and reused by ``on_submit`` (same request transaction),
+so the totals are not recalculated, relocked and rewritten twice.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any, Final
+from uuid import UUID
+
+import asyncpg
+from erp_core import errors
+from erp_core.hooks import HookEvent
+
+from erp_invoicing import posting
+from erp_invoicing.currency import valid_currency_code
+from erp_invoicing.documents import InvoiceKind, kind_for, recalculate, to_date
+
+__all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
+
+#: Attribute the submit hooks use to hand the plan from before_submit to on_submit.
+PLAN_ATTR: Final = "_invoicing_posting_plan"
+
+#: The registered hook events, in lifecycle order.
+HOOK_EVENTS: tuple[HookEvent, ...] = (
+    "before_insert",
+    "before_update",
+    "after_insert",
+    "after_update",
+    "before_submit",
+    "on_submit",
+    "before_cancel",
+    "on_cancel",
+)
+
+Hook = Callable[[Any, Any], Awaitable[None]]
+
+
+def _request_state(ctx: Any, entity: str) -> tuple[Any, UUID, UUID | None]:
+    """Connection, tenant and document id from a request hook context."""
+    engine = getattr(ctx, "engine", None)
+    connection = getattr(getattr(engine, "tx", None), "connection", None)
+    if engine is None or connection is None:
+        raise errors.IntegrationError(f"{entity} hooks need the request transaction connection")
+    try:
+        tenant_id = UUID(str(ctx.tenant_id))
+    except (ValueError, TypeError, AttributeError) as exc:
+        raise errors.IntegrationError(f"{entity} hooks need a tenant-scoped context") from exc
+    raw = getattr(ctx, "document_id", None)
+    document_id = UUID(str(raw)) if raw is not None else None
+    return engine, tenant_id, document_id
+
+
+async def _document_id(
+    ctx: Any, doc: Any, kind: InvoiceKind, tenant_id: UUID, connection: Any
+) -> UUID:
+    """The hook's document id (after_insert runs before the context carries it)."""
+    raw = getattr(ctx, "document_id", None)
+    if raw is not None:
+        return UUID(str(raw))
+    name = doc.get("name") if isinstance(doc, dict) else None
+    if not name:
+        raise errors.IntegrationError(f"{kind.entity} hook document has no name to resolve")
+    found = await connection.fetchval(
+        f"SELECT id FROM {kind.parent_table}"
+        " WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL",
+        tenant_id,
+        str(name),
+    )
+    if found is None:
+        raise errors.IntegrationError(f"{kind.entity} hook document {name!r} is not stored")
+    return UUID(str(found))
+
+
+def _build(entity: str) -> dict[HookEvent, Hook]:
+    """Build every lifecycle hook for one invoice entity."""
+    kind = kind_for(entity)
+
+    async def reset_status(doc: Any, ctx: Any) -> None:
+        """New invoices always start Draft (amendments copy Cancelled)."""
+        del ctx
+        if isinstance(doc, dict):
+            doc["status"] = "Draft"
+
+    async def guard_status(doc: Any, ctx: Any) -> None:
+        """Refuse foreign draft edits and client-driven status changes.
+
+        ``if_owner`` write grants filter reads but the generic write path
+        judges the ``write`` right owner-blind, so a draft edit must be
+        checked here: the owner, an Invoicing Manager and a Tenant Admin
+        pass, everyone else gets a 403 naming the rule. Submitted and
+        cancelled documents are frozen by the lifecycle guard anyway.
+        ``status`` stays server-managed through the submit/cancel hooks.
+        Defence in depth: the field is ``read_only``, so the write model
+        refuses a client PATCH before this hook; the check keeps direct
+        hook/engine writes honest too.
+        """
+        if not isinstance(doc, dict):
+            return
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        stored = await engine.tx.connection.fetchrow(
+            f"SELECT status, owner_id, docstatus FROM {kind.parent_table}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        if stored is None:
+            return
+        roles = tuple(getattr(engine, "roles", None) or ())
+        if int(stored["docstatus"]) == 0 and not (
+            {"Tenant Admin", "Invoicing Manager"} & set(roles)
+        ):
+            owner = stored["owner_id"]
+            owner_id = UUID(str(owner)) if owner is not None else None
+            caller = getattr(ctx, "user_id", None)
+            caller_id = UUID(str(caller)) if caller is not None else None
+            if caller_id is None or caller_id != owner_id:
+                raise errors.PermissionDenied(
+                    f"Only its owner or an Invoicing Manager may edit this {entity} draft"
+                )
+        if doc.get("status") != stored["status"]:
+            raise errors.ValidationError(
+                f"Invalid {entity} document: status is server-managed",
+                field_errors=[
+                    {
+                        "field": "status",
+                        "message": "status moves only through submit and cancel",
+                    }
+                ],
+            )
+
+    async def validate_dates(doc: Any, ctx: Any) -> None:
+        """Refuse a due date before the posting date with a field error.
+
+        The database CHECK holds the same rule; this hook runs first so
+        the API answers with the field named instead of a generic
+        constraint message.
+        """
+        del ctx
+        if not isinstance(doc, dict) or doc.get("due_date") is None:
+            return
+        posting = to_date(doc.get("posting_date"))
+        due = to_date(doc.get("due_date"), field="due_date")
+        if due < posting:
+            raise errors.ValidationError(
+                f"Invalid {entity} document: the due date precedes the posting date",
+                field_errors=[
+                    {"field": "due_date", "message": "must be on or after the posting date"}
+                ],
+            )
+
+    async def after_insert(doc: Any, ctx: Any) -> None:
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        connection = engine.tx.connection
+        document_id = await _document_id(ctx, doc, kind, tenant_id, connection)
+        await recalculate(
+            connection,
+            tenant_id=tenant_id,
+            kind=kind,
+            invoice_id=document_id,
+            features=ctx.features,
+        )
+
+    async def after_update(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            raise errors.IntegrationError(f"{entity} update hook has no document id")
+        connection = engine.tx.connection
+        docstatus = await connection.fetchval(
+            f"SELECT docstatus FROM {kind.parent_table}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        # Submitted and cancelled documents freeze their totals; an
+        # allow_on_submit PATCH (the status field) must not rewrite lines.
+        if docstatus is not None and int(docstatus) != 0:
+            return
+        await recalculate(
+            connection,
+            tenant_id=tenant_id,
+            kind=kind,
+            invoice_id=document_id,
+            features=ctx.features,
+        )
+
+    async def before_submit(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            raise errors.IntegrationError(f"{entity} submit hook has no document id")
+        plan = await posting.prepare_invoice(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            entity=entity,
+            invoice_id=document_id,
+            features=ctx.features,
+        )
+        # The hook context is per-request, so the before_submit and
+        # on_submit phases of this submit share it. Stash the plan there
+        # (keyed by invoice id in on_submit) instead of recalculating the
+        # totals, re-locking the sources and rewriting the lines twice.
+        setattr(ctx, PLAN_ATTR, plan)
+
+    async def on_submit(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            raise errors.IntegrationError(f"{entity} submit hook has no document id")
+        connection = engine.tx.connection
+        plan = getattr(ctx, PLAN_ATTR, None)
+        if plan is None or plan.invoice_id != document_id:
+            plan = await posting.prepare_invoice(
+                connection,
+                tenant_id=tenant_id,
+                entity=entity,
+                invoice_id=document_id,
+                features=ctx.features,
+            )
+        await posting.post_invoice(
+            connection, tenant_id=tenant_id, plan=plan, services=ctx.services
+        )
+        await connection.execute(
+            f"UPDATE {kind.parent_table} SET status = 'Unpaid', modified_at = now()"
+            " WHERE id = $1 AND tenant_id = $2",
+            document_id,
+            tenant_id,
+        )
+
+    async def before_cancel(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            raise errors.IntegrationError(f"{entity} cancel hook has no document id")
+        await posting.reverse_invoice(
+            engine.tx.connection, tenant_id=tenant_id, entity=entity, invoice_id=document_id
+        )
+
+    async def on_cancel(doc: Any, ctx: Any) -> None:
+        del doc
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            raise errors.IntegrationError(f"{entity} cancel hook has no document id")
+        await engine.tx.connection.execute(
+            f"UPDATE {kind.parent_table} SET status = 'Cancelled', modified_at = now()"
+            " WHERE id = $1 AND tenant_id = $2",
+            document_id,
+            tenant_id,
+        )
+
+    # Hook names must be unique in registration logs and metrics; the
+    # entity suffix keeps the two invoices' closures apart.
+    for hook in (
+        reset_status,
+        guard_status,
+        validate_dates,
+        after_insert,
+        after_update,
+        before_submit,
+        on_submit,
+        before_cancel,
+        on_cancel,
+    ):
+        hook.__name__ = f"{hook.__name__}_{kind.parent_table.replace('.', '_')}"
+    return {
+        "before_insert": reset_status,
+        "validate": validate_dates,
+        "before_update": guard_status,
+        "after_insert": after_insert,
+        "after_update": after_update,
+        "before_submit": before_submit,
+        "on_submit": on_submit,
+        "before_cancel": before_cancel,
+        "on_cancel": on_cancel,
+    }
+
+
+def entity_hooks(entity: str) -> dict[HookEvent, Hook]:
+    """The lifecycle hooks for one invoice entity, keyed by event."""
+    return _build(entity)
+
+
+async def validate_settings(doc: Any, ctx: Any) -> None:
+    """Normalize and validate the tenant's base currency (issue #60 review).
+
+    The base currency must be an ISO-4217 code. With Master data enabled
+    it must also be an active currency, so a junk value cannot brick
+    every later invoice; the value is uppercased on the way through.
+    """
+    if not isinstance(doc, dict):
+        return
+    code = valid_currency_code(doc.get("base_currency"))
+    if code is None:
+        raise errors.ValidationError(
+            "Invalid invoicing.InvoiceSettings document: base_currency is not ISO 4217",
+            field_errors=[
+                {
+                    "field": "base_currency",
+                    "message": "must be three uppercase letters (for example USD)",
+                }
+            ],
+        )
+    doc["base_currency"] = code
+    features = getattr(ctx, "features", None)
+    if features is None or not await features.available("masterdata.currency"):
+        return
+    engine = getattr(ctx, "engine", None)
+    connection = getattr(getattr(engine, "tx", None), "connection", None)
+    if connection is None:  # pragma: no cover - wiring guard
+        raise errors.IntegrationError(
+            "invoicing.InvoiceSettings hooks need the request transaction connection"
+        )
+    try:
+        # Savepoint: a missing table mid-request must not abort the request
+        # transaction (the accounting `currency_places` pattern).
+        async with connection.transaction():
+            active = await connection.fetchval(
+                "SELECT 1 FROM masterdata.currency"
+                " WHERE tenant_id = $1 AND upper(code) = upper($2)"
+                " AND active AND deleted_at IS NULL",
+                UUID(str(ctx.tenant_id)),
+                code,
+            )
+    except asyncpg.UndefinedTableError:
+        return
+    if active is None:
+        raise errors.ValidationError(
+            f"Invalid invoicing.InvoiceSettings document: {code} is not an active currency",
+            field_errors=[
+                {"field": "base_currency", "message": "enable the currency in Master data"}
+            ],
+        )

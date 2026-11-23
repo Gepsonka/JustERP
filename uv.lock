@@ -24,6 +24,7 @@ members = [
     "justerp-module-crm",
     "justerp-module-import-export",
     "justerp-module-inventory",
+    "justerp-module-invoicing",
     "justerp-module-masterdata",
     "justerp-module-notifications",
     "justerp-module-printing",
@@ -1501,6 +1502,11 @@ requires-dist = [{ name = "openpyxl", specifier = ">=3.1.5" }]
 name = "justerp-module-inventory"
 version = "0.1.0"
 source = { editable = "modules/inventory" }
+
+[[package]]
+name = "justerp-module-invoicing"
+version = "0.1.0"
+source = { editable = "modules/invoicing" }
 
 [[package]]
 name = "justerp-module-masterdata"

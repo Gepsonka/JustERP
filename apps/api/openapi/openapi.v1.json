@@ -1816,6 +1816,37 @@
         "title": "InviteIn",
         "type": "object"
       },
+      "InvoiceLineSelection": {
+        "additionalProperties": false,
+        "description": "One source line and the quantity to invoice.",
+        "properties": {
+          "line": {
+            "description": "Source line id (order, delivery or receipt line)",
+            "format": "uuid",
+            "title": "Line",
+            "type": "string"
+          },
+          "qty": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "description": "Quantity to invoice (over-billing is refused)",
+            "title": "Qty"
+          }
+        },
+        "required": [
+          "line",
+          "qty"
+        ],
+        "title": "InvoiceLineSelection",
+        "type": "object"
+      },
       "JobOut": {
         "properties": {
           "created_at": {
@@ -2044,6 +2075,25 @@
         "title": "LedgerConfig",
         "type": "object"
       },
+      "MadeInvoiceResponse": {
+        "description": "The drafted invoice plus the source document it bills.",
+        "properties": {
+          "invoice": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The created draft invoice"
+          },
+          "source": {
+            "$ref": "#/components/schemas/MadeRef",
+            "description": "The source document being invoiced"
+          }
+        },
+        "required": [
+          "invoice",
+          "source"
+        ],
+        "title": "MadeInvoiceResponse",
+        "type": "object"
+      },
       "MadeRef": {
         "description": "Pointer to one document read or created by the action.",
         "properties": {
@@ -2127,6 +2177,71 @@
           "warehouse"
         ],
         "title": "MakeDeliveryRequest",
+        "type": "object"
+      },
+      "MakeInvoiceRequest": {
+        "additionalProperties": false,
+        "description": "Options shared by the four conversion routes.\n\nOmit ``lines`` to invoice everything still open; pass explicit lines\nfor a partial invoice. ``exchange_rate`` overrides the Currency Rate\nquote for a foreign-currency invoice (validated to six decimals).",
+        "properties": {
+          "due_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment due date",
+            "title": "Due Date"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Invoice-to-base exchange rate (optional override)",
+            "title": "Exchange Rate"
+          },
+          "lines": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/InvoiceLineSelection"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Partial invoice lines (default: all open quantities)",
+            "title": "Lines"
+          },
+          "posting_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Invoice date (default: source date)",
+            "title": "Posting Date"
+          }
+        },
+        "title": "MakeInvoiceRequest",
         "type": "object"
       },
       "MakeOrderRequest": {
@@ -8832,6 +8947,290 @@
         "summary": "Revoke an invitation",
         "tags": [
           "users"
+        ]
+      }
+    },
+    "/api/v1/invoicing/delivery-notes/{note_id}/make-invoice": {
+      "post": {
+        "description": "Draft one sales invoice for the unbilled quantities of a delivery note.",
+        "operationId": "invoicing_delivery_note_make_invoice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeInvoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeInvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Note not submitted, over-billing, bad options or Sales disabled"
+          },
+          "403": {
+            "description": "No read grant on delivery notes, or no write grant on this note"
+          },
+          "404": {
+            "description": "Unknown delivery note in this tenant"
+          },
+          "409": {
+            "description": "Delivery note already fully invoiced"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a sales invoice for a submitted delivery note",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
+    "/api/v1/invoicing/purchase-orders/{order_id}/make-invoice": {
+      "post": {
+        "description": "Draft one purchase invoice for the unbilled quantities of a purchase order.",
+        "operationId": "invoicing_purchase_order_make_invoice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeInvoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeInvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not submitted, over-billing or Purchasing disabled"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "409": {
+            "description": "Order already fully invoiced"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a purchase invoice for a submitted purchase order",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
+    "/api/v1/invoicing/purchase-receipts/{receipt_id}/make-invoice": {
+      "post": {
+        "description": "Draft one purchase invoice for the unbilled quantities of a receipt.",
+        "operationId": "invoicing_purchase_receipt_make_invoice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "receipt_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Receipt Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeInvoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeInvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Receipt not submitted, over-billing or Purchasing disabled"
+          },
+          "403": {
+            "description": "No read grant on receipts, or no write grant on this receipt"
+          },
+          "404": {
+            "description": "Unknown receipt in this tenant"
+          },
+          "409": {
+            "description": "Receipt already fully invoiced"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a purchase invoice for a submitted purchase receipt",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
+    "/api/v1/invoicing/sales-orders/{order_id}/make-invoice": {
+      "post": {
+        "description": "Draft one sales invoice for the unbilled quantities of a sales order.",
+        "operationId": "invoicing_sales_order_make_invoice",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MakeInvoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MadeInvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Order not submitted, over-billing, bad options or Sales disabled"
+          },
+          "403": {
+            "description": "No read grant on orders, or no write grant on this order"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "409": {
+            "description": "Order already fully invoiced"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Draft a sales invoice for a submitted sales order",
+        "tags": [
+          "invoicing"
         ]
       }
     },
